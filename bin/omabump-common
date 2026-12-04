@@ -867,13 +867,41 @@ mise_inventory() {
   rm -f "$err"
 }
 
+# `mise ls --json` for the tools on the backends named, read offline. A
+# mise that no longer has one of them (2026.12.2 has no ubi) refuses the
+# whole call over that name, before it lists anything: that name is left
+# out and the rest asked again, since a backend mise does not have holds
+# no tool. Any other failure, or no backend left to ask, fails.
+mise_backend_ls() {
+  local b out err bad rc args left=("$@") rest
+  mkdir -p "$cache_dir"
+  err=$(mktemp "${run_tmp:-$cache_dir}/.mise.XXXXXX") || return 1
+  while (( ${#left[@]} )); do
+    args=() rc=0
+    for b in "${left[@]}"; do args+=(--backend "$b"); done
+    out=$(mise_offline=1 mise_run ls --json "${args[@]}" 2>"$err") || rc=$?
+    if (( rc == 0 )); then
+      rm -f "$err"
+      printf '%s\n' "$out"
+      return 0
+    fi
+    bad=$(sed -n "s/^.*invalid value '\([a-z0-9_-]*\)' for '--backend.*$/\1/p" "$err" | head -n1)
+    rest=()
+    for b in "${left[@]}"; do [[ $b == "$bad" ]] || rest+=("$b"); done
+    # Not a name that was asked: some other failure.
+    if [[ -z $bad ]] || (( ${#rest[@]} == ${#left[@]} )); then break; fi
+    left=("${rest[@]}")
+  done
+  rm -f "$err"
+  return 1
+}
+
 # One listing for all allowed backends. When it fails, no tool is checked
 # and mise_backend_error says why.
 mise_safe_keys() {
-  local b out args=()
+  local out
   mise_backend_error="" mise_safe_json='{}'
-  for b in "${mise_safe_backends[@]}"; do args+=(--backend "$b"); done
-  if out=$(mise_offline=1 mise_run ls --json "${args[@]}" 2>/dev/null) \
+  if out=$(mise_backend_ls "${mise_safe_backends[@]}") \
      && out=$(jq -ce 'if type == "object" then with_entries(.value = true) else error("bad") end' <<<"$out" 2>/dev/null); then
     mise_safe_json=$out
   else
@@ -965,7 +993,7 @@ mise_backend_name() {
 mise_github_reserve() {
   local out key why left n limit can gh=() rest=()
   mise_github_token && return 0
-  if ! out=$(mise_offline=1 mise_run ls --json --backend aqua --backend github --backend ubi 2>/dev/null) \
+  if ! out=$(mise_backend_ls aqua github ubi) \
     || ! out=$(jq -r 'if type == "object" then keys[] else error("not an object") end' <<<"$out" 2>/dev/null); then
     out=$(printf '%s\n' "${mise_query[@]}")
   fi
