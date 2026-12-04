@@ -765,6 +765,14 @@ mise_calls=$scratch/mise.calls
 # besides), c through asdf, d not installed, e on http.
 mise_run() {
   printf '%s\n' "$*" >>"$mise_calls"
+  # A mise without the ubi backend refuses any call that names it, as clap
+  # words it; mise_bad_backend names another backend it refuses.
+  if [[ -n ${mise_no_ubi:-} && $* == "ls --json --backend"*" ubi"* ]]; then
+    echo "error: invalid value 'ubi' for '--backend': Matching variant not found" >&2; return 2
+  fi
+  if [[ -n ${mise_bad_backend:-} && $* == "ls --json --backend"* ]]; then
+    echo "error: invalid value '$mise_bad_backend' for '--backend': Matching variant not found" >&2; return 2
+  fi
   case $* in
     "ls --json") [[ -z ${mise_fail_ls:-} ]] || { echo "mise ERROR invalid config" >&2; return 1; }
       echo '{"a":[{"version":"1.0","installed":true,"active":true}],"npm:a":[{"version":"0.9","installed":true,"active":true}],
@@ -773,6 +781,9 @@ mise_run() {
     "ls --json --backend aqua --backend github --backend gitlab --backend forgejo --backend npm --backend http --backend ubi --backend pipx --backend cargo")
       [[ -z ${mise_fail_backend:-} ]] || return 1; echo '{"a":[],"npm:a":[],"b":[],"e":[]}' ;;
     "ls --json --backend aqua --backend github --backend ubi") echo '{"a":[],"b":[]}' ;;
+    "ls --json --backend aqua --backend github --backend gitlab --backend forgejo --backend npm --backend http --backend pipx --backend cargo")
+      echo '{"a":[],"npm:a":[],"b":[],"e":[]}' ;;
+    "ls --json --backend aqua --backend github") echo '{"a":[],"b":[]}' ;;
     "outdated --json -- "*) [[ -z ${mise_fail_outdated:-} ]] || { echo "boom" >&2; return 1; }
       [[ -z ${mise_fail_silent:-} ]] || return 124
       # Offline, mise warns per tool and answers {} with exit 0.
@@ -856,6 +867,20 @@ reset_mise
 mise_fail_backend=1 mise_load 1
 same "mise: a failing backend listing is a diagnostic and checks nothing" 'mise ls --backend failed|' "$mise_backend_error|${mise_query[*]}"
 same "mise_row: then every row says why" '|false|false|Update check skipped: mise ls --backend failed|' "$(row e 5.0)"
+# A mise that no longer has ubi refuses the listing over that name: the rest
+# of the backends are asked again, and the check goes on as before.
+reset_mise
+mise_no_ubi=1 mise_load 1
+same "mise: without ubi in mise, the other backends are still listed" '|a e' "$mise_backend_error|${mise_query[*]}"
+same "mise: each listing asked once with ubi and once without" \
+  $'ls --json --backend aqua --backend github --backend gitlab --backend forgejo --backend npm --backend http --backend ubi --backend pipx --backend cargo\nls --json --backend aqua --backend github --backend gitlab --backend forgejo --backend npm --backend http --backend pipx --backend cargo\nls --json --backend aqua --backend github --backend ubi\nls --json --backend aqua --backend github' \
+  "$(grep '^ls --json --backend' "$mise_calls")"
+same "mise_row: and a row is checked" '5.1|true|true||' "$(row e 5.0)"
+same "mise_backend_ls: a refused name that was not asked is a failure, asked once" 'failed|1' \
+  "$(: >"$mise_calls"; mise_bad_backend=zzz mise_backend_ls aqua github >/dev/null || echo failed)|$(grep -c '^ls' "$mise_calls")"
+same "mise_backend_ls: with every backend refused, a failure" 'failed' "$(mise_no_ubi=1 mise_backend_ls ubi || echo failed)"
+reset_mise
+mise_load 1
 cat >"$shipped_apps" <<'EOF2'
 [{"pkg": "mise:c", "source": "mise", "tool": "asdf:c"}, {"pkg": "mise:d", "source": "mise", "tool": "d"}]
 EOF2

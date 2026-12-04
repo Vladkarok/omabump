@@ -97,7 +97,9 @@ reserve_load() {
         "ls --json") echo '{"a": [{"version": "1", "active": true}], "b": [{"version": "2", "active": true}]}' ;;
         "ls --json --backend aqua --backend github --backend ubi")
           [[ $reserve_gh != fail ]] || return 1
+          [[ -z ${reserve_no_ubi:-} ]] || { echo "error: invalid value 'ubi' for '--backend': Matching variant not found" >&2; return 2; }
           echo "$reserve_gh" ;;
+        "ls --json --backend aqua --backend github") echo "$reserve_gh" ;;
         "ls --json --backend"*) echo '{"a": [], "b": []}' ;;
         "settings ls --all --json") echo "$reserve_settings" ;;
         outdated*) echo '{}' ;;
@@ -129,6 +131,8 @@ same "mise_load: with every key on GitHub's backends held, no outdated call at a
   "$(reserve_case '19 60' '{}' '{"a": [], "b": []}')"
 same "mise_load: when mise cannot list GitHub's backends, every key counts as GitHub's" 'rate' \
   "$(reserve_case '19 60' '{}' fail | head -1)"
+same "mise_load: a mise without ubi still says which keys are GitHub's" $'rate|outdated --json -- a\na: |'"$held_b" \
+  "$(reserve_no_ubi=1 reserve_case '19 60')"
 same "mise_load: no key on GitHub's backends, /rate_limit not read" $'outdated --json -- a b\na: |b: ' "$(reserve_case '19 60' '{}' '{}')"
 same "mise_load: an Update asks about its own key, whatever is left" $'outdated --json -- b\na: |b: ' "$(reserve_case '19 60' '{}' '{"b": []}' b)"
 same "mise_row: a held key says why, even when outdated failed for the rest" "$held_b" \
