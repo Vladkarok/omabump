@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1 (2026-12-04)
+
+Fixed
+
+- mise 2026.12.2 has no `ubi` backend and refuses any call that names it, so every mise row read "Update check skipped: mise ls --backend failed". A backend mise refuses by name is now left out and the others are asked again; any other failure still skips the check and says so. A mise that has `ubi` is asked as before.
+
 ## 0.3.0 (2026-11-28)
 
 Added
