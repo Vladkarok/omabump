@@ -32,6 +32,18 @@ function same(actual, expected) {
   assert.deepStrictEqual(actual === undefined ? undefined : JSON.parse(JSON.stringify(actual)), expected)
 }
 
+// A row's card (Model.rowCard and the buttons' cards) as lines of text:
+// the title with its tag, each version as "label value (tone)" and its
+// tag, each sentence after its key.
+function cardText(c) {
+  if (!c) return c
+  const out = []
+  if (c.title !== "") out.push(c.tag !== "" ? `${c.title} [${c.tag}]` : c.title)
+  for (const v of c.versions) out.push(`${v.label} ${v.value} (${v.tone})` + (v.tag !== "" ? ` · ${v.tag}` : ""))
+  for (const l of c.lines) out.push(l.key !== "" ? `${l.key} ${l.text}` : l.text)
+  return out
+}
+
 // A row as bin/omabump-check writes it.
 function row(fields) {
   return Object.assign({
@@ -501,16 +513,17 @@ test("installedText: a self-updating app's version as it is, or unknown", () => 
     ["0.1.0", "0.1.1-nightly.20261019.1", "version unknown", "1.0-1"])
 })
 
-test("rowTooltip: a self-updating app says it updates itself and which file it is", () => {
-  same(m.rowTooltip(tr, appImage, [], {}, ""), ["Installed 0.1.0", "Newest 0.1.1 from the vendor's release feed",
-    "No Update here: the app at ~/.local/share/t3code/T3-Code.AppImage updates itself", "Updates itself: open T3 Code to update"].join("\n"))
+test("rowCard: a self-updating app says where its copy is, and that it updates itself once", () => {
+  same(cardText(m.rowCard(tr, appImage, [], {}, "")), ["T3 Code", "Installed 0.1.0 (dim)",
+    "Location ~/.local/share/t3code/T3-Code.AppImage (dim)", "Vendor 0.1.1 (plain)", "Updates itself: open T3 Code to update"])
   const unknown = Object.assign({}, appImage, { installed: "", updateAvailable: false, unchecked: true, error: "e", stale: true,
     note: "Version unknown: install 7zip to read it; Updates itself: open T3 Code to update" })
-  same(m.rowTooltip(tr, unknown, ["t3code-bin"], {}, ""), ["Installed version unknown", "Newest 0.1.1 from an earlier check",
-    "No Update here: the app at ~/.local/share/t3code/T3-Code.AppImage updates itself",
-    "Version unknown: install 7zip to read it; Updates itself: open T3 Code to update", "Check failed: e", "Muted: no badge, no notification"].join("\n"))
-  same(m.rowTooltip(tr, Object.assign({}, appImage, { installedName: "", latest: "" }), [], { "t3code-bin": "0.1.1" }, ""),
-    ["Installed 0.1.0", "No Update here: the app updates itself", "Updates itself: open T3 Code to update"].join("\n"))
+  same(cardText(m.rowCard(tr, unknown, ["t3code-bin"], {}, "")), ["T3 Code [muted]", "Installed version unknown (dim)",
+    "Location ~/.local/share/t3code/T3-Code.AppImage (dim)", "Vendor 0.1.1 (dim) · last known", "Check failed: e",
+    "Version unknown: install 7zip to read it; Updates itself: open T3 Code to update"])
+  // With no note, the card says it.
+  same(cardText(m.rowCard(tr, Object.assign({}, appImage, { installedName: "", latest: "", note: "" }), [], { "t3code-bin": "0.1.1" }, "")),
+    ["T3 Code", "Installed 0.1.0 (dim)", "No Update here: the app updates itself"])
   same(m.extraLine(tr, appImage, ""), "Updates itself: open T3 Code to update")
 })
 
@@ -577,8 +590,8 @@ test("extraLine: a recipe's release-age hold on Build now says only until when",
     note: "Not in Omarchy's repo yet", noteParts: [{ key: "note.notInRepo", args: [] }],
     buildNote: "omarchy-pkgs holds new releases for 24 h, Build now from Nov 13 14:05",
     buildNoteParts: [{ key: "build.hold", args: ["24", { date: ends }] }] })
-  same([m.extraLine(tr, held, ""), m.rowTooltip(tr, held, [], {}, "").split("\n").slice(2)],
-    ["Build now from Nov 13 14:05", ["No Update yet: Not in Omarchy's repo yet", "2.0 released, not in Omarchy's repo yet",
+  same([m.extraLine(tr, held, ""), cardText(m.rowCard(tr, held, [], {}, "")).slice(2)],
+    ["Build now from Nov 13 14:05", ["Vendor 2.0 (warning)", "Not in Omarchy's repo yet",
       "No Build now: omarchy-pkgs holds new releases for 24 h, Build now from Nov 13 14:05"]])
   // From a checker before the parts, the English note as it is: nothing
   // reads its words to shorten it.
@@ -621,9 +634,17 @@ test("ahead rows: the second level, apart from updates", () => {
   same([m.latestTone(ahead, false), m.latestTone(both, false), m.latestTone(update, false), m.latestTone(ahead, true),
     m.latestTone(row({ updateAvailable: true, installable: false }), false)], ["warning", "urgent", "urgent", "dim", "plain"])
   same([m.noRoute(ahead), m.noRoute(off), m.hasAction(ahead), m.hasAction(off)], [false, false, true, false])
-  same(m.rowTooltip(tr, both, [], {}, "0123456789"), ["Installed 1.0.0-1", "Newest 3.0 from the vendor's release feed",
-    "Updates from Omarchy's repo to 2.0-1", "3.0 released, not in Omarchy's repo yet",
-    "Build now (b) builds it from Omarchy's recipe at 0123456, not signed by Omarchy"].join("\n"))
+  // Update installs the repo's version, in the row's urgent colour; the
+  // vendor's newer one is in the warning colour, and Build now builds it.
+  same(cardText(m.rowCard(tr, both, [], {}, "0123456789")), ["App", "Installed 1.0.0-1 (dim)", "Omarchy's repo 2.0-1 (urgent)",
+    "Vendor 3.0 (warning)", "Enter Update: installs 2.0-1 from Omarchy's repo",
+    "b Build now: builds it from Omarchy's recipe (0123456). Not signed by Omarchy"])
+  // Quiet, both dim, as the row's own version is.
+  same(cardText(m.rowCard(tr, both, ["b"], {}, "")).slice(0, 4), ["App [muted]", "Installed 1.0.0-1 (dim)", "Omarchy's repo 2.0-1 (dim)",
+    "Vendor 3.0 (dim)"])
+  // Held, Build now off for the entry: its reason is the note's, said once.
+  same(cardText(m.rowCard(tr, Object.assign({}, off, { installedName: "c", repoVersion: "1.0.0-1", held: true }), [], {}, "")),
+    ["App", "Installed 1.0.0-1 (dim)", "Omarchy's repo 1.0.0-1 (plain)", "Vendor 2.0 (warning)", "Not in Omarchy's repo yet", "No Build now"])
   same([m.extraLine(tr, ahead, ""), m.extraLine(tr, off, "")], ["Not in Omarchy's repo yet", "Not in Omarchy's repo yet"])
   // A self-updating copy is never ahead, whatever its row says.
   same([m.ahead(Object.assign({}, ahead, { selfUpdating: true })), m.buildable(Object.assign({}, ahead, { selfUpdating: true }))], [false, false])
@@ -658,10 +679,10 @@ test("buildStep: Build now runs with the setting on; off, it explains first, the
     assert.ok(note.length <= 100, `the ${code} note fits the row's five lines beside the button: ${note.length} characters`)
   }
   same(["build", "explain", "enable"].map(step => m.buildButtonText(tr, step)), ["Build now", "Build now", "Turn on"])
-  same(["build", "explain", "enable", ""].map(step => m.buildTooltip(tr, ahead, step)),
-    ["Build 2.0 from Omarchy's recipe in a terminal; not signed by Omarchy  b", "What Build now does; it is off  b",
-      "Turn on Build now: it builds Codex 2.0 on this machine from Omarchy's own recipe, before Omarchy's repo has it."
-        + " It takes minutes, runs the recipe as you, and the package is not signed by Omarchy  b", ""])
+  same(["build", "explain", "enable"].map(step => cardText(m.buildCard(tr, ahead, step))),
+    [["b Build 2.0 from Omarchy's recipe in a terminal. Not signed by Omarchy"], ["b Builds it here from Omarchy's recipe, not signed by Omarchy. Off; b says more"],
+      ["b Turn on Build now; the next b builds 2.0. Not signed by Omarchy"]])
+  same([m.buildCard(tr, ahead, ""), m.buildCard(tr, null, "build")], [null, null])
   // The footer lists b only on a row that offers it.
   same([m.hintText(tr, false, ahead, 2, [], {}, "build"), m.hintText(tr, false, ahead, 2, [], {}, "enable"), m.hintText(tr, false, ahead, 2, [], {}, ""),
     m.hintText(tr, false, update, 2, [], {}, "")],
@@ -683,47 +704,151 @@ test("skipToggled: a repo row's full version, with a pkgrel or an epoch, can be 
   same(m.skipToggled({}, row({ updateAvailable: true, latest: "1:2.0-1" })), { skips: { app: "1:2.0-1" } })
 })
 
-test("newestLine: where the newest version came from", () => {
-  same([row({ stale: true }), row({ versionFrom: "mise" }), row({}), row({ versionFrom: "x" }), row({ versionFrom: "" }),
-    row({ versionFrom: "repo" })].map(a => m.newestLine(tr, a)),
-    ["Newest 1.0.0 from an earlier check", "Newest 1.0.0 from mise", "Newest 1.0.0 from the vendor's release feed",
-      "Newest 1.0.0 from x", "Newest 1.0.0", "Newest 1.0.0 from Omarchy's repo"])
+// Rows as the host's status.json had them on 2026-12-06: Codex ahead of
+// the repo with Build now, a current repo row, and the same with an Update.
+const codex = row({ pkg: "openai-codex-desktop", label: "Codex", installedName: "openai-codex-desktop", installed: "26.1123.101703-1",
+  latest: "26.1201.41126", updateAvailable: true, installable: false, held: true, ahead: true, buildable: true,
+  repoVersion: "26.1123.101703-1", vendorVersion: "26.1201.41126", note: "Not in Omarchy's repo yet",
+  noteParts: variantList([{ key: "note.notInRepo", args: variantList([]) }]), buildNoteParts: variantList([]) })
+const current = row({ pkg: "claude-desktop", label: "Claude Desktop", installedName: "claude-desktop", installed: "18.35363.2-1",
+  latest: "18.35363.2", installable: false, repoVersion: "18.35363.2-1", vendorVersion: "18.35363.2", noteParts: [] })
+const repoUpdate = Object.assign({}, current, { installed: "18.35363.1-1", updateAvailable: true, installable: true })
+const feedFailed = row({ pkg: "zcode", label: "ZCode", source: "vendor-pkg", installedName: "zcode", installed: "4.1.2-1", latest: "4.1.3",
+  updateAvailable: true, error: "feed answered 503", stale: true })
+
+test("rowCard: the rows of the owner's panel, in English", () => {
+  same(cardText(m.rowCard(tr, codex, [], {}, "cc0fd12b5248adb797b090d2b111c4d46d124c75")), ["Codex",
+    "Installed 26.1123.101703-1 (dim)", "Omarchy's repo 26.1123.101703-1 (plain)", "Vendor 26.1201.41126 (warning)",
+    "Not in Omarchy's repo yet", "b Build now: builds it from Omarchy's recipe (cc0fd12). Not signed by Omarchy"])
+  same(cardText(m.rowCard(tr, current, [], {}, "")), ["Claude Desktop", "Installed 18.35363.2-1 (dim)",
+    "Omarchy's repo 18.35363.2-1 (plain)", "Vendor 18.35363.2 (plain)", "Updates from Omarchy's repo"])
+  same(cardText(m.rowCard(tr, repoUpdate, [], {}, "")), ["Claude Desktop", "Installed 18.35363.1-1 (dim)",
+    "Omarchy's repo 18.35363.2-1 (urgent)", "Vendor 18.35363.2 (plain)", "Enter Update: installs 18.35363.2-1 from Omarchy's repo"])
+  same(cardText(m.rowCard(tr, feedFailed, [], {}, "")), ["ZCode", "Installed 4.1.2-1 (dim)", "Vendor 4.1.3 (urgent) · last known",
+    "Check failed: feed answered 503", "Enter Update: installs the vendor's Arch package of 4.1.3"])
+  // Not one note twice: the old tooltip said "Not in Omarchy's repo yet"
+  // in three lines.
+  const lines = m.rowCard(tr, codex, [], {}, "").lines.map(l => l.text).join("\n")
+  same(lines.split("Not in Omarchy's repo yet").length, 2)
 })
 
-test("rowTooltip: a renamed row's route and the composed note", () => {
-  same(m.rowTooltip(tr, renamed, [], {}, "0123456789abcdef"), [
-    "Installed 1.0.0-1 as chatgpt-desktop", "Newest 1.1.0 from the vendor's release feed",
-    "Updates from Omarchy's repo", "Installed as chatgpt-desktop, Update switches to chatgpt; Recipe at abc"].join("\n"))
+test("rowCard: the same rows in Ukrainian and Russian", () => {
+  same(cardText(m.rowCard(uk, codex, [], {}, "cc0fd12b")), ["Codex",
+    "Встановлено 26.1123.101703-1 (dim)", "repo Omarchy 26.1123.101703-1 (plain)", "Vendor 26.1201.41126 (warning)",
+    "Ще немає в repo Omarchy", "b Build now: збирає її за рецептом Omarchy (cc0fd12). Без підпису Omarchy"])
+  same(cardText(m.rowCard(uk, repoUpdate, [], {}, "")).slice(2), ["repo Omarchy 18.35363.2-1 (urgent)", "Vendor 18.35363.2 (plain)",
+    "Enter Оновити: встановлює 18.35363.2-1 з repo Omarchy"])
+  same(cardText(m.rowCard(uk, current, [], {}, "")).slice(-1), ["Оновлюється з repo Omarchy"])
+  same(cardText(m.rowCard(uk, feedFailed, ["zcode"], {}, "")), ["ZCode [приглушено]", "Встановлено 4.1.2-1 (dim)",
+    "Vendor 4.1.3 (dim) · остання відома", "Перевірка не вдалася: feed answered 503",
+    "Enter Оновити: встановлює Arch-пакет 4.1.3 від vendor"])
+  same(cardText(m.rowCard(ru, codex, [], {}, "cc0fd12b")), ["Codex",
+    "Установлено 26.1123.101703-1 (dim)", "repo Omarchy 26.1123.101703-1 (plain)", "Vendor 26.1201.41126 (warning)",
+    "Ещё нет в repo Omarchy", "b Build now: собирает её по рецепту Omarchy (cc0fd12). Без подписи Omarchy"])
+  same(cardText(m.rowCard(ru, repoUpdate, [], {}, "")).slice(-1), ["Enter Обновить: устанавливает 18.35363.2-1 из repo Omarchy"])
+  same(cardText(m.rowCard(ru, current, [], {}, "")).slice(-1), ["Обновляется из repo Omarchy"])
+  same(cardText(m.rowCard(ru, feedFailed, [], { zcode: "4.1.3" }, "")).slice(2, 4), ["Vendor 4.1.3 (dim) · последняя известная, пропущено",
+    "Проверка не удалась: feed answered 503"])
 })
 
-test("rowTooltip: no Update, held, and quiet rows", () => {
-  same(m.rowTooltip(tr, Object.assign({}, indicator, { note: "No supported install path" }), ["kimi"], {}, ""), [
-    "Installed 1.0.0-1", "Newest 2.0 from the vendor's release feed", "No Update here: No supported install path",
-    "Muted: no badge, no notification"].join("\n"))
-  same(m.rowTooltip(tr, row({ held: true, installable: false, note: "held; b", latest: "2.0", updateAvailable: true }), [], { app: "2.0" }, ""), [
-    "Installed 1.0.0-1", "Newest 2.0 from the vendor's release feed", "No Update yet: held", "held; b",
-    "Skipped 2.0: no badge, no notification until a newer version"].join("\n"))
+test("rowCard: a renamed row, Switch, and a row with no Update", () => {
+  same(cardText(m.rowCard(tr, renamed, [], {}, "")), ["App", "Installed 1.0.0-1 (dim)", "Vendor 1.1.0 (urgent)",
+    "Installed as chatgpt-desktop, Update switches to chatgpt; Recipe at abc", "Enter Update: installs 1.1.0"])
+  // Switch says what it replaces; the note does not say it again.
+  same(cardText(m.rowCard(tr, sameVersion, [], {}, "")), ["App", "Installed 2.0-1 (dim)", "Vendor 2.0 (plain)",
+    "w Switch: puts z-code in place of z-code-bin; pacman asks first"])
+  // Installed under another name with no route to switch: the version says it.
+  same(cardText(m.rowCard(tr, row({ source: "indicator", installedName: "app-bin", installable: false }), [], {}, "")).slice(1, 2),
+    ["Installed 1.0.0-1 as app-bin (dim)"])
+  same(cardText(m.rowCard(tr, Object.assign({}, indicator, { note: "No supported install path" }), ["kimi"], {}, "")), ["App [muted]",
+    "Installed 1.0.0-1 (dim)", "Vendor 2.0 (dim)", "No supported install path", "No Update here"])
+  same(cardText(m.rowCard(tr, indicator, [], {}, "")).slice(2), ["Vendor 2.0 (plain)", "No Update here"])
+  // A held row from a checker of 0.2: the note says its Update is yet to
+  // come; without a note, the card does.
+  same(cardText(m.rowCard(tr, row({ held: true, installable: false, note: "held; b", latest: "2.0", updateAvailable: true }), [], { app: "2.0" }, "")),
+    ["App", "Installed 1.0.0-1 (dim)", "Vendor 2.0 (dim) · skipped", "held; b"])
+  same(cardText(m.rowCard(tr, row({ held: true, installable: false, latest: "2.0", updateAvailable: true }), [], {}, "")).slice(-1), ["No Update yet"])
 })
 
-test("rowTooltip: mise, vendor and Omabump's own rows, and a failure", () => {
-  same(m.rowTooltip(tr, Object.assign({}, miseUpdate, { installedName: "claude" }), [], {}, ""),
-    "Installed 2.0.0\nNewest 2.0.1 from mise\nUpdates with mise up")
-  same(m.rowTooltip(tr, row({ source: "vendor-pkg", error: "e", stale: true }), [], {}, ""),
-    "Installed 1.0.0-1\nNewest 1.0.0 from an earlier check\nUpdates with the vendor's Arch package\nCheck failed: e")
-  same(m.rowTooltip(tr, row({ source: "self", installable: false, latest: "" }), [], {}, ""), "Installed 1.0.0-1\nomarchy update does not update plugins")
-  same(m.rowTooltip(tr, row({ source: "repo", latest: "1.1.0", updateAvailable: true, repoVersion: "1.1.0-1" }), [], {}, ""),
-    "Installed 1.0.0-1\nNewest 1.1.0 from the vendor's release feed\nUpdates from Omarchy's repo to 1.1.0-1")
-  same(m.rowTooltip(tr, row({ source: "repo", latest: "1.0.0-2", versionFrom: "repo", updateAvailable: true, repoVersion: "1.0.0-2" }), [], {}, ""),
-    "Installed 1.0.0-1\nNewest 1.0.0-2 from Omarchy's repo\nUpdates from Omarchy's repo to 1.0.0-2")
-  same(m.rowTooltip(tr, row({ source: "repo", repoVersion: "1.0.0-1" }), [], {}, ""),
-    "Installed 1.0.0-1\nNewest 1.0.0 from the vendor's release feed\nUpdates from Omarchy's repo")
-  // The vendor ahead of the repo: held, as a recipe's hold is.
-  same(m.rowTooltip(tr, row({ source: "repo", latest: "2.0", updateAvailable: true, installable: false, held: true,
-    note: "Not in Omarchy's repo yet", holdClause: "Not in Omarchy's repo yet", repoVersion: "1.0.0-1" }), [], {}, ""),
-    "Installed 1.0.0-1\nNewest 2.0 from the vendor's release feed\nNo Update yet: Not in Omarchy's repo yet")
-  same(m.rowTooltip(tr, row({ source: "repo", latest: "2.0", updateAvailable: true, held: true, repoVersion: "1.0.0-1" }), [], {}, ""),
-    "Installed 1.0.0-1\nNewest 2.0 from the vendor's release feed\nUpdates from Omarchy's repo")
-  same(m.rowTooltip(tr, null, [], {}, ""), "")
+test("rowCard: mise, Omabump's own row, the repo's own release, and an older checker's row", () => {
+  same(cardText(m.rowCard(tr, Object.assign({}, miseUpdate, { installedName: "claude" }), [], {}, "")),
+    ["Claude Code", "Installed 2.0.0 (dim)", "mise 2.0.1 (urgent)", "Enter Update: runs mise up"])
+  same(cardText(m.rowCard(tr, Object.assign({}, miseUpdate, { latest: "2.0.0", updateAvailable: false }), [], {}, "")).slice(2),
+    ["mise 2.0.0 (plain)", "Updates with mise up"])
+  same(cardText(m.rowCard(tr, row({ source: "mise", installedName: "x", latest: "", installable: false, unchecked: true,
+    note: "Update check skipped: not on a backend Omabump queries" }), [], {}, "")).slice(1),
+    ["Installed 1.0.0-1 (dim)", "Update check skipped: not on a backend Omabump queries"])
+  same(cardText(m.rowCard(tr, row({ pkg: "self", label: "Omabump", source: "self", installedName: "omabump", installed: "0.3.3",
+    latest: "0.3.4", updateAvailable: true }), [], {}, "")),
+    ["Omabump", "Installed 0.3.3 (dim)", "Newest 0.3.4 (urgent)", "Enter Update: shows the release's log, asks, then moves to its tagged commit"])
+  same(cardText(m.rowCard(tr, row({ source: "self", installable: false, latest: "", note: "Local checkout, update it with git" }), [], {}, "")),
+    ["App", "Installed 1.0.0-1 (dim)", "Local checkout, update it with git", "omarchy update does not update plugins"])
+  same(cardText(m.rowCard(tr, row({ latest: "1.0.0-2", versionFrom: "repo", updateAvailable: true, repoVersion: "1.0.0-2", vendorVersion: "1.0.0" }), [], {}, "")),
+    ["App", "Installed 1.0.0-1 (dim)", "Omarchy's repo 1.0.0-2 (urgent)", "Vendor 1.0.0 (plain)", "Enter Update: installs 1.0.0-2 from Omarchy's repo"])
+  // A row from before repoVersion: the newest version by where it is from.
+  same(cardText(m.rowCard(tr, row({ latest: "1.1.0", updateAvailable: true }), [], {}, "")).slice(2), ["Vendor 1.1.0 (urgent)", "Enter Update: installs 1.1.0"])
+  same(cardText(m.rowCard(tr, row({ latest: "1.0.0-2", versionFrom: "repo", updateAvailable: true }), [], {}, "")).slice(2, 3),
+    ["Omarchy's repo 1.0.0-2 (urgent)"])
+  same(cardText(m.rowCard(tr, row({ versionFrom: "x" }), [], {}, "")).slice(2), ["Newest 1.0.0 (plain)"])
+  same(m.rowCard(tr, null, [], {}, ""), null)
+  // Omabump's own row that Update can update, with nothing newer: no word
+  // that it cannot be updated.
+  same(cardText(m.rowCard(tr, row({ source: "self", latest: "1.0.0-1", error: "e" }), [], {}, "")).slice(2), ["Newest 1.0.0-1 (plain)", "Check failed: e"])
+})
+
+test("rowCard: a tag only on the newest version's line, and a Build now reason of several clauses said once", () => {
+  // No newest version: "last known" has no line to go on.
+  same(cardText(m.rowCard(tr, Object.assign({}, appImage, { latest: "", stale: true }), [], {}, "")).slice(1, 3),
+    ["Installed 0.1.0 (dim)", "Location ~/.local/share/t3code/T3-Code.AppImage (dim)"])
+  const twice = row({ ahead: true, buildable: false, updateAvailable: true, installable: false, latest: "2.0",
+    note: "Update off: x; Missing: sudo", buildNote: "Update off: x; Missing: sudo" })
+  same(cardText(m.rowCard(tr, twice, [], {}, "")).slice(-3), ["Update off: x; Missing: sudo", "No Build now", "No Update here"])
+  same(cardText(m.rowCard(tr, Object.assign({}, twice, { buildNote: "Update off: x; Missing: curl" }), [], {}, "")).slice(-2, -1),
+    ["No Build now: Update off: x; Missing: curl"])
+})
+
+test("rowCard: lists from status.json are QML sequences, and the card's are plain arrays", () => {
+  const c = m.rowCard(tr, codex, [], {}, "")
+  same([Array.isArray(c.versions), Array.isArray(c.lines), c.versions.every(v => typeof v.label === "string" && typeof v.tone === "string"),
+    c.lines.every(l => typeof l.key === "string" && typeof l.text === "string")], [true, true, true, true])
+  // The note from its parts though they are no array: Ukrainian, not the English field.
+  same(m.rowCard(uk, codex, [], {}, "").lines[0].text, "Ще немає в repo Omarchy")
+})
+
+test("button cards: one short line each, its key first", () => {
+  same([m.updateCard(tr, repoUpdate), m.switchCard(tr, sameVersion), m.skipCard(tr, {}, repoUpdate),
+    m.skipCard(tr, { "claude-desktop": "18.35363.2" }, repoUpdate), m.muteCard(tr, [], repoUpdate), m.muteCard(tr, ["claude-desktop"], repoUpdate)]
+    .map(cardText), [["Enter 18.35363.1-1 → 18.35363.2-1, in a terminal"], ["w Replace z-code-bin with z-code in a terminal; pacman asks first"],
+      ["K Skip 18.35363.2: quiet until a newer version"], ["K Unskip 18.35363.2"], ["m Mute: no badge, no notification"], ["m Unmute"]])
+  same([m.updateCard(tr, null), m.switchCard(tr, null), m.skipCard(tr, {}, null)], [null, null, null])
+  // Update installs the repo's version, though the vendor is ahead of it,
+  // as the row's card says; off the repo, the row's newest.
+  const both = row({ ahead: true, buildable: true, updateAvailable: true, installable: true, latest: "3.0", vendorVersion: "3.0", repoVersion: "2.0-1" })
+  same([cardText(m.updateCard(tr, both)), cardText(m.updateCard(tr, miseUpdate))],
+    [["Enter 1.0.0-1 → 2.0-1, in a terminal"], ["Enter 2.0.0 → 2.0.1, in a terminal"]])
+  // Two lines at most at the card's width: about 90 characters.
+  for (const code of shipped()) {
+    const t = translator(m, code)
+    const texts = [m.buildCard(t, codex, "build"), m.buildCard(t, codex, "explain"), m.buildCard(t, codex, "enable"),
+      m.updateCard(t, repoUpdate), m.switchCard(t, sameVersion), m.skipCard(t, {}, repoUpdate), m.muteCard(t, [], repoUpdate)]
+      .map(c => c.lines[0].text)
+    for (const text of texts) assert.ok(text.length <= 90, `${code}: "${text}" is ${text.length} characters`)
+    assert.ok(/Omarchy/.test(m.buildCard(t, codex, "build").lines[0].text), `${code}: Build now's card says who has not signed it`)
+  }
+})
+
+test("cardPlace: beside the panel on the side with room, level with the row; below it when neither side has room", () => {
+  const g = { screenWidth: 1920, margin: 6, gap: 8, cardLeft: 1500, cardRight: 1910, contentLeft: 1520, contentRight: 1890,
+    rowTop: 300, rowBottom: 360, natural: 500, maxWidth: 340, minWidth: 220 }
+  same(m.cardPlace(g), { side: "left", x: 1152, y: 300, width: 340 })
+  same(m.cardPlace(Object.assign({}, g, { natural: 200 })), { side: "left", x: 1292, y: 300, width: 200 })
+  same(m.cardPlace(Object.assign({}, g, { cardLeft: 4, cardRight: 414 })), { side: "right", x: 422, y: 300, width: 340 })
+  // Less room than it wants but at least minWidth: narrower.
+  same(m.cardPlace(Object.assign({}, g, { cardLeft: 264 })), { side: "left", x: 6, y: 300, width: 250 })
+  same(m.cardPlace(Object.assign({}, g, { screenWidth: 600, cardLeft: 100, cardRight: 500, contentLeft: 120, contentRight: 480 })),
+    { side: "below", x: 120, y: 368, width: 340 })
+  same(m.cardPlace(Object.assign({}, g, { screenWidth: 400, cardLeft: 5, cardRight: 395, contentLeft: 25, contentRight: 375 })).width, 340)
+  same(m.cardPlace(Object.assign({}, g, { screenWidth: 300, cardLeft: 5, cardRight: 295, contentLeft: 25, contentRight: 275 })).width, 250)
 })
 
 test("iconPathOk: relative paths inside the plugin only", () => {
