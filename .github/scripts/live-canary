@@ -1,0 +1,364 @@
+#!/bin/bash
+# shellcheck disable=SC2016 # the report is Markdown: backticks in it are text, not commands
+# Runs Omabump's own code against the real tools and services it depends on,
+# which the stub-based tests cannot see change (2026-12-04: mise 2026.12.2
+# dropped its ubi backend, `mise ls --backend ... ubi` failed and every mise
+# row broke). Used by .github/workflows/live-canary.yml, each check in a
+# fresh archlinux:latest container; runs the same in one by hand:
+#
+#   docker run --rm -v "$PWD":/src:ro archlinux:latest /src/.github/scripts/live-canary mise
+#
+#   live-canary mise     mise from Arch's repos; crush (the shipped mise:crush
+#                        entry, aqua backend) installed at an old version under
+#                        a "latest" request; then mise_load, mise_active and
+#                        mise_row from bin/omabump-common must read it with no
+#                        error, on an allowed backend, with a newer version
+#   live-canary feeds    feed_version for every apps.json entry with a feed,
+#                        and Omabump's own; a feed that fails is asked again
+#                        once, after a pause
+#   live-canary build    bin/omabump-install --build crush-bin, the real run:
+#                        the pinned omarchy-pkgs commit, bin/sync-upstream and
+#                        the recipe's hook, makepkg. sudo is a stub that
+#                        refuses, so the run ends at its first sudo call, which
+#                        must be the staging of the package it built
+#
+# Run as root, a check installs what it needs with pacman, copies the plugin
+# to the home of a user "canary" and runs itself there as that user (makepkg
+# refuses root, and mise and the plugin keep their state in $HOME). Each
+# prints what it did; a problem is a line "FAIL <id>: <text>", the id being
+# the check's name, or feed:<pkg> for one feed, and the last line of a check
+# that ran to its end is "END <check>". Exits 0 when nothing failed, 1 when
+# something did.
+#
+# The workflow's reporting job uses the rest:
+#
+#   live-canary output FILE
+#       FILE's last 30000 bytes as the step output "log", for $GITHUB_OUTPUT
+#   live-canary previous
+#       the ids that failed in the last completed scheduled run before this
+#       one, from its live-canary-state artifact (gh; GITHUB_REPOSITORY and
+#       GITHUB_RUN_ID name the run); nothing when there is none
+#   live-canary report --now DIR [--previous FILE] [--state FILE] [--run-url URL]
+#       DIR holds <check>.outcome (the check step's outcome: success, failure,
+#       or nothing when the job ended before it) and <check>.log for mise,
+#       feeds and build. Writes this run's failing ids to --state, and prints
+#       the issue body. Exits 0 when every check passed (nothing printed), 3
+#       when an id failed here and in --previous (news: open or update the
+#       issue), 4 when something failed but nothing twice in a row (the body
+#       goes to the run's summary only). Anything else is an error.
+set -euo pipefail
+shopt -s inherit_errexit
+
+plugin_dir=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+checks=(mise feeds build)
+canary_user=canary
+# The mise check: a shipped entry's tool, on the aqua backend through mise's
+# registry, about 20 MB, held at a release from 2026-07 so mise outdated has
+# a newer one to name.
+mise_app=mise:crush mise_tool=crush mise_old=0.50.0
+# The build check: the smallest download of the CLI apps with "build": true
+# (about 30 MB, crush's release tarball), and makepkg only unpacks it.
+build_pkg=crush-bin
+# Seconds before a failed feed is asked again.
+feed_pause=${LIVE_CANARY_FEED_PAUSE:-30}
+# Each check's log gets at most log_bytes of the issue body, so the three
+# stay well below GitHub's 65536 characters.
+log_bytes=15000
+
+usage="usage: live-canary mise|feeds|build | output FILE | previous | report --now DIR [--previous FILE] [--state FILE] [--run-url URL]"
+
+# --- the checks ----------------------------------------------------------------
+
+failed=0
+fail() { echo "FAIL $1: $2"; failed=1; }
+
+# As root: installs the packages $@, makes the user and its copy of the
+# plugin, and runs this check again as that user, with GITHUB_TOKEN passed on
+# when set. A pacman that fails is the check's failure, its last lines shown.
+as_user() {
+  local check=$1 log
+  shift
+  log=$(mktemp)
+  echo "Installing: $*"
+  if ! timeout 1200 pacman -Syu --noconfirm --needed "$@" >"$log" 2>&1 </dev/null; then
+    tail -n 20 "$log"
+    fail "$check" "pacman could not install $*"
+    exit 1
+  fi
+  rm -f "$log"
+  id -u "$canary_user" >/dev/null 2>&1 || useradd -m "$canary_user"
+  rm -rf "/home/$canary_user/omabump"
+  cp -a "$plugin_dir" "/home/$canary_user/omabump"
+  chown -R "$canary_user:" "/home/$canary_user/omabump"
+  exec runuser -l "$canary_user" -w GITHUB_TOKEN -c \
+    "$(printf '%q ' "/home/$canary_user/omabump/.github/scripts/live-canary" "$check")" </dev/null
+}
+
+check_mise() {
+  local log app key have v
+  echo "mise: $(timeout 60 mise --version </dev/null)"
+  # Omarchy's own config asks for its agents at "latest"; the old release
+  # installed under it is the version mise ls reports as active.
+  mkdir -p "$HOME/.config/mise"
+  printf '[tools]\n%s = "latest"\n' "$mise_tool" >"$HOME/.config/mise/config.toml"
+  log=$(mktemp)
+  if ! (cd "$HOME" && timeout 600 mise install "$mise_tool@$mise_old" >"$log" 2>&1 </dev/null); then
+    cat "$log"
+    fail mise "mise could not install $mise_tool@$mise_old"
+    return
+  fi
+  rm -f "$log"
+  echo "Installed $mise_tool@$mise_old under a \"latest\" request."
+
+  # shellcheck source=../../bin/omabump-common
+  source "$plugin_dir/bin/omabump-common"
+  run_tmp=$(mktemp -d)
+  load_table
+  app=$(app_json "$mise_app") || { fail mise "apps.json has no $mise_app entry"; return; }
+  mise_load 1
+  echo "mise_safe_json: $mise_safe_json"
+  echo "asked mise outdated about: ${mise_query[*]:-(nothing)}"
+  for v in mise_inventory_error mise_backend_error mise_error mise_bump_error; do
+    [[ -z ${!v} ]] || fail mise "$v: ${!v}"
+  done
+  # mise_backend_error does not say what mise said: the same listing again,
+  # through the plugin's mise_run, for its stderr.
+  if [[ -n $mise_backend_error ]]; then
+    local args=() b
+    for b in "${mise_safe_backends[@]}"; do args+=(--backend "$b"); done
+    echo "mise ls --json ${args[*]} says:"
+    mise_offline=1 mise_run ls --json "${args[@]}" 2>&1 >/dev/null | head -n 5 || true
+  fi
+  [[ -z ${mise_held[$mise_tool]:-} ]] || fail mise "held back: ${mise_held[$mise_tool]}"
+  [[ -z ${mise_fetch_failed[$mise_tool]:-} ]] || fail mise "mise could not fetch the versions of $mise_tool: ${mise_fetch_failed[$mise_tool]}"
+  mise_key_safe "$mise_tool" || fail mise "$mise_tool is not in mise_safe_json, so its row would say \"Update check skipped\""
+  if ! read -r key have < <(mise_active "$app"); then
+    fail mise "mise_active finds no active tool for $mise_app in mise ls: $mise_ls_json"
+    return
+  fi
+  echo "mise_active: $key $have"
+  [[ $have == "$mise_old" ]] || fail mise "mise ls reports $key at $have, not the $mise_old installed"
+  mise_row "$key" "$have"
+  echo "mise_row: state $mise_state, latest ${latest:-(none)}, installable $installable${note:+, note: $note}${feed_error:+, error: $feed_error}"
+  if [[ $mise_state != update ]]; then
+    fail mise "the row's state is $mise_state, not update"
+  elif ! newer "$latest" "$have"; then
+    fail mise "the row's newest version, $latest, is not newer than $have"
+  fi
+}
+
+check_feeds() {
+  local apps=() app pkg v err n=0
+  # shellcheck source=../../bin/omabump-common
+  source "$plugin_dir/bin/omabump-common"
+  run_tmp=$(mktemp -d)
+  err=$run_tmp/err
+  load_table
+  mapfile -t apps < <(jq -c '.[] | select(.feed | type == "object")' <<<"$app_table")
+  apps+=("$self_app")
+  for app in "${apps[@]}"; do
+    pkg=$(jq -r .pkg <<<"$app")
+    n=$((n + 1))
+    if v=$(feed_version "$app" 2>"$err"); then
+      echo "ok $pkg $v"
+      continue
+    fi
+    echo "retry $pkg in ${feed_pause}s: $(head -c 300 "$err")"
+    sleep "$feed_pause"
+    if v=$(feed_version "$app" 2>"$err"); then
+      echo "ok $pkg $v (second try)"
+    else
+      fail "feed:$pkg" "$(jq -c .feed <<<"$app"): $(head -c 300 "$err")"
+    fi
+  done
+  echo "$n feeds read."
+}
+
+check_build() {
+  local stub=$HOME/canary-bin rc=0 first file line owners
+  mkdir -p "$stub" "$HOME/.config/omarchy"
+  : >"$HOME/sudo.log"
+  # The boundary: every sudo call is recorded and refused. makepkg -s calls
+  # sudo only for a missing dependency, so the first call of a good run is
+  # stage_and_install's copy of the package it built.
+  cat >"$stub/sudo" <<'EOF'
+#!/bin/bash
+printf '%s\n' "$*" >>"$HOME/sudo.log"
+echo "live-canary: refused sudo $*: the canary installs nothing" >&2
+exit 1
+EOF
+  chmod +x "$stub/sudo"
+  printf '{"plugins": [{"id": "io.github.vladkarok.omabump", "buildAhead": true}]}\n' >"$HOME/.config/omarchy/shell.json"
+  echo "Running: bin/omabump-install --build $build_pkg"
+  # As it runs, so a run the step's time limit stops still shows how far it
+  # got; without colours and curl's progress meter, which is one line of
+  # carriage returns.
+  { PATH=$stub:$PATH timeout 2400 "$plugin_dir/bin/omabump-install" --build "$build_pkg" </dev/null 2>&1 \
+      | tr '\r' '\n' | sed -u 's/\x1b\[[0-9;]*m//g' \
+      | grep --line-buffered -vE '^ *% Total|^ *Dload|^ *[0-9]+ +[0-9.]+[kKMG]? +[0-9]+ '
+    rc=${PIPESTATUS[0]}; } || true
+  echo "omabump-install exited $rc"
+  first=$(head -n1 "$HOME/sudo.log")
+  echo "First sudo call: ${first:-(none)}"
+  if [[ $first != "install -o root -g root -m 0644 -D /dev/stdin /var/cache/omabump/$build_pkg-"*.pkg.tar ]]; then
+    fail build "the run did not reach the staging of a built $build_pkg package (first sudo call: ${first:-none}, exit $rc)"
+    return
+  fi
+  file=$HOME/.cache/omabump/packages/${first##*/}
+  [[ -f $file ]] || { fail build "the package the run staged is not in $file"; return; }
+  line=$(pacman -Qp -- "$file") || { fail build "pacman cannot read $file"; return; }
+  echo "Built: $line ($(du -h "$file" | cut -f1))"
+  [[ ${line%% *} == "$build_pkg" ]] || fail build "$file is $line, not $build_pkg"
+  # The owner check stage_and_install makes on the staged copy, on the file
+  # itself; the installer's own function, sourced (it runs nothing then).
+  owners=$(bash -c 'source "$1/bin/omabump-install" && foreign_owners "$2"' _ "$plugin_dir" "$file" 2>&1) \
+    || fail build "files of $file pacman would install with another owner than root: $owners"
+}
+
+# --- the report ----------------------------------------------------------------
+
+# The last $1 bytes of file $2, from the start of a line: the whole file
+# when it is no larger.
+tail_bytes() {
+  if (( $(wc -c <"$2") <= $1 )); then cat -- "$2"; else tail -c "$1" -- "$2" | sed 1d; fi
+}
+
+# FILE's last 30000 bytes as the multiline step output "log". The delimiter
+# is random, and a line equal to it is dropped all the same.
+output_log() {
+  local file=$1 delim
+  delim=live-canary-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+  printf 'log<<%s\n' "$delim"
+  if [[ -s $file ]]; then
+    tail_bytes 30000 "$file" | grep -vxF -- "$delim" || true
+  fi
+  printf '%s\n' "$delim"
+}
+
+previous_state() {
+  local id dir
+  : "${GITHUB_REPOSITORY:?}" "${GITHUB_RUN_ID:?}"
+  id=$(timeout 60 gh run list --repo "$GITHUB_REPOSITORY" --workflow live-canary.yml --event schedule \
+    --status completed --limit 10 --json databaseId --jq '.[].databaseId' </dev/null \
+    | grep -vxF -- "$GITHUB_RUN_ID" | head -n1) || id=""
+  if [[ ! $id =~ ^[0-9]+$ ]]; then
+    echo "live-canary: no earlier scheduled run found" >&2
+    return 0
+  fi
+  dir=$(mktemp -d)
+  if ! timeout 120 gh run download "$id" --repo "$GITHUB_REPOSITORY" --name live-canary-state --dir "$dir" </dev/null >&2; then
+    echo "live-canary: run $id left no live-canary-state; counting nothing as failed before" >&2
+    rm -rf "$dir"
+    return 0
+  fi
+  [[ ! -f $dir/failing ]] || grep -E '^[a-z][a-z0-9:._+@-]*$' "$dir/failing" || true
+  rm -rf "$dir"
+}
+
+# The ids that failed in check $1 of DIR $2, one per line: none when its
+# outcome is success, else the ids of its FAIL lines, and the check's name
+# when there are none or the log does not end with "END <check>" (the job
+# died first, or the check stopped half way, at a time limit say).
+check_ids() {
+  local outcome="" found="" log=$2/$1.log
+  [[ ! -f $2/$1.outcome ]] || outcome=$(head -n1 "$2/$1.outcome")
+  [[ $outcome != success ]] || return 0
+  [[ ! -f $log ]] || found=$(sed -n 's/^FAIL \([a-z][a-z0-9:._+@-]*\): .*$/\1/p' "$log")
+  if [[ -z $found ]] || [[ $(tail -n1 "$log" 2>/dev/null) != "END $1" ]]; then found+=${found:+$'\n'}$1; fi
+  sort -u <<<"$found"
+}
+
+# Standard input in a fenced block one backtick longer than its longest run
+# of them, never shorter than three, so nothing in a log closes it and its
+# @mentions stay text (pin-watch's fenced).
+fenced() {
+  local out len fence
+  out=$(cat)
+  len=$(awk '{ s = $0; while (match(s, /`+/)) { if (RLENGTH > n) n = RLENGTH; s = substr(s, RSTART + RLENGTH) } }
+    END { print (n < 3 ? 3 : n + 1) }' <<<"$out")
+  fence=$(printf '%*s' "$len" '' | tr ' ' '`')
+  printf '%s\n%s\n%s\n' "$fence" "$out" "$fence"
+}
+
+# The log of check $1 in DIR $2 for the issue: its FAIL lines first, then
+# its end, at most log_bytes together.
+log_section() {
+  local log=$2/$1.log outcome=""
+  [[ ! -f $2/$1.outcome ]] || outcome=$(head -n1 "$2/$1.outcome")
+  printf '\n### `%s`\n\n' "$1"
+  if [[ ! -s $log ]]; then
+    printf 'No log: the job ended before the check ran (outcome: %s). See the run.\n' "${outcome:-none}"
+    return 0
+  fi
+  { grep '^FAIL ' -- "$log" | head -c $(( log_bytes / 2 )) || true
+    echo "..."
+    tail_bytes $(( log_bytes / 2 )) "$log"; } | fenced
+}
+
+report() {
+  local now="" prev="" state="" run_url="" c id body twice=() once=() failing=() prev_ids=""
+  while (( $# )); do
+    case $1 in
+      --now) now=${2:?$usage}; shift ;;
+      --previous) prev=${2:?$usage}; shift ;;
+      --state) state=${2:?$usage}; shift ;;
+      --run-url) run_url=${2:?$usage}; shift ;;
+      *) echo "$usage" >&2; exit 2 ;;
+    esac
+    shift
+  done
+  [[ -d $now ]] || { echo "live-canary: --now names no directory" >&2; exit 2; }
+  [[ -z $prev || ! -f $prev ]] || prev_ids=$(grep -E '^[a-z][a-z0-9:._+@-]*$' "$prev" || true)
+  for c in "${checks[@]}"; do
+    while IFS= read -r id; do
+      [[ -n $id ]] || continue
+      failing+=("$id")
+      if grep -qxF -- "$id" <<<"$prev_ids"; then twice+=("$id"); else once+=("$id"); fi
+    done < <(check_ids "$c" "$now")
+  done
+  [[ -z $state ]] || { mkdir -p "$(dirname "$state")"; printf '%s' "${failing[@]/%/$'\n'}" >"$state"; }
+  (( ${#failing[@]} )) || exit 0
+
+  body=$(
+    printf '<!-- live-canary -->\n'
+    printf "The weekly live canary runs Omabump's own code against the real tools and services it depends on (\`.github/scripts/live-canary\`)"
+    if [[ -n $run_url ]]; then printf ': [this run](%s).\n' "$run_url"; else printf '.\n'; fi
+    if (( ${#twice[@]} )); then
+      printf '\n**Failed in this run and the scheduled run before it:** %s.\n' "$(printf '`%s`, ' "${twice[@]}" | sed 's/, $//')"
+    fi
+    if (( ${#once[@]} )); then
+      printf '\n**Failed in this run only** (once is not news, a network error can do that): %s.\n' "$(printf '`%s`, ' "${once[@]}" | sed 's/, $//')"
+    fi
+    for c in "${checks[@]}"; do
+      [[ -n $(check_ids "$c" "$now") ]] || continue
+      log_section "$c" "$now"
+    done
+    printf '\nThe next scheduled run updates this issue, and closes it once every check passes.\n'
+  )
+  printf '%s\n' "$body"
+  if (( ${#twice[@]} )); then exit 3; fi
+  exit 4
+}
+
+# --- main ----------------------------------------------------------------------
+
+cmd=${1:-}
+case $cmd in
+  mise|feeds|build)
+    if (( EUID == 0 )); then
+      case $cmd in
+        mise) as_user mise mise jq ;;
+        # vercmp comes with pacman, regex feeds need python.
+        feeds) as_user feeds jq python curl ;;
+        build) as_user build base-devel git jq python curl libarchive ;;
+      esac
+    fi
+    "check_$cmd"
+    # A log without this line is a check stopped half way (check_ids).
+    echo "END $cmd"
+    exit "$failed" ;;
+  output) output_log "${2:?$usage}" ;;
+  previous) previous_state ;;
+  report) shift; report "$@" ;;
+  *) echo "$usage" >&2; exit 2 ;;
+esac
