@@ -141,10 +141,11 @@ cmd_reset() {
   fi
 }
 
+# Leaves the guest reverted and off: the next user of the shared VM
+# reverts to a snapshot of their own before booting anyway.
 cmd_down() {
   vm_stop
   snap_apply "$base_snap"
-  vm_start
 }
 
 # --- assertions --------------------------------------------------------------
@@ -609,6 +610,22 @@ cmd_run() {
 }
 
 usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; }
+
+# The lab VM is shared with other projects' sessions, one at a time: every
+# command that boots, reverts or runs in the guest holds the host's lock
+# for as long as it runs. flock -o keeps the lock out of the children, so a
+# lingering ssh master does not hold it after the run. Whoever already
+# holds the lock for a longer session sets OMABUMP_LAB_LOCK_HELD=1.
+case ${1:-} in
+  up|reset|run|down)
+    if [[ -z ${OMABUMP_LAB_LOCK_HELD:-} ]]; then
+      lock=${OMABUMP_LAB_LOCK:-${XDG_RUNTIME_DIR:-/tmp}/omarchy-vm.lock}
+      wait=${OMABUMP_LAB_LOCK_WAIT:-600} rc=0
+      OMABUMP_LAB_LOCK_HELD=1 flock -o -E 75 -w "$wait" "$lock" "$0" "$@" || rc=$?
+      [[ $rc != 75 ]] || die "the lab VM is in use: $lock was still held after $wait s"
+      exit "$rc"
+    fi ;;
+esac
 
 case ${1:-} in
   up) shift; cmd_up "$@" ;;
