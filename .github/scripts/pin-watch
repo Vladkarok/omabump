@@ -15,27 +15,41 @@
 #     a routine "sync upstream releases" commit is not news.
 #
 # Prints nothing and exits 0 when none of that changed. Exits 3 with the
-# report on stdout when something did. Anything else is an error. Used by
-# .github/workflows/pin-watch.yml; runs the same from a terminal.
+# report on stdout when something did. Anything else is an error. Runs the
+# same from a terminal; .github/workflows/pin-watch.yml runs it on demand,
+# and .github/workflows/live-canary.yml for the body of the pull request
+# that moves a pin which stopped building.
 #
-#   .github/scripts/pin-watch [--repo URL] [--plugin-dir DIR] [--age DAYS]
+#   .github/scripts/pin-watch [--repo URL] [--plugin-dir DIR] [--age DAYS] [--to COMMIT]
+#   .github/scripts/pin-watch [--repo URL] [--plugin-dir DIR] [--age DAYS] --candidate
+#
+# --to compares the pin with COMMIT, a commit on the pin's branch past the
+# pin, instead of the branch's tip, and leaves out the advice on bumping.
+# --candidate prints only the commit to bump to, "<40-hex> <date>" with the
+# committer date in UTC as pins.json holds it: the newest commit of the
+# branch's first-parent line at least --age days old, when it is past the
+# pin. Nothing when there is none.
 set -euo pipefail
 shopt -s inherit_errexit
 
 repo=https://github.com/omacom/omarchy-pkgs.git
 plugin_dir=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
-age=3
-usage="usage: pin-watch [--repo URL] [--plugin-dir DIR] [--age DAYS]"
+age=3 to="" pick=0
+usage="usage: pin-watch [--repo URL] [--plugin-dir DIR] [--age DAYS] [--to COMMIT | --candidate]"
 while (( $# )); do
   case $1 in
     --repo) repo=${2:?$usage}; shift ;;
     --plugin-dir) plugin_dir=${2:?$usage}; shift ;;
     --age) age=${2:?$usage}; shift ;;
+    --to) to=${2:?$usage}; shift ;;
+    --candidate) pick=1 ;;
     *) echo "$usage" >&2; exit 2 ;;
   esac
   shift
 done
 [[ $age =~ ^[0-9]{1,3}$ ]] || { echo "pin-watch: --age takes whole days" >&2; exit 2; }
+[[ -z $to || $to =~ ^[0-9a-f]{40}$ ]] || { echo "pin-watch: --to takes a 40-hex commit" >&2; exit 2; }
+[[ -z $to || $pick == 0 ]] || { echo "$usage" >&2; exit 2; }
 
 pin=$(jq -r '.omarchyPkgs.commit // ""' "$plugin_dir/pins.json")
 [[ $pin =~ ^[0-9a-f]{40}$ ]] || { echo "pin-watch: pins.json pins no 40-hex commit" >&2; exit 1; }
@@ -54,6 +68,28 @@ g cat-file -e "$pin^{commit}" 2>/dev/null || g fetch -q origin -- "$pin" </dev/n
   || { echo "pin-watch: cannot fetch the pinned commit ${pin:0:12}" >&2; exit 1; }
 g merge-base --is-ancestor "$pin" "$tip" \
   || { echo "pin-watch: the pinned commit ${pin:0:12} is not on $branch" >&2; exit 1; }
+
+# The commit to bump to: the newest of the branch's first-parent line at
+# least $age days old (a bad commit usually gets reverted within that
+# time), when it is past the pin. Nothing when there is none.
+candidate() {
+  local c
+  c=$(g rev-list -1 --first-parent --before="$age days ago" "$tip")
+  [[ -n $c && $c != "$pin" ]] && g merge-base --is-ancestor "$pin" "$c" || return 0
+  echo "$c"
+}
+if (( pick )); then
+  c=$(candidate)
+  [[ -z $c ]] || printf '%s %s\n' "$c" "$(TZ=UTC g show -s --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd "$c")"
+  exit 0
+fi
+if [[ -n $to ]]; then
+  g cat-file -e "$to^{commit}" 2>/dev/null || g fetch -q origin -- "$to" </dev/null 2>/dev/null \
+    || { echo "pin-watch: cannot fetch ${to:0:12}" >&2; exit 1; }
+  g merge-base --is-ancestor "$to" "$tip" || { echo "pin-watch: ${to:0:12} is not on $branch" >&2; exit 1; }
+  g merge-base --is-ancestor "$pin" "$to" || { echo "pin-watch: ${to:0:12} is not past the pin" >&2; exit 1; }
+  tip=$to
+fi
 [[ $tip != "$pin" ]] || exit 0
 
 # Assignments a recipe's own hook rewrites on every Update, as sync-upstream
@@ -300,8 +336,13 @@ link() { if [[ -n $web ]]; then printf '[`%s`](%s/commit/%s)' "${1:0:7}" "$web" 
 day() { g show -s --format=%cs "$1"; }
 
 printf '<!-- pin-watch -->\n'
-printf 'pins.json pins omarchy-pkgs %s (%s). %s is %s (%s), %d commits ahead' \
-  "$(link "$pin")" "$(day "$pin")" "$branch" "$(link "$tip")" "$(day "$tip")" "$(g rev-list --count "$pin..$tip")"
+if [[ -n $to ]]; then
+  printf 'pins.json pins omarchy-pkgs %s (%s). %s (%s), on %s, is %d commits ahead' \
+    "$(link "$pin")" "$(day "$pin")" "$(link "$tip")" "$(day "$tip")" "$branch" "$(g rev-list --count "$pin..$tip")"
+else
+  printf 'pins.json pins omarchy-pkgs %s (%s). %s is %s (%s), %d commits ahead' \
+    "$(link "$pin")" "$(day "$pin")" "$branch" "$(link "$tip")" "$(day "$tip")" "$(g rev-list --count "$pin..$tip")"
+fi
 if [[ -n $web ]]; then printf ': [compare](%s/compare/%s...%s).\n\n' "$web" "$pin" "$tip"; else printf '.\n\n'; fi
 hooked=()
 for app in "${apps[@]}"; do
@@ -324,7 +365,8 @@ if [[ -n $runner ]]; then
   for f in "${code[@]}"; do [[ $f == bin/sync-upstream ]] || named+=("$f"); done
   printf 'Build now runs `bin/sync-upstream` from the pinned commit'
   if (( ${#named[@]} )); then
-    printf ', with what it and the shipped apps'"'"' hooks name there or on %s: %s' "$branch" "$(printf '`%s`, ' "${named[@]}" | sed 's/, $//')"
+    if [[ -n $to ]]; then where="at \`${tip:0:7}\`"; else where="on $branch"; fi
+    printf ', with what it and the shipped apps'"'"' hooks name there or %s: %s' "$where" "$(printf '`%s`, ' "${named[@]}" | sed 's/, $//')"
   fi
   printf '.'
   if [[ -s $work/computed ]]; then
@@ -343,17 +385,17 @@ if (( ${#changed[@]} )); then
   recipe_diff "${changed_files[@]}" | fenced 300
 fi
 
-candidate=$(g rev-list -1 --first-parent --before="$age days ago" "$tip")
+[[ -z $to ]] || exit 3
+c=$(candidate)
 printf '\n### Bumping the pin\n\n'
-if [[ -n $candidate && $candidate != "$pin" ]] && g merge-base --is-ancestor "$pin" "$candidate"; then
+if [[ -n $c ]]; then
   printf 'The newest %s commit at least %d days old is %s (%s): a bad commit usually gets reverted within that time. Read the changes above, then:\n\n' \
-    "$branch" "$age" "$(link "$candidate")" "$(day "$candidate")"
-  printf '1. pins.json: `"commit": "%s"`, `"date": "%s"`.\n' "$candidate" "$(g show -s --format=%cI "$candidate")"
+    "$branch" "$age" "$(link "$c")" "$(day "$c")"
+  printf '1. pins.json: `"commit": "%s"`, `"date": "%s"`.\n' "$c" "$(TZ=UTC g show -s --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd "$c")"
 else
   printf 'No %s commit past the pin is %d days old yet; wait for one before bumping. Then:\n\n' "$branch" "$age"
   printf '1. pins.json: the new commit and its date.\n'
 fi
 printf '2. CHANGELOG: one line saying the pin moved and why.\n'
-printf '3. Release, as any change to the code Build now runs is a plugin release.\n\n'
-printf 'The next run updates this issue, and closes it once nothing worth a look is left between the pin and %s.\n' "$branch"
+printf '3. Release, as any change to the code Build now runs is a plugin release.\n'
 exit 3
