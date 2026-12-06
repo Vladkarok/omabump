@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.2 (2026-12-07)
+
+Fixed
+
+- While Omarchy's repo database could not be read, a row turned "ahead of the repo" and Build now could install an unsigned local build of a release the repo already had signed. An unreadable repo is no longer read as "the repo has no such package": the row is not ahead, shows the repo's error, and `bin/omabump-install --build` refuses until the repo answers. A machine with no `[omarchy]` repo at all can still use Build now.
+
+Added
+
+- Status rows gain `repoFailed`: true when `repoVersion` is empty because the repo could not be read. `schemaVersion` stays 1.
+
+Changed
+
+- The omarchy-pkgs pin moves only when it stops building. A weekly live canary runs Omabump's own code against the real mise, every feed in `apps.json` and Build now at the pin; when the build fails at the same pin twice in a row and a newer commit builds, a pull request moves `pins.json`. The weekly "changes since the pin" issue is gone; `pin-watch` runs by hand.
+- `tests/e2e/lab` runs the unmodified plugin end to end in a lab VM against a fake Omarchy repo, vendor feed and omarchy-pkgs.
+
 ## 0.3.1 (2026-12-04)
 
 Fixed
