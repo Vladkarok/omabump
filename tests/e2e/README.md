@@ -29,8 +29,10 @@ tests/e2e/lab run build-now repo-tampered
 tests/e2e/lab list
 tests/e2e/lab reset           # the world's baseline, undone in place
 tests/e2e/lab reset --snapshot  # the same, from the lab-world snapshot
-tests/e2e/lab down            # the guest back to base-0.3.1
+tests/e2e/lab down            # the guest back to base-0.3.1, powered off
 ```
+
+The VM is shared with other projects' sessions. `up`, `reset`, `run` and `down` each hold the host's lock `$XDG_RUNTIME_DIR/omarchy-vm.lock` (flock) while they run and wait up to 10 minutes for it (`OMABUMP_LAB_LOCK_WAIT`, seconds); set `OMABUMP_LAB_LOCK_HELD=1` when you already hold it around several commands. Between two commands someone else may have used the guest: `up` and `reset --snapshot` start from a snapshot, `run` and a plain `reset` expect the world `up` left. `down` leaves the guest reverted and off.
 
 `up` reverts the disk to `base-0.3.1`, copies the worktree into the guest's plugin directory, runs `guest/world init` (which needs the real network once, to fetch the pinned omarchy-pkgs files from GitHub), shuts the guest down and saves the disk as `lab-world`. With `lab-world` present, `up` reverts to it instead and only copies the current scripts in; after a change to what `world init` sets up (hosts, CA, keys, the fake omarchy-pkgs), run `up --rebuild` to make the snapshot again. `base-0.3.1` is only ever read. qemu-img runs only while the domain is shut off.
 
