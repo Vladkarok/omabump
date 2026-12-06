@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.3 (2026-12-06)
+
+Changed
+
+- The omarchy-pkgs pin moves from `a4a3f95` (2026-11-27) to `cc0fd12` (2026-12-03), the first move by the live canary's pull request, here asked for by hand: Build now built `crush-bin` at both commits. In the code Build now runs, `bin/sync-upstream` now lets a recipe's hook name a `pkgrel` for a rebuild of the same version, and a release download is retried when GitHub's signed link has expired.
+- `tests/e2e/lab` holds the lab VM's lock while it runs, and `down` leaves the guest off.
+
 ## 0.3.2 (2026-12-06)
 
 Fixed
