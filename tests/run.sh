@@ -1099,7 +1099,7 @@ derived() {
 mkdir -p "$state_dir"
 row_fields='"\(.updateAvailable)|\(.installable)|\(.held)|\(.switchable)|\(.unchecked)|\(.note)"'
 same "row: a vendor row with an update, the whole row" \
-  '{"pkg":"r-app","label":"R ‹App›","source":"vendor-pkg","installedName":"r-app","installed":"1.0-1","latest":"1.2","versionFrom":"feed","updateAvailable":true,"installable":true,"error":"","note":"A note of the route","stale":false,"switchable":false,"skipped":false,"skipEnded":"","unchecked":false,"held":false,"omarchyUpdate":false,"blocked":false,"selfUpdating":false,"icon":"assets/r.svg","iconLight":"","holdClause":"","unread":false,"section":"desktop","switchRoute":true,"repoVersion":"","vendorVersion":"","ahead":false,"buildable":false,"buildNote":"","buildNoteFrom":"","noteParts":null,"buildNoteParts":[]}' \
+  '{"pkg":"r-app","label":"R ‹App›","source":"vendor-pkg","installedName":"r-app","installed":"1.0-1","latest":"1.2","versionFrom":"feed","updateAvailable":true,"installable":true,"error":"","note":"A note of the route","stale":false,"switchable":false,"skipped":false,"skipEnded":"","unchecked":false,"held":false,"omarchyUpdate":false,"blocked":false,"selfUpdating":false,"icon":"assets/r.svg","iconLight":"","holdClause":"","unread":false,"section":"desktop","switchRoute":true,"repoVersion":"","vendorVersion":"","ahead":false,"buildable":false,"buildNote":"","buildNoteFrom":"","noteParts":null,"buildNoteParts":[],"repoFailed":false}' \
   "$(derived vendor-pkg r-app 1.0-1 1.2 feed)"
 same "row: no field nothing reads (muted, request, recipe)" 'false|false|false' \
   "$(derived vendor-pkg r-app 1.0-1 1.2 feed | jq -r '"\(has("muted"))|\(has("request"))|\(has("recipe"))"')"
@@ -1370,8 +1370,9 @@ repo_derived() {
   row_derive
   error=""
   while IFS= read -r line; do [[ -z $line ]] || error+=${error:+; }$line; done <<<"$route_error"$'\n'"$feed_error"
-  row_json | jq -r '"\(.updateAvailable)|\(.installable)|\(.held)|\(.latest)|\(.versionFrom)|\(.stale)|\(.error)|\(.note)|\(.holdClause)|\(.repoVersion)|\(.ahead)|\(.buildable)|\(.buildNote)|\(.switchable)"'
+  row_json | jq -r "${rd_fields:-$rd_all}"
 }
+rd_all='"\(.updateAvailable)|\(.installable)|\(.held)|\(.latest)|\(.versionFrom)|\(.stale)|\(.error)|\(.note)|\(.holdClause)|\(.repoVersion)|\(.ahead)|\(.buildable)|\(.buildNote)|\(.switchable)"'
 same "repo row: the repo has the vendor's newest: Update" 'true|true|false|1.2|feed|false||||1.2-1|false|false||false' \
   "$(repo_derived 1.0-1 1.2 '' ready 1.2-1)"
 same "repo row: the vendor ahead of the repo: the update shows, held, no Update, ahead and buildable" \
@@ -1392,9 +1393,13 @@ same "repo row: the feed failed, the repo answered: its version, no error, not s
 same "repo row: the feed failed, its last version ahead of the repo: ahead still, stale, no error" \
   "true|false|true|1.3|feed|true||Not in Omarchy's repo yet|Not in Omarchy's repo yet|1.2-1|true|true||false" \
   "$(repo_derived 1.2-1 1.3 'could not fetch the feed' ready 1.2-1)"
-same "repo row: the repo unreadable with a newer release: an error, no Update, ahead by the feed" \
-  "true|false|false|1.2|feed|false|could not fetch Omarchy's repo database from https://pkgs.example (curl exit 6)||||true|true||false" \
+same "repo row: the repo unreadable with a newer release: an error, no Update; not ahead nor buildable, as the repo may have it" \
+  "true|false|false|1.2|feed|false|could not fetch Omarchy's repo database from https://pkgs.example (curl exit 6)||||false|false||false" \
   "$(repo_derived 1.0-1 1.2 '' failed '')"
+same "repo row: the repo unreadable: repoFailed, so the local refresh keeps the row not ahead" 'true' \
+  "$(rd_fields='"\(.repoFailed)"' repo_derived 1.0-1 1.2 '' failed '')"
+same "repo row: a repo read, or none here: repoFailed false" 'false|false|false' \
+  "$(rd_fields='"\(.repoFailed)"' repo_derived 1.0-1 1.2 '' ready '')|$(rd_fields='"\(.repoFailed)"' repo_derived 1.0-1 1.2 '' none '')|$(rd_fields='"\(.repoFailed)"' repo_derived 1.0-1 1.2 '' ready 1.0-1)"
 same "repo row: the repo unreadable, no update: no error, nothing claimed" 'false|false|false|1.2|feed|false|||||false|false||false' \
   "$(repo_derived 1.2-1 1.2 '' failed '')"
 same "repo row: both unreadable: both errors, the last known version" \
@@ -1426,6 +1431,10 @@ refuse "vendor_ahead: installed already" vendor_ahead 1.2-1 1.0-1 1.2
 check "vendor_ahead: the repo has none" vendor_ahead 1.0-1 '' 1.2
 refuse "vendor_ahead: no vendor version" vendor_ahead 1.0-1 '' ''
 check "vendor_ahead: upstream parts compared, as a feed has no epoch" vendor_ahead 1:1.0-1 1:1.0-1 1.2
+# A repo whose database could not be read ($4 true) may have the release:
+# never ahead then. false (or nothing) is a repo read.
+refuse "vendor_ahead: the repo could not be read" vendor_ahead 1.0-1 '' 1.2 true
+check "vendor_ahead: the repo read, without the package" vendor_ahead 1.0-1 '' 1.2 false
 
 # --- status.json: written, read and checked in one place -------------------------------
 

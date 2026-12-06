@@ -1698,6 +1698,41 @@ check "install --build: no keyring left behind" test -z "$(find "$it/cache/omabu
 same "install --build: every makepkg of the run had the recipe's keyring for its GnuPG home, none yours" '' \
   "$(grep -v "^$it/cache/omabump/gnupg\.[A-Za-z0-9]*\$" "$ilog/gnupg.build")"
 check "install --build: and makepkg ran" test -s "$ilog/gnupg.build"
+# The repo's database cannot be read: Omarchy may have the vendor's
+# release signed already, so Build now refuses, says why, and builds
+# nothing; with --prepare it says it would.
+mv "$iserved/omarchy.db" "$iserved/omarchy.db.off"
+for args in '--build testpkg' '--prepare --build testpkg'; do
+  fresh 'testpkg 1.0.0-1'
+  shown testpkg 2.0.0 1.0.0-1
+  jq '.apps[0].vendorVersion = "2.0.0"' "$istatus" >"$istatus.new" && mv "$istatus.new" "$istatus"
+  rm -f "$pk/.git/test-sync-token"
+  rc=1 refusal='omabump: '
+  [[ $args != --prepare* ]] || rc=0 refusal='Would refuse: '
+  # shellcheck disable=SC2086 # the arguments, split on purpose
+  STUB_PACMAN_U=ok rp_inst $args
+  same "install $args, the repo unreadable: refused, saying why, nothing installed" \
+    "$rc|${refusal}could not fetch Omarchy's repo database from $rp_server (curl exit 22), so Omabump cannot tell whether Omarchy's repo already has Test Pkg 2.0.0, signed; try Build now again once the repo answers|testpkg 1.0.0-1" \
+    "$irc|$(tail -n1 <<<"$iout")|$(<"$idb/installed")"
+  no_call "install $args, the repo unreadable: nothing built" 'makepkg'
+  check "install $args, the repo unreadable: bin/sync-upstream never ran" test ! -e "$pk/.git/test-sync-token"
+done
+# The vendor's release not known either: refused the same way.
+fresh 'testpkg 1.0.0-1'
+shown testpkg 1.0.0-1 1.0.0-1
+STUB_PACMAN_U=ok rp_inst --build testpkg
+same "install --build, the repo unreadable, the vendor's release unknown: refused" \
+  "1|omabump: could not fetch Omarchy's repo database from $rp_server (curl exit 22), so Omabump cannot tell whether Omarchy's repo already has Test Pkg's newest release, signed; try Build now again once the repo answers" \
+  "$irc|$(tail -n1 <<<"$iout")"
+no_call "install --build, the repo unreadable, the vendor's release unknown: nothing built" 'makepkg'
+# A repo that answers without the package: the window Build now is for.
+rp_db 'rpapp 2.0.0-1'
+fresh 'testpkg 1.0.0-1'
+shown testpkg 2.0.0 1.0.0-1
+jq '.apps[0].vendorVersion = "2.0.0"' "$istatus" >"$istatus.new" && mv "$istatus.new" "$istatus"
+STUB_PACMAN_U=ok rp_inst --build testpkg
+same "install --build, the repo read without the package: the build, a success" '0|testpkg 2.0.0-1' "$irc|$(<"$idb/installed")"
+rm -f "$iserved/omarchy.db.off"
 # The recipe reaches only what the repo has already (the vendor's newest is
 # held, or its watch lags): that release is Update's, signed.
 rp_pkg testpkg 2.0.0-1
