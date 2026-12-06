@@ -771,7 +771,7 @@ same "--local: the new row in table order" 'loc-a loc-b loc-held loc-gone loc-ne
 # switchRoute, and without repoVersion and 0.2.0's fields; a row this
 # release writes has them too.
 same "--local: the new row has every field a check writes" \
-  "$(jq -c '.apps[0] | keys + ["section", "switchRoute", "repoVersion", "vendorVersion", "ahead", "buildable", "buildNote", "buildNoteFrom", "noteParts", "buildNoteParts"] | sort' \
+  "$(jq -c '.apps[0] | keys + ["section", "switchRoute", "repoVersion", "vendorVersion", "ahead", "buildable", "buildNote", "buildNoteFrom", "noteParts", "buildNoteParts", "repoFailed"] | sort' \
     "$run_dir/fixture.json")" "$(loc_row loc-new 'keys | tojson')"
 same "--local: and its route's section and switch (indicator)" "desktop false" "$(loc_row loc-new '"\(.section) \(.switchRoute)"')"
 
@@ -1777,6 +1777,28 @@ same "Build now on: the ahead release is announced once, low, apart from updates
   "$(cat "$run_dir/notify.log")|$(jq -c '."ahead:bn-a"' "$run_state/notified.json")|$(jq -c '."bn-a"' "$run_state/notified.json")"
 OMABUMP_TEST_GIT=$(command -v git) rp_notify
 same "Build now on: and once only" '' "$(cat "$run_dir/notify.log")"
+# Omarchy's repo unreachable: it may have the vendor's release signed
+# already, so nothing says Build now is for it. The row is neither ahead
+# nor buildable, shows the release with the repo's error, and no recipe is
+# read; the local refresh keeps it so (repoFailed). A repo that answers
+# without the package is the window Build now is for, as before.
+OMABUMP_TEST_GIT=$(command -v git) rp_serve='' rp_run
+same "Build now on, the repo unreachable: not ahead, not buildable, the release shown, the repo's error" \
+  "false|false||true|false|true|2.0|could not fetch Omarchy's repo database from https://pkgs.example/edge/x86_64 (curl exit 7)" \
+  "$(rp_row bn-a "$bn_fields")|$(rp_row bn-a '"\(.repoFailed)|\(.latest)|\(.error)"')"
+same "Build now on, the repo unreachable: no recipe read" 0 "$(grep -c 'bn-a' "$run_dir/net.log")"
+loc_pkgs 'bn-a 1.1-1' 'bn-n 1.0-1'
+rp_run --local; rc=$?
+same "--local after the repo was unreachable: still not ahead, not buildable, the error kept" \
+  "0|false|false||true|false|could not fetch Omarchy's repo database from https://pkgs.example/edge/x86_64 (curl exit 7)" \
+  "$rc|$(rp_row bn-a "$bn_fields")|$(rp_row bn-a .error)"
+loc_pkgs 'bn-a 1.0-1' 'bn-n 1.0-1'
+repo_db "$rp_served/omarchy.db" 'bn-n 1.0-1'
+OMABUMP_TEST_GIT=$(command -v git) rp_run
+same "Build now on, the repo read without the package: ahead and buildable, as before" \
+  "true|true||true|false|false|Omarchy's repo has no bn-a|" \
+  "$(rp_row bn-a "$bn_fields")|$(rp_row bn-a '"\(.repoFailed)|\(.note)|\(.error)"')"
+repo_db "$rp_served/omarchy.db" 'bn-a 1.0-1' 'bn-n 1.0-1'
 # The repo has the release now: the update Update installs is announced,
 # the ahead one having hidden nothing.
 repo_db "$rp_served/omarchy.db" 'bn-a 2.0-1' 'bn-n 1.0-1'
