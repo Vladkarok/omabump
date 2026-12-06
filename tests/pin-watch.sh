@@ -278,3 +278,43 @@ same "pin-watch: after a bump to master, no news" '0|' "$pw_rc|$pw_out"
 printf '{"omarchyPkgs": {"commit": "%s"}}\n' "$(printf '1%.0s' {1..40})" >"$pw/plugin/pins.json"
 pw_run
 same "pin-watch: a pin that is not on master is an error" 1 "$pw_rc"
+
+# --- --candidate and --to: the pin repair's halves ------------------------------------
+
+pw_first=$(git -C "$pw/up" rev-list --max-parents=0 HEAD)
+pw_old=$(git -C "$pw/up" log -1 --format=%H --grep='^a.sh: unreadable$')
+pw_pick() { pw_out=$(cd "$pw" && timeout 60 "$pw/pin-watch" --repo "file://$pw/up" --plugin-dir "$pw/plugin" "$@" 2>&1); pw_rc=$?; }
+printf '{"omarchyPkgs": {"commit": "%s", "ref": "refs/heads/master"}}\n' "$pw_first" >"$pw/plugin/pins.json"
+pw_pick --candidate
+same "pin-watch --candidate: the newest commit at least 3 days old, past the pin" "0|$pw_old" "$pw_rc|${pw_out%% *}"
+same "pin-watch --candidate: with its committer date in UTC, as pins.json holds it" \
+  "$(TZ=UTC date -d "@$(git -C "$pw/up" show -s --format=%ct "$pw_old")" +%Y-%m-%dT%H:%M:%SZ)" "${pw_out#* }"
+pw_pick --candidate --age 0
+same "pin-watch --candidate --age 0: the tip" "$(git -C "$pw/up" rev-parse HEAD)" "${pw_out%% *}"
+pw_bump
+pw_pick --candidate
+same "pin-watch --candidate: none when nothing past the pin is old enough" '0|' "$pw_rc|$pw_out"
+
+printf '{"omarchyPkgs": {"commit": "%s", "ref": "refs/heads/master"}}\n' "$pw_first" >"$pw/plugin/pins.json"
+pw_pick --to "$pw_old"
+same "pin-watch --to: the changes up to that commit are news" 3 "$pw_rc"
+check "pin-watch --to: the report compares the pin with it" \
+  grep -qF "\`${pw_old:0:7}\` ($(git -C "$pw/up" show -s --format=%cs "$pw_old")), on master, is $(git -C "$pw/up" rev-list --count "$pw_first..$pw_old") commits ahead" <<<"$pw_out"
+check "pin-watch --to: names the commit the code list was read at" grep -qF "hooks name there or at \`${pw_old:0:7}\`:" <<<"$pw_out"
+refuse "pin-watch --to: what changed after it is not there" grep -qF 'echo changed' <<<"$pw_out"
+refuse "pin-watch --to: nor the advice on bumping" grep -qF '### Bumping the pin' <<<"$pw_out"
+pw_pick
+refuse "pin-watch: the report no longer speaks of an issue" grep -qiF 'issue' <<<"$pw_out"
+check "pin-watch: the suggested date is UTC, as pins.json holds it" grep -qE '`"date": "[0-9-]{10}T[0-9:]{8}Z"`' <<<"$pw_out"
+pw_pick --to "$pw_first"
+same "pin-watch --to the pin itself: no news" '0|' "$pw_rc|$pw_out"
+pw_bump
+pw_pick --to "$pw_old"
+same "pin-watch --to a commit before the pin is an error" 1 "$pw_rc"
+check "pin-watch --to: and says so" grep -qF 'is not past the pin' <<<"$pw_out"
+pw_pick --to "$(printf '2%.0s' {1..40})"
+same "pin-watch --to a commit it cannot fetch is an error" 1 "$pw_rc"
+pw_pick --to HEAD
+same "pin-watch --to takes only a 40-hex commit" 2 "$pw_rc"
+pw_pick --to "$pw_old" --candidate
+same "pin-watch: --to and --candidate together are a usage error" 2 "$pw_rc"
