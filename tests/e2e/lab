@@ -470,22 +470,27 @@ sc_repo_outage() {
   expect_row_has error "could not fetch Omarchy's repo database"
   expect_row installable=false
   # The repo had 1.1.0-1 signed; not being able to read it is not "the repo
-  # has no package", yet the row turns ahead and buildable.
-  todo "$(holds test "$(field ahead)" == false)" "an unreadable repo does not make the row ahead (got ahead=$(field ahead), buildable=$(field buildable))"
+  # has no package": the row is not ahead, and shows the release with the
+  # repo's error.
+  tap "$(holds test "$(field ahead)" == false)" "an unreadable repo does not make the row ahead (got ahead=$(field ahead), buildable=$(field buildable))"
+  expect_row buildable=false updateAvailable=true repoFailed=true latest=1.1.0
   log_mark
   update; expect_rc 1
   expect_out "could not fetch Omarchy's repo database from https://pkgs.omarchy.org/edge/x86_64"
   expect_installed 1.0.0-1
   expect_no_transaction; expect_pacman_not_run
-  # With buildAhead on, Build now during the outage: install_build reads the
-  # repo as having nothing, so it builds, unsigned, the release the repo
-  # had signed at the last check that could read it.
+  # With buildAhead on, Build now during the outage: the repo may have the
+  # release signed (it had 1.1.0-1 at the last check that could read it),
+  # so the row is not buildable and Build now refuses, building nothing.
   setup build-ahead true
   check
+  expect_row ahead=false buildable=false
   build
-  todo "$(holds test "$RC" -ne 0)" "Build now does not build a release the repo had signed at the last good check (exit $RC)"
-  todo "$(holds test "$(g "pacman -Q $pkg | cut -d' ' -f2")" == 1.0.0-1)" \
+  tap "$(holds test "$RC" -ne 0)" "Build now does not build a release the repo had signed at the last good check (exit $RC)"
+  expect_out "so Omabump cannot tell whether Omarchy's repo already has Grok CLI 1.1.0, signed"
+  tap "$(holds test "$(g "pacman -Q $pkg | cut -d' ' -f2")" == 1.0.0-1)" \
     "no unsigned local build replaces the repo's signed release (installed: $(g "pacman -Q $pkg | cut -d' ' -f2"))"
+  expect_no_transaction; expect_pacman_not_run
   finish
 }
 

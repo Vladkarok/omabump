@@ -49,7 +49,7 @@ Output is one TAP line per assertion. `.tests/e2e/summary.json` has each scenari
 | `recipe-lags-repo`, `recipe-lags-installed` | the recipe's hook reaches only the repo's version, or only the installed one; Build now refuses |
 | `feed-broken` | the feed answers 503, garbage or an odd version: no update is invented, and, with the repo answering, the row has no error (`repo_derive` treats the repo as the answer); a release seen before stays, marked stale; feed and repo both down: the row carries the error |
 | `repo-catches-up` | after Build now the repo publishes the same version (nothing offered), then a pkgrel (Update replaces the local build) |
-| `repo-outage` | the repo database answers 503; Update refuses; the row and Build now during the outage |
+| `repo-outage` | the repo database answers 503 while the repo has the feed's release signed; the row carries the error and is neither ahead nor buildable; Update and Build now refuse, nothing is built or installed |
 | `answer-no` | the user answers n at pacman's prompt; the verified download stays for the retry, which uses it |
 | `prepare` | `--prepare` on Update and on Build now installs nothing |
 | `pin-unreachable` | the pinned commit does not exist on the fake GitHub; the row says why, Build now refuses |
