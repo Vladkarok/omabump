@@ -399,7 +399,7 @@ local_pacman_busy() {
 # as it is.
 local_row() {
   local p_source p_name p_installed p_latest p_from p_installable p_unchecked p_self p_unread p_repo p_vendor
-  local p_vendor_known p_note p_ahead p_build_note p_build_from p_note_parts p_build_note_parts
+  local p_vendor_known p_note p_ahead p_build_note p_build_from p_note_parts p_build_note_parts p_repo_failed
   local update held=false installable switchable=false past=false self=false blocked unchecked note note_parts unread=false
   local repo_version="" hold_clause=""
   row="" why=""
@@ -426,12 +426,13 @@ local_row() {
   # The parts of its note and build note are null when an older checker
   # wrote it: the English fields alone then (parts_cat).
   IFS=$'\x1f' read -r p_source p_name p_installed p_latest p_from p_installable p_unchecked p_self p_unread p_repo \
-    p_vendor p_vendor_known p_note p_ahead p_build_note p_build_from p_note_parts p_build_note_parts < <(jq -r "$jq_status"'
+    p_vendor p_vendor_known p_note p_ahead p_build_note p_build_from p_note_parts p_build_note_parts p_repo_failed \
+    < <(jq -r "$jq_status"'
     [.source // "", .installedName // "", .installed // "", .latest // "", .versionFrom // "",
      .installable == true, .unchecked == true, .selfUpdating == true, row_unread, .repoVersion // "",
      (.vendorVersion // (if .versionFrom == "feed" then .latest else "" end)),
      (has("vendorVersion") or .versionFrom != "repo"), .note // "", .ahead == true, .buildNote // "", .buildNoteFrom // "",
-     (.noteParts | arrays // null | tojson), (.buildNoteParts | arrays // null | tojson)]
+     (.noteParts | arrays // null | tojson), (.buildNoteParts | arrays // null | tojson), .repoFailed == true]
     | map(tostring) | join("\u001f")' <<<"$prev")
   if [[ $p_source != "$source" ]]; then
     why="$pkg has another source in the app table"
@@ -504,15 +505,16 @@ local_row() {
 
   # A route whose newest is Omarchy's repo's: the row again by the check's
   # rule (repo_derive), from what the last check read of the repo and of
-  # the vendor (repoVersion, vendorVersion), kept as they were, against the
-  # version installed now. omarchy update installs the repo's package, and
-  # Build now one at the vendor's version: either clears the row without a
-  # check. The route's own word (Update off, its tools, Build now's) is read
+  # the vendor (repoVersion, repoFailed, vendorVersion), kept as they were,
+  # against the version installed now: a repo that could not be read stays
+  # unknown, so the row stays not ahead. omarchy update installs the repo's
+  # package, and Build now one at the vendor's version: either clears the
+  # row without a check. The route's own word (Update off, its tools, Build now's) is read
   # again, as cheaply as the check reads it; what the last check said of
   # the repo when it had no package, and of the recipe while the vendor
   # was ahead, stays.
   if route "$source" newest repo; then
-    local repo_why="" repo_why_parts='[]' repo_failed=false feed_error="" recipe_why="" recipe_why_parts='[]' may_build=false
+    local repo_why="" repo_why_parts='[]' repo_failed=$p_repo_failed feed_error="" recipe_why="" recipe_why_parts='[]' may_build=false
     local build_reason build_from build_reason_parts
     local repo_new ahead buildable build_note build_note_from build_note_parts route_ok latest from route_error="" vendor_version
     repo_version=$p_repo vendor_version=$p_vendor
@@ -790,7 +792,7 @@ while IFS=$'\x1f' read -r pkg source app facts; do
     | map(tostring) | join("\u001f")')
   latest="" from="" note="" note_parts='[]' installable=false stale=false
   route_error="" feed_error="" mise_update=false request="" unchecked=false
-  held=false omarchy_update=false self_updating=false unread=false repo_version="" vendor_version=""
+  held=false omarchy_update=false self_updating=false unread=false repo_version="" vendor_version="" repo_failed=false
 
   # Installed as a copy that updates itself: no route of its source applies,
   # and nothing of omarchy-pkgs is read for it. self_row words the row
@@ -877,7 +879,10 @@ while IFS=$'\x1f' read -r pkg source app facts; do
   fi
   # Omarchy's repo, read on the first row that needs it, and the vendor's
   # release beside it (repo_derive). A recipe only for a row the vendor is
-  # ahead on, of an entry Build now may build, with buildAhead on.
+  # ahead on, of an entry Build now may build, with buildAhead on. With no
+  # such repo here (none) Build now is the only route; a repo
+  # that could not be read (failed) may have the release, so no row is
+  # ahead (vendor_ahead), and repoFailed keeps it so for the local refresh.
   if [[ $self_updating == false ]] && route "$source" newest repo; then
     vendor_version=$latest
     [[ -z $feed_error ]] || vendor_version=$p_vendor
@@ -892,7 +897,7 @@ while IFS=$'\x1f' read -r pkg source app facts; do
     may_build=false recipe_why="" recipe_why_parts='[]'
     build_allowed "$app" && may_build=true
     if (( build_ahead )) && [[ $may_build == true && -z $blocked && -z $missing_line ]] \
-      && vendor_ahead "$installed" "$repo_version" "$vendor_version"; then
+      && vendor_ahead "$installed" "$repo_version" "$vendor_version" "$repo_failed"; then
       recipe_read "$pkg" "$vendor_version"
     fi
     build_why "$may_build" "$blocked" "$missing_line" "$recipe_why" "$missing_parts" "$recipe_why_parts"

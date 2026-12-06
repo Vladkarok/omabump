@@ -1875,10 +1875,14 @@ require_repo_tools() {
 # the full version $1: its newest release $3 (an upstream version, "" when
 # the entry has no feed or it failed for good) is newer than what is
 # installed and than the repo's package $2 (a full version, "" when the
-# repo has none or could not be read). Build now is for that window; the
-# check reads a recipe only for such a row, and Build now refuses another.
+# repo has none, or this machine has no such repo: repo_state none). $4
+# true says the repo's database could not be read (repo_state failed):
+# the repo may have that release, signed, so nothing is ahead. Build now
+# is for that window, a release the repo is known not to have; the check
+# reads a recipe only for such a row, and Build now refuses another.
 vendor_ahead() {
-  [[ -n $3 ]] && newer "$3" "$(upstream_part "$1")" && { [[ -z $2 ]] || newer "$3" "$(upstream_part "$2")"; }
+  [[ ${4:-false} != true && -n $3 ]] && newer "$3" "$(upstream_part "$1")" \
+    && { [[ -z $2 ]] || newer "$3" "$(upstream_part "$2")"; }
 }
 
 # True when the file $2 carries a good signature, the detached binary
@@ -2489,7 +2493,8 @@ build_why() {
 #   repo_why, repo_why_parts  why repo_version is "", for the note (no
 #                           repo, no such package); "" (and []) to add
 #                           nothing
-#   repo_failed             true when the repo's database could not be read
+#   repo_failed             true when the repo's database could not be read:
+#                           repo_version "" is then unknown, not absent
 #   feed_error              the feed's failure, "" when it answered
 #   installable, note, note_parts  the route's: true unless Update is off
 #                           or a tool is missing, and its note
@@ -2500,8 +2505,11 @@ build_why() {
 #                           Update can install it (and the check announces
 #                           it, by repo_version)
 #   ahead                   vendor_ahead: the vendor has a release the repo
-#                           does not
-#   update                  repo_new or ahead
+#                           is known not to have, so never while
+#                           repo_failed: Build now is for that alone
+#   update                  repo_new or ahead; while repo_failed, the
+#                           vendor's release newer than installed, which
+#                           no route is known for (route_error says why)
 #   installable             Update can run: the route's, and repo_new
 #   route_ok                the route's installable, for Switch
 #   buildable, build_note   Build now could run (ahead, and no
@@ -2526,7 +2534,7 @@ repo_derive() {
   route_ok=$installable
   [[ -z $repo_version ]] || repo_up=$(upstream_part "$repo_version")
   if [[ -n $repo_version ]] && newer "$repo_version" "$installed"; then repo_new=true; fi
-  if vendor_ahead "$installed" "$repo_version" "$vendor_version"; then ahead=true; fi
+  if vendor_ahead "$installed" "$repo_version" "$vendor_version" "$repo_failed"; then ahead=true; fi
   if [[ $ahead == true ]]; then
     latest=$vendor_version from=feed
   elif [[ $repo_new == true ]]; then
@@ -2546,6 +2554,9 @@ repo_derive() {
   fi
   update=false
   [[ $repo_new == false && $ahead == false ]] || update=true
+  # The repo unread: what would be ahead of a repo without it is still a
+  # newer release, shown with the repo's error, never as current.
+  if [[ $repo_failed == true ]] && vendor_ahead "$installed" "" "$vendor_version"; then update=true; fi
   [[ $repo_new == true ]] || installable=false
   # A feed that failed while the repo answered is no failure: the repo says
   # what Update installs. Its last known release stays (stale) only while
@@ -2613,9 +2624,10 @@ row_derive() {
 # self_updating, hold_clause (holdClause, repo_derive's), unread (written
 # by a local refresh, read by no check since), repo_version (repoVersion:
 # the full version Omarchy's repo has of a repo row's package, "" when
-# unknown), vendor_version (vendorVersion, the feed's newest on such a
-# row, "" without one), ahead, buildable, build_note (buildNote),
-# build_note_parts (buildNoteParts) and build_note_from (buildNoteFrom), and
+# unknown), repo_failed (repoFailed: true when that is because the repo's
+# database could not be read), vendor_version (vendorVersion, the feed's
+# newest on such a row, "" without one), ahead, buildable, build_note
+# (buildNote), build_note_parts (buildNoteParts) and build_note_from (buildNoteFrom), and
 # the icon and iconLight of the entry app; section and switchRoute are its
 # route's (route_table), for the panel. Every string from a feed, mise,
 # pacman or apps.json goes through clean_text on its way in. The fields
@@ -2632,7 +2644,7 @@ row_json() {
     --arg holdClause "$(clean_text "$hold_clause")" --argjson unread "$unread" \
     --arg repoVersion "$(clean_text "${repo_version:-}")" --arg vendorVersion "$(clean_text "${vendor_version:-}")" \
     --argjson ahead "${ahead:-false}" --argjson buildable "${buildable:-false}" --arg buildNote "$(clean_text "${build_note:-}")" \
-    --arg buildNoteFrom "${build_note_from:-}" \
+    --arg buildNoteFrom "${build_note_from:-}" --argjson repoFailed "${repo_failed:-false}" \
     --argjson noteParts "${note_parts:-null}" --argjson buildNoteParts "${build_note_parts:-[]}" \
     --arg section "${route_facts[$source.section]:-desktop}" --argjson switchRoute "$(route "$source" switch yes && echo true || echo false)" \
     --argjson app "$app" \
@@ -2646,7 +2658,8 @@ row_json() {
       holdClause: $holdClause, unread: $unread,
       section: (($app.section | select(IN("desktop", "cli"))) // $section), switchRoute: $switchRoute,
       repoVersion: $repoVersion, vendorVersion: $vendorVersion, ahead: $ahead, buildable: $buildable,
-      buildNote: $buildNote, buildNoteFrom: $buildNoteFrom, noteParts: $noteParts, buildNoteParts: $buildNoteParts}'
+      buildNote: $buildNote, buildNoteFrom: $buildNoteFrom, noteParts: $noteParts, buildNoteParts: $buildNoteParts,
+      repoFailed: $repoFailed}'
 }
 
 # --- status.json -----------------------------------------------------------------
@@ -2681,11 +2694,15 @@ row_json() {
 # unread, then section and switchRoute (the route's section and switch,
 # route_table), then repoVersion, then (0.2.0) vendorVersion, ahead,
 # buildable, buildNote and buildNoteFrom (repo_derive says what they mean;
-# buildNoteFrom is build_why's entry, off, tools or recipe). A file from an
+# buildNoteFrom is build_why's entry, off, tools or recipe), then (after
+# 0.3.1) repoFailed (repoVersion is "" because the repo's database could not be
+# read, not because the repo lacks the package: the local refresh keeps
+# such a row not ahead). A file from an
 # older checker may lack the later ones: inventoryAt, retry, selfUpdating,
 # holdClause, unread, section, switchRoute, repoVersion, vendorVersion,
-# ahead, buildable, buildNote and buildNoteFrom, and a row the local refresh
-# carries over from such a file lacks the last seven until a check reads it. No field a
+# ahead, buildable, buildNote, buildNoteFrom and repoFailed (read as
+# false), and a row the local refresh carries over from such a file lacks
+# the last eight until a check reads it. No field a
 # reader uses is removed or renamed within a version: a panel still loaded
 # from an older release reads a newer checker's file. 0.2.0 stopped
 # writing recipe, request and muted, which no panel read (a 0.1.x panel
