@@ -1,0 +1,199 @@
+name: Live canary
+
+# Once a week, run Omabump's own code against the real tools and services it
+# depends on, which the stub-based tests cannot see change
+# (.github/scripts/live-canary): mise from Arch's repos, every feed in
+# apps.json, and Build now of one app at the pinned omarchy-pkgs commit. Each
+# check runs in a job of its own, and its failure, or its step's time limit,
+# does not fail the run (only a runner or container that never starts does),
+# so a network error mails nobody. The report job remembers what failed (the
+# live-canary-state artifact) and keeps one issue open while a check fails
+# in two scheduled runs in a row, closing it once every check passes.
+#
+# GitHub disables a scheduled workflow after 60 days without activity in the
+# repository; Actions then offers to enable it again.
+on:
+  schedule:
+    - cron: "29 5 * * 2"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: live-canary
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  mise:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    container: archlinux:latest
+    permissions:
+      contents: read
+    outputs:
+      outcome: ${{ steps.check.outcome }}
+      log: ${{ steps.log.outputs.log }}
+    steps:
+      # A checkout that fails is the check's failure: the next step has no
+      # script to run.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        with:
+          persist-credentials: false
+      - name: mise contract
+        id: check
+        continue-on-error: true
+        timeout-minutes: 30
+        env:
+          # mise sends it with its GitHub API calls, as it would a user's
+          # (mise_github_token): this run's read-only token.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: .github/scripts/live-canary mise 2>&1 | tee "$RUNNER_TEMP/check.log"
+      - name: Hand the log to the report
+        id: log
+        if: always()
+        run: .github/scripts/live-canary output "$RUNNER_TEMP/check.log" >>"$GITHUB_OUTPUT"
+
+  feeds:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    container: archlinux:latest
+    permissions:
+      contents: read
+    outputs:
+      outcome: ${{ steps.check.outcome }}
+      log: ${{ steps.log.outputs.log }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        with:
+          persist-credentials: false
+      # feed_version sends no token (a github-release feed reads the
+      # /releases/latest page, and the API only when that fails), so none is
+      # given here.
+      - name: Feed sweep
+        id: check
+        continue-on-error: true
+        timeout-minutes: 50
+        run: .github/scripts/live-canary feeds 2>&1 | tee "$RUNNER_TEMP/check.log"
+      - name: Hand the log to the report
+        id: log
+        if: always()
+        run: .github/scripts/live-canary output "$RUNNER_TEMP/check.log" >>"$GITHUB_OUTPUT"
+
+  # Runs omarchy-pkgs' code (bin/sync-upstream, the recipe) and makepkg: no
+  # token at all. The plugin comes as the public tarball of this commit, not
+  # through actions/checkout, which would be handed one.
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    container: archlinux:latest
+    permissions: {}
+    outputs:
+      outcome: ${{ steps.check.outcome }}
+      log: ${{ steps.log.outputs.log }}
+    steps:
+      - name: The plugin at this commit
+        continue-on-error: true
+        run: |
+          mkdir -p "$RUNNER_TEMP/omabump"
+          curl -fsSL --retry 3 "https://codeload.github.com/$GITHUB_REPOSITORY/tar.gz/$GITHUB_SHA" \
+            | tar -xz --strip-components=1 -C "$RUNNER_TEMP/omabump"
+      - name: Build now at the pin
+        id: check
+        continue-on-error: true
+        timeout-minutes: 65
+        run: |
+          : >"$RUNNER_TEMP/check.log"
+          "$RUNNER_TEMP/omabump/.github/scripts/live-canary" build 2>&1 | tee "$RUNNER_TEMP/check.log"
+      - name: Hand the log to the report
+        id: log
+        if: always()
+        run: |
+          [[ -x $RUNNER_TEMP/omabump/.github/scripts/live-canary ]] || { printf 'log<<EOF\nThe plugin could not be fetched.\nEOF\n' >>"$GITHUB_OUTPUT"; exit 0; }
+          "$RUNNER_TEMP/omabump/.github/scripts/live-canary" output "$RUNNER_TEMP/check.log" >>"$GITHUB_OUTPUT"
+
+  report:
+    needs: [mise, feeds, build]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # The previous run's live-canary-state artifact.
+      actions: read
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TITLE: "Live canary: a real-world check is failing"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: This run's results
+        env:
+          MISE_OUTCOME: ${{ needs.mise.outputs.outcome }}
+          MISE_LOG: ${{ needs.mise.outputs.log }}
+          FEEDS_OUTCOME: ${{ needs.feeds.outputs.outcome }}
+          FEEDS_LOG: ${{ needs.feeds.outputs.log }}
+          BUILD_OUTCOME: ${{ needs.build.outputs.outcome }}
+          BUILD_LOG: ${{ needs.build.outputs.log }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/now"
+          for c in mise feeds build; do
+            outcome=${c^^}_OUTCOME log=${c^^}_LOG
+            printf '%s\n' "${!outcome}" >"$RUNNER_TEMP/now/$c.outcome"
+            [[ -z ${!log} ]] || printf '%s\n' "${!log}" >"$RUNNER_TEMP/now/$c.log"
+            echo "$c: ${!outcome:-no outcome}"
+          done
+      - name: The scheduled run before it
+        run: .github/scripts/live-canary previous | tee "$RUNNER_TEMP/previous"
+      - name: Compare
+        id: compare
+        run: |
+          rc=0
+          .github/scripts/live-canary report --now "$RUNNER_TEMP/now" --previous "$RUNNER_TEMP/previous" \
+            --state "$RUNNER_TEMP/state/failing" --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            >"$RUNNER_TEMP/report.md" || rc=$?
+          case $rc in
+            0) echo "state=green" >>"$GITHUB_OUTPUT" ;;
+            3) echo "state=news" >>"$GITHUB_OUTPUT" ;;
+            4) echo "state=once" >>"$GITHUB_OUTPUT" ;;
+            *) exit "$rc" ;;
+          esac
+          cat "$RUNNER_TEMP/report.md" >>"$GITHUB_STEP_SUMMARY"
+      - name: Remember what failed
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: live-canary-state
+          path: ${{ runner.temp }}/state/failing
+          retention-days: 30
+          if-no-files-found: error
+      - name: Find the open issue
+        id: issue
+        run: |
+          number=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 100 --json number,title \
+            --jq 'map(select(.title == env.TITLE))[0].number // empty')
+          echo "number=$number" >>"$GITHUB_OUTPUT"
+      # Only a scheduled run whose failure repeats the one before opens or
+      # updates the issue; a manual run that passes may close it.
+      - name: Open or update it
+        if: steps.compare.outputs.state == 'news' && github.event_name == 'schedule'
+        env:
+          NUMBER: ${{ steps.issue.outputs.number }}
+        run: |
+          if [[ -n $NUMBER ]]; then
+            gh issue edit "$NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/report.md"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body-file "$RUNNER_TEMP/report.md"
+          fi
+      - name: Close it when every check passes
+        if: steps.compare.outputs.state == 'green' && steps.issue.outputs.number != ''
+        env:
+          NUMBER: ${{ steps.issue.outputs.number }}
+        run: |
+          gh issue close "$NUMBER" --repo "$GITHUB_REPOSITORY" \
+            --comment "Every live canary check passes again."
