@@ -10,17 +10,45 @@ name: Live canary
 # live-canary-state artifact) and keeps one issue open while a check fails
 # in two scheduled runs in a row, closing it once every check passes.
 #
+# The pin repair: when the build check failed at the pinned omarchy-pkgs
+# commit in two scheduled runs in a row, the candidate job picks the newest
+# master commit at least 3 days old, candidate-build runs the same check at
+# it, and only when that passes does the pin job open one pull request
+# moving the pin (or update the one already open, on the branch PIN_BRANCH).
+# When the candidate fails too, the canary's issue gets a line saying so. A
+# scheduled run whose build check passes closes a pull request the repair
+# opened. A manual run with pin_candidate on goes through the same steps
+# whatever the build check says. Nothing merges on its own.
+#
+# A pull request opened with GITHUB_TOKEN starts no workflow, so ci.yml does
+# not run on it by itself: close and reopen it to run CI (docs/internals.md,
+# "Pinned snapshots", has the other ways). Settings > Actions > General must
+# allow GitHub Actions to create pull requests.
+#
 # GitHub disables a scheduled workflow after 60 days without activity in the
 # repository; Actions then offers to enable it again.
 on:
   schedule:
     - cron: "29 5 * * 2"
   workflow_dispatch:
+    inputs:
+      pin_candidate:
+        description: "Build the pin candidate and open the pull request moving the pin, whether or not the pin builds"
+        type: boolean
+        default: false
 
 permissions: {}
 
 concurrency:
   group: live-canary
+
+env:
+  # The branch the pin repair's pull request targets.
+  PIN_BASE: main
+  # The bot's branch for it; the pin job force-pushes this one branch only.
+  PIN_BRANCH: bot/omarchy-pkgs-pin
+  # The canary's issue.
+  TITLE: "Live canary: a real-world check is failing"
 
 defaults:
   run:
@@ -126,9 +154,10 @@ jobs:
       actions: read
       contents: read
       issues: write
+    outputs:
+      pin: ${{ steps.pin.outputs.pin }}
     env:
       GH_TOKEN: ${{ github.token }}
-      TITLE: "Live canary: a real-world check is failing"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -156,7 +185,9 @@ jobs:
         run: |
           rc=0
           .github/scripts/live-canary report --now "$RUNNER_TEMP/now" --previous "$RUNNER_TEMP/previous" \
-            --state "$RUNNER_TEMP/state/failing" --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --state "$RUNNER_TEMP/state/failing" --twice "$RUNNER_TEMP/twice" \
+            --pin "$(jq -r .omarchyPkgs.commit pins.json)" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             >"$RUNNER_TEMP/report.md" || rc=$?
           case $rc in
             0) echo "state=green" >>"$GITHUB_OUTPUT" ;;
@@ -172,6 +203,15 @@ jobs:
           path: ${{ runner.temp }}/state/failing
           retention-days: 30
           if-no-files-found: error
+      - name: What it says of the pin
+        id: pin
+        env:
+          TRY: ${{ inputs.pin_candidate }}
+        run: |
+          pin=$(.github/scripts/live-canary pin-state --now "$RUNNER_TEMP/now" --twice "$RUNNER_TEMP/twice" \
+            --event "$GITHUB_EVENT_NAME" --try "${TRY:-false}")
+          echo "pin: ${pin:-nothing to do}"
+          echo "pin=$pin" >>"$GITHUB_OUTPUT"
       - name: Find the open issue
         id: issue
         run: |
@@ -197,3 +237,238 @@ jobs:
         run: |
           gh issue close "$NUMBER" --repo "$GITHUB_REPOSITORY" \
             --comment "Every live canary check passes again."
+      # The weekly pin watch kept this issue open while omarchy-pkgs changed;
+      # the pin repair below replaces it. Once no such issue is open, this
+      # step finds nothing and can go.
+      - name: Close the old pin-watch issue
+        env:
+          OLD_TITLE: "omarchy-pkgs: changes since the pin worth a look"
+        run: |
+          number=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 100 --json number,title \
+            --jq 'map(select(.title == env.OLD_TITLE))[0].number // empty')
+          [[ -n $number ]] || exit 0
+          gh issue close "$number" --repo "$GITHUB_REPOSITORY" --comment \
+            "The pin watch no longer keeps an issue open because omarchy-pkgs changed: a pin that still builds needs nothing (\`bin/sync-upstream\` rewrites pkgver and checksums at build time). The live canary builds crush-bin at the pin every week. When that fails in two scheduled runs in a row, it builds the newest omarchy-pkgs master commit at least 3 days old and, only if that builds, opens one pull request moving the pin, with both builds' output and this diff report in its body. The report still runs on demand: Actions, \"omarchy-pkgs pin\", Run workflow. See docs/internals.md, Pinned snapshots."
+
+  # --- the pin repair ---------------------------------------------------------
+
+  # Picks the candidate and writes the report of what changed since the pin.
+  # It reads omarchy-pkgs with git and runs none of its code, but needs no
+  # token either, so it gets none; the plugin comes as a tarball.
+  candidate:
+    needs: report
+    if: ${{ !cancelled() && (needs.report.outputs.pin == 'broken' || needs.report.outputs.pin == 'try') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: {}
+    outputs:
+      commit: ${{ steps.pick.outputs.commit }}
+      date: ${{ steps.pick.outputs.date }}
+    steps:
+      - name: The plugin at this commit
+        run: |
+          mkdir -p "$RUNNER_TEMP/omabump"
+          curl -fsSL --retry 3 "https://codeload.github.com/$GITHUB_REPOSITORY/tar.gz/$GITHUB_SHA" \
+            | tar -xz --strip-components=1 -C "$RUNNER_TEMP/omabump"
+      - name: Pick the candidate
+        id: pick
+        run: |
+          "$RUNNER_TEMP/omabump/.github/scripts/pin-watch" --candidate >"$RUNNER_TEMP/candidate"
+          commit="" date=""
+          read -r commit date <"$RUNNER_TEMP/candidate" || true
+          if [[ ! $commit =~ ^[0-9a-f]{40}$ || ! $date =~ ^[0-9-]{10}T[0-9:]{8}Z$ ]]; then commit="" date=""; fi
+          echo "candidate: ${commit:-none} ${date}"
+          { echo "commit=$commit"; echo "date=$date"; } >>"$GITHUB_OUTPUT"
+      - name: The changes between the pin and it
+        if: steps.pick.outputs.commit != ''
+        env:
+          COMMIT: ${{ steps.pick.outputs.commit }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/pin"
+          rc=0
+          "$RUNNER_TEMP/omabump/.github/scripts/pin-watch" --to "$COMMIT" >"$RUNNER_TEMP/pin/report.md" || rc=$?
+          # 0: nothing worth a look (an empty report); 3: the report; else
+          # no report, which the pull request's body then says.
+          case $rc in 0|3) ;; *) rm -f "$RUNNER_TEMP/pin/report.md" ;; esac
+      - name: Hand the report to the pin job
+        if: steps.pick.outputs.commit != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pin-report
+          path: ${{ runner.temp }}/pin/report.md
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # The build check at the candidate: the same run as the build job, the
+  # candidate in the user's pins.json. No token at all.
+  candidate-build:
+    needs: candidate
+    if: ${{ !cancelled() && needs.candidate.outputs.commit != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    container: archlinux:latest
+    permissions: {}
+    outputs:
+      outcome: ${{ steps.check.outcome }}
+      log: ${{ steps.log.outputs.log }}
+    steps:
+      - name: The plugin at this commit
+        continue-on-error: true
+        run: |
+          mkdir -p "$RUNNER_TEMP/omabump"
+          curl -fsSL --retry 3 "https://codeload.github.com/$GITHUB_REPOSITORY/tar.gz/$GITHUB_SHA" \
+            | tar -xz --strip-components=1 -C "$RUNNER_TEMP/omabump"
+      - name: Build now at the candidate
+        id: check
+        continue-on-error: true
+        timeout-minutes: 65
+        env:
+          COMMIT: ${{ needs.candidate.outputs.commit }}
+        run: |
+          : >"$RUNNER_TEMP/check.log"
+          "$RUNNER_TEMP/omabump/.github/scripts/live-canary" build "$COMMIT" 2>&1 | tee "$RUNNER_TEMP/check.log"
+      - name: Hand the log to the pin job
+        id: log
+        if: always()
+        run: |
+          [[ -x $RUNNER_TEMP/omabump/.github/scripts/live-canary ]] || { printf 'log<<EOF\nThe plugin could not be fetched.\nEOF\n' >>"$GITHUB_OUTPUT"; exit 0; }
+          "$RUNNER_TEMP/omabump/.github/scripts/live-canary" output "$RUNNER_TEMP/check.log" >>"$GITHUB_OUTPUT"
+
+  # The only job of the repair with write access. It runs this repository's
+  # own scripts and git, never anything from omarchy-pkgs or from a build:
+  # the logs and the report arrive as data (environment, files) and go into
+  # the body inside fenced blocks.
+  pin:
+    needs: [report, build, candidate, candidate-build]
+    if: ${{ !cancelled() && needs.report.outputs.pin != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      STATE: ${{ needs.report.outputs.pin }}
+      COMMIT: ${{ needs.candidate.outputs.commit }}
+      DATE: ${{ needs.candidate.outputs.date }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: plugin
+      - name: What to do
+        id: action
+        env:
+          PICKED: ${{ needs.candidate.result }}
+          OUTCOME: ${{ needs.candidate-build.outputs.outcome }}
+        run: |
+          action=$(plugin/.github/scripts/live-canary pin-action "$STATE" "$PICKED" "$COMMIT" "$OUTCOME")
+          echo "pin $STATE, candidate ${COMMIT:-none} (picked: $PICKED, build: ${OUTCOME:-none}): $action"
+          echo "action=$action" >>"$GITHUB_OUTPUT"
+      # Only a pull request the repair opened for a broken pin; one a person
+      # asked for (pin_candidate) stays.
+      - name: Close the pull request, the pin builds again
+        if: steps.action.outputs.action == 'close'
+        run: |
+          gh pr list --repo "$GITHUB_REPOSITORY" --head "$PIN_BRANCH" --state open --json number,body,isCrossRepository \
+            --jq '.[] | select((.isCrossRepository | not) and (.body | startswith("<!-- pin-repair:broken -->"))) | .number' \
+            | while read -r number; do
+                gh pr close "$number" --repo "$GITHUB_REPOSITORY" --delete-branch \
+                  --comment "The pinned commit builds again (the live canary's build check passed in a scheduled run), so the pin stays where it is."
+              done
+      - name: Say why there is no pull request
+        if: contains(fromJSON('["candidate-failed", "no-candidate", "pick-failed"]'), steps.action.outputs.action)
+        env:
+          ACTION: ${{ steps.action.outputs.action }}
+        run: |
+          args=(--run-url "$RUN_URL")
+          [[ $ACTION != candidate-failed ]] || args+=(--commit "$COMMIT" --date "$DATE")
+          plugin/.github/scripts/live-canary pin-note "$ACTION" "${args[@]}" >"$RUNNER_TEMP/note"
+          cat "$RUNNER_TEMP/note" >>"$GITHUB_STEP_SUMMARY"
+          # The canary's issue is about a broken build only on a broken pin.
+          [[ $STATE == broken ]] || exit 0
+          number=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 100 --json number,title \
+            --jq 'map(select(.title == env.TITLE))[0].number // empty')
+          [[ -n $number ]] || exit 0
+          # The line replaces the one an earlier run of this job added.
+          gh issue view "$number" --repo "$GITHUB_REPOSITORY" --json body --jq .body \
+            | sed '/^<!-- pin-repair -->$/,$d' >"$RUNNER_TEMP/body"
+          { printf '\n<!-- pin-repair -->\n'; cat "$RUNNER_TEMP/note"; } >>"$RUNNER_TEMP/body"
+          gh issue edit "$number" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/body"
+      - name: The report
+        if: steps.action.outputs.action == 'pr'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pin-report
+          path: ${{ runner.temp }}/pin
+      - name: The pull request's body
+        if: steps.action.outputs.action == 'pr'
+        env:
+          OLD_OUTCOME: ${{ needs.build.outputs.outcome }}
+          OLD_LOG: ${{ needs.build.outputs.log }}
+          NEW_OUTCOME: ${{ needs.candidate-build.outputs.outcome }}
+          NEW_LOG: ${{ needs.candidate-build.outputs.log }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/old" "$RUNNER_TEMP/new"
+          printf '%s\n' "$OLD_OUTCOME" >"$RUNNER_TEMP/old/build.outcome"
+          printf '%s\n' "$NEW_OUTCOME" >"$RUNNER_TEMP/new/build.outcome"
+          [[ -z $OLD_LOG ]] || printf '%s\n' "$OLD_LOG" >"$RUNNER_TEMP/old/build.log"
+          [[ -z $NEW_LOG ]] || printf '%s\n' "$NEW_LOG" >"$RUNNER_TEMP/new/build.log"
+          plugin/.github/scripts/live-canary pin-body --state "$STATE" \
+            --pin "$(jq -r .omarchyPkgs.commit plugin/pins.json)" --commit "$COMMIT" --date "$DATE" \
+            --old "$RUNNER_TEMP/old" --new "$RUNNER_TEMP/new" --report "$RUNNER_TEMP/pin/report.md" \
+            --run-url "$RUN_URL" >"$RUNNER_TEMP/body.md"
+      - name: The branch to change
+        if: steps.action.outputs.action == 'pr'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.PIN_BASE }}
+          path: base
+          # The bot branch's commits are compared with it.
+          fetch-depth: 0
+      # The pull request moves the pin the canary built and the body
+      # describes; it rewrites the bot branch only while every commit on it
+      # past PIN_BASE is the bot's, and leaves a pull request opened for a
+      # broken pin to the scheduled runs.
+      - name: Open or update the pull request
+        if: steps.action.outputs.action == 'pr'
+        run: |
+          bot="41898299+github-actions[bot]@users.noreply.github.com"
+          say() { echo "$*" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          cd base
+          built=$(jq -r .omarchyPkgs.commit ../plugin/pins.json) here=$(jq -r .omarchyPkgs.commit pins.json)
+          if [[ $built != "$here" ]]; then
+            say "No pull request: $PIN_BASE pins ${here:0:7}, but this run built ${built:0:7}. Move the pin by hand."
+            exit 0
+          fi
+          read -r number body_state < <(gh pr list --repo "$GITHUB_REPOSITORY" --head "$PIN_BRANCH" --state open \
+            --json number,body,isCrossRepository \
+            --jq 'map(select(.isCrossRepository | not))[0] // empty | "\(.number) \(.body | capture("^<!-- pin-repair:(?<s>[a-z]+) -->").s // "")"') || true
+          if [[ $STATE == try && ${body_state:-} == broken ]]; then
+            say "No change: pull request #$number moves the pin because it stopped building; the scheduled runs keep it."
+            exit 0
+          fi
+          if git fetch -q origin "refs/heads/$PIN_BRANCH" 2>/dev/null \
+            && git log --format=%ae "HEAD..FETCH_HEAD" | grep -qvxF "$bot"; then
+            say "No change: $PIN_BRANCH has commits a person added. Candidate ${COMMIT:0:7} ($DATE) builds; move the pin there by hand if it should."
+            exit 0
+          fi
+          git switch -C "$PIN_BRANCH"
+          ../plugin/.github/scripts/live-canary bump pins.json "$COMMIT" "$DATE"
+          if git diff --quiet; then
+            say "$PIN_BASE already pins ${COMMIT:0:7}: no pull request."
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" -c user.email="$bot" \
+            commit -q -m "chore: move the omarchy-pkgs pin to ${COMMIT:0:7}" -- pins.json
+          # Force: only this bot branch, rebuilt on PIN_BASE each time.
+          git push --force origin "HEAD:refs/heads/$PIN_BRANCH"
+          title="Move the omarchy-pkgs pin to ${COMMIT:0:7} (${DATE%%T*})"
+          if [[ -n ${number:-} ]]; then
+            gh pr edit "$number" --repo "$GITHUB_REPOSITORY" --base "$PIN_BASE" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh pr create --repo "$GITHUB_REPOSITORY" --base "$PIN_BASE" --head "$PIN_BRANCH" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          fi

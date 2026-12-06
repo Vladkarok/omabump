@@ -21,11 +21,12 @@ lc_green() { lc_set mise success 'mise_row: state update'; lc_set feeds success 
 # its body in lc_out and the state it wrote in lc_state.
 lc_report() {
   printf '%s\n' "$@" >"$lc/previous"
-  rm -f "$lc/state"
+  rm -f "$lc/state" "$lc/twice"
   lc_out=$(timeout 60 "$root/.github/scripts/live-canary" report --now "$lc/now" --previous "$lc/previous" \
-    --state "$lc/state" --run-url https://github.com/o/r/actions/runs/7 2>&1 </dev/null)
+    --state "$lc/state" --twice "$lc/twice" --run-url https://github.com/o/r/actions/runs/7 2>&1 </dev/null)
   lc_rc=$?
   lc_state=$(cat "$lc/state" 2>/dev/null)
+  lc_twice=$(cat "$lc/twice" 2>/dev/null)
 }
 
 lc_green
@@ -66,6 +67,7 @@ same "live-canary: feeds failing that did not fail before: no news" 4 "$lc_rc"
 same "live-canary: each failing feed is remembered" $'feed:b\nfeed:c' "$lc_state"
 lc_report feed:c feed:x
 same "live-canary: a feed failing twice in a row is news" 3 "$lc_rc"
+same "live-canary: --twice holds only the ids that failed twice" feed:c "$lc_twice"
 check "live-canary: it is named as failing twice" grep -qF '**Failed in this run and the scheduled run before it:** `feed:c`.' <<<"$lc_out"
 check "live-canary: the other as failing once" grep -qF '(once is not news, a network error can do that): `feed:b`.' <<<"$lc_out"
 # Stopped half way (the step's time limit): the feeds it reached, and the
@@ -176,3 +178,158 @@ same "live-canary previous: no earlier run: nothing failed before" '0|' "$lc_rc|
 rm -f "$lc/runs"
 lc_prev
 same "live-canary previous: gh failing: nothing failed before" '0|' "$lc_rc|$lc_out"
+
+# --- build: its argument -------------------------------------------------------------
+
+same "live-canary build: a commit that is not 40-hex is a usage error" 2 "$(timeout 30 "$root/.github/scripts/live-canary" build HEAD >/dev/null 2>&1 </dev/null; echo $?)"
+same "live-canary mise: takes no commit" 2 "$(timeout 30 "$root/.github/scripts/live-canary" mise "$(printf 'a%.0s' {1..40})" >/dev/null 2>&1 </dev/null; echo $?)"
+same "live-canary build: one commit at most" 2 "$(timeout 30 "$root/.github/scripts/live-canary" build "$(printf 'a%.0s' {1..40})" x >/dev/null 2>&1 </dev/null; echo $?)"
+
+# --- the pin repair ------------------------------------------------------------------
+
+lc_c=$(printf 'c%.0s' {1..40}) lc_p=$(printf 'a%.0s' {1..40})
+
+# report --pin: build fails twice only at the same pin.
+lc_pinned() {  # <pin> [previous ids...]
+  local pin=$1; shift
+  printf '%s\n' "$@" >"$lc/previous"
+  lc_out=$(timeout 60 "$root/.github/scripts/live-canary" report --now "$lc/now" --previous "$lc/previous" \
+    --state "$lc/state" --twice "$lc/twice" --pin "$pin" 2>&1 </dev/null)
+  lc_rc=$?
+  lc_state=$(cat "$lc/state" 2>/dev/null) lc_twice=$(cat "$lc/twice" 2>/dev/null)
+}
+lc_green
+lc_set build failure 'FAIL build: x' 'END build'
+lc_pinned "$lc_p"
+same "report --pin: a failing build leaves the pin it built in the state" $'build\npin:'"$lc_p" "$lc_state"
+lc_pinned "$lc_p" build "pin:$lc_p"
+same "report --pin: build failing twice at the same pin is news" "3|build" "$lc_rc|$lc_twice"
+lc_pinned "$lc_c" build "pin:$lc_p"
+same "report --pin: at a pin that moved since, it failed once" "4|" "$lc_rc|$lc_twice"
+lc_pinned "$lc_p" build
+same "report --pin: a state without the pin (before --pin) counts as another pin" "4|" "$lc_rc|$lc_twice"
+lc_set feeds failure 'FAIL feed:a: x' 'END feeds'
+lc_pinned "$lc_c" build feed:a "pin:$lc_p"
+same "report --pin: other ids repeat as before" "3|feed:a" "$lc_rc|$lc_twice"
+lc_green
+lc_set mise failure 'FAIL mise: x' 'END mise'
+lc_pinned "$lc_p"
+same "report --pin: no pin in the state while build passes" mise "$lc_state"
+same "report --pin: takes only a 40-hex commit" 2 "$(timeout 30 "$root/.github/scripts/live-canary" report --now "$lc/now" --pin HEAD >/dev/null 2>&1 </dev/null; echo $?)"
+lc_green
+# lc_pin_state <event> [try]: pin-state of $lc/now and $lc/twice.
+lc_pin_state() {
+  lc_out=$(timeout 30 "$root/.github/scripts/live-canary" pin-state --now "$lc/now" --twice "$lc/twice" --event "$1" --try "${2:-false}" 2>&1 </dev/null)
+  lc_rc=$?
+}
+lc_green
+lc_set build failure 'FAIL build: the run did not reach the staging' 'END build'
+lc_report build
+lc_pin_state schedule
+same "pin-state: build failing in two scheduled runs in a row: broken" '0|broken' "$lc_rc|$lc_out"
+lc_pin_state workflow_dispatch
+same "pin-state: a manual run never says broken" '0|' "$lc_rc|$lc_out"
+lc_report
+lc_pin_state schedule
+same "pin-state: build failing once: nothing to do yet" '0|' "$lc_rc|$lc_out"
+lc_set feeds failure 'FAIL feed:a: x' 'END feeds'
+lc_report feed:a
+lc_pin_state schedule
+same "pin-state: another check failing twice is not the pin's business" '0|' "$lc_rc|$lc_out"
+lc_green
+lc_set mise failure 'FAIL mise: x' 'END mise'
+lc_report mise
+lc_pin_state schedule
+same "pin-state: build passing in a scheduled run: works" '0|works' "$lc_rc|$lc_out"
+lc_pin_state workflow_dispatch
+same "pin-state: a manual run that passes closes nothing" '0|' "$lc_rc|$lc_out"
+lc_pin_state workflow_dispatch true
+same "pin-state: a manual run asking for a candidate: try" '0|try' "$lc_rc|$lc_out"
+lc_pin_state schedule true
+same "pin-state: --try counts only on a manual run" '0|works' "$lc_rc|$lc_out"
+lc_set build ''; rm -f "$lc/now/build.log"
+lc_report
+lc_pin_state schedule
+same "pin-state: a build job that never ran is no pass" '0|' "$lc_rc|$lc_out"
+lc_green
+
+lc_action() { timeout 30 "$root/.github/scripts/live-canary" pin-action "$@" 2>&1 </dev/null; }
+same "pin-action: broken, a candidate that builds: pr" pr "$(lc_action broken success "$lc_c" success)"
+same "pin-action: try, a candidate that builds: pr" pr "$(lc_action try success "$lc_c" success)"
+same "pin-action: a candidate that fails: candidate-failed" candidate-failed "$(lc_action broken success "$lc_c" failure)"
+same "pin-action: a candidate build that never ran: candidate-failed" candidate-failed "$(lc_action broken success "$lc_c" '')"
+same "pin-action: no candidate old enough: no-candidate" no-candidate "$(lc_action broken success '' '')"
+same "pin-action: the candidate job failed: pick-failed" pick-failed "$(lc_action broken failure '' '')"
+same "pin-action: a candidate that is not 40-hex: pick-failed" pick-failed "$(lc_action broken success 'abc; rm -rf /' success)"
+same "pin-action: works: close" close "$(lc_action works skipped '' '')"
+same "pin-action: nothing to do: none" none "$(lc_action '' skipped '' '')"
+same "pin-action: wants four arguments" 2 "$(lc_action broken success >/dev/null; echo $?)"
+
+lc_note() { lc_out=$(timeout 30 "$root/.github/scripts/live-canary" pin-note "$@" 2>&1 </dev/null); lc_rc=$?; }
+lc_note candidate-failed --commit "$lc_c" --date 2026-12-03T17:59:15Z --run-url https://github.com/o/r/actions/runs/7
+same "pin-note: a failed candidate, linked, in one line" \
+  "0|**Pin repair:** the candidate, omarchy-pkgs [\`ccccccc\`](https://github.com/omacom/omarchy-pkgs/commit/$lc_c) (2026-12-03T17:59:15Z), was built too and failed as well, so there is no pull request ([the run](https://github.com/o/r/actions/runs/7))." \
+  "$lc_rc|$lc_out"
+lc_note candidate-failed --commit "$lc_c"
+same "pin-note: a failed candidate needs its date" 2 "$lc_rc"
+lc_note no-candidate
+check "pin-note: no candidate yet" grep -qF 'is old enough to try yet' <<<"$lc_out"
+lc_note pick-failed --run-url https://github.com/o/r/actions/runs/7
+check "pin-note: the pick failed" grep -qF 'no candidate could be picked, so there is no pull request ([the run]' <<<"$lc_out"
+lc_note pr
+same "pin-note: no note for a pull request" 2 "$lc_rc"
+
+# pin-body: the two builds and the report.
+mkdir -p "$lc/old" "$lc/new"
+printf 'failure\n' >"$lc/old/build.outcome"
+printf '%s\n' 'Pin: aaaa' 'FAIL build: the run did not reach the staging of a built crush-bin package' '```' '@vladkarok look' 'END build' >"$lc/old/build.log"
+printf 'success\n' >"$lc/new/build.outcome"
+printf '%s\n' 'Pin: cccc' 'Built: crush-bin 0.105.0-1 (103M)' 'END build' >"$lc/new/build.log"
+printf '<!-- pin-watch -->\nreport line\n````diff\n+x\n````\n' >"$lc/report.md"
+lc_body() { lc_out=$(timeout 60 "$root/.github/scripts/live-canary" pin-body --pin "$lc_p" --commit "$lc_c" --date 2026-12-03T17:59:15Z \
+  --old "$lc/old" --new "$lc/new" --run-url https://github.com/o/r/actions/runs/7 "$@" 2>&1 </dev/null); lc_rc=$?; }
+lc_body --state broken --report "$lc/report.md"
+same "pin-body: made" 0 "$lc_rc"
+same "pin-body: starts with the marker the close step looks for" '<!-- pin-repair:broken -->' "$(head -n1 <<<"$lc_out")"
+check "pin-body: says why" grep -qF 'failed in two scheduled runs in a row' <<<"$lc_out"
+check "pin-body: from the old pin" grep -qF -- "- From [\`aaaaaaa\`](https://github.com/omacom/omarchy-pkgs/commit/$lc_p)" <<<"$lc_out"
+check "pin-body: to the candidate, with its date" grep -qF -- "- To [\`ccccccc\`](https://github.com/omacom/omarchy-pkgs/commit/$lc_c) (2026-12-03T17:59:15Z)" <<<"$lc_out"
+check "pin-body: the old pin's failure" grep -qxF 'FAIL build: the run did not reach the staging of a built crush-bin package' <<<"$lc_out"
+check "pin-body: the candidate's build" grep -qxF 'Built: crush-bin 0.105.0-1 (103M)' <<<"$lc_out"
+check "pin-body: the report" grep -qxF 'report line' <<<"$lc_out"
+check "pin-body: the sections in order" awk '/^### Build at the old pin$/ { a = NR } /^### Build at the candidate$/ { b = NR } /^### Changes between the pins$/ { c = NR } END { exit !(a && a < b && b < c) }' <<<"$lc_out"
+fence=$(grep -m1 -E '^`{3,}$' <<<"$lc_out")
+same "pin-body: a log's fence outlasts its backticks" '````' "$fence"
+check "pin-body: the mention stays inside the block" awk -v f="$fence" '$0 == f { n++ } /@vladkarok/ { exit !(n == 1) }' <<<"$lc_out"
+check "pin-body: says how to run CI" grep -qF 'close and reopen it to run CI' <<<"$lc_out"
+lc_body --state try --report "$lc/report.md"
+same "pin-body: a run a person asked for has its own marker" '<!-- pin-repair:try -->' "$(head -n1 <<<"$lc_out")"
+: >"$lc/empty.md"
+lc_body --state broken --report "$lc/empty.md"
+check "pin-body: an empty report: nothing worth a look" grep -qF 'Nothing Build now runs changed' <<<"$lc_out"
+lc_body --state broken --report "$lc/missing.md"
+check "pin-body: no report: how to make it" grep -qF "run \`.github/scripts/pin-watch --to $lc_c\`" <<<"$lc_out"
+lc_body --state works --report "$lc/report.md"
+same "pin-body: only for broken or try" 2 "$lc_rc"
+lc_body --state broken --date 2026-12-03 --report "$lc/report.md"
+same "pin-body: a date not as pins.json holds it is refused" 2 "$lc_rc"
+
+# Big logs and a big report: the body stays below 65536 characters, the
+# report cut at a line, its open block closed, and a line saying so.
+{ for i in $(seq 1 3000); do printf 'FAIL build: line %d %s\n' "$i" "$(printf '%0100d' 0)"; done; echo 'END build'; } >"$lc/old/build.log"
+{ for i in $(seq 1 3000); do printf 'line %d %s\n' "$i" "$(printf '%0100d' 0)"; done; echo 'END build'; } >"$lc/new/build.log"
+{ printf '<!-- pin-watch -->\n### Code Build now runs\n\n````diff\n'; for i in $(seq 1 3000); do printf '+é line %d %s\n' "$i" "$(printf '%0100d' 0)"; done; printf '````\n'; } >"$lc/report.md"
+lc_body --state broken --report "$lc/report.md"
+check "pin-body: huge logs and report stay under 65536 characters" test "$(wc -c <<<"$lc_out")" -lt 65536
+check "pin-body: the report's open block is closed" test "$(tail -n3 <<<"$lc_out" | head -n1)" = '````'
+check "pin-body: and the cut is said" grep -qF "(Cut here to fit the pull request: run \`.github/scripts/pin-watch --to $lc_c\` for all of it.)" <<<"$lc_out"
+check "pin-body: the old log keeps its first FAIL line" grep -qF 'FAIL build: line 1 ' <<<"$lc_out"
+
+# bump: commit and date, nothing else.
+printf '{\n  "omarchyPkgs": {\n    "commit": "%s",\n    "date": "2026-11-27T09:51:01Z",\n    "ref": "refs/heads/master"\n  }\n}\n' "$lc_p" >"$lc/pins.json"
+timeout 30 "$root/.github/scripts/live-canary" bump "$lc/pins.json" "$lc_c" 2026-12-03T17:59:15Z </dev/null
+same "bump: pins.json at the candidate, its date, the ref kept, in the file's own layout" \
+  "$(printf '{\n  "omarchyPkgs": {\n    "commit": "%s",\n    "date": "2026-12-03T17:59:15Z",\n    "ref": "refs/heads/master"\n  }\n}' "$lc_c")" "$(cat "$lc/pins.json")"
+same "bump: a commit that is not 40-hex is refused" 2 "$(timeout 30 "$root/.github/scripts/live-canary" bump "$lc/pins.json" HEAD 2026-12-03T17:59:15Z >/dev/null 2>&1 </dev/null; echo $?)"
+same "bump: and a date not as pins.json holds it" 2 "$(timeout 30 "$root/.github/scripts/live-canary" bump "$lc/pins.json" "$lc_c" '2026-12-03"' >/dev/null 2>&1 </dev/null; echo $?)"
+check "bump: a refused bump leaves the file alone" grep -qF "\"commit\": \"$lc_c\"" "$lc/pins.json"
