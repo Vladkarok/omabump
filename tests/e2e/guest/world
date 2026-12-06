@@ -1,0 +1,331 @@
+#!/bin/bash
+# The lab's fake world, inside the guest. Pushed to /srv/omabump-lab/bin by
+# tests/e2e/lab and run there as the desktop user (sudo -n where root is
+# needed). It never touches the plugin's code; it sets up what the plugin
+# talks to:
+#
+#   pkgs.omarchy.org         a signed pacman repo [omarchy] (edge/x86_64)
+#   x.ai                     grok-cli's vendor feed (/cli/stable), and
+#                            /cli/lagging for the hook of the "lagging" recipe
+#   storage.googleapis.com   the vendor's release artifacts the recipe fetches
+#   github.com               omacom/omarchy-pkgs.git (git smart HTTP) and
+#                            Omabump's own /releases/latest
+#   api.github.com           nothing (404), so nothing leaks to the real one
+#
+# all on 127.0.0.1:443 (server.py) behind a throwaway CA the guest trusts.
+#
+#   world init               build the world (needs the real network once)
+#   world reset              the baseline every scenario starts from
+#   world feed <text>        what x.ai/cli/stable says (a version, or garbage)
+#   world feed-status <code> make x.ai/cli/stable answer an HTTP error
+#   world lagging <version>  what the lagging recipe's hook reaches
+#   world publish <ver-rel> [ok|tamper|badsig|nosig|untrusted|stranger|armored]
+#                            put grok-cli <ver-rel> in the repo, signed (or broken)
+#   world repo-status <code> make the repo database answer an HTTP error
+#   world install <ver-rel>  install that repo build with pacman -U (setup only)
+#   world build-ahead true|false
+#   world pin main|lagging|bogus
+set -euo pipefail
+
+lab=/srv/omabump-lab
+pin=a4a3f954e32067a06561cc5845326db24976792a
+pkg=grok-cli
+base=1.0.0-1
+www=$lab/www
+repo_dir=$www/pkgs.omarchy.org/edge/x86_64
+feed_file=$www/x.ai/cli/stable
+lagging_file=$www/x.ai/cli/lagging
+art_dir=$www/storage.googleapis.com/grok-build-public-artifacts/cli
+gnupg=$lab/gnupg
+plugin_id=io.github.vladkarok.omabump
+plugin_dir=$HOME/.config/omarchy/plugins/$plugin_id
+state_dir=$HOME/.local/state/omarchy/plugins/$plugin_id
+cache_dir=$HOME/.cache/omabump
+user_dir=$HOME/.config/omarchy/omabump
+shell_json=$HOME/.config/omarchy/shell.json
+hosts=(pkgs.omarchy.org x.ai storage.googleapis.com github.com api.github.com)
+packager="Omabump Lab Repo <repo@lab.invalid>"
+
+die() { echo "world: $*" >&2; exit 1; }
+say() { echo "world: $*"; }
+# The lab key named $1 (trusted, untrusted, stranger), by its exact address:
+# a bare "trusted" would also match untrusted@.
+key_fpr() {
+  timeout 30 gpg --homedir "$gnupg" --batch --with-colons --list-keys "<$1@lab.invalid>" </dev/null \
+    | awk -F: '$1 == "fpr" { print $10; exit }'
+}
+sign() { timeout 60 gpg --homedir "$gnupg" --batch --yes --pinentry-mode loopback --passphrase '' -u "$(key_fpr "$1")" "${@:2}" </dev/null; }
+# Runs a root command quietly, showing its output only when it fails.
+quiet_sudo() {
+  local out
+  out=$(timeout 60 sudo -n "$@" 2>&1 </dev/null) || { printf '%s\n' "$out" >&2; die "sudo $* failed"; }
+}
+
+# The vendor's release artifact of version $1, for both architectures the
+# real recipe names: a shell script that says which version it is.
+artifact() {
+  local a
+  mkdir -p "$art_dir"
+  for a in x86_64 aarch64; do
+    [[ -f $art_dir/grok-$1-linux-$a ]] || printf '#!/bin/sh\necho "grok (omabump lab) %s"\n' "$1" >"$art_dir/grok-$1-linux-$a"
+  done
+}
+artifact_sum() { sha256sum <"$art_dir/grok-$1-linux-$2" | cut -d' ' -f1; }
+
+# The real grok-cli PKGBUILD in $1 moved to version $2 and pkgrel $3, its
+# arch checksums those of the lab's artifacts.
+recipe_set() {
+  local f=$1/PKGBUILD
+  artifact "$2"
+  sed -i -e "s/^pkgver=.*/pkgver=$2/" -e "s/^pkgrel=.*/pkgrel=$3/" \
+    -e "s/^sha256sums_x86_64=.*/sha256sums_x86_64=('$(artifact_sum "$2" x86_64)')/" \
+    -e "s/^sha256sums_aarch64=.*/sha256sums_aarch64=('$(artifact_sum "$2" aarch64)')/" "$f"
+}
+
+# The repo's build of grok-cli <ver>-<rel>, made once with makepkg from the
+# real recipe (sources from the lab's artifacts), as Omarchy's CI would.
+built() {
+  local ver=${1%-*} rel=${1##*-} out dir
+  out=$lab/built/$pkg-$1-x86_64.pkg.tar.zst
+  if [[ ! -f $out ]]; then
+    dir=$(mktemp -d "$lab/tmp/build.XXXXXX")
+    cp -a "$lab/upstream/pkgbuilds/$pkg/." "$dir/"
+    rm -rf "$dir/.omarchy"
+    recipe_set "$dir" "$ver" "$rel"
+    (cd "$dir" && PACKAGER=$packager PKGDEST=$lab/built SRCDEST=$dir BUILDDIR=$dir/b \
+      timeout 300 makepkg -f --nodeps --noconfirm >"$dir/makepkg.log" 2>&1) \
+      || { cat "$dir/makepkg.log" >&2; die "makepkg of $pkg $1 failed"; }
+    rm -rf "$dir"
+  fi
+  echo "$out"
+}
+
+# The repo with exactly one grok-cli, <ver-rel>, signed as $2 says.
+publish() {
+  local file name sig how=${2:-ok}
+  file=$(built "$1")
+  name=${file##*/}
+  rm -rf "$repo_dir"
+  mkdir -p "$repo_dir"
+  cp "$file" "$repo_dir/$name"
+  sig=$repo_dir/$name.sig
+  case $how in
+    ok|tamper) sign trusted --detach-sign --no-armor -o "$sig" "$repo_dir/$name" ;;
+    # A good signature of another file: gpg reports BADSIG for this one.
+    badsig) sign trusted --detach-sign --no-armor -o "$sig" "$(built "$base")" ;;
+    nosig) ;;
+    # Good signatures by a key pacman's keyring holds but does not trust,
+    # and by one it does not hold at all.
+    untrusted) sign untrusted --detach-sign --no-armor -o "$sig" "$repo_dir/$name" ;;
+    stranger) sign stranger --detach-sign --no-armor -o "$sig" "$repo_dir/$name" ;;
+    armored) sign trusted --detach-sign --armor -o "$sig" "$repo_dir/$name" ;;
+    *) die "publish: unknown signing '$how'" ;;
+  esac
+  (cd "$repo_dir" && repo-add -q omarchy.db.tar.gz "$name" >/dev/null) || die "repo-add failed"
+  # The database's sha256 is the real file's; the bytes served change after.
+  [[ $how != tamper ]] || printf 'tampered' >>"$repo_dir/$name"
+  return 0
+}
+
+install_built() {
+  local now file
+  now=$(pacman -Q "$pkg" 2>/dev/null | cut -d' ' -f2) || now=""
+  [[ $now == "$1" ]] && return 0
+  file=$(built "$1")
+  timeout 120 sudo -n pacman -U --noconfirm "$file" >/dev/null </dev/null || die "pacman -U $file failed"
+}
+
+set_build_ahead() {
+  local tmp
+  tmp=$(mktemp "$shell_json.lab.XXXXXX")
+  jq --arg id "$plugin_id" --argjson on "$1" '(.. | objects | select(.id? == $id)) |= (.buildAhead = $on)' "$shell_json" >"$tmp"
+  mv -f "$tmp" "$shell_json"
+}
+
+set_pin() {
+  local commit ref
+  case $1 in
+    main) commit=$(<"$lab/state/main.sha") ref=refs/heads/master ;;
+    lagging) commit=$(<"$lab/state/lagging.sha") ref=refs/heads/lagging ;;
+    # A well-formed commit the fake GitHub does not have.
+    bogus) commit=0123456789abcdef0123456789abcdef01234567 ref=refs/heads/master ;;
+    *) die "pin: main, lagging or bogus" ;;
+  esac
+  mkdir -p "$user_dir"
+  jq -n --arg c "$commit" --arg r "$ref" '{omarchyPkgs: {commit: $c, ref: $r}}' >"$user_dir/pins.json"
+}
+
+# The fake omacom/omarchy-pkgs: the real bin/sync-upstream and helpers/ of
+# the pinned commit and the real grok-cli recipe at the base version.
+#   master   the recipe as Omarchy has it (an upstream regex watch on
+#            https://x.ai/cli/stable)
+#   lagging  the same recipe moved to an upstream.sh hook that reaches only
+#            the version https://x.ai/cli/lagging names
+make_git() {
+  local work=$lab/tmp/pkgs-work bare=$lab/git/omacom/omarchy-pkgs.git
+  local g=(git -c user.name=lab -c user.email=lab@lab.invalid -c init.defaultBranch=master -c commit.gpgsign=false)
+  rm -rf "$work" "$bare"
+  mkdir -p "$work/pkgbuilds" "${bare%/*}"
+  cp -a "$lab/upstream/bin" "$lab/upstream/helpers" "$work/"
+  cp -a "$lab/upstream/pkgbuilds/$pkg" "$work/pkgbuilds/"
+  recipe_set "$work/pkgbuilds/$pkg" "${base%-*}" "${base##*-}"
+  "${g[@]}" -C "$work" init -q
+  "${g[@]}" -C "$work" add -A
+  "${g[@]}" -C "$work" commit -qm "lab: the pinned tools and the grok-cli recipe at ${base%-*}"
+  "${g[@]}" -C "$work" rev-parse HEAD >"$lab/state/main.sha"
+  "${g[@]}" -C "$work" checkout -qb lagging
+  jq 'del(.upstream)' "$work/pkgbuilds/$pkg/.omarchy/package.json" >"$work/pj" && mv "$work/pj" "$work/pkgbuilds/$pkg/.omarchy/package.json"
+  cat >"$work/pkgbuilds/$pkg/.omarchy/upstream.sh" <<'EOF'
+#!/bin/bash
+# Lab hook: reaches only the release https://x.ai/cli/lagging names.
+set -euo pipefail
+v=$(curl -fsSL https://x.ai/cli/lagging | tr -d '[:space:]')
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+for a in x86_64 aarch64; do
+  curl -fsSL -o "$tmp/$a" "https://storage.googleapis.com/grok-build-public-artifacts/cli/grok-$v-linux-$a"
+done
+jq -n --arg v "$v" --arg x "$(sha256sum <"$tmp/x86_64" | cut -d' ' -f1)" --arg a "$(sha256sum <"$tmp/aarch64" | cut -d' ' -f1)" \
+  '{pkgver: $v, sha256sums: {x86_64: [$x], aarch64: [$a]}}'
+EOF
+  "${g[@]}" -C "$work" add -A
+  "${g[@]}" -C "$work" commit -qm "lab: grok-cli through an upstream.sh hook that lags"
+  "${g[@]}" -C "$work" rev-parse HEAD >"$lab/state/lagging.sha"
+  "${g[@]}" clone -q --bare "$work" "$bare"
+  git -C "$bare" config uploadpack.allowFilter true
+  git -C "$bare" config uploadpack.allowAnySHA1InWant true
+  git -C "$bare" config http.receivepack false
+  rm -rf "$work"
+}
+
+cmd_init() {
+  local u f n
+  u=$(id -un)
+  sudo -n mkdir -p "$lab"
+  sudo -n chown "$u:" "$lab"
+  mkdir -p "$lab"/{ca,gnupg,www,git,built,tmp,state,upstream} "$repo_dir" "${feed_file%/*}" "$art_dir" "$www/github.com"
+  chmod 700 "$gnupg"
+
+  # 1. The real recipe tools, from GitHub, before github.com points here.
+  if [[ ! -x $lab/upstream/bin/sync-upstream ]]; then
+    say "fetching omarchy-pkgs ${pin:0:12} (bin/sync-upstream, helpers/, pkgbuilds/$pkg)"
+    rm -rf "$lab/tmp/up.git"
+    git init -q --bare "$lab/tmp/up.git"
+    timeout 300 git -C "$lab/tmp/up.git" fetch -q --depth 1 --filter=blob:none https://github.com/omacom/omarchy-pkgs.git "$pin" </dev/null
+    git -C "$lab/tmp/up.git" archive "$pin" bin/sync-upstream helpers "pkgbuilds/$pkg" | tar -x -C "$lab/upstream"
+    rm -rf "$lab/tmp/up.git"
+  fi
+
+  # 2. A throwaway CA the guest trusts, and the server's certificate.
+  if [[ ! -f $lab/ca/server.pem ]]; then
+    say "making the lab CA"
+    openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=Omabump Lab CA" \
+      -keyout "$lab/ca/ca.key" -out "$lab/ca/ca.pem" \
+      -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign 2>/dev/null
+    openssl req -newkey rsa:2048 -nodes -subj "/CN=omabump-lab" -keyout "$lab/ca/server.key" -out "$lab/ca/server.csr" 2>/dev/null
+    printf 'subjectAltName=%s\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n' \
+      "$(printf 'DNS:%s,' "${hosts[@]}" | sed 's/,$//')" >"$lab/ca/ext"
+    openssl x509 -req -days 825 -in "$lab/ca/server.csr" -CA "$lab/ca/ca.pem" -CAkey "$lab/ca/ca.key" \
+      -CAcreateserial -extfile "$lab/ca/ext" -out "$lab/ca/server.pem" 2>/dev/null
+  fi
+  # trust refuses a certificate it already stores.
+  if ! timeout 30 trust list --filter=ca-anchors </dev/null | grep -qx '    label: Omabump Lab CA'; then
+    quiet_sudo trust anchor --store "$lab/ca/ca.pem"
+  fi
+
+  # 3. Signing keys: trusted (lsigned in pacman's keyring, as Omarchy's key
+  # is), untrusted (in the keyring, not signed) and stranger (not in it).
+  for u in trusted untrusted stranger; do
+    if [[ -z $(key_fpr "$u" 2>/dev/null) ]]; then
+      timeout 60 gpg --homedir "$gnupg" --batch --passphrase '' --quick-gen-key "Omabump Lab $u <$u@lab.invalid>" ed25519 sign never \
+        </dev/null 2>/dev/null || die "gpg could not make the $u key"
+    fi
+    key_fpr "$u" >"$lab/state/$u.fpr"
+  done
+  for u in trusted untrusted; do
+    timeout 30 gpg --homedir "$gnupg" --batch --export "$(<"$lab/state/$u.fpr")" </dev/null >"$lab/state/$u.pub"
+    quiet_sudo pacman-key --add "$lab/state/$u.pub"
+  done
+  quiet_sudo pacman-key --lsign-key "$(<"$lab/state/trusted.fpr")"
+
+  # 4. The server, as a unit that comes back after a reboot (snapshots).
+  f=$(mktemp)
+  cat >"$f" <<EOF
+[Unit]
+Description=Omabump lab fake internet
+After=network.target
+
+[Service]
+User=$(id -un)
+ExecStart=/usr/bin/python3 -I $lab/bin/server.py $lab
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  sudo -n install -m 0644 "$f" /etc/systemd/system/omabump-lab.service
+  rm -f "$f"
+  quiet_sudo systemctl daemon-reload
+  quiet_sudo systemctl enable -q omabump-lab.service
+  quiet_sudo systemctl restart omabump-lab.service
+
+  # 5. The plugin's hosts point at it.
+  f=$(mktemp)
+  grep -v '# omabump-lab$' /etc/hosts >"$f" || true
+  for u in "${hosts[@]}"; do printf '127.0.0.1 %s # omabump-lab\n' "$u" >>"$f"; done
+  sudo -n install -m 0644 "$f" /etc/hosts
+  rm -f "$f"
+  jq -r .version "$plugin_dir/manifest.json" >"$www/github.com/self-version"
+  n=0
+  until [[ $(curl -s --max-time 5 -o /dev/null -w '%{http_code}' https://github.com/vladkarok/omabump/releases/latest 2>/dev/null) == 302 ]]; do
+    (( ++n < 20 )) || die "the lab server does not answer as github.com"
+    sleep 3
+  done
+
+  # 6. The fake omarchy-pkgs, the base package, installed.
+  make_git
+  "$0" reset
+  say "init done: grok-cli $(pacman -Q $pkg | cut -d' ' -f2) installed, omarchy-pkgs master $(cut -c1-12 "$lab/state/main.sha")"
+}
+
+cmd_reset() {
+  local f
+  rm -f "$www/x.ai/cli/"*.status "$repo_dir"/*.status "$lagging_file"
+  artifact "${base%-*}"
+  printf '%s\n' "${base%-*}" >"$feed_file"
+  publish "$base" ok
+  install_built "$base"
+  # The plugin's own state and cache, as on a machine that never ran it,
+  # under the check lock: a timed check of the guest's shell that is still
+  # running would otherwise write the old status.json back.
+  mkdir -p "$state_dir"
+  timeout 700 flock -w 660 "$state_dir/.check.lock" \
+    rm -f "$state_dir"/status.json "$state_dir"/notified.json "$state_dir"/seen.json </dev/null
+  rm -rf "$cache_dir"/{packages,build,sources,scratch,staged-left,omarchy-pkgs} "$cache_dir"/gnupg.*
+  for f in /var/cache/omabump/*; do [[ -e $f ]] && sudo -n rm -f -- "$f"; done
+  # Every shipped app hidden but grok-cli: its rows would read the real
+  # vendors' feeds and look for themselves in the lab's repo.
+  mkdir -p "$user_dir"
+  jq --arg keep "$pkg" '[.[] | select(.pkg != $keep) | {pkg, disabled: true}]' "$plugin_dir/apps.json" >"$user_dir/apps.json"
+  set_pin main
+  set_build_ahead false
+  jq -r .version "$plugin_dir/manifest.json" >"$www/github.com/self-version"
+}
+
+cmd=${1:-}
+shift || true
+case $cmd in
+  init) cmd_init ;;
+  reset) cmd_reset ;;
+  feed) artifact "$1"; printf '%s\n' "$1" >"$feed_file"; rm -f "$feed_file.status" ;;
+  feed-raw) printf '%s\n' "$1" >"$feed_file"; rm -f "$feed_file.status" ;;
+  feed-status) printf '%s\n' "$1" >"$feed_file.status" ;;
+  lagging) artifact "$1"; printf '%s\n' "$1" >"$lagging_file" ;;
+  publish) publish "$1" "${2:-ok}" ;;
+  repo-status) printf '%s\n' "$1" >"$repo_dir/omarchy.db.status" ;;
+  install) install_built "$1" ;;
+  build-ahead) set_build_ahead "$1" ;;
+  pin) set_pin "$1" ;;
+  *) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 2 ;;
+esac

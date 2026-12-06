@@ -1,0 +1,621 @@
+#!/bin/bash
+# End-to-end tests of Omabump in a disposable lab VM: the real, unmodified
+# plugin code against a fake world (Omarchy's pacman repo, grok-cli's vendor
+# feed and artifacts, omacom/omarchy-pkgs on GitHub), so that update windows
+# happen on demand. See tests/e2e/README.md.
+#
+#   tests/e2e/lab up [--rebuild]   the fake world in the guest, from the
+#                                  base snapshot (kept as the lab-world
+#                                  snapshot; --rebuild makes it again)
+#   tests/e2e/lab reset [--snapshot]
+#                                  back to the world's baseline: undone in
+#                                  place, or with --snapshot from lab-world
+#   tests/e2e/lab run [scenario...]  run scenarios (all by default); prints
+#                                  TAP, writes .tests/e2e/summary.json
+#   tests/e2e/lab list             the scenarios
+#   tests/e2e/lab down             the guest back to the base snapshot
+#
+# Runs on the host. Touches nothing on the host but the worktree's
+# .tests/e2e and the guest's disk snapshots; the guest is disposable.
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/../.." && pwd)
+vm_host=${OMABUMP_LAB_HOST:-omarchy-vm}
+domain=${OMABUMP_LAB_DOMAIN:-oskar}
+disk=${OMABUMP_LAB_DISK:-$HOME/.local/share/omarchy-vm/osk-omarchy.qcow2}
+base_snap=base-0.3.1
+world_snap="lab-world"
+lab=/srv/omabump-lab
+plugin_rel=.config/omarchy/plugins/io.github.vladkarok.omabump
+status_rel=.local/state/omarchy/plugins/io.github.vladkarok.omabump/status.json
+out_dir=$root/.tests/e2e
+pkg=grok-cli
+
+ssh_opts=(-o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=10 -o ControlMaster=auto
+  -o "ControlPath=${XDG_RUNTIME_DIR:-/tmp}/omabump-lab-%C" -o ControlPersist=120)
+
+die() { echo "lab: $*" >&2; exit 1; }
+note() { echo "lab: $*" >&2; }
+
+# --- the guest ---------------------------------------------------------------
+
+# Runs the bash command $1 in the guest, never reading the host's stdin.
+g() { timeout "${g_timeout:-300}" ssh "${ssh_opts[@]}" "$vm_host" "bash -c $(printf %q "$1")" </dev/null; }
+ssh_close() { timeout 10 ssh "${ssh_opts[@]}" -O exit "$vm_host" </dev/null >/dev/null 2>&1 || true; }
+world() { g "$lab/bin/world $(printf '%q ' "$@")"; }
+
+virsh_() { timeout 60 virsh -c qemu:///session "$@" </dev/null; }
+vm_state() { virsh_ domstate "$domain" 2>/dev/null | head -n1; }
+vm_wait_ssh() {
+  local n=0
+  until timeout 5 ssh -o BatchMode=yes -o ConnectTimeout=3 "$vm_host" true </dev/null >/dev/null 2>&1; do
+    (( ++n < 100 )) || die "no ssh to $vm_host after 5 minutes"
+    sleep 3
+  done
+}
+vm_stop() {
+  local n=0
+  ssh_close
+  [[ $(vm_state) != running ]] || timeout 30 ssh -o BatchMode=yes -o ConnectTimeout=5 "$vm_host" 'sudo -n systemctl poweroff' </dev/null >/dev/null 2>&1 || true
+  until [[ $(vm_state) == "shut off" ]]; do
+    (( ++n < 100 )) || die "$domain did not shut off within 5 minutes"
+    sleep 3
+  done
+}
+vm_start() {
+  [[ $(vm_state) == running ]] || virsh_ start "$domain" >/dev/null
+  vm_wait_ssh
+}
+# qemu-img only ever runs on the domain's own disk, with the domain shut off.
+disk_idle() {
+  [[ $(vm_state) == "shut off" ]] || die "refusing qemu-img on a running domain"
+  virsh_ domblklist "$domain" --details | awk '$2 == "disk" { print $4 }' | grep -qxF -- "$disk" \
+    || die "$disk is not a disk of $domain; refusing qemu-img"
+}
+snap_has() {
+  disk_idle
+  timeout 60 qemu-img snapshot -l "$disk" </dev/null | awk 'NR > 2 { print $2 }' | grep -qxF -- "$1"
+}
+snap_apply() {
+  disk_idle
+  note "reverting the guest disk to $1"
+  timeout 300 qemu-img snapshot -a "$1" "$disk" </dev/null
+}
+snap_save_world() {
+  disk_idle
+  if snap_has "$world_snap"; then timeout 300 qemu-img snapshot -d "$world_snap" "$disk" </dev/null; fi
+  timeout 300 qemu-img snapshot -c "$world_snap" "$disk" </dev/null
+  note "saved the snapshot $world_snap"
+}
+
+# The worktree's plugin code and the lab's guest scripts into the guest.
+push() {
+  g "sudo -n mkdir -p $lab/bin && sudo -n chown \$(id -un): $lab $lab/bin" >/dev/null
+  timeout 120 rsync -a --delete --exclude .git --exclude .claude --exclude .tests \
+    -e "ssh ${ssh_opts[*]}" "$root/" "$vm_host:$plugin_rel/" </dev/null
+  timeout 60 rsync -a -e "ssh ${ssh_opts[*]}" "$here/guest/world" "$here/guest/server.py" "$vm_host:$lab/bin/" </dev/null
+}
+# The lab server running the pushed server.py and answering.
+server_up() {
+  g "sudo -n systemctl restart omabump-lab.service
+     n=0; until [[ \$(curl -s --max-time 5 -o /dev/null -w '%{http_code}' https://x.ai/ 2>/dev/null) != 000 ]]; do
+       (( ++n < 30 )) || exit 1; sleep 1; done" || die "the lab server does not answer in the guest"
+}
+world_present() { g "test -x $lab/bin/world && test -f $lab/state/main.sha"; }
+
+# --- commands ----------------------------------------------------------------
+
+cmd_up() {
+  local rebuild=0 t0=$SECONDS
+  [[ ${1:-} != --rebuild ]] || rebuild=1
+  vm_stop
+  if (( ! rebuild )) && snap_has "$world_snap"; then
+    snap_apply "$world_snap"
+    vm_start
+    push
+    server_up
+  else
+    snap_apply "$base_snap"
+    vm_start
+    push
+    g_timeout=900 g "$lab/bin/world init" || die "world init failed"
+    vm_stop
+    snap_save_world
+    vm_start
+    server_up
+  fi
+  note "up in $(( SECONDS - t0 )) s"
+}
+
+cmd_reset() {
+  if [[ ${1:-} == --snapshot ]]; then
+    vm_stop
+    snap_apply "$world_snap"
+    vm_start
+    push
+    server_up
+  else
+    world_present || die "no lab world in the guest; run: tests/e2e/lab up"
+    world reset >/dev/null
+  fi
+}
+
+cmd_down() {
+  vm_stop
+  snap_apply "$base_snap"
+  vm_start
+}
+
+# --- assertions --------------------------------------------------------------
+
+tap_n=0 sc_name="" sc_fail=0 sc_cmds=() sc_todo=() sc_failed=() sc_start=0 sc_n=0
+OUT="" RC=0 ROW="{}" STATUS="{}" MARK=0
+results=()
+
+begin() {
+  sc_name=$1 sc_fail=0 sc_cmds=() sc_todo=() sc_failed=() sc_start=$SECONDS sc_n=0
+  mkdir -p "$out_dir/logs/$sc_name"
+  echo "# $sc_name: $2"
+  g ": >$lab/access.log"
+  setup reset
+}
+finish() {
+  local cmds todo failed
+  cmds=$(printf '%s\n' "${sc_cmds[@]}" | jq -sc 'map(select(. != null))')
+  todo=$(printf '%s\n' "${sc_todo[@]}" | jq -Rsc 'split("\n") | map(select(. != ""))')
+  failed=$(printf '%s\n' "${sc_failed[@]}" | jq -Rsc 'split("\n") | map(select(. != ""))')
+  results+=("$(jq -cn --arg name "$sc_name" --argjson fail "$sc_fail" --argjson s "$(( SECONDS - sc_start ))" \
+    --argjson cmds "$cmds" --argjson failed "$failed" --argjson todo "$todo" \
+    '{scenario: $name, result: (if $fail == 0 then "pass" else "fail" end), seconds: $s,
+      commands: $cmds, failedAssertions: $failed, knownPluginIssues: $todo}')")
+}
+
+indent() { local l; while IFS= read -r l; do printf '#   %s\n' "$l"; done; }
+# 0 when the command succeeds, else 1: the first argument of tap and todo.
+holds() { if "$@"; then echo 0; else echo 1; fi; }
+contains() { [[ $1 == *"$2"* ]]; }
+# One TAP line: $1 0 for a pass, $2 the description, $3 diagnostics.
+tap() {
+  tap_n=$(( tap_n + 1 ))
+  if (( $1 == 0 )); then
+    echo "ok $tap_n - $sc_name: $2"
+  else
+    echo "not ok $tap_n - $sc_name: $2"
+    [[ -z ${3:-} ]] || indent <<<"$(head -n 15 <<<"$3")"
+    sc_fail=1 sc_failed+=("$2")
+  fi
+}
+# A suspected plugin bug: reported as TAP TODO, never failing the scenario.
+todo() {
+  tap_n=$(( tap_n + 1 ))
+  if (( $1 == 0 )); then
+    echo "ok $tap_n - $sc_name: $2 # TODO plugin: passes now"
+  else
+    echo "not ok $tap_n - $sc_name: $2 # TODO plugin"
+    [[ -z ${3:-} ]] || indent <<<"$(head -n 8 <<<"$3")"
+    sc_todo+=("$2")
+  fi
+}
+
+# World setup in the guest. A failure is the harness's, and fails the
+# scenario with what the world said.
+setup() {
+  local out rc=0
+  out=$(world "$@" 2>&1) || rc=$?
+  printf '$ world %s\n%s\n' "$*" "$out" >>"$out_dir/logs/$sc_name/world.log"
+  (( rc == 0 )) || tap 1 "setup: world $*" "$out"
+}
+
+# A plugin command, run in the plugin's directory in the guest: sets OUT
+# (stdout and stderr) and RC, and records it for summary.json.
+plug() {
+  local t0=$SECONDS
+  sc_n=$(( sc_n + 1 ))
+  RC=0
+  OUT=$(g_timeout=900 g "cd ~/$plugin_rel && $1" 2>&1) || RC=$?
+  printf '$ %s\n%s\n[exit %s]\n' "$1" "$OUT" "$RC" >"$out_dir/logs/$sc_name/$(printf %02d "$sc_n").log"
+  sc_cmds+=("$(jq -cn --arg c "$1" --argjson rc "$RC" --argjson s "$(( SECONDS - t0 ))" '{cmd: $c, exit: $rc, seconds: $s}')")
+}
+check() { plug "bin/omabump-check --no-notify --wait"; row_read; }
+update() { plug "yes | bin/omabump-install $pkg"; }
+build() { plug "yes | bin/omabump-install --build $pkg"; }
+
+row_read() {
+  STATUS=$(g "cat ~/$status_rel" 2>/dev/null) || STATUS='{}'
+  ROW=$(jq -c --arg p "$pkg" '[.apps[]? | select(.pkg == $p)][0] // {}' <<<"$STATUS" 2>/dev/null) || ROW='{}'
+}
+field() { jq -r --arg f "$1" '.[$f] | if . == null then "<missing>" else tostring end' <<<"$ROW"; }
+
+expect_rc() { tap $(( RC != $1 )) "exit $1${2:+ ($2)}" "got exit $RC; output tail:"$'\n'"$(tail -n 8 <<<"$OUT")"; }
+# Every check goes through holds: a bare failing test before `tap $?`
+# would end the run under set -e before the not-ok line.
+expect_out() { tap "$(holds contains "$OUT" "$1")" "output says: $1" "$(tail -n 8 <<<"$OUT")"; }
+expect_eq() { tap "$(holds test "$1" == "$2")" "$3" "got '$1', want '$2'"; }
+expect_row() {
+  local f
+  for f in "$@"; do
+    expect_eq "$(field "${f%%=*}")" "${f#*=}" "row ${f%%=*} = ${f#*=}"
+  done
+}
+expect_row_has() { tap "$(holds contains "$(field "$1")" "$2")" "row $1 mentions: $2" "got '$(field "$1")'"; }
+expect_installed() { expect_eq "$(g "pacman -Q $pkg 2>/dev/null | cut -d' ' -f2")" "$1" "pacman -Q $pkg is $1"; }
+expect_packager() {
+  local p
+  p=$(g "LC_ALL=C pacman -Qi $pkg | sed -n 's/^Packager *: //p'")
+  if [[ $1 == repo ]]; then expect_eq "$p" "Omabump Lab Repo <repo@lab.invalid>" "installed package is the repo's signed build"
+  else tap "$(holds test "$p" != "Omabump Lab Repo <repo@lab.invalid>")" "installed package is a local build (Packager: $p)"; fi
+}
+log_mark() { MARK=$(g "wc -l </var/log/pacman.log"); }
+log_since() { g "tail -n +$(( MARK + 1 )) /var/log/pacman.log"; }
+expect_log() {
+  local lines
+  lines=$(log_since)
+  tap "$(holds contains "$lines" "$1")" "pacman.log: $1" "$(tail -n 5 <<<"$lines")"
+}
+# No package went in or out (pacman may still have run and been told no).
+expect_no_transaction() {
+  local lines
+  lines=$(log_since | grep -E "\[ALPM\] (installed|upgraded|downgraded|reinstalled|removed) $pkg " || true)
+  tap "$(holds test -z "$lines")" "pacman.log: no $pkg transaction" "$lines"
+}
+# pacman was never started: the run refused before sudo.
+expect_pacman_not_run() {
+  local lines
+  lines=$(log_since | grep -F "[PACMAN] Running" || true)
+  tap "$(holds test -z "$lines")" "pacman.log: pacman never ran" "$lines"
+}
+# Files left in the guest matching the find expression $2 under $1 (an
+# absolute path, or one relative to the guest's home).
+expect_none() {
+  local left dir=$1
+  # Relative: find runs in the guest home (ssh starts there).
+  [[ $dir == /* ]] || dir="./$dir"
+  left=$(g "find $dir -mindepth 1 ${2:-} 2>/dev/null | head -n 5" || true)
+  tap "$(holds test -z "$left")" "nothing left: $1${2:+ $2}" "$left"
+}
+expect_staging_empty() { expect_none /var/cache/omabump; }
+expect_clone_clean() {
+  local want head dirty
+  want=$(g "cat $lab/state/$1.sha")
+  head=$(g "git -C ~/.cache/omabump/omarchy-pkgs rev-parse HEAD" 2>&1 || true)
+  dirty=$(g "git -C ~/.cache/omabump/omarchy-pkgs status --porcelain" 2>&1 || true)
+  expect_eq "$head" "$want" "omarchy-pkgs clone is back at the $1 pin"
+  tap "$(holds test -z "$dirty")" "omarchy-pkgs clone has no changes" "$dirty"
+}
+expect_build_leftovers_none() {
+  expect_none ".cache/omabump" "-maxdepth 1 -name 'gnupg.*'"
+  expect_none ".cache/omabump/build"
+  expect_none ".cache/omabump/scratch"
+  expect_staging_empty
+}
+
+# --- scenarios ---------------------------------------------------------------
+# Every scenario starts from `world reset`: grok-cli 1.0.0-1 installed from
+# the lab repo, the repo at 1.0.0-1, the feed at 1.0.0, buildAhead off, the
+# pin at the fake omarchy-pkgs master, no status.json and no cache.
+
+sc_repo_update() {
+  begin repo-update "the repo has a newer signed package; Update installs it"
+  setup publish 1.1.0-1; setup feed 1.1.0
+  check; expect_rc 0
+  expect_row installed=1.0.0-1 repoVersion=1.1.0-1 vendorVersion=1.1.0 latest=1.1.0 updateAvailable=true installable=true ahead=false error=
+  log_mark
+  update; expect_rc 0
+  expect_out "sha256 matches."
+  expect_out "Signature: good, by Omabump Lab trusted <trusted@lab.invalid>"
+  expect_out "Installed grok-cli 1.1.0-1."
+  expect_installed 1.1.0-1; expect_packager repo
+  expect_log "upgraded grok-cli (1.0.0-1 -> 1.1.0-1)"
+  expect_eq "$(g grok)" "grok (omabump lab) 1.1.0" "grok runs the new version"
+  row_read
+  expect_row installed=1.1.0-1 updateAvailable=false installable=false error=
+  expect_none ".cache/omabump/packages" "-name 'grok-cli*'"
+  expect_staging_empty
+  finish
+}
+
+# $1 scenario, $2 how the world signs or breaks the package, $3 what that
+# is, $4 the refusal.
+repo_refusal() {
+  begin "$1" "the repo's package has $3; Update refuses and installs nothing"
+  setup publish 1.1.0-1 "$2"; setup feed 1.1.0
+  check; expect_rc 0
+  expect_row repoVersion=1.1.0-1 installable=true
+  log_mark
+  update; expect_rc 1
+  expect_out "$4"
+  expect_installed 1.0.0-1
+  expect_no_transaction
+  expect_pacman_not_run
+  expect_staging_empty
+  expect_none ".cache/omabump/packages" "-name '*.part'"
+  if [[ $2 != nosig ]]; then expect_none ".cache/omabump/packages" "-name 'grok-cli*'"; fi
+  finish
+}
+sc_repo_tampered() { repo_refusal repo-tampered tamper "bytes other than the database's sha256" "sha256 of the download is"; }
+sc_repo_badsig() { repo_refusal repo-badsig badsig "a trusted key's signature of another file" "did not verify (gpg exited"; }
+sc_repo_nosig() {
+  repo_refusal repo-nosig nosig "no .sig on the server" \
+    "could not download https://pkgs.omarchy.org/edge/x86_64/grok-cli-1.1.0-1-x86_64.pkg.tar.zst.sig"
+}
+sc_repo_untrusted_key() {
+  repo_refusal repo-untrusted-key untrusted "a good signature by a key in pacman's keyring that it does not trust" \
+    "the signature is good, but its key is not one pacman's keyring trusts"
+}
+sc_repo_unknown_key() { repo_refusal repo-unknown-key stranger "a good signature by a key pacman's keyring lacks" "did not verify (gpg exited"; }
+sc_repo_armored_sig() { repo_refusal repo-armored-sig armored "an armored signature by the trusted key" "the signature is armored"; }
+
+sc_outside_update() {
+  begin outside-update "something else installs the repo's update (omarchy update); the panel follows without a check"
+  setup publish 1.1.0-1; setup feed 1.1.0
+  check; expect_row updateAvailable=true installable=true
+  setup install 1.1.0-1
+  plug "bin/omabump-check --local"; expect_rc 0
+  row_read
+  expect_row installed=1.1.0-1 updateAvailable=false installable=false
+  log_mark
+  update; expect_rc 0
+  expect_out "Grok CLI 1.1.0-1 is already installed; nothing to do."
+  expect_no_transaction
+  expect_pacman_not_run
+  finish
+}
+
+sc_ahead_build_off() {
+  begin ahead-build-off "the vendor is ahead of the repo, buildAhead off; Build now refuses"
+  setup feed 1.2.0
+  check; expect_rc 0
+  expect_row ahead=true updateAvailable=true installable=false held=true latest=1.2.0 versionFrom=feed repoVersion=1.0.0-1 error=
+  expect_row_has note "Not in Omarchy's repo yet"
+  expect_none ".cache/omabump/omarchy-pkgs"
+  expect_eq "$(g "grep -c omarchy-pkgs.git $lab/access.log" || true)" 0 "no omarchy-pkgs fetch with buildAhead off"
+  log_mark
+  build; expect_rc 1
+  expect_out "Build now is off."
+  update; expect_rc 1
+  expect_out "Omarchy's repo has 1.0.0-1, not the 1.2.0 the vendor's feed shows; Update cannot install it yet."
+  expect_installed 1.0.0-1
+  expect_no_transaction; expect_pacman_not_run
+  expect_none ".cache/omabump/omarchy-pkgs"
+  finish
+}
+
+sc_build_now() {
+  begin build-now "the vendor is ahead, buildAhead on; Build now builds and installs it"
+  setup feed 1.2.0; setup build-ahead true
+  check; expect_rc 0
+  expect_row ahead=true buildable=true buildNote= latest=1.2.0 installable=false error=
+  expect_eq "$(jq -r .omarchyPkgs.commit <<<"$STATUS")" "$(g "cat $lab/state/main.sha")" "status.json names the user-pinned commit"
+  log_mark
+  build; expect_rc 0
+  expect_out "omarchy-pkgs pinned at $(g "cat $lab/state/main.sha"), checked out detached"
+  expect_out "Recipe builds grok-cli 1.2.0-1"
+  expect_out "The package is not signed by Omarchy."
+  expect_installed 1.2.0-1; expect_packager local
+  expect_log "upgraded grok-cli (1.0.0-1 -> 1.2.0-1)"
+  expect_eq "$(g grok)" "grok (omabump lab) 1.2.0" "grok runs the built version"
+  row_read
+  expect_row installed=1.2.0-1 updateAvailable=false ahead=false buildable=false error=
+  expect_clone_clean main
+  expect_build_leftovers_none
+  expect_none ".cache/omabump/packages" "-name 'grok-cli*'"
+  check; expect_rc 0
+  expect_row installed=1.2.0-1 updateAvailable=false installable=false ahead=false latest=1.2.0
+  finish
+}
+
+lagging() {
+  local name=$1 repo=$2 reach=$3 msg=$4
+  begin "$name" "the vendor is at 1.2.0, the recipe's hook reaches only $reach; Build now refuses"
+  setup pin lagging; setup lagging "$reach"
+  [[ $repo == 1.0.0-1 ]] || setup publish "$repo"
+  setup feed 1.2.0; setup build-ahead true
+  check; expect_rc 0
+  expect_row ahead=true buildable=true repoVersion="$repo"
+  log_mark
+  build; expect_rc 1
+  expect_out "Recipe builds grok-cli $reach-1"
+  expect_out "$msg"
+  expect_installed 1.0.0-1
+  expect_no_transaction; expect_pacman_not_run
+  expect_clone_clean lagging
+  expect_build_leftovers_none
+  finish
+}
+sc_recipe_lags_repo() {
+  lagging recipe-lags-repo 1.1.0-1 1.1.0 \
+    "omarchy-pkgs' recipe reaches 1.1.0-1, and Omarchy's repo has 1.1.0-1 already; use Update instead"
+}
+sc_recipe_lags_installed() {
+  lagging recipe-lags-installed 1.0.0-1 1.0.0 \
+    "omarchy-pkgs' recipe reaches 1.0.0-1, not the 1.2.0 the vendor's feed shows; Build now cannot install it yet."
+}
+
+sc_feed_broken() {
+  begin feed-broken "the vendor feed is unreachable or garbage"
+  # With the repo answering, a failed feed is no failure (repo_derive): the
+  # row reads from the repo and must not invent an update.
+  # So error= is asserted: that design, not "the row carries an error".
+  setup feed-status 503
+  check; expect_rc 0
+  expect_row updateAvailable=false ahead=false latest=1.0.0-1 versionFrom=repo vendorVersion= error=
+  setup feed-raw "<html>moved</html>"
+  check; expect_rc 0
+  expect_row updateAvailable=false ahead=false vendorVersion= error=
+  setup feed-raw "1.2.0 rm -rf"
+  check; expect_rc 0
+  expect_row updateAvailable=false ahead=false vendorVersion= error=
+  # A release seen before stays, marked stale, when the feed then breaks.
+  setup feed 1.2.0
+  check; expect_row ahead=true vendorVersion=1.2.0 stale=false
+  setup feed-status 503
+  check; expect_rc 0
+  expect_row ahead=true vendorVersion=1.2.0 latest=1.2.0 stale=true
+  # Feed and repo both down: the row carries the error, claims nothing.
+  setup reset; setup feed-status 503; setup repo-status 503
+  check; expect_rc 0
+  expect_row_has error "could not fetch Omarchy's repo database"
+  expect_row_has error "could not fetch https://x.ai/cli/stable"
+  expect_row updateAvailable=false installable=false ahead=false latest=
+  finish
+}
+
+sc_repo_outage() {
+  begin repo-outage "the repo database is unreachable"
+  setup publish 1.1.0-1; setup feed 1.1.0
+  check; expect_row repoVersion=1.1.0-1 installable=true ahead=false
+  setup repo-status 503
+  check; expect_rc 0
+  expect_row_has error "could not fetch Omarchy's repo database"
+  expect_row installable=false
+  # The repo had 1.1.0-1 signed; not being able to read it is not "the repo
+  # has no package": the row is not ahead, and shows the release with the
+  # repo's error.
+  tap "$(holds test "$(field ahead)" == false)" "an unreadable repo does not make the row ahead (got ahead=$(field ahead), buildable=$(field buildable))"
+  expect_row buildable=false updateAvailable=true repoFailed=true latest=1.1.0
+  log_mark
+  update; expect_rc 1
+  expect_out "could not fetch Omarchy's repo database from https://pkgs.omarchy.org/edge/x86_64"
+  expect_installed 1.0.0-1
+  expect_no_transaction; expect_pacman_not_run
+  # With buildAhead on, Build now during the outage: the repo may have the
+  # release signed (it had 1.1.0-1 at the last check that could read it),
+  # so the row is not buildable and Build now refuses, building nothing.
+  setup build-ahead true
+  check
+  expect_row ahead=false buildable=false
+  build
+  tap "$(holds test "$RC" -ne 0)" "Build now does not build a release the repo had signed at the last good check (exit $RC)"
+  expect_out "so Omabump cannot tell whether Omarchy's repo already has Grok CLI 1.1.0, signed"
+  tap "$(holds test "$(g "pacman -Q $pkg | cut -d' ' -f2")" == 1.0.0-1)" \
+    "no unsigned local build replaces the repo's signed release (installed: $(g "pacman -Q $pkg | cut -d' ' -f2"))"
+  expect_no_transaction; expect_pacman_not_run
+  finish
+}
+
+sc_repo_catches_up() {
+  begin repo-catches-up "after Build now, the repo publishes the same version, then a pkgrel"
+  setup feed 1.2.0; setup build-ahead true
+  check
+  build; expect_rc 0
+  expect_installed 1.2.0-1
+  setup publish 1.2.0-1
+  check; expect_rc 0
+  expect_row installed=1.2.0-1 repoVersion=1.2.0-1 vendorVersion=1.2.0 updateAvailable=false installable=false ahead=false held=false error=
+  log_mark
+  update; expect_rc 0
+  expect_out "Grok CLI 1.2.0-1 is already installed; nothing to do."
+  expect_no_transaction; expect_pacman_not_run
+  expect_packager local
+  build; expect_rc 0
+  expect_out "Grok CLI 1.2.0-1 is already installed; nothing to do."
+  expect_installed 1.2.0-1
+  expect_no_transaction; expect_pacman_not_run
+  # A rebuild in the repo (pkgrel 2) is an update: the signed build replaces
+  # the local one.
+  setup publish 1.2.0-2
+  check; expect_rc 0
+  expect_row repoVersion=1.2.0-2 updateAvailable=true installable=true ahead=false
+  update; expect_rc 0
+  expect_installed 1.2.0-2; expect_packager repo
+  expect_log "upgraded grok-cli (1.2.0-1 -> 1.2.0-2)"
+  check
+  expect_row installed=1.2.0-2 updateAvailable=false installable=false
+  finish
+}
+
+sc_answer_no() {
+  begin answer-no "the user answers no at pacman's prompt, then retries"
+  setup publish 1.1.0-1; setup feed 1.1.0
+  check
+  log_mark
+  plug "yes n | bin/omabump-install $pkg"; expect_rc 1
+  expect_out "pacman did not install grok-cli 1.1.0-1 (you answered no, or it failed above)"
+  expect_installed 1.0.0-1
+  expect_no_transaction
+  expect_staging_empty
+  expect_eq "$(g "ls ~/.cache/omabump/packages | grep -c '^grok-cli-1.1.0-1'" || true)" 2 "the verified package and its signature stay for a retry"
+  update; expect_rc 0
+  expect_out "Using the download from an earlier run"
+  expect_installed 1.1.0-1
+  expect_none ".cache/omabump/packages" "-name 'grok-cli*'"
+  finish
+}
+
+sc_prepare() {
+  begin prepare "--prepare stops before installing, on Update and on Build now"
+  setup publish 1.1.0-1; setup feed 1.1.0
+  check
+  log_mark
+  plug "bin/omabump-install --prepare $pkg"; expect_rc 0
+  expect_out "Prepared: stopping before the download."
+  expect_none ".cache/omabump/packages" "-name 'grok-cli*'"
+  setup reset; setup feed 1.2.0; setup build-ahead true
+  check
+  plug "bin/omabump-install --prepare --build $pkg"; expect_rc 0
+  expect_out "Recipe builds grok-cli 1.2.0-1"
+  expect_out "Prepared: stopping before makepkg builds."
+  expect_installed 1.0.0-1
+  expect_no_transaction; expect_pacman_not_run
+  expect_clone_clean main
+  expect_build_leftovers_none
+  finish
+}
+
+sc_pin_unreachable() {
+  begin pin-unreachable "the pinned omarchy-pkgs commit does not exist upstream"
+  setup pin bogus; setup feed 1.2.0; setup build-ahead true
+  check; expect_rc 0
+  expect_row ahead=true buildable=false buildNoteFrom=recipe
+  expect_row_has buildNote "Could not fetch omarchy-pkgs: pinned omarchy-pkgs commit 0123456789ab is unreachable"
+  log_mark
+  build; expect_rc 1
+  expect_out "could not fetch omarchy-pkgs"
+  expect_installed 1.0.0-1
+  expect_no_transaction; expect_pacman_not_run
+  expect_build_leftovers_none
+  finish
+}
+
+scenarios=(repo-update repo-tampered repo-badsig repo-nosig repo-untrusted-key repo-unknown-key repo-armored-sig
+  ahead-build-off build-now recipe-lags-repo recipe-lags-installed feed-broken repo-catches-up
+  repo-outage answer-no prepare pin-unreachable outside-update)
+
+cmd_run() {
+  local name t0=$SECONDS failed
+  (( $# )) || set -- "${scenarios[@]}"
+  for name; do
+    [[ " ${scenarios[*]} " == *" $name "* ]] || die "no scenario '$name' (tests/e2e/lab list)"
+  done
+  world_present || die "no lab world in the guest; run: tests/e2e/lab up"
+  rm -rf "$out_dir/logs"
+  mkdir -p "$out_dir/logs"
+  push
+  server_up
+  echo "TAP version 13"
+  for name; do
+    "sc_${name//-/_}"
+  done
+  echo "1..$tap_n"
+  printf '%s\n' "${results[@]}" | jq -s --argjson s "$(( SECONDS - t0 ))" --arg at "$(date -Iseconds)" \
+    --arg commit "$(git -C "$root" rev-parse HEAD)" \
+    '{ranAt: $at, pluginCommit: $commit, seconds: $s,
+      passed: map(select(.result == "pass")) | length, failed: map(select(.result == "fail")) | length,
+      scenarios: .}' >"$out_dir/summary.json"
+  failed=$(jq -r '.failed' "$out_dir/summary.json")
+  echo "# $(jq -r '"\(.passed) passed, \(.failed) failed in \(.seconds) s"' "$out_dir/summary.json"); summary: $out_dir/summary.json"
+  (( failed == 0 ))
+}
+
+usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; }
+
+case ${1:-} in
+  up) shift; cmd_up "$@" ;;
+  reset) shift; cmd_reset "$@" ;;
+  run) shift; cmd_run "$@" ;;
+  list) printf '%s\n' "${scenarios[@]}" ;;
+  down) cmd_down ;;
+  -h|--help|help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac

@@ -53,7 +53,7 @@ A check you ask for with a click or `r` while one runs is not lost: a check that
 
 Between checks, apps also change outside Omabump: Omarchy updates a mise CLI when it launches, and `omarchy update` runs `mise up` and pacman. So the panel rereads the installed versions, offline, when it opens (or runs the full check instead, when one is due) and, while the bar counts an update or a release ahead of the repo, every 5 minutes: with no update shown there is nothing a refresh could take back, and nothing runs between checks. That local refresh reads `pacman -Q`, `mise ls` (offline), Omabump's own `manifest.json` and a self-updating app's AppImage version, as the check reads them; it keeps everything else the last check found, except each row's `icon` and `iconLight`, which it takes from `apps.json` again, and never notifies.
 
-A repo row is derived again by `repo_derive` from the stored `repoVersion` and `vendorVersion` and the installed version, so an install of the repo's package, or of one Build now made, clears the row without a check. Update's and Build now's own reasons (Update off, missing tools) are read again; the recipe's reason (`buildNoteFrom` `recipe`) is kept as the check left it. A version it cannot judge on its own (past the newest known one, a mise tool at another version, an app new since the check or moved between package and AppImage) shows "Not checked yet" and starts one full check. Another package name, or a mise tool that reached the newest known version, shows as read and starts one too. It never moves "checked N min ago" or puts off the next check.
+A repo row is derived again by `repo_derive` from the stored `repoVersion`, `repoFailed` and `vendorVersion` and the installed version, so an install of the repo's package, or of one Build now made, clears the row without a check. Update's and Build now's own reasons (Update off, missing tools) are read again; the recipe's reason (`buildNoteFrom` `recipe`) is kept as the check left it. A version it cannot judge on its own (past the newest known one, a mise tool at another version, an app new since the check or moved between package and AppImage) shows "Not checked yet" and starts one full check. Another package name, or a mise tool that reached the newest known version, shows as read and starts one too. It never moves "checked N min ago" or puts off the next check.
 
 ### IPC
 
@@ -86,10 +86,11 @@ A row:
 | `installedName`, `installed` | what is installed, and under which name; `installed` is empty when the version is unknown |
 | `latest`, `versionFrom` | the newest version the row shows and where it came from (`feed`, `repo`, `mise`) |
 | `repoVersion` | the full version (`[epoch:]pkgver-pkgrel`) Omarchy's repo has of a repo row's package, empty when unknown (no repo, no such package, a database that could not be read) |
+| `repoFailed` | `repoVersion` is empty because Omarchy's repo database could not be read (fetched or parsed), not because the repo lacks the package: the row is then never `ahead`, and the local refresh keeps it so. False on other rows, and missing in a file from an older checker (read as false) |
 | `vendorVersion` | the feed's newest version on a repo row, empty without a feed; kept from the last check when the feed fails |
-| `updateAvailable` | the installed version is behind the repo's, or the row is `ahead` |
+| `updateAvailable` | the installed version is behind the repo's, or the row is `ahead`, or (with `repoFailed`) the vendor's version is newer than the installed one; that row also has the repo's error in `error` |
 | `installable` | Update can run now: the repo's package is newer than the installed one and the route works. A current repo row has `installable: false` |
-| `ahead` | the vendor's version is newer than the installed one and than the repo's upstream version, or the repo has no package |
+| `ahead` | the vendor's version is newer than the installed one and than the repo's upstream version, or the repo is known to have no package: it was read without one, or this machine has no `[omarchy]` repo with an https Server. Never while `repoFailed`: the repo may have that release signed |
 | `buildable` | Build now could run: `ahead`, the entry has `"build": true`, Update is not off, the app is not a self-updating copy, no recipe blocker or hold is known, and the build tools are there. It does not depend on `buildAhead`; with that off no recipe is read |
 | `buildNote`, `buildNoteFrom` | why not, while ahead and not buildable, and which reason that is: `entry`, `off`, `tools` or `recipe` |
 | `held`, `holdClause` | a repo row waiting for Omarchy's repo (`Not in Omarchy's repo yet`) while the repo has an older package; the clause leads `note`, and the local refresh takes exactly it off once the version is installed |
@@ -103,7 +104,7 @@ A row:
 | `selfUpdating` | the app updates itself (see [Self-updating apps](#self-updating-apps)); its `installedName` is the AppImage's or npm package's path as `apps.json` writes it |
 | `icon`, `iconLight` | the marks, from `apps.json` |
 
-0.2.0 added `vendorVersion`, `ahead`, `buildable`, `buildNote` and `buildNoteFrom`, and no longer writes `muted`, `request` and `recipe`, which nothing read. The release after it added `noteParts`, `buildNoteParts` and `omarchyPkgs.noteParts`. `schemaVersion` stays 1. A row the local refresh carries over from an older file lacks the new fields until a check reads it.
+0.2.0 added `vendorVersion`, `ahead`, `buildable`, `buildNote` and `buildNoteFrom`, and no longer writes `muted`, `request` and `recipe`, which nothing read. The release after it added `noteParts`, `buildNoteParts` and `omarchyPkgs.noteParts`, and the release after 0.3.1 `repoFailed`. `schemaVersion` stays 1. A row the local refresh carries over from an older file lacks the new fields until a check reads it.
 
 Meanings that changed in 0.2.0: `latest` is the vendor's version while the row is ahead, else the repo's (by its upstream version when that equals the vendor's), and the repo's alone without a feed. Every packaged app's `source` is `repo` now, and `switchRoute` is true on those rows. `omarchyPkgs.error` fails the check only while an unmuted row is ahead; it used to fail it unless every omarchy row was muted.
 
@@ -207,13 +208,13 @@ What the check records for such a row:
 
 - It reads the database once (at most 8 MB), on the first repo row, and records the repo's full version in each row (`repoVersion`). A machine without the [omarchy] repo, or a repo without the package, has rows with no Update that say why.
 - With a feed, it records the vendor's newest release (`vendorVersion`). `repo_derive` then decides, as the one home of this rule, the fields below.
-- A database that cannot be fetched or read fails a row only when the row shows an update it cannot say Update will install, or when its feed failed too.
+- A database that cannot be fetched or read fails a row only when the row shows an update it cannot say Update will install, or when its feed failed too. Such a row records `repoFailed`: an unknown repo is not a repo without the package, so the row is not ahead and Build now is not offered for it (the repo may have that release signed). A machine without the [omarchy] repo (or without an https Server for it) is the other case: nothing failed, there is no repo that could have the release, and Build now is offered for the vendor's newer release.
 
 | Fact | Rule |
 |---|---|
-| `updateAvailable` | the repo's package is newer than the installed one (`repo_new`, so a pkgrel counts), or the row is ahead |
+| `updateAvailable` | the repo's package is newer than the installed one (`repo_new`, so a pkgrel counts), or the row is ahead, or the database could not be read and the vendor's release is newer than the installed one (shown with the repo's error) |
 | `installable` (Update) | `repo_new` and the route works (Update not off, its tools there) |
-| `ahead` | `vendor_ahead`: the vendor's release is newer than the installed upstream version and than the repo's upstream version, or the repo has no package |
+| `ahead` | `vendor_ahead`: the vendor's release is newer than the installed upstream version and than the repo's upstream version, or the repo is known to have no package; never while the database could not be read |
 | `latest` | the vendor's version while ahead; else the repo's, by its upstream version when that equals the vendor's; the repo's alone without a feed |
 | `held` | ahead, the repo has an older package and the route works: the note starts `Not in Omarchy's repo yet` |
 
@@ -223,7 +224,7 @@ The row's functions, all in `bin/omabump-common`:
 
 | Function | Does |
 |---|---|
-| `vendor_ahead` | true when the vendor's release is newer than the installed version and than the repo's package |
+| `vendor_ahead` | true when the vendor's release is newer than the installed version and than the repo's package, and the repo's database was read (or there is no such repo here) |
 | `build_why` | sets `build_reason` and `build_from` (`entry`, `off`, `tools`, `recipe`): why Build now could not run, in that order |
 | `repo_derive` | the fields above, from the repo's version, the vendor's, the installed one and `build_why`'s answer |
 | `row_derive` | the rest of a row (switchable, quiet, skipped), calling `repo_derive` for a route whose newest is the repo's |
@@ -247,6 +248,7 @@ Then `install_build` reads the vendor's newest release again (the feed, else `ve
 
 - The repo has a newer package and the vendor is not ahead of it: Build now refuses and says to use Update, which installs the signed package. When the vendor's version is unknown too, it says that as well.
 - The vendor is known and not ahead of what is installed: it ends as under [Already installed](#already-installed).
+- The repo's database could not be read: Build now refuses, `<curl's or the parser's reason>, so Omabump cannot tell whether Omarchy's repo already has <App> <version>, signed; try Build now again once the repo answers`, as the check counts no such row `ahead` (`vendor_ahead`): the repo may have that release signed. A machine with no `[omarchy]` repo with an https Server has no repo to wait for, and builds.
 - The vendor is unknown and the repo has nothing newer: it goes on, and the recipe's sync decides.
 
 When the check reads a recipe: only for a row that is ahead, whose entry has `"build": true`, with Update not off, the build tools present and `buildAhead` on. It then fetches the pinned clone (as before) and reads the recipe's blocker and `min_release_age` as text. With `buildAhead` off it never clones or fetches omarchy-pkgs; the installer fetches it only for a Build now. While an install holds the clone, the check reads no recipe and the row's note says `The omarchy-pkgs clone is busy with an update; Build now reads its recipe when asked`.
@@ -452,6 +454,8 @@ pacman versions are compared with `vercmp`; mise versions are left to mise; a se
 ## Development and tests
 
 `bash tests/run.sh` runs every suite: the bash helpers, whole checks and installs against fake `pacman`, `pacman-conf`, `gpg`, `sudo`, `curl`, `git` and `mise` (no network, no root; Omarchy's repo database is a zstd tar the tests build with bsdtar), the widget's logic in `Model.js` through node (`tests/model.test.mjs`, in English, Ukrainian and Russian, and the catalogs in `i18n/`), the panel's cursor under the pointer and its translator on shells with and without `Commons.Translations` (`tests/tst_pointer.qml`, `tests/tst_strings_*.qml`, offscreen through qmltestrunner), and the weekly workflows' scripts (the pin report, the agent list, the live canary's report). It needs `vercmp` (pacman), `jq` and `python`; without `node` the `Model.js` tests and the runs of `bin/omabump-check` by the command lines `Model.js` builds (`tests/qml.sh`), and without `qt6-declarative` the pointer test, are reported as skipped, except on CI, where they fail. Run it in the foreground: the Ctrl-C tests need a shell that can trap INT. The suite comes in parts, which `tests/run.sh --list` names (`unit`, `model`, `qml`, `check`, `install`, `pin-watch`, `apps-watch`, `live-canary`): `tests/run.sh check install` runs only those two, each from a clean scratch directory, and every part prints its time as it ends. After a change to one file, run the part that tests it (`unit` for `bin/omabump-common`, `model` and `qml` for `Model.js`, `qml` for the QML), then the whole suite before a commit. CI also runs `bash -n` and shellcheck on the scripts and checks that `manifest.json`, `apps.json`, `pins.json` and the catalogs in `i18n/` parse.
+
+`tests/e2e/lab` runs the unmodified scripts end to end in a disposable lab VM, against a fake Omarchy repo, vendor feed and omarchy-pkgs that it controls; it is not part of `tests/run.sh` or CI. [tests/e2e/README.md](../tests/e2e/README.md) says how to run it and what it covers.
 
 ### Live canary
 

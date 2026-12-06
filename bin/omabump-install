@@ -1129,9 +1129,13 @@ install_repo() {
 # showed), and, when it is known, must be ahead of what is installed and
 # of the repo's package (vendor_ahead, the check's rule): once the repo has
 # it, Update installs its signed package instead, and Build now says so. A
-# repo that cannot be read stops nothing here: the build needs none of it.
+# repo whose database cannot be read (repo_state failed) may have it
+# already, signed: the check counts no such row ahead (vendor_ahead's $4),
+# and Build now refuses it here, with that reason, once the vendor is
+# known to be ahead of what is installed or not known at all. A machine
+# without the repo (none) has no signed package to wait for, and builds.
 install_build() {
-  local vendor
+  local vendor have
   require_omarchy_tools
   vendor=$(feed_version "$app" 2>/dev/null) || vendor=$(panel_row vendorVersion)
   version_ok "$vendor" || vendor=""
@@ -1148,6 +1152,11 @@ install_build() {
   # newest is, and check_target whether it is newer than what is installed.
   if [[ -n $vendor && -n $installed ]] && ! vendor_ahead "$installed" "$repo_version" "$vendor"; then
     nothing_newer "$installed" "the vendor's feed gives $vendor now" "it gave at the last check"
+  fi
+  if [[ $repo_state == failed ]]; then
+    have="$label's newest release"
+    [[ -z $vendor ]] || have="$label $vendor"
+    refuse "$repo_error, so Omabump cannot tell whether Omarchy's repo already has $have, signed; try Build now again once the repo answers"
   fi
   build_recipe
 }
