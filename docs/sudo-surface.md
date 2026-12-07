@@ -13,18 +13,40 @@ What counts as a privileged call: a word naming `sudo`, `doas`, `pkexec`, `run0`
 | File | Function | Command | Guard |
 |---|---|---|---|
 | `bin/omabump-install` | `staging_parent` | `sudo install -d -o root -g root -m 0755 -- "$staging_dir"` | Runs only when nothing, not even a dangling link, is at the fixed `/var/cache/omabump`, in `/var/cache`, which only root can write. Then `root_dir_why_not` reads it with `stat` (no link followed) and the run refuses unless it is a directory owned by root and not writable by group or others. |
-| `bin/omabump-install` | `stage_and_install` | `sudo mkdir -m 0755 -- "$run"` | `$run` is `$staging_dir/run.` plus 10 random letters or digits from `mktemp -u`, made only after `staging_parent` has seen `$staging_dir` root's and writable by root alone. mkdir fails on a name that exists, so root never takes over a directory it did not just make. |
+| `bin/omabump-install` | `stage_and_install` | `sudo mkdir -m 0755 -- "$run"` | `$run` is `$staging_dir/run.` plus 10 random letters or digits from `mktemp -u`, checked to have exactly that form (and the package file name to hold only letters, digits and `@._+:~-`) whatever `mktemp` printed, made only after `staging_parent` has seen `$staging_dir` root's and writable by root alone. mkdir fails on a name that exists, so root never takes over a directory it did not just make. |
 | `bin/omabump-install` | `stage_and_install` | `sudo install -o root -g root -m 0644 /dev/stdin "$staged" <&"$src"` | Root copies from a file descriptor you opened, checked through `/proc/self/fd` to be a regular file, so a link or FIFO swapped in for the package cannot make root read something else. The target is the basename of that file inside the run directory root has just made. The copy is root's and checked again (digest, signature on the repo route, `pacman -Qp` name and version, root owners) before pacman. |
 | `bin/omabump-install` | `stage_and_install` | `sudo pacman -U -- "$staged"` | `$staged` is this run's root-owned copy in a directory only root can change, after its checks above and `guard_again` pass; nothing you can write lies on the path. No `--noconfirm`: pacman asks before it installs. |
 | `bin/omabump-install` | `unstage` | `sudo rm -f -d -- "$1" "${1%/*}"` | Its callers (`stage_and_install`, `guard_again`, `require_root_owners`) pass only this run's `$staged`, held in memory, never read from a file. `-d` removes the run directory only when it is empty, and nothing outside it. |
 | `bin/omabump-install` | `on_exit` | `sudo -n rm -f -d -- "$staged_copy" "${staged_copy%/*}" 2>/dev/null </dev/null` | `$staged_copy` is set only in `stage_and_install`, to this run's copy, and cleared when mkdir fails, so a directory the run did not make is never removed. Skipped while pacman may be reading the copy (`pacman_running`). `-n` and `</dev/null`: it never asks for a password. `-d` as in `unstage`. |
-| `bin/omabump-install` | `clear_staged_left` | `sudo rm -f -d -- "$p" "${p%/*}"` | `$p` comes from your record file, so `staged_left_copies` keeps only lines of the form `/var/cache/omabump/run.<10 letters or digits>/<name without a slash, not starting with a dot>`. `staged_copy_unsafe` then reads `$staging_dir` and the run directory with `stat` and needs both root's, not links, and not writable by others, so the path cannot leave root's directories. Nothing runs while pacman's lock file exists. `-d` as in `unstage`. |
-| `bin/omabump-install` | `drop_orphan_link` | `sudo rm -f -- "$link"` | `$link` is `/usr/bin/$pkg`, with `$pkg` the app table's name after `app_id_ok`. It runs only on a symlink that no package owns and whose target the package just installed owns. `/usr/bin` is root's, so nobody else can swap the link between the check and rm, and rm removes the link, not its target. |
+| `bin/omabump-install` | `clear_staged_left` | `sudo rm -f -d -- "$p" "${p%/*}"` | `$p` comes from your record file, so `staged_left_copies` keeps only lines of the form `/var/cache/omabump/run.<10 letters or digits>/<package file name>`, the name of letters, digits and `@._+:~-`, not starting with a dot (`staging_name_re`). The commands printed for you to paste quote the path. `staged_copy_unsafe` then reads `$staging_dir` and the run directory with `stat` and needs both root's, not links, and not writable by others, so the path cannot leave root's directories. Nothing runs while pacman's lock file exists. `-d` as in `unstage`. |
+| `bin/omabump-install` | `drop_orphan_link` | `sudo rm -f -- "$link"` | `$link` is `/usr/bin/$pkg`, with `$pkg` the app table's name after `app_id_ok`. It runs only on a symlink pacman says no package owns ("No package owns"; any other failure of `pacman -Qqo` leaves it) and whose target the package just installed owns. `/usr/bin` is root's, so nobody else can swap the link between the check and rm, and rm removes the link, not its target. |
 | `bin/omabump-install` | `build_and_install` | `mkpkg -sfC` | Indirect: makepkg `-s` runs `sudo pacman -S --asdeps` for build dependencies missing from the system, named by the PKGBUILD at the pinned omarchy-pkgs commit (reviewed with each release), from your configured repositories under pacman's own signature checks. No `--noconfirm`: pacman asks first. Runs only for Build now, with `buildAhead` on, in a terminal. |
+
+## Threat model
+
+In scope, as the marketplace reviewer reads it:
+
+- another local account: it cannot become root or write your files, but can write wherever others may, make links there, and race a run;
+- the network and remote content (feeds, checksums, packages) until a check binds them;
+- what Omabump itself keeps in files you can write (records, caches): each value that reaches a privileged call is checked against what is on disk, not trusted for its spelling.
+
+Out of scope: code already running as you. It does not need Omabump: it can put a `sudo` of its own first on your `PATH`, or alias it in your shell's startup file, and catch your password the next time you type it. So a fake `mktemp`, `gpg` or `pacman` on `PATH`, `LD_PRELOAD`, a hostile `makepkg.conf` (makepkg sources it as bash) or a rewritten feed file in your cache are not attacks on Omabump's sudo. Where blocking one costs one line, Omabump does it anyway (the staging name's form, the orphan link's owner check); it does not build a root helper for them. What you choose to install is yours to choose: an `apps.json` of yours that names a package and its checksum, or Build now with your build settings, installs what you configured, as `sudo pacman -U` on a file of yours would.
+
+## Decisions on the review of 0.3.8 (2026-12-08)
+
+`tests/verify-review` on 2e23e5e gave 11 findings. Fixed: the staging name `mktemp` printed now must have the run directory's form; a `pacman -Qqo` failure other than "No package owns" leaves the orphan link; record file names are limited to package file characters and the printed commands are quoted. Kept, with the reason:
+
+- `gpg`, `pacman-conf`, `timeout`, `readlink` and `pacman` found on `PATH`, any fully trusted key in pacman's keyring accepted: code on your `PATH` is out of scope (above). The keys are the ones pacman itself trusts.
+- The vendor route installs what your `apps.json` names, with the checksum it names, and the feed copy in your cache is read again before install: your configuration, and your files (out of scope).
+- Build now runs makepkg as you, with your makepkg config, and `-s` asks pacman (through makepkg's `PACMAN_AUTH`) for build dependencies: that is how makepkg works for any AUR helper; makepkg refuses to run as root.
+- A record naming another account's run directory: removing it takes that account's own `sudo rm`, which it can run directly.
+- `/var/cache`, `/usr/bin` and their parents writable by others: the system is compromised already; Omabump checks the directories it makes.
+- A sudo still asking for a password after an interrupted run, a pacman that outlives the installer: the copy is recorded, and cleanup waits while pacman's lock file exists.
+- pacman's prompt reads the terminal's stdin, which is yours.
 
 ## Before filing a Verify
 
 1. Run `bash tests/run.sh sudo-surface`. A failure names the call; fix the code or the row.
 2. Run `tests/verify-review` on the commit you will file (HEAD by default). It has Codex review, read-only, the whole files that make privileged calls, with this inventory, against the marketplace reviewer's threat model (`tests/verify-review.prompt`). It takes several minutes.
-3. Fix every finding on a sudo path, or write down in this file why it stays.
+3. Fix every finding on a sudo path, or add it to the decisions above with why it stays.
 4. Rerun `tests/verify-review` on the fix commits before you push them: a fix on a sudo path is new privileged code.

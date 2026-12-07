@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+Fixed
+
+- Update now checks that the staging name `mktemp` gave has the run directory's form before root makes it, and limits recorded staged copies to package file names. The `sudo rm` commands it prints for you to paste are quoted.
+- An orphan link in `/usr/bin` was removed when `pacman -Qqo` failed for any reason; now only when pacman says no package owns it.
+
+Added
+
+- `docs/sudo-surface.md` lists every privileged call with its guard, and the threat model. `bash tests/run.sh sudo-surface` fails on a call the list does not have, and `tests/verify-review` runs a Codex review of those paths before a Verify.
+
 ## 0.3.8 (2026-12-07)
 
 Fixed

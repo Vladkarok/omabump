@@ -81,7 +81,8 @@ field() { sed -n "s/^$1 = //p" <<<"$2"; }
 case $1 in
   -Q) awk -v n="$last" '$1 == n { print; found = 1; exit } END { exit !found }' "$STUB_DB/installed" ;;
   -Qi) cat "$STUB_DB/qi/$last" 2>/dev/null ;;
-  -Qqo) awk -F'\t' -v p="$last" '$1 == p { print $2; found = 1 } END { exit !found }' "$STUB_DB/files" \
+  -Qqo) [[ $last != "${STUB_QO_FAIL:-}" ]] || { echo "error: could not open file /var/lib/pacman/local/ALPM_DB_VERSION" >&2; exit 1; }
+    awk -F'\t' -v p="$last" '$1 == p { print $2; found = 1 } END { exit !found }' "$STUB_DB/files" \
     || { echo "error: No package owns $last" >&2; exit 1; } ;;
   -Qp) [[ -z ${STUB_QP_FAIL:-} || $last != "$STUB_STAGING"/* ]] || { echo "error: cannot read $last" >&2; exit 1; }
     [[ -z ${STUB_QP_STAGED:-} || $last != "$STUB_STAGING"/* ]] || { echo "$STUB_QP_STAGED"; exit 0; }
@@ -624,6 +625,19 @@ for loc in uk_UA.UTF-8 ru_RU.UTF-8; do
     grep -q '^sudo install -o root -g root -m 0644 /dev/stdin ' "$ilog/calls"
 done
 
+# mktemp is whatever PATH finds; a name it gives outside the staging
+# directory, or of another form, never reaches sudo.
+fresh 'testapp 1.0.0-1'
+# shellcheck disable=SC2016 # expanded by the stub
+printf '#!/bin/bash\n[[ $1 == -u ]] || exec %q "$@"\necho %q\n' "$(command -v mktemp)" "$it/elsewhere/run.Evil000001" >"$istubs/mktemp"
+chmod +x "$istubs/mktemp"
+STUB_PACMAN_U=no inst testapp
+rm -f "$istubs/mktemp"
+same "install, mktemp names a directory outside the staging directory: a failure" 1 "$irc"
+says "install, mktemp names a directory outside the staging directory: says so" "is not $istaging/run.<10 letters or digits>/<package file>; nothing was staged"
+no_call "install, mktemp names a directory outside the staging directory: no sudo mkdir" 'sudo mkdir'
+no_call "install, mktemp names a directory outside the staging directory: nothing of it reaches sudo" 'Evil000001'
+
 # Every run stages in a directory of its own: a second one, the staging
 # directory there already, makes a new one and only creates that.
 vfirst=${vstaged%/*}
@@ -976,18 +990,19 @@ mkdir -p "$ileft" "$it/run.Else000001"
 left_copy run.Nest000001/sub x.pkg.tar >/dev/null
 left_copy run.short x.pkg.tar >/dev/null
 left_copy run.Dots000001 .x.pkg.tar >/dev/null
+left_copy run.Semi000001 'x;id.pkg.tar' >/dev/null
 : >"$istaging/oldstyle.pkg.tar"
 printf '%s\n' "$it/victim" "$istaging/../victim" "$istaging/.." "$istaging/run.Dots000001/../../victim" \
   "$istaging/run.Dots000001/.." "$istaging/run.Dots000001/.x.pkg.tar" "$istaging/run.Nest000001/sub/x.pkg.tar" \
   "$istaging/run.short/x.pkg.tar" "$it/run.Else000001/x.pkg.tar" "$istaging/oldstyle.pkg.tar" "$istaging/run.Nest000001/" \
-  >"$ileft/testapp"
+  "$istaging/run.Semi000001/x;id.pkg.tar" >"$ileft/testapp"
 STUB_PACMAN_U=no inst testapp
 vstaged=$(staged_in_run "$vpkg")
 same "install, a record of paths that are no run's copy: only the run's own copy reaches sudo rm" "$(rm_staged "$vstaged")" \
   "$(sed -n 's/^sudo \(rm .*\)/\1/p' "$ilog/calls")"
 no_call "install, a record naming files outside the staging directory: never passed to sudo" 'victim'
 for f in "$it/victim" "$it/run.Else000001/x.pkg.tar" "$istaging/run.Nest000001/sub/x.pkg.tar" "$istaging/run.short/x.pkg.tar" \
-  "$istaging/run.Dots000001/.x.pkg.tar" "$istaging/oldstyle.pkg.tar"; do
+  "$istaging/run.Dots000001/.x.pkg.tar" "$istaging/oldstyle.pkg.tar" "$istaging/run.Semi000001/x;id.pkg.tar"; do
   check "install, a record of paths that are no run's copy: ${f#"$it/"} stays" test -e "$f"
 done
 check "install, a record of paths that are no run's copy: the record goes" test ! -e "$ileft/testapp"
@@ -1077,6 +1092,10 @@ orphan "$itarget"$'\t'other
 STUB_PACMAN_U=ok inst testapp
 no_call "install (vendor): a link to another package's file stays" "rm -f -- $ibin/testapp"
 check "install (vendor): the links that stay are there" test -L "$ibin/testapp"
+orphan "$itarget"$'\t'testapp
+STUB_QO_FAIL=$ibin/testapp STUB_PACMAN_U=ok inst testapp
+no_call "install (vendor): a link pacman -Qqo fails on for another reason than no owner stays" "rm -f -- $ibin/testapp"
+check "install (vendor): and is there" test -L "$ibin/testapp"
 rm -rf "${ibin:?}/testapp" "$it/opt"
 : >"$idb/files"
 

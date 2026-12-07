@@ -74,6 +74,10 @@ source "$here/omabump-common"
 # a run as a command changes none of them: only the tests, which source this
 # file (see the end), set their own afterwards.
 staging_dir=/var/cache/omabump staging_owner=0 pacman_lock=/var/lib/pacman/db.lck bin_dir=/usr/bin
+# A run directory's name, and a staged package file's: letters, digits and
+# what pacman file names hold (an epoch's colon included), nothing a shell
+# reads.
+staging_run_re='^run\.[A-Za-z0-9]{10}$' staging_name_re='^[A-Za-z0-9@_+][A-Za-z0-9@._+:~-]*$'
 prepare=0 switch=0 build=0 action=Update pkg="" app="" label="" staged_left=""
 source="" installed_name="" installed="" target_version=""
 
@@ -228,12 +232,12 @@ rule_ask() {
 # file name> counts, the form stage_and_install makes; other lines do not,
 # nor does a copy older versions staged in $staging_dir itself.
 staged_left_copies() {
-  local p d f lines=() run_re='^run\.[A-Za-z0-9]{10}$' name_re='^[^./][^/]*$'
+  local p d f lines=()
   [[ -f $staged_left ]] || return 0
   mapfile -t lines <"$staged_left"
   for p in "${lines[@]}"; do
     d=${p%/*} f=${p##*/}
-    [[ ${d%/*} == "$staging_dir" && ${d##*/} =~ $run_re && $f =~ $name_re ]] || continue
+    [[ ${d%/*} == "$staging_dir" && ${d##*/} =~ $staging_run_re && $f =~ $staging_name_re ]] || continue
     [[ -e $p || -L $p || -e $d || -L $d ]] || continue
     printf '%s\n' "$p"
   done
@@ -242,7 +246,8 @@ staged_left_copies() {
 # The command that removes the staged copy $1 and then its run directory.
 # rm -d removes a directory only when it is empty: nothing else in it, and
 # nothing outside it, can go.
-unstage_cmd() { echo "sudo rm -f -d -- $1 ${1%/*}"; }
+# Quoted for a shell, as it is printed for you to paste.
+unstage_cmd() { printf 'sudo rm -f -d -- %q %q\n' "$1" "${1%/*}"; }
 
 # Where the recorded copy $1 is not in directories root alone can change
 # (root_dir_why_not, on $staging_dir and then its run directory), says
@@ -278,7 +283,7 @@ clear_staged_left() {
   mapfile -t lines <"$staged_left"
   for p in "${lines[@]}"; do
     [[ ${p%/*} == "$staging_dir" && ${p##*/} == [!.]* && -f $p && ! -L $p ]] || continue
-    echo "omabump: an older Omabump left a staged copy in $p, which this one does not remove; remove it with: sudo rm -f -- $p" >&2
+    echo "omabump: an older Omabump left a staged copy in $p, which this one does not remove; remove it with: sudo rm -f -- $(printf %q "$p")" >&2
   done
   mapfile -t lines < <(staged_left_copies)
   for p in "${lines[@]}"; do
@@ -811,6 +816,10 @@ stage_and_install() {
   # $staging_dir.
   run=$(mktemp -u -- "$staging_dir/run.XXXXXXXXXX") || die "cannot pick a name for the staging directory; nothing was staged"
   staged=$run/${file##*/}
+  # mktemp is whatever PATH finds: root makes only a name of the form the
+  # record accepts, directly in $staging_dir.
+  [[ ${run%/*} == "$staging_dir" && ${run##*/} =~ $staging_run_re && ${file##*/} =~ $staging_name_re ]] \
+    || die "the staging path $(printf %q "$staged") is not $staging_dir/run.<10 letters or digits>/<package file>; nothing was staged"
   # From here on_exit removes the copy and its directory if the run ends
   # early, a copy cut short included, or records the copy while sudo mkdir
   # or sudo install runs; one that fails its check is kept and named
@@ -1101,9 +1110,12 @@ build_recipe() {
 # and the package just installed owns its target. A link that cannot go is
 # named, not fatal: the install itself is done.
 drop_orphan_link() {
-  local link=$bin_dir/$pkg target
+  local link=$bin_dir/$pkg target owner
   [[ -L $link ]] || return 0
-  pacman -Qqo -- "$link" >/dev/null 2>&1 && return 0
+  # Only pacman saying no package owns it counts: any other failure (a
+  # database it cannot read) leaves the link alone.
+  owner=$(pacman -Qqo -- "$link" 2>&1) && return 0
+  [[ $owner == *"No package owns"* ]] || return 0
   target=$(readlink -f -- "$link") || return 0
   [[ $(pacman -Qqo -- "$target" 2>/dev/null) == "$pkg" ]] || return 0
   if (( prepare )); then

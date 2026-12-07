@@ -16,21 +16,19 @@ lists each privileged call with the guard the authors claim for it, and
 docs/internals.md ("Security model", the staged copy steps) describes the
 design. Treat both as claims to check against the code, not as facts.
 
-Threat model. The attacker is any of:
-- another local account on the same machine (it cannot become root and cannot
-  write your files, but can write anywhere world-writable or group-writable it
-  is allowed to, create files and links in /tmp-like and shared directories,
-  and race your process);
-- anything the invoking user can write: files under ~/.cache, ~/.config,
-  ~/.local/state (Omabump's records, locks, caches, apps.json, shell.json,
-  makepkg.conf, curlrc, git config), environment variables, PATH, the current
-  directory, file descriptors, arguments, and the contents of downloads before
-  they are verified. A process running as that user must not be able to turn
-  Omabump's sudo into root doing something it would not otherwise do (writing,
-  reading, removing or installing anything other than the verified package
-  and its own staging files);
-- the network and remote content, to the extent a value from it reaches a
-  privileged call without a check that binds it.
+Threat model: read the "Threat model" section of docs/sudo-surface.md and
+apply it. In short, the attacker is another local account (cannot become root
+or write the user's files, but can write anywhere others may, make links
+there, and race the run), or the network and remote content until a check
+binds it; values Omabump keeps in files the user can write must be checked
+against what is on disk before they reach a privileged call. Code already
+running as the invoking user (fake binaries on PATH, LD_PRELOAD, a sourced
+makepkg.conf, rewritten cache files) is out of scope, because it can replace
+sudo itself; report such a path only when it costs one line to block.
+
+docs/sudo-surface.md also lists decisions on earlier findings. Do not report
+one of those again unless the code it describes changed or you have an
+argument the decision does not answer; then say which decision and why.
 
 Look in particular for:
 - TOCTOU: a check (digest, signature, stat, owner, -f/-L tests, pacman -Qp)
