@@ -818,7 +818,7 @@ for bad in writable link owner; do
   esac
   printf '%s\n' "$vstaged" >"$ileft/testapp"
   owner_env=()
-  [[ $bad != owner ]] || owner_env=(STUB_STAGING_OWNER=0)
+  [[ $bad != owner ]] || owner_env=(STUB_STAGING_OWNER=$(( $(id -u) + 1 )))
   : >"$ilog/calls"
   inst_env+=("${owner_env[@]}")
   STUB_PACMAN_U=no inst testapp
@@ -841,7 +841,7 @@ fresh 'testapp 1.0.0-1'
 mkdir -p "$ileft"
 vstaged=$(left_copy run.Bad0000002 "$vpkg")
 printf '%s\n' "$vstaged" >"$ileft/testapp"
-inst_env+=(STUB_STAGING_OWNER=0)
+inst_env+=(STUB_STAGING_OWNER=$(( $(id -u) + 1 )))
 inst --prepare testapp
 no_call_out() { if grep -qF -- "$2" <<<"$iout"; then fail "$1" "'$2' in: $iout"; else pass "$1"; fi; }
 no_call_out "install --prepare, the staging directory not root's: no sudo rm offered for the recorded copy" "Would run: sudo $(rm_staged "$vstaged")"
