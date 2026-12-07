@@ -282,6 +282,29 @@ check "Model.js reads the selfUpdating field bin/omabump-check writes" \
   grep -q 'function selfUpdating(app) { return !!app && app.selfUpdating === true }' "$root/Model.js"
 same "the rows a check writes (row_json) carry selfUpdating" false "$(qml_row 1.0-1 1.2 0 .selfUpdating)"
 
+# The link to a row's release notes: the checker writes releaseNotes and
+# releaseNotesVersion, and the panel opens the link only by the rule the
+# checker built it by (notes_url_ok, Model.notesUrlOk), for the version
+# the row offers.
+same "the rows a check writes (row_json) carry releaseNotes and releaseNotesVersion" \
+  'https://ex.com/n/1.3?a=1&b=2|1.3' \
+  "$(release_notes='https://ex.com/n/1.3?a=1&b=2' release_notes_version=1.3 qml_row 1.0-1 1.3 0 '"\(.releaseNotes)|\(.releaseNotesVersion)"')"
+check "Model.js reads them" grep -q 'app.releaseNotesVersion' "$root/Model.js"
+check "and Panel.qml opens only the link Model.notesUrl takes" grep -q '^    var url = Model.notesUrl(app)$' "$root/Panel.qml"
+refuse "Panel.qml opens no other link" grep -qE 'openUrlExternally\((app|root|appRow)\.' "$root/Panel.qml"
+if command -v node >/dev/null 2>&1; then
+  notes_samples=(https://ex.com https://ex.com:8443/a?b=1\&c=2#d https://github.com/o/r/releases/tag/v1.2%2B3
+    https://github.com/MoonshotAI/kimi-code/releases/tag/@moonshot-ai/kimi-code@2.9.1 https://ex.com/%2e
+    http://ex.com/ https://localhost/ https://1.2.3.4/ https://ex.0x7f/ https://ex.08/ https://u@ex.com/ 'https://ex.com/a b'
+    "https://ex.com/'" 'https://ex.com/"' 'https://ex.com/<x>' 'https://ex.com/\x' $'https://ex.com/\t' https://ex.com/%
+    https://ex.com/%2 https://ex.com/%25 https://ex.com/%1f https://ex.com/%7F https://ex.com/é 'https://ex.com/{version}'
+    https://-ex.com/ https://ex-.com/ https://ex.com.:1/ "https://ex.com/$(printf 'a%.0s' {1..497})" "https://ex.com/$(printf 'a%.0s' {1..498})" '')
+  notes_bash=$(for u in "${notes_samples[@]}"; do if notes_url_ok "$u"; then echo true; else echo false; fi; done | paste -sd' ')
+  notes_js=$(for u in "${notes_samples[@]}"; do jq -cn --arg u "$u" '[$u]'; done | model_call notesUrlOk | paste -sd' ')
+  same "Model.notesUrlOk takes the links notes_url_ok takes, and no other" "$notes_bash" "$notes_js"
+  check "and takes some, refuses some" test "${notes_bash//true}" != "$notes_bash" -a "${notes_bash//false}" != "$notes_bash"
+fi
+
 # A row without Update has no action at all: the panel starts no agent.
 refuse "the widget starts no coding agent" grep -qE 'omarchy-agent|omabump-prompt' "$root/Main.qml" "$root/Panel.qml"
 # 0.1.13's panel, still loaded after an Update until the shell restarts,

@@ -332,6 +332,16 @@ Panel {
     }
   }
 
+  // The release notes of the row's newer version (n, or the row's button),
+  // in the browser: a link Model.notesUrl checked, which the checker built
+  // from apps.json and the release's tag, never from a feed's document.
+  function openNotes(app) {
+    var url = Model.notesUrl(app)
+    if (url === "") return
+    Qt.openUrlExternally(url)
+    root.close()
+  }
+
   function setActionNote(pkg, note) {
     var notes = {}
     for (var key in actionNotes) notes[key] = actionNotes[key]
@@ -516,7 +526,7 @@ Panel {
         var action = Model.keyAction(t, modifiers, root.settingsOpen, root.cursorActive)
         // A row's own action keeps the cursor on that row, though muting or
         // skipping it takes its action away (Model.cursorIndex).
-        if (["switch", "mute", "skip", "build"].indexOf(action) >= 0) root.cursorMoved = true
+        if (["switch", "mute", "skip", "build", "notes"].indexOf(action) >= 0) root.cursorMoved = true
         if (action === "down" || action === "up") root.cursorKey(action === "down" ? 1 : -1)
         else if (action === "settings") root.showSettings(!root.settingsOpen, true)
         else if (action === "back") root.showSettings(false, false)
@@ -525,6 +535,7 @@ Panel {
         else if (action === "build") root.buildApp(root.selectedApp())
         else if (action === "mute") root.toggleMute(root.selectedApp())
         else if (action === "skip") root.toggleSkip(root.selectedApp())
+        else if (action === "notes") root.openNotes(root.selectedApp())
       }
 
       // The hero and the footer stay put; only the rows scroll.
@@ -1193,6 +1204,7 @@ Panel {
     readonly property bool updatable: Model.updatable(app)
     readonly property bool switchable: Model.switchable(app) && !updatable
     readonly property string buildStep: Model.buildStep(app, checker.buildAhead, root.buildExplained)
+    readonly property bool hasNotes: Model.notesUrl(app) !== ""
     readonly property bool showAction: hasCursor && (updatable || switchable || buildStep !== "")
     readonly property bool muted: Model.isMuted(checker.mutedApps, app)
     readonly property bool quiet: Model.isQuiet(checker.mutedApps, checker.skippedVersions, app)
@@ -1218,6 +1230,7 @@ Panel {
     onSwitchableChanged: hoveredButton = ""
     onBuildStepChanged: hoveredButton = ""
     onHasUpdateChanged: hoveredButton = ""
+    onHasNotesChanged: hoveredButton = ""
 
     hasCursor: root.cursorActive && root.rowIndex === rowIndex
     foreground: root.foreground
@@ -1255,6 +1268,7 @@ Panel {
         if (button === "switch") return Model.switchCard(root.tr, app)
         if (button === "skip") return Model.skipCard(root.tr, checker.skippedVersions, app)
         if (button === "mute") return Model.muteCard(root.tr, checker.mutedApps, app)
+        if (button === "notes") return Model.notesCard(root.tr, app)
         return Model.rowCard(root.tr, app, checker.mutedApps, checker.skippedVersions, checker.pkgsCommit)
       }
     }
@@ -1392,6 +1406,19 @@ Panel {
         fontSize: Style.font.bodySmall
         onHovered: function(on) { appRow.hoverButton("switch", on) }
         onClicked: root.switchApp(appRow.app)
+      }
+
+      // The release notes of the newer version, in the browser. Not beside
+      // both Update and Build now, which leave the name no room: n and the
+      // row's card have them there.
+      PanelActionButton {
+        visible: appRow.hasCursor && appRow.hasNotes && !(appRow.showAction && appRow.updatable && appRow.buildStep !== "")
+        Layout.alignment: Qt.AlignVCenter
+        iconText: "󰧮"
+        foreground: root.dim
+        fontFamily: root.fontFamily
+        onHovered: function(on) { appRow.hoverButton("notes", on) }
+        onClicked: root.openNotes(appRow.app)
       }
 
       PanelActionButton {

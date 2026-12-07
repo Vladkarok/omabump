@@ -125,6 +125,10 @@ test("skippedVersions: a list or a string is nothing", () => {
 // --- mute and skip -------------------------------------------------------------------
 
 const update = row({ pkg: "claude-desktop", label: "Claude", installed: "1.0.0-1", latest: "1.1.0", updateAvailable: true })
+// A row with a newer version and the link to its release notes, as
+// release_notes_url in bin/omabump-common writes it.
+const noted = row({ pkg: "crush-bin", label: "Crush", installed: "0.104.0-1", latest: "0.105.0", updateAvailable: true,
+  releaseNotes: "https://github.com/charmbracelet/crush/releases/tag/v0.105.0", releaseNotesVersion: "0.105.0" })
 const miseUpdate = row({ pkg: "mise:claude", label: "Claude Code", source: "mise", installed: "2.0.0", latest: "2.0.1", versionFrom: "mise", updateAvailable: true })
 
 test("appFor and appName: the listed row, else null and the pkg", () => {
@@ -830,11 +834,48 @@ test("button cards: one short line each, its key first", () => {
   for (const code of shipped()) {
     const t = translator(m, code)
     const texts = [m.buildCard(t, codex, "build"), m.buildCard(t, codex, "explain"), m.buildCard(t, codex, "enable"),
-      m.updateCard(t, repoUpdate), m.switchCard(t, sameVersion), m.skipCard(t, {}, repoUpdate), m.muteCard(t, [], repoUpdate)]
+      m.updateCard(t, repoUpdate), m.switchCard(t, sameVersion), m.skipCard(t, {}, repoUpdate), m.muteCard(t, [], repoUpdate),
+      m.notesCard(t, Object.assign({}, repoUpdate, { releaseNotes: noted.releaseNotes, releaseNotesVersion: repoUpdate.latest }))]
       .map(c => c.lines[0].text)
     for (const text of texts) assert.ok(text.length <= 90, `${code}: "${text}" is ${text.length} characters`)
     assert.ok(/Omarchy/.test(m.buildCard(t, codex, "build").lines[0].text), `${code}: Build now's card says who has not signed it`)
   }
+})
+
+// --- release notes ------------------------------------------------------------------
+
+test("notesUrlOk: https links of plain URL characters only, as notes_url_ok has them", () => {
+  same(["https://github.com/o/r/releases/tag/v1.2%2B3", "https://lmstudio.ai/changelog/lmstudio/lmstudio-v0.4.30",
+    "https://ex.com", "https://ex.com:8443/a?b=1&c=2#d", "https://github.com/o/r/releases/tag/@scope/pkg@1.0", "https://ex.com/%2e",
+    "https://a-b.ex.co/~x/(y)!*,;=:@"].map(u => m.notesUrlOk(u)), [true, true, true, true, true, true, true])
+  same(["http://ex.com/", "https://localhost/", "https://1.2.3.4/", "https://ex.0x7f/", "https://u@ex.com/", "https://ex.com/a b",
+    "https://ex.com/\"x", "https://ex.com/'x", "https://ex.com/<x>", "https://ex.com/\\x", "https://ex.com/\n", "https://ex.com/%",
+    "https://ex.com/%zz", "https://ex.com/%25", "https://ex.com/%0a", "https://ex.com/%5c", "https://ex.com/é", "javascript:alert(1)",
+    "file:///etc/passwd", "https://ex.com/" + "a".repeat(500), "", null, 5].map(u => m.notesUrlOk(u)),
+    Array(23).fill(false))
+})
+
+test("notesUrl: the link while the row's newer version is the one it is for", () => {
+  same(m.notesUrl(noted), "https://github.com/charmbracelet/crush/releases/tag/v0.105.0")
+  // Current, for another version (a newer release than the last link's),
+  // without a version, an odd link, or no row: no link.
+  same([m.notesUrl(Object.assign({}, noted, { updateAvailable: false })), m.notesUrl(Object.assign({}, noted, { latest: "0.106.0" })),
+    m.notesUrl(Object.assign({}, noted, { releaseNotesVersion: "" })), m.notesUrl(Object.assign({}, noted, { releaseNotes: "http://x.com/" })),
+    m.notesUrl(Object.assign({}, noted, { releaseNotes: "https://x.com/<img>" })), m.notesUrl(row({ updateAvailable: true })), m.notesUrl(null)],
+    ["", "", "", "", "", "", ""])
+  // A skipped or muted row keeps it: the version is still newer.
+  same(m.notesUrl(Object.assign({}, noted, { skipped: true })), noted.releaseNotes)
+})
+
+test("release notes: the row's card says n, the button's card the version; the full footer does not", () => {
+  const lines = cardText(m.rowCard(tr, noted, [], {}, ""))
+  same([lines[lines.length - 2].startsWith("Enter "), lines[lines.length - 1]], [true, "n Release notes for 0.105.0, in the browser"])
+  same(cardText(m.rowCard(tr, Object.assign({}, noted, { releaseNotes: "" }), [], {}, "")).some(l => l.startsWith("n ")), false)
+  same([cardText(m.notesCard(tr, noted)), m.notesCard(tr, row({})), m.notesCard(tr, null)],
+    [["n Release notes for 0.105.0, in the browser"], null, null])
+  same([m.notesCard(uk, noted).lines[0].text, m.notesCard(ru, noted).lines[0].text],
+    ["Що нового у 0.105.0: відкрити в браузері", "Что нового в 0.105.0: открыть в браузере"])
+  same(m.hintText(tr, false, noted, 2, [], {}, ""), "Enter update · K skip · m mute · Esc close")
 })
 
 test("cardPlace: beside the panel on the side with room, level with the row; below it when neither side has room", () => {
@@ -1000,11 +1041,11 @@ test("keyAction: CapsLock J and K move the cursor, Shift+K skips", () => {
 })
 
 test("keyAction: the panel's letter keys, in the settings view and without a cursor", () => {
-  const keys = ["s", "S", "\b", "r", "R", "c", "C", "w", "W", "m", "M", "x", "k"]
+  const keys = ["s", "S", "\b", "r", "R", "c", "C", "w", "W", "m", "M", "x", "k", "n", "N"]
   same(keys.map(k => m.keyAction(k, 0, false, true)),
-    ["settings", "settings", "", "refresh", "refresh", "", "", "switch", "switch", "mute", "mute", "", ""])
-  same(keys.map(k => m.keyAction(k, 0, true, true)), ["settings", "settings", "back", "", "", "", "", "", "", "", "", "", ""])
-  same(keys.map(k => m.keyAction(k, 0, false, false)), ["settings", "settings", "", "refresh", "refresh", "", "", "", "", "", "", "", ""])
+    ["settings", "settings", "", "refresh", "refresh", "", "", "switch", "switch", "mute", "mute", "", "", "notes", "notes"])
+  same(keys.map(k => m.keyAction(k, 0, true, true)), ["settings", "settings", "back", "", "", "", "", "", "", "", "", "", "", "", ""])
+  same(keys.map(k => m.keyAction(k, 0, false, false)), ["settings", "settings", "", "refresh", "refresh", "", "", "", "", "", "", "", "", "", ""])
 })
 
 test("hintText: the keys the cursor's row takes", () => {
