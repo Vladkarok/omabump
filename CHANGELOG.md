@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.7 (2026-12-07)
+
+Fixed
+
+- Update staged the verified package by its file name in the shared `/var/cache/omabump`, under a lock in your own cache only, so an update of the same package from another account could replace or remove the copy between its checks and pacman (found in the marketplace review of 0.3.6). Each run now stages in a root-owned directory of its own, `/var/cache/omabump/run.XXXXXXXXXX`, made by root in a `/var/cache/omabump` that must be root's and writable by root alone (otherwise the run refuses and stages nothing). Cleanup removes only that run's copy and then its empty directory.
+
 ## 0.3.6 (2026-12-07)
 
 Fixed
