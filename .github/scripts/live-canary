@@ -20,8 +20,10 @@
 #                        bin/omabump-install --build crush-bin, the real run:
 #                        the pinned omarchy-pkgs commit, bin/sync-upstream and
 #                        the recipe's hook, makepkg. sudo is a stub that
-#                        refuses, so the run ends at its first sudo call, which
-#                        must be the staging of the package it built. With a
+#                        refuses all but the mkdir of the run's own staging
+#                        directory (pretended: nothing is made), so the run
+#                        ends at the next sudo call, which must be the
+#                        staging of the package it built. With a
 #                        40-hex COMMIT, at that omarchy-pkgs commit instead,
 #                        through the user's pins.json the plugin merges over
 #                        its own (a pin candidate). Either way the clone must
@@ -124,6 +126,9 @@ as_user() {
     exit 1
   fi
   rm -f "$log"
+  # The staging directory as Omabump's first install leaves it, root's and
+  # 0755: the run checks it before it stages anything.
+  install -d -o root -g root -m 0755 /var/cache/omabump
   id -u "$canary_user" >/dev/null 2>&1 || useradd -m "$canary_user"
   rm -rf "/home/$canary_user/omabump"
   cp -a "$plugin_dir" "/home/$canary_user/omabump"
@@ -213,7 +218,7 @@ check_feeds() {
 }
 
 check_build() {
-  local stub=$HOME/canary-bin rc=0 first file line owners want head user_pins=$HOME/.config/omarchy/omabump/pins.json
+  local stub=$HOME/canary-bin rc=0 first second run file line owners want head user_pins=$HOME/.config/omarchy/omabump/pins.json
   mkdir -p "$stub" "${user_pins%/*}"
   # A candidate goes in the user's pins.json, which the plugin merges over
   # its own: the same run, at another commit.
@@ -227,12 +232,16 @@ check_build() {
     echo "Pin: $want (pins.json)"
   fi
   : >"$HOME/sudo.log"
-  # The boundary: every sudo call is recorded and refused. makepkg -s calls
-  # sudo only for a missing dependency, so the first call of a good run is
-  # stage_and_install's copy of the package it built.
+  # The boundary: every sudo call is recorded and refused, but the mkdir of
+  # the run's own staging directory, which succeeds without making
+  # anything (the run reads nothing in it before the copy). makepkg -s
+  # calls sudo only for a missing dependency, so the first two calls of a
+  # good run are stage_and_install's: that mkdir, then the copy of the
+  # package it built into the directory.
   cat >"$stub/sudo" <<'EOF'
 #!/bin/bash
 printf '%s\n' "$*" >>"$HOME/sudo.log"
+[[ $* =~ ^mkdir\ -m\ 0755\ --\ /var/cache/omabump/run\.[A-Za-z0-9]{10}$ ]] && exit 0
 echo "live-canary: refused sudo $*: the canary installs nothing" >&2
 exit 1
 EOF
@@ -250,13 +259,15 @@ EOF
   head=$(git -C "$HOME/.cache/omabump/omarchy-pkgs" rev-parse -q --verify HEAD 2>/dev/null) || head=""
   echo "omarchy-pkgs clone at: ${head:-(none)}"
   [[ $head == "$want" ]] || { fail build "the run did not build at $want (the clone is at ${head:-nothing})"; return; }
-  first=$(head -n1 "$HOME/sudo.log")
-  echo "First sudo call: ${first:-(none)}"
-  if [[ $first != "install -o root -g root -m 0644 -D /dev/stdin /var/cache/omabump/$build_pkg-"*.pkg.tar ]]; then
-    fail build "the run did not reach the staging of a built $build_pkg package (first sudo call: ${first:-none}, exit $rc)"
+  first=$(sed -n 1p "$HOME/sudo.log") second=$(sed -n 2p "$HOME/sudo.log")
+  echo "First sudo calls: ${first:-(none)} | ${second:-(none)}"
+  run=${first#mkdir -m 0755 -- }
+  if ! [[ $first =~ ^mkdir\ -m\ 0755\ --\ /var/cache/omabump/run\.[A-Za-z0-9]{10}$ ]] \
+        || [[ $second != "install -o root -g root -m 0644 /dev/stdin $run/$build_pkg-"*.pkg.tar ]]; then
+    fail build "the run did not reach the staging of a built $build_pkg package (first sudo calls: ${first:-none} | ${second:-none}, exit $rc)"
     return
   fi
-  file=$HOME/.cache/omabump/packages/${first##*/}
+  file=$HOME/.cache/omabump/packages/${second##*/}
   [[ -f $file ]] || { fail build "the package the run staged is not in $file"; return; }
   line=$(pacman -Qp -- "$file") || { fail build "pacman cannot read $file"; return; }
   echo "Built: $line ($(du -h "$file" | cut -f1))"

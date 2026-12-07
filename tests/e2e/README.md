@@ -36,7 +36,7 @@ The VM is shared with other projects' sessions. `up`, `reset`, `run`, `down`, `s
 
 `up` reverts the disk to `base-0.3.1`, copies the worktree into the guest's plugin directory, runs `guest/world init` (which needs the real network once, to fetch the pinned omarchy-pkgs files from GitHub), shuts the guest down and saves the disk as `lab-world`. With `lab-world` present, `up` reverts to it instead and only copies the current scripts in; after a change to what `world init` sets up (hosts, CA, keys, the fake omarchy-pkgs), run `up --rebuild` to make the snapshot again. `base-0.3.1` is only ever read. qemu-img runs only while the domain is shut off.
 
-`run` copies the worktree's plugin code and the guest scripts into the guest first, so it tests the worktree as it is. Every scenario starts with `world reset`: grok-cli 1.0.0-1 installed from the lab repo, the repo at 1.0.0-1, the feed at 1.0.0, `buildAhead` off, the pin on `master`, and no status.json, cache or staged copies.
+`run` copies the worktree's plugin code and the guest scripts into the guest first, so it tests the worktree as it is. Every scenario starts with `world reset`: grok-cli 1.0.0-1 installed from the lab repo, the repo at 1.0.0-1, the feed at 1.0.0, `buildAhead` off, the pin on `master`, and no status.json, cache, staged copies or `/var/cache/omabump`.
 
 Output is one TAP line per assertion. `.tests/e2e/summary.json` has each scenario's result, duration and the plugin commands it ran with their exit codes. `.tests/e2e/logs/<scenario>/` has each command's full output and the world setup log. An assertion marked `# TODO plugin` records a suspected plugin bug: it is reported, and does not fail the scenario.
 
@@ -56,6 +56,7 @@ Output is one TAP line per assertion. `.tests/e2e/summary.json` has each scenari
 | `prepare` | `--prepare` on Update and on Build now installs nothing |
 | `pin-unreachable` | the pinned commit does not exist on the fake GitHub; the row says why, Build now refuses |
 | `outside-update` | something else installs the update; `omabump-check --local` follows, Update says it is already installed |
+| `staging-unsafe` | `/var/cache/omabump` is world-writable; Update refuses before it stages anything, and installs once the directory is gone (it makes it again, root's, with a run directory of its own that it removes) |
 
 ## The panel: shots and shell-check
 
