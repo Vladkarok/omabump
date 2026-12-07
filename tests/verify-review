@@ -46,6 +46,13 @@ out=$out_dir/${sha:0:12}.md log=$out_dir/${sha:0:12}.log
 echo "verify-review: ${sha:0:12}, ${files[*]}; Codex's log in $log" >&2
 timeout -k 30 "${VERIFY_REVIEW_TIMEOUT:-1800}" \
   codex exec -s read-only -m gpt-6.2-sol -C "$tree" --skip-git-repo-check --ephemeral --color never \
-  -o "$out" "$prompt" </dev/null >"$log" 2>&1 || die "codex failed ($?); see $log"
+  -o "$out" "$prompt" </dev/null >"$log" 2>&1 || {
+  rc=$?
+  # OpenAI's filter sometimes refuses a security review outright; a rerun
+  # often passes. It is no finding either way.
+  ! grep -q 'flagged for possible cybersecurity risk' "$log" \
+    || die "OpenAI's filter refused the review (no findings, none checked); rerun it, or review the files in docs/sudo-surface.md another way"
+  die "codex failed ($rc); see $log"
+}
 [[ -s $out ]] || die "codex wrote no findings; see $log"
 cat "$out"

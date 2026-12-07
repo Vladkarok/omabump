@@ -246,6 +246,12 @@ staged_left_copies() {
 # The command that removes the staged copy $1 and then its run directory.
 # rm -d removes a directory only when it is empty: nothing else in it, and
 # nothing outside it, can go.
+# Refuses a package file name root would not stage (staging_name_re):
+# before a download, and again before staging.
+pkg_file_ok() {
+  [[ $1 =~ $staging_name_re ]] || refuse "the package file name $(printf %q "$1") holds characters Omabump does not stage (letters, digits and @._+:~- only); nothing was staged"
+}
+
 # Quoted for a shell, as it is printed for you to paste.
 unstage_cmd() { printf 'sudo rm -f -d -- %q %q\n' "$1" "${1%/*}"; }
 
@@ -284,6 +290,11 @@ clear_staged_left() {
   for p in "${lines[@]}"; do
     [[ ${p%/*} == "$staging_dir" && ${p##*/} == [!.]* && -f $p && ! -L $p ]] || continue
     echo "omabump: an older Omabump left a staged copy in $p, which this one does not remove; remove it with: sudo rm -f -- $(printf %q "$p")" >&2
+  done
+  for p in "${lines[@]}"; do
+    [[ ${p%/*/*} == "$staging_dir" && ${p%/*} =~ /run\.[A-Za-z0-9]{10}$ && ! ${p##*/} =~ $staging_name_re && ${p##*/} == [!.]* && -f $p && ! -L $p ]] || continue
+    ! staged_copy_unsafe "$p" >/dev/null || continue
+    echo "omabump: a stopped run recorded a staged copy whose name this Omabump does not remove: $(printf %q "$p"); remove it with: $(unstage_cmd "$p")" >&2
   done
   mapfile -t lines < <(staged_left_copies)
   for p in "${lines[@]}"; do
@@ -784,6 +795,7 @@ guard_again() {
 stage_and_install() {
   local file=$1 expect=$2 algo=${3:-} want=${4:-} sig=${5:-} run staged got line now rc=0 locked
   locked="pacman's lock file $pacman_lock is there: a pacman is running, or one ended without removing it"
+  pkg_file_ok "${file##*/}"
   if (( prepare )); then
     run=$staging_dir/run.XXXXXXXXXX staged=$run/${file##*/}
     [[ ! -e $pacman_lock ]] || echo "Would refuse while $locked"
@@ -818,7 +830,7 @@ stage_and_install() {
   staged=$run/${file##*/}
   # mktemp is whatever PATH finds: root makes only a name of the form the
   # record accepts, directly in $staging_dir.
-  [[ ${run%/*} == "$staging_dir" && ${run##*/} =~ $staging_run_re && ${file##*/} =~ $staging_name_re ]] \
+  [[ ${run%/*} == "$staging_dir" && ${run##*/} =~ $staging_run_re ]] \
     || die "the staging path $(printf %q "$staged") is not $staging_dir/run.<10 letters or digits>/<package file>; nothing was staged"
   # From here on_exit removes the copy and its directory if the run ends
   # early, a copy cut short included, or records the copy while sudo mkdir
@@ -1147,6 +1159,7 @@ install_vendor_pkg() {
   fi
   url=$(vendor_pkg_url "$app" "$latest") || { rm -f "$feed_file"; refuse "the vendor publishes no https $pkg package for $(uname -m)"; }
   echo "Vendor package: $url"
+  pkg_file_ok "${url##*/}"
   sum=$(vendor_checksum "$app" "$url" "$latest" "$feed_file") || { rm -f "$feed_file"; refuse "no published checksum for ${url##*/}; not downloading"; }
   rm -f "$feed_file"
   read -r algo want <<<"$sum"

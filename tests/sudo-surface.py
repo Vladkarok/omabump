@@ -68,6 +68,7 @@ class Lexer:
         self.pending_function = None  # a name() seen, its body next
         self.seen_funcs = set()
         self.unclosed = None  # (the missing closing character, its line)
+        self.text_spans = []  # (start, end) of each quoted string
 
     def peek(self, k=0):
         j = self.i + k
@@ -91,22 +92,28 @@ class Lexer:
 
     # Quoted and expansion parts of a word. Each returns with self.i past it.
     def squote(self):
+        a = self.i
         self.adv()
         while self.i < len(self.s) and self.peek() != "'":
             self.adv()
         self.closing("'")
+        self.text_spans.append((a, self.i))
 
     def ansi(self):
+        a = self.i
         self.adv(2)
         while self.i < len(self.s) and self.peek() != "'":
             self.adv(2 if self.peek() == "\\" else 1)
         self.closing("'")
+        self.text_spans.append((a, self.i))
 
     def dquote(self):
+        a = self.i
         self.adv()
         while self.i < len(self.s) and self.peek() != '"':
             self.dq_char()
         self.closing('"')
+        self.text_spans.append((a, self.i))
 
     def dq_char(self):
         c = self.peek()
@@ -314,6 +321,10 @@ class Lexer:
                     self.pending_function = words[0].text
                     words = []
                     continue
+                # The command before the separator belongs to the function
+                # around it, before a ( opens or a ) closes one.
+                self.end_command(words)
+                words = []
                 if sep == "(":
                     if self.pending_function:
                         self.funcs.append([self.pending_function, "(", depth + 1])
@@ -324,8 +335,6 @@ class Lexer:
                     if self.funcs and self.funcs[-1][1] == "(" and self.funcs[-1][2] == depth:
                         self.funcs.pop()
                     depth -= 1
-                self.end_command(words)
-                words = []
                 if sep in (";;", ";&", ";;&"):
                     case_pattern = True
                 continue
@@ -356,9 +365,14 @@ class Lexer:
             if case_pattern:
                 continue
             if not words and w.raw == "function":
+                # function NAME { or function NAME() {
                 n = self.word_after_space()
                 if n is not None:
-                    self.pending_function = n.text.removesuffix("()")
+                    self.pending_function = n.text
+                    while self.peek() in " \t":
+                        self.adv()
+                    if self.s.startswith("()", self.i):
+                        self.adv(2)
                 continue
             words.append(w)
         self.end_command(words)
@@ -459,6 +473,11 @@ def calls(path, src):
     # end at the end, every function closed, having seen every name() that
     # starts a line.
     defined = set(re.findall(r"(?m)^[ \t]*([A-Za-z_][A-Za-z0-9_:.-]*)[ \t]*\(\)[ \t]*[{(]", src))
+    # function NAME too, but not inside a quoted string: an awk program
+    # defines its functions with the same keyword.
+    defined |= {m.group(1) for m in re.finditer(
+        r"(?m)^[ \t]*function[ \t]+([A-Za-z_][A-Za-z0-9_:.-]*)[ \t]*(?:\(\))?[ \t]*[{(]", src)
+        if not any(a <= m.start(1) < b for a, b in lx.text_spans)}
     missing = defined - lx.seen_funcs
     if lx.i < len(src) or lx.funcs or lx.brace_depth or missing or lx.unclosed:
         sys.exit(f"sudo-surface.py: lost track of {path} near line {lx.line}"
@@ -490,9 +509,12 @@ def calls(path, src):
             if kind and kind[0] == "sudo":
                 found.append((path, func, shape, w.line))
                 break
-            # A string that a shell runs: eval '...', bash -c '...'.
-            if w.quoted and ROOT_RE.search(w.text) and k > 0 and (
-                    cmd[0].text in STRING_RUNNERS or (cmd[0].text in SHELLS and any(x.text == "-c" for x in cmd[:k]))):
+            # A string that a shell runs: eval '...', bash -c '...', also
+            # after a wrapper (run_unlocked bash -c '...', timeout 5 eval ...).
+            if w.quoted and ROOT_RE.search(w.text) and any(
+                    cmd[j].text in STRING_RUNNERS
+                    or (cmd[j].text in SHELLS and any(x.text == "-c" for x in cmd[j + 1:k]))
+                    for j in range(k)):
                 found.append((path, func, " ".join(x.raw for x in cmd), w.line))
                 break
     return found

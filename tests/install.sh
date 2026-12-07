@@ -625,6 +625,20 @@ for loc in uk_UA.UTF-8 ru_RU.UTF-8; do
     grep -q '^sudo install -o root -g root -m 0644 /dev/stdin ' "$ilog/calls"
 done
 
+# A package file name with characters root does not stage (a vendor URL
+# with %2B or a query): refused before the download, in --prepare too.
+iapps=$ihome/.config/omarchy/omabump/apps.json
+cp "$iapps" "$it/apps.json.was"
+sed -i 's#testapp-{version}-1-x86_64.pkg.tar#testapp-{version}%2B1-x86_64.pkg.tar#' "$iapps"
+for mode in --prepare ""; do
+  fresh 'testapp 1.0.0-1'
+  STUB_PACMAN_U=no inst $mode testapp
+  says "install $mode, a vendor file name with %: refused" "the package file name testapp-2.0.0%2B1-x86_64.pkg.tar holds characters Omabump does not stage"
+  no_call "install $mode, a vendor file name with %: not downloaded" '%2B1-x86_64.pkg.tar'
+  no_call "install $mode, a vendor file name with %: no sudo" 'sudo '
+done
+cp "$it/apps.json.was" "$iapps"
+
 # mktemp is whatever PATH finds; a name it gives outside the staging
 # directory, or of another form, never reaches sudo.
 fresh 'testapp 1.0.0-1'
@@ -1006,6 +1020,8 @@ for f in "$it/victim" "$it/run.Else000001/x.pkg.tar" "$istaging/run.Nest000001/s
   check "install, a record of paths that are no run's copy: ${f#"$it/"} stays" test -e "$f"
 done
 check "install, a record of paths that are no run's copy: the record goes" test ! -e "$ileft/testapp"
+check "install, a recorded copy whose name a shell reads: named with a quoted command, not removed" \
+  grep -qF "remove it with: sudo rm -f -d -- $(printf %q "$istaging/run.Semi000001/x;id.pkg.tar") $istaging/run.Semi000001" <<<"$iout"
 says "install, a copy 0.3.6 recorded in the staging directory itself: named, with the command that removes it" \
   "omabump: an older Omabump left a staged copy in $istaging/oldstyle.pkg.tar, which this one does not remove; remove it with: sudo rm -f -- $istaging/oldstyle.pkg.tar"
 same "install, a record of paths that are no run's copy: no other line is named as an older copy" 1 "$(grep -c 'an older Omabump left' <<<"$iout")"

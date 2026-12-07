@@ -60,11 +60,17 @@ h() {
   mk2 --printsrcinfo
   makepkg "${arr[@]}"
   x=$(case $y in (a) sudo three ;; esac)
+  run_unlocked bash -c 'sudo id'
+  timeout 5 eval "sudo id"
+  x=$(timeout 5 sh -c "sudo id")
   cat <<\EOF
 $(
 sudo four
 EOF
 }
+p() ( sudo b )
+function q() { sudo c; }
+function r { sudo d; }
 FIXTURE
 ss_fixture() { surface calls "$ss_dir/fixture" | cut -f2,3 | sort; }
 same "sudo surface: the extractor finds every way the fixture runs sudo, and no text that names it" "$(sort <<'EOF'
@@ -93,6 +99,12 @@ h	w rm
 h	mk2 -s
 h	makepkg "${arr[@]}"
 h	sudo three
+h	run_unlocked bash -c 'sudo id'
+h	timeout 5 eval "sudo id"
+h	timeout 5 sh -c "sudo id"
+p	sudo b
+q	sudo c
+r	sudo d
 EOF
 )" "$(ss_fixture)"
 printf 'f() {\n  echo "$(\n}\n' >"$ss_dir/lost"
@@ -137,7 +149,8 @@ while IFS=$'\t' read -r file func cmd line; do
       "not listed (line $line): add its row, with the guard that makes it safe, and have it reviewed"
   fi
 done <"$ss_calls"
-mapfile -t ss_keys < <(printf '%s\n' "${!ss_listed[@]}" | sort)
+ss_keys=()
+(( ! ${#ss_listed[@]} )) || mapfile -t ss_keys < <(printf '%s\n' "${!ss_listed[@]}" | sort)
 for key in "${ss_keys[@]}"; do
   (( ss_listed["$key"] > 0 )) || continue
   IFS=$'\t' read -r file func cmd <<<"$key"

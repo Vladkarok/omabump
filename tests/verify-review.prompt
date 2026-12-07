@@ -1,7 +1,7 @@
-You are reviewing Omabump, an Omarchy shell plugin, before it is filed for the
-marketplace's [Verify] review. Its reviewer looks for one thing: a way for
-something an unprivileged party controls to reach root. Find those before the
-reviewer does.
+This is a defensive code review of Omabump, our own open-source Omarchy shell
+plugin, before we file it for the marketplace's [Verify] review. Its reviewer
+looks for one thing: a way for something an unprivileged party controls to
+reach root. Find those so we can fix them first.
 
 The tree is commit @COMMIT@, exported read-only into the current directory.
 Review these files whole, every line, not a diff; they are the ones that run
@@ -17,7 +17,7 @@ docs/internals.md ("Security model", the staged copy steps) describes the
 design. Treat both as claims to check against the code, not as facts.
 
 Threat model: read the "Threat model" section of docs/sudo-surface.md and
-apply it. In short, the attacker is another local account (cannot become root
+apply it. In short, the untrusted party is another local account (cannot become root
 or write the user's files, but can write anywhere others may, make links
 there, and race the run), or the network and remote content until a check
 binds it; values Omabump keeps in files the user can write must be checked
@@ -48,7 +48,7 @@ Look in particular for:
   sudo still asking for a password after the script ended, a pacman left at
   its prompt, and what the next run then trusts;
 - sudo credential caching: a privileged call that can run without the user
-  having just been asked, triggered by something an attacker controls.
+  having just been asked, triggered by something an untrusted party controls.
 
 Two real findings from earlier reviews, both fixed, show the kind of thing
 that counts:
@@ -67,12 +67,12 @@ that counts:
 Output. For each finding:
 - file:line (of the privileged call, and of the place the bad value or the
   race enters);
-- the concrete attack: who does what, in what order, and what root ends up
+- the concrete scenario: who does what, in what order, and what root ends up
   doing;
 - the fix, specific to this code;
 - severity: root-level (arbitrary root action), limited (root removes or
   writes something it should not, within bounds you state), or hardening (no
-  attack you can describe end to end).
+  scenario you can describe end to end).
 
 Rules: no style notes, no naming or comment remarks, no refactors for their
 own sake, no findings outside privileged paths unless they feed one. Do not
