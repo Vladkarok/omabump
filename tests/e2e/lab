@@ -14,6 +14,14 @@
 #                                  TAP, writes .tests/e2e/summary.json
 #   tests/e2e/lab list             the scenarios
 #   tests/e2e/lab down             the guest back to the base snapshot
+#   tests/e2e/lab shots [--lang en|uk|ru] [scenario...]
+#                                  screenshots of the panel in each row state
+#                                  (tests/e2e/shots), a contact sheet and a
+#                                  preview.png, in .tests/e2e/shots
+#   tests/e2e/lab shell-check [--update]
+#                                  the panel on the guest's shell (with
+#                                  --update, on current Omarchy first): TAP,
+#                                  and .tests/e2e/shell-check.json
 #
 # Runs on the host. Touches nothing on the host but the worktree's
 # .tests/e2e and the guest's disk snapshots; the guest is disposable.
@@ -94,7 +102,7 @@ push() {
   g "sudo -n mkdir -p $lab/bin && sudo -n chown \$(id -un): $lab $lab/bin" >/dev/null
   timeout 120 rsync -a --delete --exclude .git --exclude .claude --exclude .tests \
     -e "ssh ${ssh_opts[*]}" "$root/" "$vm_host:$plugin_rel/" </dev/null
-  timeout 60 rsync -a -e "ssh ${ssh_opts[*]}" "$here/guest/world" "$here/guest/server.py" "$vm_host:$lab/bin/" </dev/null
+  timeout 60 rsync -a -e "ssh ${ssh_opts[*]}" "$here/guest/world" "$here/guest/server.py" "$here/guest/desk" "$vm_host:$lab/bin/" </dev/null
 }
 # The lab server running the pushed server.py and answering.
 server_up() {
@@ -609,6 +617,285 @@ cmd_run() {
   (( failed == 0 ))
 }
 
+# --- the panel on the guest's desktop ------------------------------------------
+# shots and shell-check drive the real shell in the guest with
+# guest/desk: no fake world, only a crafted status.json (the plugin's
+# checker is a no-op there) and the panel as a person would use it.
+
+shots_src=$here/shots
+desk_out=/tmp/omabump-desk
+# The screen is 1920x1080 and the panel sits top right. A crop of the panel
+# and the card that opens left of it, framed as the repo's preview.png.
+frame=736x652+1180+26
+panel_region=384x652+1532+26
+card_region=350x652+1180+26
+away=(900 600)
+desk_defaults='{"buildAhead": false, "mutedApps": [], "skippedVersions": {}}'
+
+desk() { g "$lab/bin/desk $(printf '%q ' "$@")"; }
+# Copies the host file $1 to the guest path $2.
+put() { timeout 60 ssh "${ssh_opts[@]}" "$vm_host" "cat >$(printf %q "$2")" <"$1"; }
+
+# The guest from the base snapshot, with the worktree's plugin, a no-op
+# checker, ydotool, the widget's settings at their defaults and Omarchy's
+# language $1, and a shell restarted on all that.
+desk_up() {
+  vm_stop
+  snap_apply "$base_snap"
+  vm_start
+  push
+  desk prepare
+  desk settings "$desk_defaults"
+  desk lang "$1"
+  desk restart
+  g "rm -rf $desk_out && mkdir -p $desk_out"
+}
+# Whatever happened, the guest ends as `down` leaves it: reverted and off.
+desk_down() {
+  trap - EXIT
+  vm_stop || true
+  snap_apply "$base_snap" || true
+}
+
+# The scenario named $1 from shots/scenarios.json, with its defaults.
+scenario() {
+  jq -ce --arg n "$1" '.[] | select(.name == $n)
+    | {select: "first", row: [1640, 155], button: [1780, 155]} + .' "$shots_src/scenarios.json"
+}
+# The status.json scenario $1 (JSON) shows: shots/base.json with the
+# target row patched, moved to the front unless the scenario names the
+# rows it keeps (only) or asks to keep the order (keepOrder).
+fixture() {
+  jq --argjson sc "$1" '
+    $sc.target as $t
+    | .apps |= map(if .pkg == $t then . + ($sc.patch // {}) else . end)
+    | if $sc.only then .apps |= map(select(.pkg as $p | $sc.only | index($p)))
+      elif $sc.keepOrder then .
+      else .apps |= (map(select(.pkg == $t)) + map(select(.pkg != $t))) end' "$shots_src/base.json"
+}
+# The scenario $1's status.json and settings in the guest, with the panel
+# closed and the pointer away from it.
+desk_scene() {
+  local tmp
+  tmp=$(mktemp)
+  fixture "$1" >"$tmp"
+  desk close
+  desk point "${away[@]}"
+  desk settings "$(jq -cn --argjson d "$desk_defaults" --argjson sc "$1" '$d + ($sc.settings // {})')"
+  put "$tmp" "$lab/state/fixture.json"
+  rm -f "$tmp"
+  desk status "$lab/state/fixture.json"
+  sleep 1
+}
+# Keys that put the keyboard cursor on the scenario's target: the first
+# row, or the last one (Omabump's own row ends the list). The first key
+# may only show the cursor; the rest run into the end of the list.
+select_keys() {
+  local k=Up i keys=(Down)
+  [[ $(jq -r .select <<<"$1") != last ]] || k=Down
+  for (( i = 0; i < 16; i++ )); do keys+=("$k"); done
+  printf '%s\n' "${keys[@]}"
+}
+
+# Differing pixels of the screenshots $1 and $2 within the geometry $3.
+pixels_differ() {
+  local out
+  out=$(magick compare -metric AE -fuzz 6% "$1[$3]" "$2[$3]" null: 2>&1 || true)
+  out=${out%% *}
+  # A count (IM7 may write it as 1.2e+04); anything else, an error, is 0.
+  if [[ $out =~ ^[0-9]+(\.[0-9]+)?(e\+?[0-9]+)?$ ]]; then printf '%.0f\n' "$out"; else echo 0; fi
+}
+# The screenshots from the guest's $desk_out into the host directory $1.
+fetch_shots() { timeout 120 rsync -a -e "ssh ${ssh_opts[*]}" "$vm_host:$desk_out/" "$1/" </dev/null; }
+# A font ImageMagick knows for the sheet's labels; its default may need
+# Ghostscript.
+label_font() { magick -list font | awk '$1 == "Font:" { print $2 }' | grep -m1 -E 'Mono.*Regular$|Sans$' || true; }
+
+cmd_shots() {
+  local lang=en names=() name sc dir t0=$SECONDS files=() f keys=() font
+  while (( $# )); do
+    case $1 in
+      --lang) lang=${2:-}; shift; shift || true ;;
+      --lang=*) lang=${1#--lang=}; shift ;;
+      *) names+=("$1"); shift ;;
+    esac
+  done
+  [[ $lang =~ ^[a-z]{2,3}$ && -f $root/i18n/$lang.json ]] || die "no catalog i18n/$lang.json for --lang '$lang'"
+  (( ${#names[@]} )) || mapfile -t names < <(jq -r '.[].name' "$shots_src/scenarios.json")
+  for name in "${names[@]}"; do scenario "$name" >/dev/null || die "no shots scenario '$name' (tests/e2e/shots/scenarios.json)"; done
+  dir=$out_dir/shots/$lang
+  rm -rf "$dir"
+  mkdir -p "$dir/full"
+  trap desk_down EXIT
+  desk_up "$lang"
+  for name in "${names[@]}"; do
+    note "shots: $name"
+    sc=$(scenario "$name")
+    desk_scene "$sc"
+    desk open
+    desk shot "$desk_out/$name-1-open.png"
+    mapfile -t keys < <(select_keys "$sc")
+    desk keys "${keys[@]}"
+    desk shot "$desk_out/$name-2-keyboard.png"
+    # shellcheck disable=SC2046 # x and y
+    desk point $(jq -r '.row | "\(.[0]) \(.[1])"' <<<"$sc")
+    desk shot "$desk_out/$name-3-row.png"
+    # shellcheck disable=SC2046
+    desk point $(jq -r '.button | "\(.[0]) \(.[1])"' <<<"$sc")
+    desk shot "$desk_out/$name-4-button.png"
+    files+=("$name-1-open" "$name-2-keyboard" "$name-3-row" "$name-4-button")
+  done
+  # The preview: the shipped list, Codex ahead of the repo with Build now
+  # on, its row hovered between the name and the button, so the card shows
+  # beside the panel and the pointer covers no text.
+  note "shots: preview"
+  desk_scene "$(scenario ahead-build-on | jq -c '.keepOrder = true')"
+  desk open
+  desk point 1716 199
+  desk shot "$desk_out/preview.png"
+  fetch_shots "$dir/full"
+  desk_down
+  for f in "${files[@]}" preview; do
+    magick "$dir/full/$f.png" -crop "$frame" +repage "$dir/$f.png"
+  done
+  [[ $lang != en ]] || cp "$dir/preview.png" "$out_dir/shots/preview.png"
+  font=$(label_font)
+  (
+    cd "$dir"
+    magick montage ${font:+-font "$font"} -pointsize 13 -fill '#c0caf5' -background '#16161e' \
+      -label '%t' "${files[@]/%/.png}" -tile 4x -geometry 368x326+6+6 sheet.png
+  )
+  note "shots: ${#files[@]} shots and sheet.png in $dir ($(( SECONDS - t0 )) s)"
+}
+
+# shell-check: one TAP line per check, and .tests/e2e/shell-check.json.
+sc_checks=()
+shell_tap() {
+  tap_n=$(( tap_n + 1 ))
+  local ok=$1 what=$2 detail=${3:-}
+  if (( ok == 0 )); then echo "ok $tap_n - $what"
+  else
+    echo "not ok $tap_n - $what"
+    [[ -z $detail ]] || indent <<<"$(head -n 15 <<<"$detail")"
+  fi
+  sc_checks+=("$(jq -cn --arg name "$what" --argjson ok "$(( ok == 0 ))" --arg detail "$detail" \
+    '{check: $name, result: (if $ok == 1 then "pass" else "fail" end), detail: $detail}')")
+}
+# Sets differ to 0 when the screenshots $1 and $2 differ in the region $3
+# by more than $4 pixels, else 1, and diff to how many pixels.
+diff=0 differ=1
+differs() { diff=$(pixels_differ "$1" "$2" "$3"); differ=$(( diff > $4 ? 0 : 1 )); }
+# A step whose failure the checks after it report: noted, not fatal.
+try() { "$@" || note "shell-check: this step failed: $*"; }
+
+guest_reboot() {
+  local boot n=0
+  boot=$(g "cat /proc/sys/kernel/random/boot_id")
+  g "sudo -n systemctl reboot" >/dev/null 2>&1 || true
+  ssh_close
+  until [[ $(g_timeout=10 g "cat /proc/sys/kernel/random/boot_id" 2>/dev/null) =~ ^[0-9a-f-]+$ ]] \
+      && [[ $(g_timeout=10 g "cat /proc/sys/kernel/random/boot_id" 2>/dev/null) != "$boot" ]]; do
+    (( ++n < 100 )) || die "the guest did not come back from its reboot within 5 minutes"
+    sleep 3
+  done
+}
+
+cmd_shell_check() {
+  local update=0 dir=$out_dir/shell-check before="{}" versions journal out rc=0 sc failed diff_open
+  [[ ${1:-} != --update ]] || update=1
+  rm -rf "$dir"
+  rm -f "$out_dir/shell-check.json"
+  mkdir -p "$dir"
+  trap desk_down EXIT
+  vm_stop
+  snap_apply "$base_snap"
+  vm_start
+  push
+  g "mkdir -p $lab/state"
+  echo "TAP version 13"
+  if (( update )); then
+    before=$(desk versions)
+    note "shell-check: omarchy update -y in the guest (from $(jq -r '"\(.omarchyPackage) \(.omarchy)"' <<<"$before"))"
+    out=$(g_timeout=3700 desk update 2>&1) || rc=$?
+    printf '%s\n' "$out" >"$dir/update.log"
+    shell_tap "$rc" "omarchy update -y brings the guest to current Omarchy (exit $rc)" "$(tail -n 15 <<<"$out")"
+    note "shell-check: rebooting the guest onto the updated system"
+    guest_reboot
+  fi
+  versions=$(desk versions)
+  echo "# omarchy $(jq -r '"\(.omarchy) (\(.omarchyPackage)), quickshell \(.quickshell), hyprland \(.hyprland), kernel \(.kernel)"' <<<"$versions")"
+  # Again: the update may have touched the plugin's directory.
+  (( ! update )) || push
+  # From here on a failing step is a failing check, not the harness's
+  # failure: a shell that will not load the plugin is what this is for.
+  if out=$(desk prepare 2>&1 && desk settings "$desk_defaults" 2>&1 && desk lang en 2>&1 && desk restart 2>&1); then
+    g "rm -rf $desk_out && mkdir -p $desk_out"
+    # One row with an update from Omarchy's repo, first in the list.
+    sc=$(scenario repo-update)
+    try desk_scene "$sc"
+    try desk shot "$desk_out/1-closed.png"
+    rc=0
+    out=$(desk ipc status 2>/dev/null) || rc=$?
+    out=$(tail -n 1 <<<"$out")
+    shell_tap "$(holds test "$rc" -eq 0 -a "${out#Omabump:}" != "$out")" \
+      "omarchy-shell io.github.vladkarok.omabump status answers: ${out:-nothing}" "exit $rc"
+    try desk open
+    try desk shot "$desk_out/2-open.png"
+    # shellcheck disable=SC2046 # x and y
+    try desk point $(jq -r '.row | "\(.[0]) \(.[1])"' <<<"$sc")
+    try desk shot "$desk_out/3-row-hover.png"
+    # shellcheck disable=SC2046
+    try desk point $(jq -r '.button | "\(.[0]) \(.[1])"' <<<"$sc")
+    try desk shot "$desk_out/4-button-hover.png"
+    try desk point "${away[@]}"
+    try desk shot "$desk_out/5-pointer-away.png"
+    try desk keys Down
+    try desk shot "$desk_out/6-down.png"
+    try fetch_shots "$dir"
+
+    # A missing screenshot compares as no change.
+    differs "$dir/1-closed.png" "$dir/2-open.png" "$panel_region" 20000
+    shell_tap "$differ" "the panel opens (panel region: $diff pixels changed)"
+    differs "$dir/2-open.png" "$dir/3-row-hover.png" "$card_region" 3000
+    shell_tap "$differ" "hovering an updatable row shows its card left of the panel ($diff pixels changed)"
+    # Its own card: unlike no card, and unlike the row's.
+    differs "$dir/2-open.png" "$dir/4-button-hover.png" "$card_region" 1500
+    rc=$differ diff_open=$diff
+    differs "$dir/3-row-hover.png" "$dir/4-button-hover.png" "$card_region" 1500
+    shell_tap $(( rc || differ )) "hovering the Update button shows its own card ($diff_open pixels from no card, $diff from the row's)"
+    differs "$dir/5-pointer-away.png" "$dir/6-down.png" "$frame" 1000
+    shell_tap "$differ" "Down moves the keyboard selection ($diff pixels changed)"
+  else
+    shell_tap 1 "the shell restarts with the plugin and its IPC answers" "$out"
+  fi
+
+  # Last, so it covers everything the steps above made the panel do. A
+  # journal that could not be read fails too.
+  rc=0
+  journal=$(desk journal 2>&1) || rc=$?
+  # The shell always logs something as it starts: no line at all means the
+  # wrong process or the wrong time was read.
+  if (( rc )) || [[ -z $journal ]]; then
+    shell_tap 1 "no QML warning or error naming the plugin in the shell's journal since the restart" "could not read it: ${journal:-no lines}"
+  else
+    journal=$(printf '%s\n' "$journal" | sed 's/\x1b\[[0-9;]*m//g' | grep -i 'omabump' | grep -v 'is outside of the config folder' \
+      | grep -E -i 'warn|error|crit|fatal' || true)
+    shell_tap "$(holds test -z "$journal")" "no QML warning or error naming the plugin in the shell's journal since the restart" "$journal"
+  fi
+
+  echo "1..$tap_n"
+  failed=$(printf '%s\n' "${sc_checks[@]}" | jq -s 'map(select(.result == "fail")) | length')
+  printf '%s\n' "${sc_checks[@]}" | jq -s --arg at "$(date -Iseconds)" --arg commit "$(git -C "$root" rev-parse HEAD)" \
+    --argjson updated "$update" --argjson before "$before" --argjson versions "$versions" --arg shots "$dir" \
+    '{ranAt: $at, pluginCommit: $commit, updated: ($updated == 1), versionsBefore: $before, versions: $versions,
+      passed: map(select(.result == "pass")) | length, failed: map(select(.result == "fail")) | length,
+      checks: ., screenshots: $shots}' >"$out_dir/shell-check.json"
+  desk_down
+  echo "# $(( tap_n - failed )) passed, $failed failed; $out_dir/shell-check.json, screenshots in $dir"
+  (( failed == 0 ))
+}
+
+
 usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; }
 
 # The lab VM is shared with other projects' sessions, one at a time: every
@@ -617,7 +904,7 @@ usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; }
 # lingering ssh master does not hold it after the run. Whoever already
 # holds the lock for a longer session sets OMABUMP_LAB_LOCK_HELD=1.
 case ${1:-} in
-  up|reset|run|down)
+  up|reset|run|down|shots|shell-check)
     if [[ -z ${OMABUMP_LAB_LOCK_HELD:-} ]]; then
       lock=${OMABUMP_LAB_LOCK:-${XDG_RUNTIME_DIR:-/tmp}/omarchy-vm.lock}
       wait=${OMABUMP_LAB_LOCK_WAIT:-600} rc=0
@@ -633,6 +920,8 @@ case ${1:-} in
   run) shift; cmd_run "$@" ;;
   list) printf '%s\n' "${scenarios[@]}" ;;
   down) cmd_down ;;
+  shots) shift; cmd_shots "$@" ;;
+  shell-check) shift; cmd_shell_check "$@" ;;
   -h|--help|help) usage ;;
   *) usage >&2; exit 2 ;;
 esac
