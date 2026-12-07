@@ -733,19 +733,13 @@ function buildStep(app, buildAheadOn, explainedPkg) {
 
 // The row's note while Build now is off and was asked for, as noteText
 // reads it; null without a row. Short: the row has five narrow lines
-// beside the button. The button's tooltip says the rest (buildTooltip).
+// beside the button. The button's card says the rest (buildCard).
 function buildOffNote(app) {
   return app ? { key: "build.offNote", args: [] } : null
 }
 
-// The Build now button's text and tooltip, by buildStep.
+// The Build now button's text, by buildStep.
 function buildButtonText(tr, step) { return say(tr, step === "enable" ? "build.buttonEnable" : "build.button") }
-function buildTooltip(tr, app, step) {
-  if (!app || step === "") return ""
-  if (step === "enable") return say(tr, "build.tooltipEnable", [String(app.label || app.pkg), String(app.latest || "")])
-  if (step === "explain") return say(tr, "build.tooltipExplain")
-  return say(tr, "build.tooltip", [String(app.latest)])
-}
 
 // How the row's "→ newest" reads: "dim" on a quiet row, "urgent" for an
 // update Update installs, "warning" for a release only the vendor has,
@@ -941,75 +935,172 @@ function extraLine(tr, app, actionNote) {
   return ""
 }
 
-// The tooltip's line on the newest version and where it is from.
-function newestLine(tr, app) {
-  var latest = String(app.latest)
-  if (app.stale === true) return say(tr, "tip.newestStale", [latest])
-  if (app.versionFrom === "mise") return say(tr, "tip.newestMise", [latest])
-  if (app.versionFrom === "feed") return say(tr, "tip.newestFeed", [latest])
-  if (app.versionFrom === "repo") return say(tr, "tip.newestRepo", [latest])
-  var from = String(app.versionFrom || "")
-  return from !== "" ? say(tr, "tip.newestFrom", [latest, from]) : say(tr, "tip.newest", [latest])
-}
+// --- the row's card ------------------------------------------------------------
 
-// How the row knows what it shows and what Update would do. A row with no
-// Update says so, with the reason its second line gives, instead of a
-// route it cannot take. A self-updating app's says which copy updates
-// itself (its installedName, the path apps.json gives), then the note. A
-// row from Omarchy's repo with an update names the version Update
-// installs (the checker's repoVersion), and one the vendor is ahead on says
-// so, and what Build now can do about it.
-function rowTooltip(tr, app, muted, skipped, pkgsCommit) {
-  if (!app) return ""
-  var lines = []
-  var note = fullNote(tr, app)
-  var name = String(app.installedName || "")
+// What the card beside the panel shows for a row under the pointer or for
+// one of its buttons (Panel.qml's SideTip), as
+//   { title, tag, versions: [{ label, value, tone, tag }], lines: [{ key, text }] }
+// title: the row's name ("" on a button's card); tag: "muted" beside it;
+// versions: a small table of the versions known, each in a tone (the
+// colours latestTone names); lines: plain sentences, a key first on one
+// that names what the key does (the footer's keys: never in a catalog).
+function card(title, tag, versions, lines) {
+  return { title: title, tag: tag, versions: versions, lines: lines }
+}
+function cardLine(key, text) { return { key: key, text: text } }
+
+// A row whose newest version is Omarchy's repo's (route_table's newest
+// repo): the checker writes the repo's version, or knows the vendor is
+// ahead of a repo without the app. Its card names the repo's and the
+// vendor's versions apart.
+function repoRoute(app) { return String(app.repoVersion || "") !== "" || ahead(app) }
+
+// The card's versions, the installed one first, in the row's own colours:
+// the installed one dim, the one Update installs as the row's "→ newest"
+// reads, one only the vendor has in the warning colour (dim on a quiet
+// row), any other plain. The newest one says when it is from an earlier
+// check (stale) or skipped.
+function cardVersions(tr, app, muted, skipped) {
+  var out = []
+  var quiet = isQuiet(muted, skipped, app)
+  function add(labelKey, value, tone) { out.push({ label: say(tr, labelKey), value: value, tone: tone, tag: "" }) }
   var itself = selfUpdating(app)
+  var name = String(app.installedName || "")
   var installed = itself ? installedText(tr, app) : String(app.installed || "")
-  lines.push(name !== "" && name !== app.pkg && app.source !== "mise" && !itself
-    ? say(tr, "tip.installedAs", [installed, name]) : say(tr, "tip.installed", [installed]))
-  if (String(app.latest || "") !== "") lines.push(newestLine(tr, app))
-  if (itself) lines.push(name !== "" ? say(tr, "tip.selfAt", [name]) : say(tr, "tip.self"))
-  else if (app.source === "self") lines.push(say(tr, app.installable === true ? "tip.pluginUpdate" : "tip.pluginNoUpdate"))
-  else if (app.installable !== true) {
-    // A held release gets its Update once the hold ends.
-    var why = shortNote(tr, app)
-    if (app.held === true) lines.push(why !== "" ? say(tr, "tip.noUpdateYetWhy", [why]) : say(tr, "tip.noUpdateYet"))
-    else lines.push(why !== "" ? say(tr, "tip.noUpdateWhy", [why]) : say(tr, "tip.noUpdate"))
-    if (why === note) note = ""
-  } else if (app.source === "mise") lines.push(say(tr, "tip.mise"))
-  else if (app.source === "repo") {
+  // Installed under another package name: said here unless the note says
+  // it (switchClause). A mise tool's or Omabump's own is no package.
+  var as = !itself && app.source !== "mise" && app.source !== "self" && name !== "" && name !== app.pkg && switchClause(tr, app) === ""
+  if (installed !== "") add("tip.labelInstalled", as ? say(tr, "tip.installedAs", [installed, name]) : installed, "dim")
+  // The copy that updates itself: its AppImage or its npm package.
+  if (itself && name !== "") add("tip.labelLocation", name, "dim")
+  var latest = String(app.latest || "")
+  if (repoRoute(app)) {
     var repo = String(app.repoVersion || "")
-    lines.push(repo !== "" && app.updateAvailable === true && app.held !== true
-      ? say(tr, "tip.repoTo", [repo]) : say(tr, "tip.repo"))
-  } else if (app.source === "vendor-pkg") lines.push(say(tr, "tip.vendorPkg"))
-  if (ahead(app)) {
-    var commit = String(pkgsCommit || "")
-    var build = buildNoteText(tr, app, false)
-    lines.push(say(tr, "tip.ahead", [String(app.vendorVersion || app.latest)]))
-    if (buildable(app)) lines.push(commit !== "" ? say(tr, "tip.buildAt", [commit.substring(0, 7)]) : say(tr, "tip.build"))
-    else lines.push(build !== "" ? say(tr, "tip.noBuildWhy", [build]) : say(tr, "tip.noBuild"))
+    var vendor = String(app.vendorVersion || "") || (app.versionFrom === "feed" ? latest : "")
+    if (repo !== "") add("tip.labelRepo", repo, !updatable(app) ? "plain" : quiet ? "dim" : "urgent")
+    if (vendor !== "") add("tip.labelVendor", vendor, !ahead(app) ? "plain" : quiet ? "dim" : "warning")
+    if (repo === "" && vendor === "" && latest !== "") add("tip.labelNewest", latest, latestTone(app, quiet))
+  } else if (latest !== "") {
+    var from = app.source === "self" ? "" : String(app.versionFrom || "")
+    add(from === "mise" ? "tip.labelMise" : from === "feed" ? "tip.labelVendor" : from === "repo" ? "tip.labelRepo" : "tip.labelNewest",
+      latest, latestTone(app, quiet))
   }
-  if (note !== "") lines.push(note)
-  if (String(app.error || "") !== "") lines.push(say(tr, "row.checkFailed", [String(app.error)]))
-  if (isMuted(muted, app)) lines.push(say(tr, "tip.muted"))
-  if (isSkipped(skipped, app)) lines.push(say(tr, "tip.skipped", [skippedVersion(skipped, app)]))
-  return lines.join("\n")
+  var tags = []
+  if (app.stale === true) tags.push(say(tr, "tip.tagLastKnown"))
+  if (isSkipped(skipped, app)) tags.push(say(tr, "row.skipped"))
+  // On the newest version's line; none without one.
+  for (var i = out.length - 1; i > 0 && tags.length > 0 && latest !== ""; i--)
+    if (out[i].value === latest) { out[i].tag = tags.join(listJoin); break }
+  return out
 }
 
-// The tooltips of a row's buttons: Update, Switch, Skip and Mute.
-function updateTooltip(tr, app) {
-  return app ? say(tr, "row.updateTip", [installedText(tr, app), String(app.latest)]) : ""
+// What Update does on the row, by its route.
+function updateSentence(tr, app) {
+  var latest = String(app.latest || "")
+  if (app.source === "self") return say(tr, "tip.updatePlugin")
+  if (app.source === "mise") return say(tr, "tip.updateMise")
+  if (repoRoute(app) && String(app.repoVersion || "") !== "") return say(tr, "tip.updateRepo", [String(app.repoVersion)])
+  if (app.source === "vendor-pkg") return say(tr, "tip.updateVendorPkg", [latest])
+  return say(tr, "tip.update", [latest])
 }
-function switchTooltip(tr, app) {
-  return app ? say(tr, "row.switchTip", [String(app.installedName), String(app.pkg)]) : ""
+
+// The card's sentences: why the check failed, the row's note once (its
+// first clause is also why there is no Update, which is not said again),
+// then what each of the row's keys does, then, on a row with no Update,
+// that there is none, or, on a current row with nothing else to say, how
+// it updates. A self-updating copy's note already says that it updates
+// itself, and a held row's (note.notInRepo, first) that its Update is yet
+// to come.
+function cardLines(tr, app, pkgsCommit) {
+  var lines = []
+  var error = String(app.error || "")
+  if (error !== "") lines.push(cardLine("", say(tr, "row.checkFailed", [error])))
+  // Switch says itself what it replaces.
+  var switchOnly = switchable(app) && !updatable(app)
+  var note = switchOnly ? checkerNote(tr, app) : fullNote(tr, app)
+  if (note !== "") lines.push(cardLine("", note))
+  if (updatable(app)) lines.push(cardLine("Enter", updateSentence(tr, app)))
+  if (buildable(app)) {
+    var commit = String(pkgsCommit || "")
+    lines.push(cardLine("b", commit !== "" ? say(tr, "tip.buildAt", [commit.substring(0, 7)]) : say(tr, "tip.build")))
+  }
+  if (switchOnly) lines.push(cardLine("w", say(tr, "tip.switch", [String(app.installedName), String(app.pkg)])))
+  if (ahead(app) && !buildable(app)) {
+    var why = buildNoteText(tr, app, false)
+    // A reason the note already gives, every clause of it, is not given
+    // twice.
+    var noteClauses = note.split(clauseJoin)
+    var told = why === "" || why.split(clauseJoin).every(function(c) { return noteClauses.indexOf(c) !== -1 })
+    lines.push(cardLine("", told ? say(tr, "tip.noBuild") : say(tr, "tip.noBuildWhy", [why])))
+  }
+  if (updatable(app)) return lines
+  var plain = ""
+  if (selfUpdating(app)) plain = note === "" ? say(tr, "tip.self") : ""
+  else if (app.source === "self") plain = app.installable !== true ? say(tr, "tip.pluginNoUpdate") : ""
+  else if (app.updateAvailable === true) plain = app.held !== true ? say(tr, "tip.noUpdate") : note === "" ? say(tr, "tip.noUpdateYet") : ""
+  else if (note === "" && error === "" && !switchOnly)
+    plain = app.source === "mise" ? say(tr, "tip.mise") : app.source === "vendor-pkg" ? say(tr, "tip.vendorPkg")
+      : repoRoute(app) ? say(tr, "tip.repo") : ""
+  if (plain !== "") lines.push(cardLine("", plain))
+  return lines
 }
-function skipTooltip(tr, skipped, app) {
-  if (!app) return ""
-  return isSkipped(skipped, app) ? say(tr, "row.unskipTip", [skippedVersion(skipped, app)])
-    : say(tr, "row.skipTip", [String(app.latest)])
+
+// The card of a row under the pointer; null without a row.
+function rowCard(tr, app, muted, skipped, pkgsCommit) {
+  if (!app) return null
+  return card(String(app.label || app.pkg), isMuted(muted, app) ? say(tr, "tip.tagMuted") : "",
+    cardVersions(tr, app, muted, skipped), cardLines(tr, app, pkgsCommit))
 }
-function muteTooltip(tr, muted, app) { return say(tr, isMuted(muted, app) ? "row.unmuteTip" : "row.muteTip") }
+
+// The cards of a row's buttons: one short line, its key first. Update,
+// Build now (by buildStep), Switch, Skip and Mute.
+function buttonCard(key, text) { return card("", "", [], [cardLine(key, text)]) }
+// Update's names what it installs: on a repo row the repo's version, which
+// a vendor ahead of the repo makes other than the row's newest.
+function updateCard(tr, app) {
+  if (!app) return null
+  var repo = repoRoute(app) && String(app.repoVersion || "") !== ""
+  return buttonCard("Enter", say(tr, "row.updateTip", repo ? [String(app.installed), String(app.repoVersion)]
+    : [installedText(tr, app), String(app.latest)]))
+}
+function buildCard(tr, app, step) {
+  if (!app || step === "") return null
+  if (step === "enable") return buttonCard("b", say(tr, "build.tooltipEnable", [String(app.latest || "")]))
+  if (step === "explain") return buttonCard("b", say(tr, "build.tooltipExplain"))
+  return buttonCard("b", say(tr, "build.tooltip", [String(app.latest)]))
+}
+function switchCard(tr, app) {
+  return app ? buttonCard("w", say(tr, "row.switchTip", [String(app.installedName), String(app.pkg)])) : null
+}
+function skipCard(tr, skipped, app) {
+  if (!app) return null
+  return buttonCard("K", isSkipped(skipped, app) ? say(tr, "row.unskipTip", [skippedVersion(skipped, app)])
+    : say(tr, "row.skipTip", [String(app.latest)]))
+}
+function muteCard(tr, muted, app) { return buttonCard("m", say(tr, isMuted(muted, app) ? "row.unmuteTip" : "row.muteTip")) }
+
+// Where the card goes (Panel.qml's SideTip), in the window's pixels (the
+// panel's window covers the screen): beside the panel's card on the side
+// of the screen with more room, its top level with the row's, never over
+// the panel; as wide as its text wants (natural) up to maxWidth, narrower
+// when that side has less room but at least minWidth. Neither side with
+// that much: below the row, inside the panel's content. g holds
+// screenWidth, margin (kept clear at the screen's edge), gap (between the
+// card and the panel), cardLeft and cardRight (the panel's outer edges),
+// contentLeft and contentRight (its content's), rowTop and rowBottom.
+// Answers { side: "left", "right" or "below", x, y, width }.
+function cardPlace(g) {
+  var want = Math.min(g.natural, g.maxWidth)
+  var left = g.cardLeft - g.gap - g.margin
+  var right = g.screenWidth - g.margin - g.gap - g.cardRight
+  var side = left >= right ? "left" : "right"
+  var room = Math.max(left, right)
+  if (room >= Math.min(want, g.minWidth)) {
+    var width = Math.min(want, room)
+    return { side: side, x: side === "left" ? g.cardLeft - g.gap - width : g.cardRight + g.gap, y: g.rowTop, width: width }
+  }
+  return { side: "below", x: g.contentLeft, y: g.rowBottom + g.gap, width: Math.min(want, g.contentRight - g.contentLeft) }
+}
 
 // White marks ship a dark twin for light themes, the same convention the
 // first-party agents panel uses. Only relative paths inside this plugin

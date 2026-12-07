@@ -55,7 +55,8 @@ Panel {
   property string englishCatalog: ""
   // A glyph that points from the installed version to the newer one: the
   // other way round in a right-to-left language.
-  readonly property string forwardGlyph: translator.i18nValue("rightToLeft", false) ? "←" : "→"
+  readonly property bool rightToLeft: translator.i18nValue("rightToLeft", false)
+  readonly property string forwardGlyph: rightToLeft ? "←" : "→"
 
   readonly property var apps: checker.apps
   // Desktop apps, the CLI tools, then Omabump's own row while it has
@@ -80,6 +81,10 @@ Panel {
   // (Model.cursorIndex): the cursor follows that app when the list changes.
   property string cursorPkg: ""
   property bool cursorMoved: false
+  // A key (an arrow, j or k) moved the cursor last, not the pointer: the
+  // cursor's row shows its card, as a hovered row does, since its buttons
+  // have taken its second line's place.
+  property bool keyCursor: false
   // Why the last Skip did nothing, or what Build now does while it is off,
   // by pkg, shown as the row's second line until the panel closes: as
   // Model.noteText reads them, worded where they show.
@@ -160,6 +165,7 @@ Panel {
   // An arrow, j or k: the first one only shows the cursor.
   function cursorKey(dy) {
     if (dy === 0) return
+    keyCursor = true
     if (!cursorActive) {
       cursorActive = true
       ensureCursorVisible()
@@ -234,6 +240,7 @@ Panel {
   function resetCursor() {
     rowIndex = Model.firstActionIndex(orderedApps, checker.mutedApps, checker.skippedVersions)
     cursorMoved = false
+    keyCursor = false
     pointerGate.reset()
     cursorActive = orderedApps.length > 0
     Qt.callLater(ensureCursorVisible)
@@ -335,6 +342,37 @@ Panel {
   // Enter: Update when the plugin can install the row, else nothing.
   function primaryAction(app) {
     if (Model.primaryAction(app) === "update") updateApp(app)
+  }
+
+  // The cards beside the panel (SideTip) are at most cardMaxWidth wide,
+  // so their text wraps; beside a panel with less room than they want,
+  // at least cardMinWidth, else they go below the row.
+  readonly property real cardMaxWidth: Style.space(340)
+  readonly property real cardMinWidth: Style.space(220)
+
+  // A row's name and its second line, one above the other (AppRow).
+  readonly property real twoLineHeight: Math.ceil(nameMetrics.height) + Math.ceil(lineMetrics.height) + Style.space(1)
+  FontMetrics { id: nameMetrics; font.family: root.fontFamily; font.pixelSize: Style.font.body }
+  FontMetrics { id: lineMetrics; font.family: root.fontFamily; font.pixelSize: Style.font.caption }
+
+  // Where a row's card goes (Model.cardPlace), relative to the row item:
+  // natural is how wide its text wants it. The panel's window covers the
+  // screen, so window pixels are the screen's; the card's outer edge is
+  // its padding and border out from the content (keyCatcher). follows:
+  // what the place depends on beyond those (a binding passes them, so it
+  // places the card again when they change); unread here.
+  function cardPlace(item, natural, follows) {
+    var content = keyCatcher.mapToItem(null, 0, 0)
+    var at = item.mapToItem(null, 0, 0)
+    var inset = panel.padding + Style.space(2)
+    var place = Model.cardPlace({
+      screenWidth: panel.width, margin: Style.space(6), gap: Style.space(8),
+      cardLeft: content.x - inset, cardRight: content.x + keyCatcher.width + inset,
+      contentLeft: content.x, contentRight: content.x + keyCatcher.width,
+      rowTop: at.y, rowBottom: at.y + item.height,
+      natural: natural, maxWidth: cardMaxWidth, minWidth: cardMinWidth
+    })
+    return { side: place.side, x: place.x - at.x, y: place.y - at.y, width: place.width }
   }
 
   function iconUrl(app) {
@@ -530,6 +568,8 @@ Panel {
                     visible: refreshButton.hot
                     text: root.t("panel.refreshTip", [root.checkedText])
                     fontFamily: root.fontFamily
+                    // Wraps past the cards' width.
+                    width: Math.min(implicitWidth, root.cardMaxWidth)
                     // The edge the button sits on: the left one, mirrored.
                     x: refreshButton.LayoutMirroring.enabled ? 0 : refreshButton.width - width
                   }
@@ -549,7 +589,8 @@ Panel {
                     visible: gearButton.hot
                     text: root.t(root.settingsOpen ? "panel.backTip" : "panel.settingsTip")
                     fontFamily: root.fontFamily
-                    x: gearButton.LayoutMirroring.enabled ? 0 : gearButton.width - width
+                    width: Math.min(implicitWidth, root.cardMaxWidth)
+                    x:gearButton.LayoutMirroring.enabled ? 0 : gearButton.width - width
                   }
                 }
               }
@@ -915,10 +956,230 @@ Panel {
     }
   }
 
+  // A row's card beside the panel: the row's (Model.rowCard) or one of its
+  // buttons' (Model.updateCard and the others). The shell's own tooltip,
+  // a popup the panel's window (the whole screen) draws above everything,
+  // so it can sit outside the panel's card: Model.cardPlace puts it beside
+  // the card, level with the row, else below the row. card is kept while
+  // hot is false, so the card does not empty as it fades out.
+  component SideTip: PanelToolTip {
+    id: tip
+    property Item row: null
+    property bool hot: false
+    property var card: null
+    Binding on card {
+      when: tip.hot
+      value: tip.cardNow
+      restoreMode: Binding.RestoreNone
+    }
+    property var cardNow: null
+    readonly property var versions: tip.card && tip.card.versions ? tip.card.versions : []
+    readonly property var lines: tip.card && tip.card.lines ? tip.card.lines : []
+
+    readonly property color ink: Commons.Color.tooltip ? Commons.Color.tooltip.text : root.foreground
+    readonly property color paper: Commons.Color.tooltip ? Commons.Color.tooltip.background : root.surface
+    readonly property color faint: Qt.tint(Qt.rgba(tip.paper.r, tip.paper.g, tip.paper.b, 1), Util.alpha(tip.ink, 0.6))
+    readonly property real padX: Style.space(12)
+    readonly property real padY: Style.space(8)
+    readonly property real gutter: Style.space(12)
+
+    function tone(name) {
+      return name === "urgent" ? root.urgent : name === "warning" ? root.warning : name === "dim" ? tip.faint : tip.ink
+    }
+    // A version, and what it is when it is something (stale, skipped).
+    function valueText(v) { return v.value + (v.tag !== "" ? "  · " + v.tag : "") }
+    function widest(list, field, metrics) {
+      var w = 0
+      for (var i = 0; i < list.length; i++) if (list[i][field] !== "") w = Math.max(w, metrics.advanceWidth(list[i][field]))
+      return Math.ceil(w)
+    }
+    // How wide the text wants the card, unwrapped.
+    readonly property real labelWidth: tip.widest(tip.versions, "label", textMetrics)
+    readonly property real keyWidth: tip.widest(tip.lines, "key", keyMetrics)
+    readonly property real natural: {
+      var w = tip.card && tip.card.title ? titleMetrics.advanceWidth(tip.card.title + "  " + tip.card.tag) : 0
+      for (var i = 0; i < tip.versions.length; i++)
+        w = Math.max(w, tip.labelWidth + tip.gutter + textMetrics.advanceWidth(tip.valueText(tip.versions[i])))
+      for (var j = 0; j < tip.lines.length; j++)
+        w = Math.max(w, (tip.lines[j].key !== "" ? tip.keyWidth + tip.gutter : 0) + textMetrics.advanceWidth(tip.lines[j].text))
+      return Math.ceil(w) + tip.padX * 2 + 2
+    }
+    // Placed again when the rows scroll (the keyboard's cursor scrolls them
+    // into view) or the panel's card moves or resizes.
+    readonly property var place: tip.hot && tip.row && isFinite(tip.natural)
+      ? root.cardPlace(tip.row, tip.natural, [panelFlick.contentY, panel.cardOrigin, panel.contentWidth]) : null
+    Binding on x { when: tip.place !== null; value: tip.place ? tip.place.x : 0; restoreMode: Binding.RestoreNone }
+    Binding on y { when: tip.place !== null; value: tip.place ? tip.place.y : 0; restoreMode: Binding.RestoreNone }
+    Binding on width { when: tip.place !== null; value: tip.place ? tip.place.width : 0; restoreMode: Binding.RestoreNone }
+    readonly property real inner: tip.width - tip.padX * 2
+
+    visible: tip.hot && tip.card !== null && tip.lines.length + tip.versions.length > 0
+    fontFamily: root.fontFamily
+    // Kept on screen: a tall card by a low row moves up.
+    margins: Style.space(6)
+
+    FontMetrics { id: textMetrics; font.family: root.fontFamily; font.pixelSize: Style.font.bodySmall }
+    FontMetrics { id: keyMetrics; font.family: root.fontFamily; font.pixelSize: Style.font.bodySmall; font.bold: true }
+    FontMetrics { id: titleMetrics; font.family: root.fontFamily; font.pixelSize: Style.font.body; font.bold: true }
+
+    contentItem: Column {
+      // The popup is not the panel's child: it mirrors on its own.
+      LayoutMirroring.enabled: root.rightToLeft
+      LayoutMirroring.childrenInherit: true
+      spacing: Style.space(6)
+      topPadding: tip.padY
+      bottomPadding: tip.padY
+      leftPadding: tip.padX
+      rightPadding: tip.padX
+
+      // The row's name, and that it is muted.
+      Row {
+        visible: !!tip.card && tip.card.title !== ""
+        spacing: Style.spacing.sm
+        Text {
+          id: titleText
+          textFormat: Text.PlainText
+          width: Math.min(implicitWidth, tip.inner - (mutedTag.visible ? mutedTag.implicitWidth + parent.spacing : 0))
+          text: tip.card ? tip.card.title : ""
+          color: tip.ink
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.body
+          font.bold: true
+          elide: Text.ElideRight
+        }
+        Text {
+          id: mutedTag
+          textFormat: Text.PlainText
+          anchors.baseline: titleText.baseline
+          visible: text !== ""
+          text: tip.card ? tip.card.tag : ""
+          color: tip.faint
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+        }
+      }
+
+      // The versions: what each is, then the version in the row's colour.
+      Column {
+        visible: tip.versions.length > 0
+        spacing: Style.space(2)
+        Repeater {
+          model: tip.versions
+          Row {
+            required property var modelData
+            spacing: tip.gutter
+            Text {
+              textFormat: Text.PlainText
+              width: tip.labelWidth
+              text: modelData.label
+              color: tip.faint
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.bodySmall
+            }
+            Text {
+              textFormat: Text.PlainText
+              width: tip.inner - tip.labelWidth - tip.gutter
+              text: tip.valueText(modelData)
+              color: tip.tone(modelData.tone)
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.bodySmall
+              font.bold: modelData.tone === "urgent"
+              wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+            }
+          }
+        }
+      }
+
+      // The note and what the keys do: a key, then the sentence.
+      Repeater {
+        model: tip.lines
+        Row {
+          required property var modelData
+          spacing: modelData.key !== "" ? tip.gutter : 0
+          Text {
+            textFormat: Text.PlainText
+            visible: modelData.key !== ""
+            width: tip.keyWidth
+            text: modelData.key
+            color: tip.ink
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.bodySmall
+            font.bold: true
+          }
+          Text {
+            textFormat: Text.PlainText
+            width: tip.inner - (modelData.key !== "" ? tip.keyWidth + tip.gutter : 0)
+            text: modelData.text
+            color: tip.ink
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.bodySmall
+            wrapMode: Text.WordWrap
+          }
+        }
+      }
+    }
+  }
+
+  // The installed version, and the newer one in the colour of what it is
+  // (Model.latestTone), as the row shows them on the right; under the
+  // name while the row's buttons hold the right. The installed one gives
+  // way first when they do not fit.
+  component RowVersions: RowLayout {
+    id: versions
+    property var app: null
+    property bool quiet: false
+    property bool skipped: false
+    // Under the action buttons there is no room for two long versions:
+    // only the newer one then, the installed one is in the row's card.
+    property bool newestOnly: false
+    readonly property bool hasNewer: !!app && app.updateAvailable === true
+    spacing: Style.spacing.sm
+
+    Text {
+      textFormat: Text.PlainText
+      visible: !(versions.newestOnly && versions.hasNewer)
+      Layout.fillWidth: true
+      Layout.maximumWidth: implicitWidth
+      text: Model.installedText(root.tr, versions.app)
+      color: root.dim
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
+      elide: Text.ElideRight
+    }
+
+    Text {
+      textFormat: Text.PlainText
+      visible: versions.hasNewer
+      Layout.minimumWidth: implicitWidth
+      text: versions.app ? root.forwardGlyph + " " + versions.app.latest : ""
+      // Red and bold for a release Update installs from here, which is
+      // what the header and the bar icon count; the warning colour for
+      // one only the vendor has (Model.latestTone). A newer one Omabump
+      // does not install (updated elsewhere, no install path) is plain.
+      readonly property string tone: Model.latestTone(versions.app, versions.quiet)
+      color: tone === "dim" ? root.dim : tone === "urgent" ? root.urgent : tone === "warning" ? root.warning : root.foreground
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
+      font.bold: tone === "urgent"
+    }
+
+    Text {
+      textFormat: Text.PlainText
+      visible: versions.skipped
+      Layout.minimumWidth: implicitWidth
+      text: root.t("row.skipped")
+      color: root.dim
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
+    }
+  }
+
   // One line per app: mark, name, version. A second dim line only for an
   // exception. The row's action shows only while it holds the cursor, in
-  // place of the version. Nothing on the second line follows the cursor, so
-  // a row keeps its height as the cursor moves.
+  // place of the version, and the second line then shows the newer one
+  // alone: the installed one and the exception it covers are in the
+  // row's card. A row is as tall as its
+  // buttons, so its height stays as the cursor moves.
   component AppRow: CursorSurface {
     id: appRow
     property var app: null
@@ -933,12 +1194,31 @@ Panel {
     readonly property bool skipped: Model.isSkipped(checker.skippedVersions, app)
     readonly property var actionNote: app ? root.actionNotes[app.pkg] || null : null
     readonly property string extra: Model.extraLine(root.tr, app, actionNote)
-    property bool actionHovered: false
-    onShowActionChanged: if (!showAction) actionHovered = false
+    // While the buttons hold the right, the versions go under the name. A
+    // note the last key made (what Build now does, why Skip did nothing)
+    // stays there instead: it answers that key.
+    readonly property bool versionsBelow: showAction && !actionNote
+    // The button under the pointer, whose card shows instead of the row's.
+    property string hoveredButton: ""
+    function hoverButton(name, on) {
+      if (on) {
+        hoveredButton = name
+        root.keyCursor = false
+      } else if (hoveredButton === name) hoveredButton = ""
+    }
+    // A button that goes away under the pointer may never say it was left.
+    onHasCursorChanged: hoveredButton = ""
+    onShowActionChanged: hoveredButton = ""
+    onUpdatableChanged: hoveredButton = ""
+    onSwitchableChanged: hoveredButton = ""
+    onBuildStepChanged: hoveredButton = ""
+    onHasUpdateChanged: hoveredButton = ""
 
     hasCursor: root.cursorActive && root.rowIndex === rowIndex
     foreground: root.foreground
-    implicitHeight: Math.max(rowContent.implicitHeight, updateButton.implicitHeight) + Style.spacing.rowPaddingX
+    // Room for two lines on every row, so the versions moving under the
+    // name do not make it taller.
+    implicitHeight: Math.max(rowContent.implicitHeight, updateButton.implicitHeight, root.twoLineHeight) + Style.spacing.rowPaddingX
 
     MouseArea {
       id: rowMouse
@@ -950,13 +1230,28 @@ Panel {
         root.cursorActive = true
         root.rowIndex = appRow.rowIndex
         root.cursorMoved = true
+        root.keyCursor = false
       }
     }
 
-    PanelToolTip {
-      visible: rowMouse.containsMouse && !appRow.actionHovered
-      text: Model.rowTooltip(root.tr, appRow.app, checker.mutedApps, checker.skippedVersions, checker.pkgsCommit)
-      fontFamily: root.fontFamily
+    // The card of the row under the pointer, or, after a key moved the
+    // cursor, of the cursor's row: one card at a time.
+    SideTip {
+      id: rowTip
+      row: appRow
+      hot: appRow.hoveredButton !== ""
+        || (root.keyCursor ? appRow.hasCursor && !root.settingsOpen : rowMouse.containsMouse)
+      // Worded only while it may show.
+      cardNow: {
+        if (!rowTip.hot) return null
+        var app = appRow.app, button = appRow.hoveredButton
+        if (button === "update") return Model.updateCard(root.tr, app)
+        if (button === "build") return Model.buildCard(root.tr, app, appRow.buildStep)
+        if (button === "switch") return Model.switchCard(root.tr, app)
+        if (button === "skip") return Model.skipCard(root.tr, checker.skippedVersions, app)
+        if (button === "mute") return Model.muteCard(root.tr, checker.mutedApps, app)
+        return Model.rowCard(root.tr, app, checker.mutedApps, checker.skippedVersions, checker.pkgsCommit)
+      }
     }
 
     RowLayout {
@@ -1024,7 +1319,7 @@ Panel {
 
         Text {
           textFormat: Text.PlainText
-          visible: appRow.extra !== ""
+          visible: appRow.extra !== "" && !appRow.versionsBelow
           Layout.fillWidth: true
           text: appRow.extra
           color: root.dim
@@ -1035,46 +1330,27 @@ Panel {
           maximumLineCount: appRow.actionNote ? 5 : 1
           elide: Text.ElideRight
         }
+
+        RowVersions {
+          visible: appRow.versionsBelow
+          Layout.fillWidth: true
+          app: appRow.app
+          newestOnly: true
+          quiet: appRow.quiet
+          skipped: appRow.skipped
+        }
       }
 
-      Row {
+      RowVersions {
         visible: !appRow.showAction
+        Layout.fillWidth: false
         Layout.alignment: Qt.AlignVCenter
-        spacing: Style.spacing.sm
-
-        Text {
-          textFormat: Text.PlainText
-          text: Model.installedText(root.tr, appRow.app)
-          color: root.dim
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.caption
-        }
-
-        Text {
-          textFormat: Text.PlainText
-          visible: appRow.hasUpdate
-          text: appRow.app ? root.forwardGlyph + " " + appRow.app.latest : ""
-          // Red and bold for a release Update installs from here, which is
-          // what the header and the bar icon count; the warning colour for
-          // one only the vendor has (Model.latestTone). A newer one Omabump
-          // does not install (updated elsewhere, no install path) is plain.
-          readonly property string tone: Model.latestTone(appRow.app, appRow.quiet)
-          color: tone === "dim" ? root.dim : tone === "urgent" ? root.urgent : tone === "warning" ? root.warning : root.foreground
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.caption
-          font.bold: tone === "urgent"
-        }
-
-        Text {
-          textFormat: Text.PlainText
-          visible: appRow.skipped
-          text: root.t("row.skipped")
-          color: root.dim
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.caption
-        }
+        app: appRow.app
+        quiet: appRow.quiet
+        skipped: appRow.skipped
       }
 
+      // The buttons' cards are the row's (SideTip), not their own tooltips.
       Button {
         id: updateButton
         visible: appRow.showAction && appRow.updatable
@@ -1084,8 +1360,7 @@ Panel {
         foreground: root.urgent
         fontFamily: root.fontFamily
         fontSize: Style.font.bodySmall
-        tooltipText: Model.updateTooltip(root.tr, appRow.app)
-        onHovered: function(on) { appRow.actionHovered = on }
+        onHovered: function(on) { appRow.hoverButton("update", on) }
         onClicked: root.updateApp(appRow.app)
       }
 
@@ -1098,8 +1373,7 @@ Panel {
         foreground: root.warning
         fontFamily: root.fontFamily
         fontSize: Style.font.bodySmall
-        tooltipText: Model.buildTooltip(root.tr, appRow.app, appRow.buildStep)
-        onHovered: function(on) { appRow.actionHovered = on }
+        onHovered: function(on) { appRow.hoverButton("build", on) }
         onClicked: root.buildApp(appRow.app)
       }
 
@@ -1111,8 +1385,7 @@ Panel {
         foreground: root.foreground
         fontFamily: root.fontFamily
         fontSize: Style.font.bodySmall
-        tooltipText: Model.switchTooltip(root.tr, appRow.app)
-        onHovered: function(on) { appRow.actionHovered = on }
+        onHovered: function(on) { appRow.hoverButton("switch", on) }
         onClicked: root.switchApp(appRow.app)
       }
 
@@ -1121,10 +1394,9 @@ Panel {
         Layout.alignment: Qt.AlignVCenter
         iconText: "󰒭"
         bordered: appRow.skipped
-        tooltipText: Model.skipTooltip(root.tr, checker.skippedVersions, appRow.app)
         foreground: appRow.skipped ? root.foreground : root.dim
         fontFamily: root.fontFamily
-        onHovered: function(on) { appRow.actionHovered = on }
+        onHovered: function(on) { appRow.hoverButton("skip", on) }
         onClicked: root.toggleSkip(appRow.app)
       }
 
@@ -1133,10 +1405,9 @@ Panel {
         Layout.alignment: Qt.AlignVCenter
         iconText: "󰖁"
         bordered: appRow.muted
-        tooltipText: Model.muteTooltip(root.tr, checker.mutedApps, appRow.app)
         foreground: appRow.muted ? root.foreground : root.dim
         fontFamily: root.fontFamily
-        onHovered: function(on) { appRow.actionHovered = on }
+        onHovered: function(on) { appRow.hoverButton("mute", on) }
         onClicked: root.toggleMute(appRow.app)
       }
     }
