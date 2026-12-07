@@ -67,12 +67,13 @@ source "$here/omabump-common"
 # reads (restore_clone started self_before self_stop staged_copy
 # staging_running pacman_running).
 
-# pacman -U reads the package from a root-owned copy in staging_dir
+# pacman -U reads the package from a root-owned copy in a directory of the
+# run's own under staging_dir, which must be owned by staging_owner, root
 # (stage_and_install), a running pacman holds pacman_lock, and bin_dir is
 # where drop_orphan_link looks. Set here, whatever the environment says, so
 # a run as a command changes none of them: only the tests, which source this
 # file (see the end), set their own afterwards.
-staging_dir=/var/cache/omabump pacman_lock=/var/lib/pacman/db.lck bin_dir=/usr/bin
+staging_dir=/var/cache/omabump staging_owner=0 pacman_lock=/var/lib/pacman/db.lck bin_dir=/usr/bin
 prepare=0 switch=0 build=0 action=Update pkg="" app="" label="" staged_left=""
 source="" installed_name="" installed="" target_version=""
 
@@ -222,40 +223,56 @@ rule_ask() {
 
 # The staged copies earlier runs of this app recorded in $staged_left
 # (on_exit: stopped while sudo or pacman ran, or with the terminal closed)
-# that are still there, one per line. The record is a file of yours, so
-# only a plain file name in $staging_dir counts; other lines do not.
+# whose copy or run directory is still there, one per line. The record is a
+# file of yours, so only $staging_dir/run.<10 letters or digits>/<a plain
+# file name> counts, the form stage_and_install makes; other lines do not,
+# nor does a copy older versions staged in $staging_dir itself.
 staged_left_copies() {
-  local p lines=()
+  local p d f lines=() run_re='^run\.[A-Za-z0-9]{10}$' name_re='^[^./][^/]*$'
   [[ -f $staged_left ]] || return 0
   mapfile -t lines <"$staged_left"
   for p in "${lines[@]}"; do
-    [[ ${p%/*} == "$staging_dir" && ${p##*/} == [!.]* ]] || continue
-    [[ -e $p || -L $p ]] || continue
+    d=${p%/*} f=${p##*/}
+    [[ ${d%/*} == "$staging_dir" && ${d##*/} =~ $run_re && $f =~ $name_re ]] || continue
+    [[ -e $p || -L $p || -e $d || -L $d ]] || continue
     printf '%s\n' "$p"
   done
 }
+
+# The command that removes the staged copy $1 and then its run directory.
+# rm -d removes a directory only when it is empty: nothing else in it, and
+# nothing outside it, can go.
+unstage_cmd() { echo "sudo rm -f -d -- $1 ${1%/*}"; }
 
 # Removes those copies, now that a terminal is there for sudo to ask on.
 # The app's lock keeps its other runs away, but not a pacman one of them
 # left running (pacman runs without that lock): while pacman's lock file is
 # there, a pacman may be reading a copy, so the copies stay recorded. Only
-# what staged_left_copies names reaches sudo rm; other lines, and copies
-# already gone, are dropped. A copy that cannot go is named and stays
-# recorded.
+# what staged_left_copies names reaches sudo rm, the copy and then its run
+# directory (unstage_cmd); other lines, and copies already gone with their
+# directory, are dropped. A copy that cannot go is named and stays
+# recorded. A copy 0.3.6 or older recorded directly in $staging_dir is
+# named once, with the command that removes it, and dropped: no sudo runs
+# on a line of that form.
 clear_staged_left() {
   local p lines=() keep=()
   [[ -f $staged_left ]] || return 0
+  mapfile -t lines <"$staged_left"
+  for p in "${lines[@]}"; do
+    [[ ${p%/*} == "$staging_dir" && ${p##*/} == [!.]* && -f $p && ! -L $p ]] || continue
+    echo "omabump: an older Omabump left a staged copy in $p, which this one does not remove; remove it with: sudo rm -f -- $p" >&2
+  done
   mapfile -t lines < <(staged_left_copies)
   for p in "${lines[@]}"; do
     if [[ -e $pacman_lock ]]; then
-      echo "omabump: pacman's lock file $pacman_lock is there, so a pacman may be reading the staged copy a stopped run left; it stays in $p. Once pacman has ended, remove it with: sudo rm -f -- $p (the next Update of $label removes it too)" >&2
+      echo "omabump: pacman's lock file $pacman_lock is there, so a pacman may be reading the staged copy a stopped run left; it stays in $p. Once pacman has ended, remove it with: $(unstage_cmd "$p") (the next Update of $label removes it too)" >&2
       keep+=("$p")
     elif (( prepare )); then
-      echo "Would run: sudo rm -f -- $p (the staged copy a stopped run left)"
-    elif run_unlocked sudo rm -f -- "$p"; then
+      echo "Would run: $(unstage_cmd "$p") (the staged copy a stopped run left, then its directory)"
+    elif run_unlocked sudo rm -f -d -- "$p" "${p%/*}"; then
       echo "Removed the staged copy a stopped run left: $p"
     else
-      echo "omabump: could not remove the staged copy a stopped run left; remove it with: sudo rm -f -- $p" >&2
+      echo "omabump: could not remove the staged copy a stopped run left; remove it with: $(unstage_cmd "$p")" >&2
       keep+=("$p")
     fi
   done
@@ -291,7 +308,7 @@ install_setup() {
   if rule_ask copy; then
     mapfile -t left_copies < <(staged_left_copies)
     for copy in "${left_copies[@]}"; do
-      echo "omabump: a stopped Update of the $pkg package left its staged copy in $copy, and no Update of $label will remove it now; remove it with: sudo rm -f -- $copy" >&2
+      echo "omabump: a stopped Update of the $pkg package left its staged copy in $copy, and no Update of $label will remove it now; remove it with: $(unstage_cmd "$copy")" >&2
     done
     refuse "$why"
   fi
@@ -365,33 +382,36 @@ mkpkg() { run_unlocked env ${build_keyring:+"GNUPGHOME=$build_keyring"} makepkg 
 # validation (self_merge): a run that ends meanwhile puts the clone back
 # from here. self_merge holds Ctrl-C, the terminal closing and TERM until
 # its step is done, then rolls back itself: either step cut short would
-# leave a plugin no release names or one never validated. staged_copy names the
-# root-owned copy in $staging_dir from the call to sudo install that writes
-# it (stage_and_install). A run that ends with it there, pacman not
-# running (TERM or the terminal closed end this script at once), removes
-# it with sudo -n. That works only while
-# the terminal is still open (TERM, Ctrl-C): sudo by default keeps your
-# password for the terminal it asked in, and once that terminal is closed
-# this script has none, so sudo -n finds no password and nothing can ask.
+# leave a plugin no release names or one never validated. staged_copy
+# names the root-owned copy in the run's own directory under $staging_dir
+# from the call to sudo mkdir that makes that directory
+# (stage_and_install). A run that ends with the copy or its directory
+# there, pacman not running (TERM or the terminal closed end this script
+# at once), removes both with sudo -n, the copy and then the empty
+# directory (unstage_cmd). That works only while the terminal is still
+# open (TERM, Ctrl-C): sudo by default keeps your password for the
+# terminal it asked in, and once that terminal is closed this script has
+# none, so sudo -n finds no password and nothing can ask. sudo mkdir,
 # sudo install and pacman are processes of their own, which the signal
 # that ended this script need not have reached. A run that ends while
 # pacman runs (pacman_running) leaves the copy alone: pacman may still be
-# reading or installing it. One that ends while sudo install runs
-# (staging_running) before the copy is there records it all the same:
-# sudo may still be asking for your password, and write the copy once you
-# answer. A copy that stays is recorded in $staged_left, which needs no
-# terminal, for the next Update of the app to remove (clear_staged_left),
-# and the message names it and the command that removes it. The removal
-# and the record come first and the message last: with the terminal gone,
-# a failed write would end on_exit.
+# reading or installing it. One that ends while sudo mkdir or sudo install
+# runs (staging_running) before the directory is there records the copy
+# all the same: sudo may still be asking for your password, and make the
+# directory once you answer. A copy that stays is recorded in
+# $staged_left, which needs no terminal, for the next Update of the app to
+# remove with its directory (clear_staged_left), and the message names it
+# and the command that removes them. The removal and the record come
+# first and the message last: with the terminal gone, a failed write would
+# end on_exit.
 restore_clone=0 started=0 self_before="" self_stop=0 staged_copy="" staging_running=0 pacman_running=0 build_keyring=""
 on_exit() {
   local left="" later=""
   pgp_keyring_drop "$build_keyring"
-  if [[ -n $staged_copy && -e $staged_copy ]]; then
+  if [[ -n $staged_copy ]] && [[ -e $staged_copy || -e ${staged_copy%/*} ]]; then
     if (( pacman_running )); then
       left=$staged_copy
-    elif ! run_unlocked sudo -n rm -f -- "$staged_copy" 2>/dev/null </dev/null; then
+    elif ! run_unlocked sudo -n rm -f -d -- "$staged_copy" "${staged_copy%/*}" 2>/dev/null </dev/null; then
       left=$staged_copy
     fi
   elif [[ -n $staged_copy ]] && (( staging_running )); then
@@ -404,11 +424,13 @@ on_exit() {
   (( restore_clone )) && pkgs_restore "$pkg"
   [[ -z $self_before ]] || self_undo "the update stopped part way"
   if [[ -n $left ]] && (( pacman_running )); then
-    echo "omabump: pacman may still be reading the staged copy, so it stays in $left; once pacman has ended, remove it with: sudo rm -f -- $left$later" >&2
+    echo "omabump: pacman may still be reading the staged copy, so it stays in $left; once pacman has ended, remove it with: $(unstage_cmd "$left")$later" >&2
+  elif [[ -n $left && ! -e $left ]] && (( staging_running )); then
+    echo "omabump: sudo was still making the staging directory ${left%/*} or copying the package to $left, so they may appear there; once sudo has ended, remove them with: $(unstage_cmd "$left")$later" >&2
   elif [[ -n $left && ! -e $left ]]; then
-    echo "omabump: sudo was still copying the package to $left, so the copy may appear there; once sudo has ended, remove it with: sudo rm -f -- $left$later" >&2
+    echo "omabump: the staging directory ${left%/*} stays; remove it with: $(unstage_cmd "$left")$later" >&2
   elif [[ -n $left ]]; then
-    echo "omabump: the staged copy stays in $left; remove it with: sudo rm -f -- $left$later" >&2
+    echo "omabump: the staged copy stays in $left; remove it with: $(unstage_cmd "$left")$later" >&2
   fi
   if (( started )); then
     echo "omabump: the build and download files stay in $cache_dir/{build,packages,sources}" >&2
@@ -684,24 +706,30 @@ require_root_owners() {
 
 # pacman -U reads the package from a root-owned copy: the verified file in
 # the user's cache could otherwise be swapped by any process running as the
-# user between the last check and the moment pacman opens it. The copy is
-# checked again (digest when $3/$4 give one, name and full version always,
-# and who owns its files: foreign_owners), and pacman asks before it
-# installs. Once pacman is done the copy goes, whether it installed or not
-# (packages can be gigabytes), and so does one a stopped run leaves (on_exit,
-# or, when it cannot or sudo or pacman was still running, the next Update:
-# clear_staged_left), and one require_root_owners refuses (the copy is
-# faithful, the package is what is refused); only a copy that fails its
-# digest or version check stays, and the message says where. With $5, a
-# detached signature of the file, the staged copy's signature is checked
-# too (package_signature_ok), after its digest: the copy pacman opens is
-# then the signed file itself, whatever happened to the one in your cache
-# since it was checked. A copy whose signature does not verify goes, and
-# the run ends. Nothing is staged
-# while pacman's lock file is there: pacman -U could not take the lock, and
-# the pacman holding it may be one an earlier run left at its prompt, about
-# to read a copy of the same name that this run would overwrite and then
-# remove. $1 is the verified file, $2 the expected "<name> <full version>".
+# user between the last check and the moment pacman opens it. The copy goes
+# in a directory of this run's own, $staging_dir/run.<10 random letters or
+# digits>, which root makes 0755 (you read the copy for the checks) in
+# $staging_dir, itself root's and writable by root alone (staging_parent):
+# no other account can put anything there, nor replace or remove the copy
+# between its checks and pacman, and an update of the same package from
+# another account stages in a directory of its own. The copy is checked
+# again (digest when $3/$4 give one, name and full version always, and who
+# owns its files: foreign_owners), and pacman asks before it installs.
+# Once pacman is done the copy goes, and then its directory (unstage_cmd),
+# whether it installed or not (packages can be gigabytes), and so does one
+# a stopped run leaves (on_exit, or, when it cannot or sudo or pacman was
+# still running, the next Update: clear_staged_left), and one
+# require_root_owners refuses (the copy is faithful, the package is what is
+# refused); only a copy that fails its digest or version check stays, in
+# its directory, and the message says where. With $5, a detached signature
+# of the file, the staged copy's signature is checked too
+# (package_signature_ok), after its digest: the copy pacman opens is then
+# the signed file itself, whatever happened to the one in your cache since
+# it was checked. A copy whose signature does not verify goes, and the run
+# ends. Nothing is staged while pacman's lock file is there: pacman -U
+# could not take the lock, and the pacman holding it may be one an earlier
+# run left at its prompt, still reading that run's copy. $1 is the
+# verified file, $2 the expected "<name> <full version>".
 # With --prepare it prints the commands and calls no sudo. pacman_hint, when
 # set, is a line said before the failure when pacman installs nothing.
 pacman_hint=""
@@ -719,21 +747,23 @@ guard_again() {
   die "$got; $2"
 }
 stage_and_install() {
-  local file=$1 expect=$2 algo=${3:-} want=${4:-} sig=${5:-} staged got line now rc=0 locked
-  staged=$staging_dir/${file##*/}
+  local file=$1 expect=$2 algo=${3:-} want=${4:-} sig=${5:-} run staged got line now rc=0 locked
   locked="pacman's lock file $pacman_lock is there: a pacman is running, or one ended without removing it"
   if (( prepare )); then
+    run=$staging_dir/run.XXXXXXXXXX staged=$run/${file##*/}
     [[ ! -e $pacman_lock ]] || echo "Would refuse while $locked"
-    echo "Would run: sudo install -o root -g root -m 0644 -D /dev/stdin $staged <$file"
+    staging_parent
+    echo "Would run: sudo mkdir -m 0755 -- $run (this run's own directory, the X's random)"
+    echo "Would run: sudo install -o root -g root -m 0644 /dev/stdin $staged <$file"
     [[ -z $algo ]] || echo "Would check: ${algo}sum of $staged is $want"
     [[ -z $sig ]] || echo "Would check: gpg --verify $sig $staged (pacman's keyring) finds a good signature by a key pacman trusts"
     echo "Would check: pacman -Qp $staged is $expect"
     echo "Would check: every file in $staged is owned by root, in group root, tty, ftp or games"
     echo "Would run: sudo pacman -U -- $staged (pacman asks before it installs)"
-    echo "Would run: sudo rm -f -- $staged (whether pacman installed it or not)"
+    echo "Would run: $(unstage_cmd "$staged") (the copy, then its directory, whether pacman installed it or not)"
     return 0
   fi
-  [[ ! -e $pacman_lock ]] || die "$locked. Not staging $staged; run $action again once no pacman runs (if none does, the lock file is stale: sudo rm $pacman_lock)"
+  [[ ! -e $pacman_lock ]] || die "$locked. Not staging ${file##*/}; run $action again once no pacman runs (if none does, the lock file is stale: sudo rm $pacman_lock)"
   # What is installed may have moved since the file was checked (a build
   # takes minutes, sudo may wait for a password): both names again.
   guard_again "${expect#* }" "not installing"
@@ -744,11 +774,21 @@ stage_and_install() {
   local src
   exec {src}<"$file" || die "cannot open $file"
   [[ -f /proc/self/fd/$src ]] || { exec {src}<&-; die "$file is not a regular file; not installing"; }
-  # From here on_exit removes the copy if the run ends early, a copy cut
-  # short included, or records it while sudo install runs; one that fails
-  # its check is kept and named instead.
+  staging_parent
+  # The name is picked here, as you, so that a run stopped while sudo mkdir
+  # asks for the password can record it; root makes the directory, and
+  # mkdir fails on a name that is there already: only root can make one in
+  # $staging_dir.
+  run=$(mktemp -u -- "$staging_dir/run.XXXXXXXXXX") || die "cannot pick a name for the staging directory; nothing was staged"
+  staged=$run/${file##*/}
+  # From here on_exit removes the copy and its directory if the run ends
+  # early, a copy cut short included, or records the copy while sudo mkdir
+  # or sudo install runs; one that fails its check is kept and named
+  # instead.
   staged_copy=$staged staging_running=1
-  run_unlocked sudo install -o root -g root -m 0644 -D /dev/stdin "$staged" <&"$src" || rc=$?
+  # A directory this run did not make is not its to remove.
+  run_unlocked sudo mkdir -m 0755 -- "$run" || { staged_copy=""; die "could not make the staging directory $run; nothing was staged"; }
+  run_unlocked sudo install -o root -g root -m 0644 /dev/stdin "$staged" <&"$src" || rc=$?
   staging_running=0
   exec {src}<&-
   (( rc == 0 )) || die "could not copy $file to $staged"
@@ -804,11 +844,38 @@ confirm_replaced() {
   die "pacman installed $1, but $still is still installed beside it (its conflict does not cover this version); remove it with: sudo pacman -R $installed_name"
 }
 
-# Removes the staged copy. One that cannot go is named, not fatal: by then
-# pacman has finished either way.
+# Removes the staged copy $1, then its run directory (unstage_cmd). What
+# cannot go is named, not fatal: by then pacman has finished either way.
 unstage() {
-  run_unlocked sudo rm -f -- "$1" || echo "omabump: could not remove the staged copy; remove it with: sudo rm -f -- $1" >&2
+  run_unlocked sudo rm -f -d -- "$1" "${1%/*}" || echo "omabump: could not remove the staged copy and its directory; remove them with: $(unstage_cmd "$1")" >&2
   staged_copy=""
+}
+
+# Makes $staging_dir, root's and 0755, when it is not there; one that is
+# there must be a directory, not a link to one, owned by root and writable
+# by root alone, or the run refuses and nothing is staged. Read with stat,
+# not followed, as you: once it is root's and closed to others, nobody but
+# root can change what it is, so what stat saw holds for the run
+# directories made in it. With --prepare it says what it would run or
+# refuse.
+staging_parent() {
+  local uid mode type fix
+  if [[ ! -e $staging_dir && ! -L $staging_dir ]]; then
+    if (( prepare )); then
+      echo "Would run: sudo install -d -o root -g root -m 0755 -- $staging_dir"
+      return 0
+    fi
+    run_unlocked sudo install -d -o root -g root -m 0755 -- "$staging_dir" || die "could not make $staging_dir; nothing was staged"
+  fi
+  read -r uid mode type < <(stat -c '%u %a %F' -- "$staging_dir") || die "cannot read who owns $staging_dir; nothing was staged"
+  fix="nothing was staged. Remove it with: sudo rm -rf -- $staging_dir ($action makes it again, root's)"
+  if [[ $type != directory ]]; then
+    refuse "$staging_dir, where packages are staged for pacman, is a $type, not a directory; $fix"
+  elif [[ $uid != "$staging_owner" ]]; then
+    refuse "$staging_dir, where packages are staged for pacman, is owned by uid $uid, not by root; $fix"
+  elif (( 8#$mode & 8#022 )); then
+    refuse "$staging_dir, where packages are staged for pacman, can be written by accounts other than root (mode $mode); $fix"
+  fi
 }
 
 # Builds the recipe in the current directory, checks the result and installs it.
@@ -1407,8 +1474,8 @@ omabump_install() {
 }
 
 # tests/install.sh sources this file, which runs nothing, with stub
-# commands first on PATH, then sets staging_dir, pacman_lock and bin_dir to
-# its own directories and calls omabump_install, install_setup or single
+# commands first on PATH, then sets staging_dir, staging_owner, pacman_lock
+# and bin_dir to its own directories and uid and calls omabump_install, install_setup or single
 # functions. Run as a command, the run starts here; the exit means nothing
 # after this line is read, whatever the file holds by then.
 (return 0 2>/dev/null) || { omabump_install "$@"; exit; }
