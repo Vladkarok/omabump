@@ -103,7 +103,7 @@
   "build.offNote": "Builds it here from Omarchy's recipe: minutes, not signed by Omarchy. Off; b turns it on.",
   "build.tooltip": "Build %1 from Omarchy's recipe in a terminal. Not signed by Omarchy",
   "build.tooltipEnable": "Turn on Build now; the next b builds %1. Not signed by Omarchy",
-  "build.tooltipExplain": "Builds it here from Omarchy's recipe, not signed by Omarchy. Off; b says more",
+  "build.tooltipExplain": "Build now is off: it builds here, without Omarchy's signature. Press for details",
 
   "tip.labelInstalled": "Installed",
   "tip.labelLocation": "Location",

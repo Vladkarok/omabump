@@ -103,7 +103,7 @@
   "build.offNote": "Збирає тут за рецептом Omarchy: хвилини, без підпису Omarchy. Вимкнено; b вмикає.",
   "build.tooltip": "Зібрати %1 за рецептом Omarchy у терміналі. Без підпису Omarchy",
   "build.tooltipEnable": "Увімкнути Build now; наступне b збере %1. Без підпису Omarchy",
-  "build.tooltipExplain": "Збирає тут за рецептом Omarchy, без підпису Omarchy. Вимкнено; b розповість більше",
+  "build.tooltipExplain": "Build now вимкнено: збирає тут, без підпису Omarchy. Натисни, щоб дізнатися більше",
 
   "tip.labelInstalled": "Встановлено",
   "tip.labelLocation": "Розташування",

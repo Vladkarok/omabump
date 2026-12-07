@@ -680,7 +680,7 @@ test("buildStep: Build now runs with the setting on; off, it explains first, the
   }
   same(["build", "explain", "enable"].map(step => m.buildButtonText(tr, step)), ["Build now", "Build now", "Turn on"])
   same(["build", "explain", "enable"].map(step => cardText(m.buildCard(tr, ahead, step))),
-    [["b Build 2.0 from Omarchy's recipe in a terminal. Not signed by Omarchy"], ["b Builds it here from Omarchy's recipe, not signed by Omarchy. Off; b says more"],
+    [["b Build 2.0 from Omarchy's recipe in a terminal. Not signed by Omarchy"], ["b Build now is off: it builds here, without Omarchy's signature. Press for details"],
       ["b Turn on Build now; the next b builds 2.0. Not signed by Omarchy"]])
   same([m.buildCard(tr, ahead, ""), m.buildCard(tr, null, "build")], [null, null])
   // The footer lists b only on a row that offers it.

@@ -103,7 +103,7 @@
   "build.offNote": "Собирает здесь по рецепту Omarchy: минуты, без подписи Omarchy. Выключено; b включает.",
   "build.tooltip": "Собрать %1 по рецепту Omarchy в терминале. Без подписи Omarchy",
   "build.tooltipEnable": "Включить Build now; следующее b соберёт %1. Без подписи Omarchy",
-  "build.tooltipExplain": "Собирает здесь по рецепту Omarchy, без подписи Omarchy. Выключено; b расскажет больше",
+  "build.tooltipExplain": "Build now выключен: собирает здесь, без подписи Omarchy. Нажми, чтобы узнать больше",
 
   "tip.labelInstalled": "Установлено",
   "tip.labelLocation": "Расположение",
