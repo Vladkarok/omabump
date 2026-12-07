@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.6 (2026-12-07)
+
+Fixed
+
+- A pacman.conf that pacman-conf could not read (an Include only root can read, a timeout) was taken for "no Omarchy repo", and Build now went on without asking the repo whether it already had that release signed. It now counts as a failed repo: no Build now, and the refusal says to fix pacman.conf.
+- An `insecure` in `~/.curlrc` turned off TLS verification for Omabump's downloads; they now pass `--no-insecure` (the file's proxy and CA settings still apply).
+- The omarchy-pkgs clone's http settings from your git config (a proxy URL with a password, an extra header) were passed on git's command line, which every user can read; they now go through git's environment. Replace refs in the clone, or in Omabump's own clone, can no longer swap the tree a pinned commit names, and a caller's `git -c` no longer reaches the clone.
+- A feed version Omabump refused was printed with its control bytes.
+
+Changed
+
+- The list of hosts a check contacts names the CLI tools' feeds too, and Remove says that Build now's build dependencies stay installed.
+
 ## 0.3.5 (2026-12-07)
 
 Fixed
