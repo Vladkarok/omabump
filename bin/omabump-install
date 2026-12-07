@@ -244,18 +244,36 @@ staged_left_copies() {
 # nothing outside it, can go.
 unstage_cmd() { echo "sudo rm -f -d -- $1 ${1%/*}"; }
 
+# Where the recorded copy $1 is not in directories root alone can change
+# (root_dir_why_not, on $staging_dir and then its run directory), says
+# which and why ("<directory> <why>") and succeeds; fails when both are.
+# The record only spells a path: what is on disk decides whether root may
+# remove anything there, or whether Omabump may tell you to.
+staged_copy_unsafe() {
+  local d why
+  for d in "$staging_dir" "${1%/*}"; do
+    why=$(root_dir_why_not "$d") || { echo "$d $why"; return 0; }
+  done
+  return 1
+}
+
 # Removes those copies, now that a terminal is there for sudo to ask on.
 # The app's lock keeps its other runs away, but not a pacman one of them
 # left running (pacman runs without that lock): while pacman's lock file is
 # there, a pacman may be reading a copy, so the copies stay recorded. Only
-# what staged_left_copies names reaches sudo rm, the copy and then its run
+# what staged_left_copies names, in directories root alone can change
+# (staged_copy_unsafe), reaches sudo rm, the copy and then its run
 # directory (unstage_cmd); other lines, and copies already gone with their
-# directory, are dropped. A copy that cannot go is named and stays
-# recorded. A copy 0.3.6 or older recorded directly in $staging_dir is
-# named once, with the command that removes it, and dropped: no sudo runs
-# on a line of that form.
+# directory, are dropped. A copy in an unsafe place is named without a
+# command: while $staging_dir itself is the unsafe one (no Update stages
+# then either) it stays recorded, for the Update after it is fixed; one
+# whose run directory is unsafe is dropped, not being a copy this Omabump
+# can tell it staged. A copy that cannot go is named and stays recorded. A
+# copy 0.3.6 or older recorded directly in $staging_dir is named once, with
+# the command that removes it, and dropped: no sudo runs on a line of that
+# form.
 clear_staged_left() {
-  local p d why bad lines=() keep=()
+  local p bad lines=() keep=()
   [[ -f $staged_left ]] || return 0
   mapfile -t lines <"$staged_left"
   for p in "${lines[@]}"; do
@@ -267,12 +285,9 @@ clear_staged_left() {
     # The record is yours and says only where: what is there decides. Root
     # removes nothing unless $staging_dir and the run directory are both
     # directories root alone can change, so the path cannot lead outside.
-    bad=""
-    for d in "$staging_dir" "${p%/*}"; do
-      why=$(root_dir_why_not "$d") || { bad="$d $why"; break; }
-    done
-    if [[ -n $bad ]]; then
+    if bad=$(staged_copy_unsafe "$p"); then
       echo "omabump: not removing $p, which a stopped run recorded as its staged copy: $bad, so root removes nothing there. Look at it, and remove it by hand if it is a staged copy" >&2
+      [[ ${bad%% *} != "$staging_dir" ]] || keep+=("$p")
       continue
     fi
     if [[ -e $pacman_lock ]]; then
@@ -301,7 +316,7 @@ clear_staged_left() {
 # (rule_refusal) each asked once the run has got far enough for it. Ends
 # the run where one of them stops it.
 install_setup() {
-  local why copy left_copies
+  local why copy left_copies bad
   install_args "$@"
   install_app
   # The widget's settings, once: only buildAhead matters here.
@@ -319,7 +334,11 @@ install_setup() {
   if rule_ask copy; then
     mapfile -t left_copies < <(staged_left_copies)
     for copy in "${left_copies[@]}"; do
-      echo "omabump: a stopped Update of the $pkg package left its staged copy in $copy, and no Update of $label will remove it now; remove it with: $(unstage_cmd "$copy")" >&2
+      if bad=$(staged_copy_unsafe "$copy"); then
+        echo "omabump: a stopped Update of the $pkg package recorded its staged copy in $copy, and no Update of $label will remove it now; but $bad, so look at it before you remove anything there" >&2
+      else
+        echo "omabump: a stopped Update of the $pkg package left its staged copy in $copy, and no Update of $label will remove it now; remove it with: $(unstage_cmd "$copy")" >&2
+      fi
     done
     refuse "$why"
   fi
@@ -878,8 +897,9 @@ staging_parent() {
     fi
     run_unlocked sudo install -d -o root -g root -m 0755 -- "$staging_dir" || die "could not make $staging_dir; nothing was staged"
   fi
-  why=$(root_dir_why_not "$staging_dir") \
-    || refuse "$staging_dir, where packages are staged for pacman, $why; nothing was staged. Remove it with: sudo rm -rf -- $staging_dir ($action makes it again, root's)"
+  why=$(root_dir_why_not "$staging_dir") && return 0
+  [[ $why != "cannot be read"* ]] || die "$staging_dir, where packages are staged for pacman, $why; nothing was staged"
+  refuse "$staging_dir, where packages are staged for pacman, $why; nothing was staged. Remove it with: sudo rm -rf -- $staging_dir ($action makes it again, root's)"
 }
 
 # Says why $1 is not a directory root alone can change, and fails; quiet
@@ -887,8 +907,9 @@ staging_parent() {
 # owned by staging_owner, writable by no one else. Once it is, only root
 # can change what it holds or what it is, so what stat saw holds.
 root_dir_why_not() {
-  local uid mode type
-  read -r uid mode type < <(stat -c '%u %a %F' -- "$1" 2>/dev/null) || { echo "cannot be read"; return 1; }
+  local uid mode type out
+  out=$(stat -c '%u %a %F' -- "$1" 2>&1) || { echo "cannot be read ($(term_safe <<<"$out" | head -n1))"; return 1; }
+  read -r uid mode type <<<"$out"
   if [[ $type != directory ]]; then
     echo "is a $type, not a directory"
   elif [[ $uid != "$staging_owner" ]]; then
