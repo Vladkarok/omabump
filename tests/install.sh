@@ -787,6 +787,36 @@ says "install, after a stopped run: and says so" "Removed the staged copy a stop
 check "install, after a stopped run: the record goes" test ! -e "$ileft/testapp"
 check "install, after a stopped run: no staged copy or run directory left, its own or the stopped run's" staging_empty
 
+# The record is the user's and names only a path: before root removes
+# anything, the staging directory and the run directory must both be
+# directories root alone can change. A run directory others can write in,
+# a link in its place, or a staging directory not root's: nothing removed
+# with sudo, the path named, the record dropped.
+for bad in writable link owner; do
+  fresh 'testapp 1.0.0-1'
+  mkdir -p "$ileft"
+  vstaged=$(left_copy run.Bad0000001 "$vpkg")
+  case $bad in
+    writable) chmod 0777 "${vstaged%/*}"; want="${vstaged%/*} can be written by accounts other than root (mode 777)" ;;
+    link) mkdir -p "$it/elsewhere" && : >"$it/elsewhere/$vpkg" && rm -rf "${vstaged%/*}" && ln -s "$it/elsewhere" "${vstaged%/*}"
+      want="${vstaged%/*} is a symbolic link, not a directory" ;;
+    owner) want="$istaging is owned by uid $(id -u), not by root" ;;
+  esac
+  printf '%s\n' "$vstaged" >"$ileft/testapp"
+  owner_env=()
+  [[ $bad != owner ]] || owner_env=(STUB_STAGING_OWNER=0)
+  : >"$ilog/calls"
+  inst_env+=("${owner_env[@]}")
+  STUB_PACMAN_U=no inst testapp
+  inst_env=("${inst_env[@]:0:${#inst_env[@]}-${#owner_env[@]}}")
+  says "install, a recorded copy in an unsafe place ($bad): named, not removed" \
+    "omabump: not removing $vstaged, which a stopped run recorded as its staged copy: $want, so root removes nothing there. Look at it, and remove it by hand if it is a staged copy"
+  no_call "install, a recorded copy in an unsafe place ($bad): no sudo rm of it" "rm -f -d -- $vstaged"
+  check "install, a recorded copy in an unsafe place ($bad): still there" test -e "$vstaged"
+  check "install, a recorded copy in an unsafe place ($bad): the record goes" test ! -e "$ileft/testapp"
+  [[ $bad != link ]] || rm -rf "$it/elsewhere"
+done
+
 # Before anything else the route does: an Update that finds nothing newer
 # to install, so stages nothing, removes the copy all the same, before it
 # reads the feed.

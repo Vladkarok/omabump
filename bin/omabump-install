@@ -255,7 +255,7 @@ unstage_cmd() { echo "sudo rm -f -d -- $1 ${1%/*}"; }
 # named once, with the command that removes it, and dropped: no sudo runs
 # on a line of that form.
 clear_staged_left() {
-  local p lines=() keep=()
+  local p d why bad lines=() keep=()
   [[ -f $staged_left ]] || return 0
   mapfile -t lines <"$staged_left"
   for p in "${lines[@]}"; do
@@ -264,6 +264,17 @@ clear_staged_left() {
   done
   mapfile -t lines < <(staged_left_copies)
   for p in "${lines[@]}"; do
+    # The record is yours and says only where: what is there decides. Root
+    # removes nothing unless $staging_dir and the run directory are both
+    # directories root alone can change, so the path cannot lead outside.
+    bad=""
+    for d in "$staging_dir" "${p%/*}"; do
+      why=$(root_dir_why_not "$d") || { bad="$d $why"; break; }
+    done
+    if [[ -n $bad ]]; then
+      echo "omabump: not removing $p, which a stopped run recorded as its staged copy: $bad, so root removes nothing there. Look at it, and remove it by hand if it is a staged copy" >&2
+      continue
+    fi
     if [[ -e $pacman_lock ]]; then
       echo "omabump: pacman's lock file $pacman_lock is there, so a pacman may be reading the staged copy a stopped run left; it stays in $p. Once pacman has ended, remove it with: $(unstage_cmd "$p") (the next Update of $label removes it too)" >&2
       keep+=("$p")
@@ -859,7 +870,7 @@ unstage() {
 # directories made in it. With --prepare it says what it would run or
 # refuse.
 staging_parent() {
-  local uid mode type fix
+  local why
   if [[ ! -e $staging_dir && ! -L $staging_dir ]]; then
     if (( prepare )); then
       echo "Would run: sudo install -d -o root -g root -m 0755 -- $staging_dir"
@@ -867,15 +878,27 @@ staging_parent() {
     fi
     run_unlocked sudo install -d -o root -g root -m 0755 -- "$staging_dir" || die "could not make $staging_dir; nothing was staged"
   fi
-  read -r uid mode type < <(stat -c '%u %a %F' -- "$staging_dir") || die "cannot read who owns $staging_dir; nothing was staged"
-  fix="nothing was staged. Remove it with: sudo rm -rf -- $staging_dir ($action makes it again, root's)"
+  why=$(root_dir_why_not "$staging_dir") \
+    || refuse "$staging_dir, where packages are staged for pacman, $why; nothing was staged. Remove it with: sudo rm -rf -- $staging_dir ($action makes it again, root's)"
+}
+
+# Says why $1 is not a directory root alone can change, and fails; quiet
+# when it is one: a directory, not a link to one (stat does not follow it),
+# owned by staging_owner, writable by no one else. Once it is, only root
+# can change what it holds or what it is, so what stat saw holds.
+root_dir_why_not() {
+  local uid mode type
+  read -r uid mode type < <(stat -c '%u %a %F' -- "$1" 2>/dev/null) || { echo "cannot be read"; return 1; }
   if [[ $type != directory ]]; then
-    refuse "$staging_dir, where packages are staged for pacman, is a $type, not a directory; $fix"
+    echo "is a $type, not a directory"
   elif [[ $uid != "$staging_owner" ]]; then
-    refuse "$staging_dir, where packages are staged for pacman, is owned by uid $uid, not by root; $fix"
+    echo "is owned by uid $uid, not by root"
   elif (( 8#$mode & 8#022 )); then
-    refuse "$staging_dir, where packages are staged for pacman, can be written by accounts other than root (mode $mode); $fix"
+    echo "can be written by accounts other than root (mode $mode)"
+  else
+    return 0
   fi
+  return 1
 }
 
 # Builds the recipe in the current directory, checks the result and installs it.
