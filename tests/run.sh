@@ -652,6 +652,23 @@ git init -q "$pkgs_dir" && pgit remote add origin "$pkgs_url"
 same "pgit: the user's insteadOf does not apply to the clone" "$pkgs_url" "$(pgit remote get-url origin)"
 same "the scratch git config does rewrite outside it" "git@github.com:omacom/omarchy-pkgs.git" "$(git -C "$pkgs_dir" remote get-url origin)"
 same "pgit: the user's http.proxy still applies" "http://proxy.example:3128" "$(pgit config --get http.proxy)"
+# Through the environment, not the command line /proc shows every user:
+# the real git_timed, with a git on PATH that records both.
+mkdir -p "$scratch/gitspy"
+printf '#!/bin/sh\nprintf "%%s\\n" "$@" >"%s/gitspy/argv"\nenv | grep "^GIT_CONFIG_\\(COUNT\\|KEY\\|VALUE\\|PARAMETERS\\)" | sort >"%s/gitspy/env"\n' "$scratch" "$scratch" >"$scratch/gitspy/git"
+chmod +x "$scratch/gitspy/git"
+PATH=$scratch/gitspy:$PATH GIT_CONFIG_PARAMETERS="'url.x.insteadOf=https://github.com/'" pgit status
+same "pgit: the user's http settings are not in git's arguments" "" "$(grep -F proxy.example "$scratch/gitspy/argv")"
+# A caller's `git -c` (GIT_CONFIG_PARAMETERS, an insteadOf here) is not passed on.
+same "pgit: but in its environment, and a caller's git -c is not" "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.proxy GIT_CONFIG_VALUE_0=http://proxy.example:3128" \
+  "$(paste -sd' ' "$scratch/gitspy/env")"
+# A replace ref in the clone does not swap the tree a pinned commit names.
+git -C "$pkgs_dir" -c user.email=t@t -c user.name=t commit -q --allow-empty -m one
+one=$(git -C "$pkgs_dir" rev-parse HEAD)
+git -C "$pkgs_dir" -c user.email=t@t -c user.name=t commit -q --allow-empty -m two
+git -C "$pkgs_dir" replace "$one" HEAD
+same "the scratch git follows the replace ref" two "$(git -C "$pkgs_dir" log -1 --format=%s "$one")"
+same "pgit: a replace ref is ignored" one "$(pgit log -1 --format=%s "$one")"
 rm -rf "$XDG_CONFIG_HOME/git" "$pkgs_dir"
 git_http_load
 pkgs_dir=$real_pkgs_dir
@@ -1205,6 +1222,7 @@ mkdir -p "$scratch/confbin"
 cat >"$scratch/confbin/pacman-conf" <<'EOF'
 #!/bin/sh
 [ "$*" = "--repo omarchy Server" ] || exit 2
+[ "${OMABUMP_TEST_SERVERS:-}" != broken ] || { printf 'error: config file /etc/x.conf could not be read: No such\033[2J file\nerror parsing /etc/pacman.conf\n' >&2; exit 1; }
 [ -n "${OMABUMP_TEST_SERVERS:-}" ] || { echo "error: repo 'omarchy' not configured" >&2; exit 1; }
 printf '%s\n' "$OMABUMP_TEST_SERVERS"
 EOF
@@ -1271,6 +1289,11 @@ same "repo_lookup: the epoch's version and file as the database names them" \
   "ready|1:2026.11.22.1.e9042b2-2 cursor-cli-1:2026.11.22.1.e9042b2-2-$(uname -m).pkg.tar.zst||8M https://pkgs.example/edge/x86_64/omarchy.db" "$(repo_of cursor-cli)"
 same "repo_lookup: a package the repo does not have" 'ready| ||8M https://pkgs.example/edge/x86_64/omarchy.db' "$(repo_of crush)"
 same "repo_load: no such repo: none, and nothing fetched" 'none| |No [omarchy] repo in pacman.conf|' "$(servers='' repo_of crush-bin)"
+# pacman-conf exits 1 for a pacman.conf it cannot read too: that is no
+# "no repo", and Build now refuses a failed repo.
+same "repo_load: a pacman.conf pacman-conf cannot read: failed, its first line why, control bytes gone, nothing fetched" \
+  'failed| |pacman-conf could not read pacman.conf: error: config file /etc/x.conf could not be read: No such[2J file|' \
+  "$(servers=broken repo_of crush-bin)"
 mv "$scratch/served/omarchy.db" "$scratch/omarchy.db.away"
 same "repo_load: a database that cannot be fetched: failed, and why" \
   'failed| |could not fetch Omarchy'"'"'s repo database from https://pkgs.example/edge/x86_64 (curl exit 22)|8M https://pkgs.example/edge/x86_64/omarchy.db' \
@@ -1677,7 +1700,7 @@ unset GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM
 eval "$(declare -f real_self_git | sed '1s/^real_self_git/self_git/')"
 self_def=$(declare -f self_git)
 # shellcheck disable=SC2016 # the literal text of the definition
-check "self_git: hardened like pgit, https only, bounded" test -n "$([[ $self_def == *'timeout -k 10 120 env GIT_ALLOW_PROTOCOL=https GIT_TERMINAL_PROMPT=0 git "${git_safe[@]}"'* ]] && echo y)"
+check "self_git: hardened like pgit, https only, bounded, no replace refs" test -n "$([[ $self_def == *'timeout -k 10 120 env GIT_NO_REPLACE_OBJECTS=1 GIT_ALLOW_PROTOCOL=https GIT_TERMINAL_PROMPT=0 git "${git_safe[@]}"'* ]] && echo y)"
 check "the installer no longer runs omarchy plugin update" bash -c "! grep -q 'cmd=(omarchy plugin update' '$root/bin/omabump-install'"
 plugin_dir=$real_plugin_dir
 

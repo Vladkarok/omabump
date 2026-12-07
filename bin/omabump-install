@@ -1156,6 +1156,9 @@ install_build() {
   if [[ $repo_state == failed ]]; then
     have="$label's newest release"
     [[ -z $vendor ]] || have="$label $vendor"
+    if [[ $repo_error == pacman-conf* || $repo_error == "could not make"* ]]; then
+      refuse "$repo_error, so Omabump cannot tell whether Omarchy's repo already has $have, signed; fix that (pacman.conf and what it includes must be readable as you), then try Build now again"
+    fi
     refuse "$repo_error, so Omabump cannot tell whether Omarchy's repo already has $have, signed; try Build now again once the repo answers"
   fi
   build_recipe
@@ -1322,7 +1325,7 @@ self_merge() {
 # one that arrives between commands (a second Ctrl-C, or the first landing
 # as one git ends and the next starts) would end the run before git clean
 # and the message, and on_exit no longer rolls back.
-self_git_held() { run_unlocked timeout -k 10 120 env GIT_ALLOW_PROTOCOL=https GIT_TERMINAL_PROMPT=0 git "${git_safe[@]}" -C "$plugin_dir" "$@" </dev/null; }
+self_git_held() { run_unlocked timeout -k 10 120 env GIT_NO_REPLACE_OBJECTS=1 GIT_ALLOW_PROTOCOL=https GIT_TERMINAL_PROMPT=0 git "${git_safe[@]}" -C "$plugin_dir" "$@" </dev/null; }
 self_undo() {
   local before=$self_before
   trap '' INT HUP TERM

@@ -336,7 +336,8 @@ EOF
 cat >"$run_dir/bin/pacman-conf" <<EOF
 #!/bin/sh
 if [ "\$1" = --repo ]; then
-  [ "\$*" = "--repo omarchy Server" ] && [ -n "\${OMABUMP_TEST_SERVERS:-}" ] || exit 1
+  [ "\${OMABUMP_TEST_SERVERS:-}" != broken ] || { echo "error: config file /etc/x.conf could not be read: No such file or directory" >&2; exit 1; }
+  [ "\$*" = "--repo omarchy Server" ] && [ -n "\${OMABUMP_TEST_SERVERS:-}" ] || { echo "error: repo 'omarchy' not configured" >&2; exit 1; }
   printf '%s\n' "\$OMABUMP_TEST_SERVERS"
   exit
 fi
@@ -1792,6 +1793,13 @@ rp_run --local; rc=$?
 same "--local after the repo was unreachable: still not ahead, not buildable, the error kept" \
   "0|false|false||true|false|could not fetch Omarchy's repo database from https://pkgs.example/edge/x86_64 (curl exit 7)" \
   "$rc|$(rp_row bn-a "$bn_fields")|$(rp_row bn-a .error)"
+# A pacman.conf pacman-conf cannot read is not "no [omarchy] repo" (which
+# lets Build now go on): the same as an unreachable repo.
+OMABUMP_TEST_GIT=$(command -v git) rp_servers=broken rp_run
+same "Build now on, pacman.conf unreadable: not ahead, not buildable, the release shown, why" \
+  "false|false||true|false|true|2.0|pacman-conf could not read pacman.conf: error: config file /etc/x.conf could not be read: No such file or directory" \
+  "$(rp_row bn-a "$bn_fields")|$(rp_row bn-a '"\(.repoFailed)|\(.latest)|\(.error)"')"
+same "Build now on, pacman.conf unreadable: no database fetched, no recipe read" 0 "$(grep -c 'omarchy\.db\|bn-a' "$run_dir/net.log")"
 loc_pkgs 'bn-a 1.0-1' 'bn-n 1.0-1'
 repo_db "$rp_served/omarchy.db" 'bn-n 1.0-1'
 OMABUMP_TEST_GIT=$(command -v git) rp_run

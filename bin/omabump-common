@@ -1360,7 +1360,9 @@ per_arch() {
 # size. $max_time and $max_size override the 30 s and 8 MB defaults for the
 # vendor package itself.
 fetch() {
-  curl --proto =https --proto-redir =https --connect-timeout 15 --max-time "${max_time:-30}" \
+  # --no-insecure: an `insecure` in ~/.curlrc does not turn off TLS
+  # verification here; its proxy and CA settings still apply.
+  curl --no-insecure --proto =https --proto-redir =https --connect-timeout 15 --max-time "${max_time:-30}" \
     --max-filesize "${max_size:-8M}" "$@"
 }
 
@@ -1652,7 +1654,7 @@ feed_version() {
   v=${v#"${v%%[![:space:]]*}"}
   v=${v%"${v##*[![:space:]]}"}
   [[ -n $v ]] || { echo "feed returned no version" >&2; return 1; }
-  version_ok "$v" || { echo "feed returned an odd version '${v//[[:space:]]/ }'" >&2; return 1; }
+  version_ok "$v" || { echo "feed returned an odd version '$(printf '%s' "${v//[[:space:]]/ }" | head -c 200 | term_safe)'" >&2; return 1; }
   echo "$v"
 }
 
@@ -1689,10 +1691,29 @@ repo_db_max=8M repo_desc_max=$(( 64 * 1024 * 1024 ))
 # the same as parts (for a row's note).
 repo_server=""
 repo_error_parts='[]'
+# Fails with 1 for no such repo (not Omarchy, or another pacman.conf) and
+# 2 when pacman-conf could not read pacman.conf at all (an Include it cannot
+# read, a timeout): that is not "no repo", and Build now must not take it
+# for one. pacman-conf exits 1 for both, so its message tells them apart.
+# The error then starts with "pacman-conf" (install_build words it so).
 repo_server_find() {
-  local servers line
+  local servers line err rc=0 why
   repo_server=""
-  servers=$(run_unlocked timeout 10 pacman-conf --repo "$repo_name" Server 2>/dev/null </dev/null) || servers=""
+  mkdir -p "$cache_dir"
+  repo_error_parts='[]'
+  err=$(mktemp "${run_tmp:-$cache_dir}/.conf.XXXXXX") || {
+    repo_error="could not make a scratch file in ${run_tmp:-$cache_dir} to read pacman.conf"
+    return 2
+  }
+  servers=$(run_unlocked timeout 10 pacman-conf --repo "$repo_name" Server 2>"$err" </dev/null) || rc=$?
+  if (( rc )) && ! grep -q "repo '$repo_name' not configured" "$err"; then
+    why=$({ grep -m1 -v "repo '$repo_name' not configured" "$err" || true; } | tr -cd '[:print:]' | cut -c1-200)
+    rm -f "$err"
+    [[ -n $why ]] || why="exit $rc"
+    repo_error="pacman-conf could not read pacman.conf: $why" repo_error_parts='[]'
+    return 2
+  fi
+  rm -f "$err"
   if [[ -z $servers ]]; then
     repo_error="No [$repo_name] repo in pacman.conf" repo_error_parts=$(part note.noRepo "$repo_name")
     return 1
@@ -1766,7 +1787,8 @@ repo_db_entries() {
 #   ready   read; repo_server is where from
 #   none    this machine has no such repo with an https Server (not
 #           Omarchy, or another pacman.conf): nothing failed
-#   failed  the database could not be fetched or read
+#   failed  the database could not be fetched or read, or pacman-conf
+#           could not read pacman.conf (repo_server_find)
 # and repo_error why, for the last two. The download is bounded as every
 # fetch is, with repo_db_max for its size.
 repo_state="" repo_error=""
@@ -1774,7 +1796,11 @@ declare -gA repo_entries=()
 repo_load() {
   local db out rc=0 name version file sum
   repo_entries=() repo_error=""
-  if ! repo_server_find; then
+  repo_server_find || rc=$?
+  if (( rc == 2 )); then
+    repo_state=failed
+    return 1
+  elif (( rc )); then
     repo_state=none
     return 1
   fi
@@ -1992,21 +2018,39 @@ pkgs_drop_lock() { exec 8>&-; pkgs_locked=0; }
 # rewritten to ssh) would otherwise point it at another origin and make it
 # again on every run. Their http.* settings (proxy, CA bundle) carry no
 # rewrite and are passed on, read once here; proxy environment variables
-# apply as well.
+# apply as well. They go through git's GIT_CONFIG_COUNT environment, not
+# -c arguments: a proxy URL with a password or an http.extraHeader would
+# otherwise be in the command line every user can read in /proc. Replace
+# refs (refs/replace) are ignored, so the pinned commit is the tree that
+# the clone holds. (The clone's own config still applies: it is Omabump's,
+# made by pgit_net, and git_safe turns its hooks off.)
 git_safe=(-c core.hooksPath=/dev/null -c core.fsmonitor=false -c protocol.allow=never
   -c protocol.https.allow=always -c gc.auto=0 -c maintenance.auto=false)
-git_noconfig=(GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1)
-git_http=()
+git_noconfig=(GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_NO_REPLACE_OBJECTS=1)
+git_http_keys=() git_http_values=()
 git_http_load() {
   local key value
-  git_http=()
+  git_http_keys=() git_http_values=()
   while read -r key value; do
-    [[ -n $key ]] && git_http+=(-c "$key=$value")
+    [[ -n $key ]] || continue
+    git_http_keys+=("$key") git_http_values+=("$value")
   done < <({ git config --system --get-regexp '^http\.'; git config --global --get-regexp '^http\.'; } 2>/dev/null </dev/null || true)
 }
 git_http_load
-pgit() { run_killable timeout -k 10 300 env "${git_noconfig[@]}" GIT_ALLOW_PROTOCOL=https GIT_TERMINAL_PROMPT=0 git "${git_http[@]}" "${git_safe[@]}" -C "$pkgs_dir" "$@" </dev/null; }
-pgit_net() { run_killable timeout -k 10 300 env "${git_noconfig[@]}" GIT_ALLOW_PROTOCOL=https GIT_TERMINAL_PROMPT=0 git "${git_http[@]}" "${git_safe[@]}" "$@" </dev/null; }
+# git with the clone's settings, under a deadline: in run_killable's own
+# subshell, so the exported settings reach only this git.
+git_timed() {
+  local i
+  # A `git -c` of the caller's (an insteadOf) does not reach the clone either.
+  unset GIT_CONFIG_PARAMETERS
+  export GIT_CONFIG_COUNT=${#git_http_keys[@]}
+  for i in "${!git_http_keys[@]}"; do
+    export "GIT_CONFIG_KEY_$i=${git_http_keys[i]}" "GIT_CONFIG_VALUE_$i=${git_http_values[i]}"
+  done
+  exec timeout -k 10 300 env "${git_noconfig[@]}" GIT_ALLOW_PROTOCOL=https GIT_TERMINAL_PROMPT=0 git "${git_safe[@]}" "$@"
+}
+pgit() { run_killable git_timed -C "$pkgs_dir" "$@" </dev/null; }
+pgit_net() { run_killable git_timed "$@" </dev/null; }
 
 # --- Omabump's own update ----------------------------------------------------
 
@@ -2015,7 +2059,7 @@ pgit_net() { run_killable timeout -k 10 300 env "${git_noconfig[@]}" GIT_ALLOW_P
 # own clone and fast-forwarded to, never the branch head. git runs as pgit
 # does: hardened, HTTPS only, bounded.
 self_repo=https://github.com/vladkarok/omabump
-self_git() { run_killable timeout -k 10 120 env GIT_ALLOW_PROTOCOL=https GIT_TERMINAL_PROMPT=0 git "${git_safe[@]}" -C "$plugin_dir" "$@" </dev/null; }
+self_git() { run_killable timeout -k 10 120 env GIT_NO_REPLACE_OBJECTS=1 GIT_ALLOW_PROTOCOL=https GIT_TERMINAL_PROMPT=0 git "${git_safe[@]}" -C "$plugin_dir" "$@" </dev/null; }
 
 # True when the clone's origin, as git would fetch it (insteadOf applied), is
 # the canonical repository, in any letter case, with or without .git.
