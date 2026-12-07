@@ -77,6 +77,7 @@ tests/e2e/lab shell-check --update        # first bring the guest to current Oma
 | Shot scenario | The target row |
 |---|---|
 | `repo-update` | Claude Desktop, a newer signed package in Omarchy's repo: Update |
+| `release-notes` | the same, with the pointer on the row's release notes button |
 | `ahead-build-off`, `ahead-build-on` | Codex, the vendor ahead of the repo, with the Build now setting off and on |
 | `row-error` | LM Studio, whose feed and repo could not be fetched |
 | `self-updating` | T3 Code, which updates itself: a note, no Update |
@@ -84,7 +85,7 @@ tests/e2e/lab shell-check --update        # first bring the guest to current Oma
 | `muted`, `skipped` | Claude Desktop with an update, muted, or at the skipped version |
 | `self` | Omabump's own row with a newer release |
 
-For each state the panel is opened over IPC (`omarchy-shell io.github.vladkarok.omabump open`) and grabbed four times: as it opens, with the keyboard cursor on the target row (Down, then Up or Down until the end of the list), with the pointer on the row, and with the pointer on the row's main button. For `row-error`, `current` and `self-updating`, which have no main button, the last shot points at the same spot. The screenshots are cropped to the panel and the card area left of it (736x652, framed like the repo's `preview.png`) and written to `.tests/e2e/shots/<lang>/<scenario>-<n>-<step>.png`, with the whole screens in `full/` and a contact sheet of all of them in `sheet.png`.
+For each state the panel is opened over IPC (`omarchy-shell io.github.vladkarok.omabump open`) and grabbed four times: as it opens, with the keyboard cursor on the target row (Down, then Up or Down until the end of the list), with the pointer on the row, and with the pointer on the row's main button. For `row-error`, `current` and `self-updating`, which have no main button, the last shot points at the same spot. `release-notes` gives its own `button`, the release notes button left of Skip. The screenshots are cropped to the panel and the card area left of it (736x652, framed like the repo's `preview.png`) and written to `.tests/e2e/shots/<lang>/<scenario>-<n>-<step>.png`, with the whole screens in `full/` and a contact sheet of all of them in `sheet.png`.
 
 Every run also makes `preview.png` in the same directory: the shipped list in its order, Codex ahead of the repo with Build now on, and the pointer on Codex's row between the name and the button, so its card shows beside the panel and the pointer covers no text. An English run copies it to `.tests/e2e/shots/preview.png`, ready to replace the repo's.
 
