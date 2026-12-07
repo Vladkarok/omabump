@@ -1,0 +1,191 @@
+#!/bin/bash
+# The lab's hands on the guest's desktop, inside the guest. Pushed to
+# /srv/omabump-lab/bin by tests/e2e/lab and run there over ssh as the
+# desktop user, for `lab shots` and `lab shell-check`: the panel the shell
+# shows, driven as a person would (IPC, keys, the pointer) and grabbed
+# with grim.
+#
+#   desk prepare             ydotool and its daemon; the plugin's checker
+#                            swapped for a no-op, so the panel's refresh
+#                            never rewrites the status.json a shot sets
+#   desk restart             omarchy restart shell, then wait until the
+#                            panel answers IPC and the old shell is gone
+#   desk status <file>       <file> as the plugin's status.json
+#   desk settings <json>     merge <json> into the widget's shell.json entry
+#   desk lang <code>         Omarchy's language (~/.config/omarchy/language)
+#   desk ipc <verb>          omarchy-shell <plugin> <verb>, its answer printed
+#   desk open | close        the panel, and a moment for it to settle
+#   desk keys <key>...       wtype -k each key, one after the other
+#   desk point <x> <y>       the pointer to x,y, nudged so the panel sees a hover
+#   desk shot <file>         grim of the whole screen
+#   desk journal             the shell's journal since the last `desk restart`
+#   desk versions            omarchy, quickshell and hyprland versions (JSON)
+#   desk update              Omarchy's own update, unattended (omarchy update -y)
+set -euo pipefail
+
+lab=/srv/omabump-lab
+plugin_id=io.github.vladkarok.omabump
+plugin_dir=$HOME/.config/omarchy/plugins/$plugin_id
+state_dir=$HOME/.local/state/omarchy/plugins/$plugin_id
+shell_json=$HOME/.config/omarchy/shell.json
+ydotool_socket=/tmp/.ydotool_socket
+mark=$lab/state/shell-restart-at
+
+die() { echo "desk: $*" >&2; exit 1; }
+
+# The session's environment, from the running shell: ssh brings none of it.
+# The pattern is anchored, or it matches this script's own command line.
+session_env() {
+  local pid="" n=0 line
+  until pid=$(pgrep -o -f '^quickshell -n -p [^ ]*/shell$'); do
+    (( ++n < 60 )) || die "no Omarchy shell running after 2 minutes"
+    sleep 2
+  done
+  while IFS= read -r -d '' line; do
+    case $line in
+      OMARCHY_PATH=*|HYPRLAND_INSTANCE_SIGNATURE=*|PATH=*|LANG=*) export "${line?}" ;;
+    esac
+  done <"/proc/$pid/environ"
+  export XDG_RUNTIME_DIR=/run/user/$UID WAYLAND_DISPLAY=wayland-1 YDOTOOL_SOCKET=$ydotool_socket
+}
+
+ipc() { timeout 10 omarchy-shell "$plugin_id" "$@" </dev/null; }
+
+cmd_prepare() {
+  # base-0.3.1 has it; an older guest installs it from its sync database.
+  command -v ydotool >/dev/null || timeout 300 sudo -n pacman -S --noconfirm --needed ydotool </dev/null >/dev/null \
+    || die "ydotool is not installed and pacman could not install it"
+  if [[ ! -S $ydotool_socket ]]; then
+    sudo -n sh -c "ydotoold --socket-path=$ydotool_socket --socket-perm=0666 >/tmp/ydotoold.log 2>&1 &" </dev/null
+    local n=0
+    until [[ -S $ydotool_socket ]]; do (( ++n < 50 )) || die "ydotoold did not start"; sleep 0.1; done
+  fi
+  # A no-op checker: the panel's own runs (on open, on its timer, a local
+  # refresh) then leave the crafted status.json as it is.
+  printf '#!/bin/bash\nexit 0\n' >"$plugin_dir/bin/omabump-check"
+  mkdir -p "$state_dir" "$lab/state"
+  # Hyprland's pointer acceleration would scale the nudge.
+  hyprctl keyword input:accel_profile flat >/dev/null 2>&1 || true
+}
+
+cmd_restart() {
+  local n=0 old out="" try
+  # A shell still starting (just after boot) is let finish first.
+  until ipc status >/dev/null 2>&1; do
+    (( ++n < 60 )) || break
+    sleep 2
+  done
+  old=$(pgrep -o -f '^quickshell -n -p [^ ]*/shell$' || true)
+  date +%s >"$mark"
+  for try in 1 2 3; do
+    out=$(timeout 120 omarchy restart shell </dev/null 2>&1) || true
+    n=0
+    while [[ -n $old ]] && kill -0 "$old" 2>/dev/null && (( ++n < 15 )); do sleep 2; done
+    if [[ -z $old ]] || ! kill -0 "$old" 2>/dev/null; then break; fi
+    echo "desk: the shell is still the old one after restart $try: $out" >&2
+  done
+  n=0
+  until ipc status >/dev/null 2>&1 && ! { [[ -n $old ]] && kill -0 "$old" 2>/dev/null; }; do
+    (( ++n < 60 )) || die "the panel does not answer IPC after the restart${out:+ (omarchy restart shell said: $out)}"
+    sleep 2
+  done
+  # The new shell, whose journal lines `desk journal` reads (systemd-cat
+  # execs, so the lines carry the shell's own pid).
+  pgrep -o -f '^quickshell -n -p [^ ]*/shell$' >"$mark.pid" || true
+  # The old shell's checker, killed on its way out, may still write its
+  # "stopped early" status.json: let that land before anyone writes one.
+  sleep 3
+}
+
+cmd_status() {
+  local tmp
+  tmp=$(mktemp "$state_dir/status.json.XXXXXX")
+  cat -- "$1" >"$tmp"
+  mv -f "$tmp" "$state_dir/status.json"
+}
+
+cmd_settings() {
+  local tmp
+  tmp=$(mktemp "$shell_json.desk.XXXXXX")
+  jq --arg id "$plugin_id" --argjson set "$1" '(.. | objects | select(.id? == $id)) |= . + $set' "$shell_json" >"$tmp"
+  mv -f "$tmp" "$shell_json"
+}
+
+cmd_lang() {
+  [[ $1 =~ ^[a-z]{2,3}$ ]] || die "not a language code: $1"
+  mkdir -p "$HOME/.config/omarchy"
+  printf '%s\n' "$1" >"$HOME/.config/omarchy/language"
+}
+
+cmd_point() {
+  hyprctl dispatch "hl.dsp.cursor.move({x=$1,y=$2})" >/dev/null
+  # A warp sends the panel no hover; a real motion does.
+  ydotool mousemove -x 2 -y 1 >/dev/null 2>&1
+  sleep 0.2
+  ydotool mousemove -x -2 -y -1 >/dev/null 2>&1
+  sleep 2.5
+}
+
+cmd_keys() {
+  local k
+  for k; do wtype -k "$k"; sleep 0.25; done
+  sleep 1
+}
+
+# Only the new shell's lines: the old one's teardown may log about the
+# plugin's objects as they go.
+cmd_journal() {
+  local since pid
+  since=$(<"$mark") pid=$(<"$mark.pid")
+  [[ $since =~ ^[0-9]+$ && $pid =~ ^[0-9]+$ ]] || die "no restart recorded; run desk restart first"
+  journalctl --user -t omarchy-shell "_PID=$pid" --no-pager -o cat --since "@$since"
+}
+
+# The installed version of the package $1, or nothing.
+ver() { pacman -Q "$1" 2>/dev/null | cut -d' ' -f2; }
+
+# pacman -Q omarchy also answers for omarchy-dev, which provides it: the
+# package's own name is the first field.
+cmd_versions() {
+  local omarchy
+  omarchy=$(pacman -Q omarchy 2>/dev/null || true)
+  jq -cn --arg name "${omarchy%% *}" --arg omarchy "${omarchy#* }" \
+    --arg quickshell "$(ver quickshell || true)" --arg hyprland "$(ver hyprland || true)" \
+    --arg kernel "$(uname -r)" \
+    '{omarchy: $omarchy, omarchyPackage: $name, quickshell: $quickshell, hyprland: $hyprland, kernel: $kernel}'
+}
+
+# omarchy update -y: no start confirmation, OMARCHY_UPDATE_UNATTENDED, so
+# no step waits on a person (a reboot it wants is only reported); sudo is
+# passwordless here. It runs under script(1), which wants a terminal of
+# its own on stdin, so stdin is /dev/null and output goes to a log.
+cmd_update() {
+  local rc=0
+  timeout 3600 omarchy update -y </dev/null >"$lab/state/update.log" 2>&1 || rc=$?
+  tail -n 40 "$lab/state/update.log"
+  return "$rc"
+}
+
+cmd=${1:-}
+shift || true
+case $cmd in
+  prepare|restart|ipc|open|close|keys|point|shot|update|journal) session_env ;;
+esac
+case $cmd in
+  prepare) cmd_prepare ;;
+  restart) cmd_restart ;;
+  status) cmd_status "$1" ;;
+  settings) cmd_settings "$1" ;;
+  lang) cmd_lang "$1" ;;
+  ipc) ipc "$@" ;;
+  # The panel slides in: give it time to settle before a shot.
+  open) ipc open >/dev/null; sleep 2 ;;
+  close) ipc close >/dev/null || true; sleep 1 ;;
+  keys) cmd_keys "$@" ;;
+  point) cmd_point "$1" "$2" ;;
+  shot) grim "$1" ;;
+  journal) cmd_journal ;;
+  versions) cmd_versions ;;
+  update) cmd_update ;;
+  *) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//' >&2; exit 2 ;;
+esac

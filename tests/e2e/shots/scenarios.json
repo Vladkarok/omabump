@@ -1,0 +1,172 @@
+[
+  {
+    "name": "repo-update",
+    "about": "Omarchy's repo has a newer signed package: Update",
+    "target": "claude-desktop",
+    "patch": {
+      "latest": "18.36010.1",
+      "repoVersion": "18.36010.1-1",
+      "vendorVersion": "18.36010.1",
+      "updateAvailable": true,
+      "installable": true
+    }
+  },
+  {
+    "name": "ahead-build-off",
+    "about": "the vendor is ahead of the repo, Build now off",
+    "target": "openai-codex-desktop",
+    "settings": {
+      "buildAhead": false
+    },
+    "patch": {
+      "latest": "26.1201.41126",
+      "vendorVersion": "26.1201.41126",
+      "updateAvailable": true,
+      "installable": false,
+      "held": true,
+      "holdClause": "Not in Omarchy's repo yet",
+      "ahead": true,
+      "buildable": true,
+      "note": "Not in Omarchy's repo yet",
+      "noteParts": [
+        {
+          "key": "note.notInRepo",
+          "args": []
+        }
+      ]
+    }
+  },
+  {
+    "name": "ahead-build-on",
+    "about": "the vendor is ahead of the repo, Build now on",
+    "target": "openai-codex-desktop",
+    "settings": {
+      "buildAhead": true
+    },
+    "patch": {
+      "latest": "26.1201.41126",
+      "vendorVersion": "26.1201.41126",
+      "updateAvailable": true,
+      "installable": false,
+      "held": true,
+      "holdClause": "Not in Omarchy's repo yet",
+      "ahead": true,
+      "buildable": true,
+      "note": "Not in Omarchy's repo yet",
+      "noteParts": [
+        {
+          "key": "note.notInRepo",
+          "args": []
+        }
+      ]
+    }
+  },
+  {
+    "name": "update-and-build",
+    "about": "the repo has a newer signed package and the vendor is newer still: Update and Build now",
+    "target": "openai-codex-desktop",
+    "settings": {
+      "buildAhead": true
+    },
+    "patch": {
+      "latest": "26.1201.41126",
+      "repoVersion": "26.1130.20000-1",
+      "vendorVersion": "26.1201.41126",
+      "updateAvailable": true,
+      "installable": true,
+      "ahead": true,
+      "buildable": true
+    }
+  },
+  {
+    "name": "row-error",
+    "about": "the row's check failed",
+    "target": "lmstudio-bin",
+    "patch": {
+      "latest": "",
+      "versionFrom": "",
+      "repoVersion": "",
+      "vendorVersion": "",
+      "repoFailed": true,
+      "error": "could not fetch https://versions-prod.lmstudio.ai/linux/x86/latest (curl exit 22); could not fetch Omarchy's repo database from https://pkgs.omarchy.org/edge/x86_64 (curl exit 22)"
+    }
+  },
+  {
+    "name": "self-updating",
+    "about": "an app that updates itself (T3 Code): no Update, a note",
+    "target": "t3code-bin",
+    "patch": {
+      "installed": "0.1.11",
+      "latest": "0.1.14",
+      "updateAvailable": true,
+      "installable": false
+    }
+  },
+  {
+    "name": "current",
+    "about": "a current row: nothing to do",
+    "target": "grok-bot",
+    "patch": {}
+  },
+  {
+    "name": "muted",
+    "about": "a muted row with an update: no badge, no count",
+    "target": "claude-desktop",
+    "settings": {
+      "mutedApps": [
+        "claude-desktop"
+      ]
+    },
+    "patch": {
+      "latest": "18.36010.1",
+      "repoVersion": "18.36010.1-1",
+      "vendorVersion": "18.36010.1",
+      "updateAvailable": true,
+      "installable": true
+    }
+  },
+  {
+    "name": "skipped",
+    "about": "an update the user skipped",
+    "target": "claude-desktop",
+    "settings": {
+      "skippedVersions": {
+        "claude-desktop": "18.36010.1"
+      }
+    },
+    "patch": {
+      "latest": "18.36010.1",
+      "repoVersion": "18.36010.1-1",
+      "vendorVersion": "18.36010.1",
+      "updateAvailable": true,
+      "installable": true,
+      "skipped": true
+    }
+  },
+  {
+    "name": "self",
+    "about": "Omabump's own row: a newer release",
+    "target": "self:omabump",
+    "only": [
+      "claude-desktop",
+      "openai-codex-desktop",
+      "self:omabump"
+    ],
+    "select": "last",
+    "row": [
+      1640,
+      294
+    ],
+    "button": [
+      1780,
+      294
+    ],
+    "patch": {
+      "latest": "0.3.5",
+      "updateAvailable": true,
+      "installable": true,
+      "note": "",
+      "noteParts": []
+    }
+  }
+]

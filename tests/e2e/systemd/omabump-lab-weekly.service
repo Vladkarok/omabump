@@ -1,0 +1,19 @@
+# The lab's weekly look at the panel on current Omarchy (tests/e2e/weekly).
+# A user unit: install it as tests/e2e/README.md says. The paths assume the
+# checkout at ~/Projects/omabump; change them if yours is elsewhere.
+[Unit]
+Description=Omabump lab: the panel on current Omarchy
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/Projects/omabump
+ExecStart=%h/Projects/omabump/tests/e2e/weekly
+# The lab boots a 6 GB VM and updates it: stay out of the way.
+Nice=15
+IOSchedulingClass=idle
+CPUSchedulingPolicy=batch
+# Above weekly's own limits (2 h for shell-check, 1 h for shots, each
+# including up to 10 min waiting for the VM's lock), so the issue is
+# still updated after a slow run.
+TimeoutStartSec=4h
+StandardInput=null
