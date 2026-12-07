@@ -13,6 +13,7 @@ Fixed
 
 Added
 
+- A row with a newer version links to that version's release notes: `n`, or a button on the row under the cursor, opens them in the browser, and the row's card names the key. For a `github-release` feed the link is the release's page by the exact tag github.com named (`v1.2` or `1.2`); other apps take an optional `releaseNotes` link in `apps.json`, with `{version}` for the version. The shipped table has one for Claude Desktop, Codex, LM Studio, OpenClaw, Claude Code, Codex CLI, OpenCode, Copilot CLI, Kimi Code, Qwen Code and Kilo. The link comes only from `apps.json` and the tag, never from a feed's document: https only, a host name, plain URL characters, the version percent-encoded, and the panel checks it again before it opens it. status.json rows carry it as `releaseNotes` and `releaseNotesVersion`.
 - `docs/sudo-surface.md` lists every privileged call with its guard, and the threat model. `bash tests/run.sh sudo-surface` fails on a call the list does not have, and `tests/verify-review` runs a Codex review of those paths before a Verify.
 
 ## 0.3.8 (2026-12-07)
