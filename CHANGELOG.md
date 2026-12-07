@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.5 (2026-12-07)
+
+Fixed
+
+- A row with both Update and Build now pushed its mute button past the row's right edge. The newer version under the buttons now gives way with an ellipsis; the row's card has it whole.
+
+Added
+
+- `tests/e2e/lab shots` drives the panel in the lab VM through ten row states (open, keyboard, hovered row, hovered button) and writes a contact sheet and the preview image.
+- `tests/e2e/lab shell-check [--update]` brings the lab VM to current Omarchy and checks that the panel loads without QML warnings, opens, moves its selection and shows its cards. `tests/e2e/weekly` runs it from a user timer (`tests/e2e/systemd/`) and keeps one GitHub issue open while it fails.
+
 ## 0.3.4 (2026-12-07)
 
 Changed
