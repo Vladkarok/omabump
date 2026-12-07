@@ -611,6 +611,19 @@ check "install, n at pacman's prompt: the verified file stays in the user cache"
 same "install, n at pacman's prompt: nothing installed" 'testapp 1.0.0-1' "$(<"$idb/installed")"
 no_call "install, n at pacman's prompt: no panel refresh" 'omabump-check'
 
+# stat names a directory in your language ("каталог" in Ukrainian); the
+# staging check reads "directory", as omabump-common runs every script in
+# the C locale, whatever the user's: Update stages in any of them.
+for loc in uk_UA.UTF-8 ru_RU.UTF-8; do
+  [[ $(LC_ALL=$loc stat -c %F / 2>/dev/null) != directory ]] || continue
+  fresh 'testapp 1.0.0-1'
+  inst_env+=(LC_ALL="$loc")
+  STUB_PACMAN_U=no inst testapp
+  inst_env=("${inst_env[@]:0:${#inst_env[@]}-1}")
+  check "install in $loc, where stat says $(LC_ALL=$loc stat -c %F /): the staging directory passes, the copy is staged" \
+    grep -q '^sudo install -o root -g root -m 0644 /dev/stdin ' "$ilog/calls"
+done
+
 # Every run stages in a directory of its own: a second one, the staging
 # directory there already, makes a new one and only creates that.
 vfirst=${vstaged%/*}
@@ -786,6 +799,62 @@ same "install, after a stopped run: its copy is removed first, then its director
 says "install, after a stopped run: and says so" "Removed the staged copy a stopped run left: $vstaged"
 check "install, after a stopped run: the record goes" test ! -e "$ileft/testapp"
 check "install, after a stopped run: no staged copy or run directory left, its own or the stopped run's" staging_empty
+
+# The record is the user's and names only a path: before root removes
+# anything, the staging directory and the run directory must both be
+# directories root alone can change. A run directory others can write in,
+# a link in its place, or a staging directory not root's: nothing removed
+# with sudo, the path named. The record goes when its run directory is the
+# unsafe one, and stays while the staging directory is.
+for bad in writable link owner; do
+  fresh 'testapp 1.0.0-1'
+  mkdir -p "$ileft"
+  vstaged=$(left_copy run.Bad0000001 "$vpkg")
+  case $bad in
+    writable) chmod 0777 "${vstaged%/*}"; want="${vstaged%/*} can be written by accounts other than root (mode 777)" ;;
+    link) mkdir -p "$it/elsewhere" && : >"$it/elsewhere/$vpkg" && rm -rf "${vstaged%/*}" && ln -s "$it/elsewhere" "${vstaged%/*}"
+      want="${vstaged%/*} is a symbolic link, not a directory" ;;
+    owner) want="$istaging is owned by uid $(id -u), not by root" ;;
+  esac
+  printf '%s\n' "$vstaged" >"$ileft/testapp"
+  owner_env=()
+  [[ $bad != owner ]] || owner_env=(STUB_STAGING_OWNER=$(( $(id -u) + 1 )))
+  : >"$ilog/calls"
+  inst_env+=("${owner_env[@]}")
+  STUB_PACMAN_U=no inst testapp
+  inst_env=("${inst_env[@]:0:${#inst_env[@]}-${#owner_env[@]}}")
+  says "install, a recorded copy in an unsafe place ($bad): named, not removed" \
+    "omabump: not removing $vstaged, which a stopped run recorded as its staged copy: $want, so root removes nothing there. Look at it, and remove it by hand if it is a staged copy"
+  no_call "install, a recorded copy in an unsafe place ($bad): no sudo rm of it" "rm -f -d -- $vstaged"
+  check "install, a recorded copy in an unsafe place ($bad): still there" test -e "$vstaged"
+  if [[ $bad == owner ]]; then
+    check "install, a recorded copy in an unsafe place ($bad): the record stays, as no Update stages till it is fixed" test -e "$ileft/testapp"
+  else
+    check "install, a recorded copy in an unsafe place ($bad): the record goes" test ! -e "$ileft/testapp"
+  fi
+  [[ $bad != link ]] || rm -rf "$it/elsewhere"
+done
+# The staging directory itself unsafe: no Update stages either, so the
+# record stays for the Update after it is fixed. --prepare and pacman's
+# lock file change nothing: no sudo rm offered for an unsafe place.
+fresh 'testapp 1.0.0-1'
+mkdir -p "$ileft"
+vstaged=$(left_copy run.Bad0000002 "$vpkg")
+printf '%s\n' "$vstaged" >"$ileft/testapp"
+inst_env+=(STUB_STAGING_OWNER=$(( $(id -u) + 1 )))
+inst --prepare testapp
+no_call_out() { if grep -qF -- "$2" <<<"$iout"; then fail "$1" "'$2' in: $iout"; else pass "$1"; fi; }
+no_call_out "install --prepare, the staging directory not root's: no sudo rm offered for the recorded copy" "Would run: sudo $(rm_staged "$vstaged")"
+: >"$idb/db.lck"
+STUB_PACMAN_U=no inst testapp
+no_call_out "install, pacman's lock there, the staging directory not root's: no sudo rm offered" "sudo $(rm_staged "$vstaged")"
+rm -f "$idb/db.lck"
+STUB_PACMAN_U=no inst testapp
+inst_env=("${inst_env[@]:0:${#inst_env[@]}-1}")
+says "install, the staging directory not root's: the recorded copy named, not removed" "omabump: not removing $vstaged"
+same "install, the staging directory not root's: the record stays for the Update after it is fixed" "$vstaged" "$(cat "$ileft/testapp" 2>&1)"
+STUB_PACMAN_U=no inst testapp
+same "install, once the staging directory is fine: the recorded copy goes first" "sudo $(rm_staged "$vstaged")" "$(grep -m1 '^sudo ' "$ilog/calls")"
 
 # Before anything else the route does: an Update that finds nothing newer
 # to install, so stages nothing, removes the copy all the same, before it
