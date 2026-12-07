@@ -1150,7 +1150,12 @@ Panel {
     Text {
       textFormat: Text.PlainText
       visible: versions.hasNewer
-      Layout.minimumWidth: implicitWidth
+      // Under the buttons it gives way to them (Update and Build now
+      // together leave little room); the card has it whole.
+      Layout.fillWidth: versions.newestOnly
+      Layout.minimumWidth: versions.newestOnly ? 0 : implicitWidth
+      Layout.maximumWidth: implicitWidth
+      elide: Text.ElideRight
       text: versions.app ? root.forwardGlyph + " " + versions.app.latest : ""
       // Red and bold for a release Update installs from here, which is
       // what the header and the bar icon count; the warning colour for
