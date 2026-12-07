@@ -25,6 +25,8 @@
 #   world install <ver-rel>  install that repo build with pacman -U (setup only)
 #   world build-ahead true|false
 #   world pin main|lagging|bogus
+#   world staging absent|<mode>
+#                            /var/cache/omabump gone, or root's with that mode
 set -euo pipefail
 
 lab=/srv/omabump-lab
@@ -303,7 +305,9 @@ cmd_reset() {
   timeout 700 flock -w 660 "$state_dir/.check.lock" \
     rm -f "$state_dir"/status.json "$state_dir"/notified.json "$state_dir"/seen.json </dev/null
   rm -rf "$cache_dir"/{packages,build,sources,scratch,staged-left,omarchy-pkgs} "$cache_dir"/gnupg.*
-  for f in /var/cache/omabump/*; do [[ -e $f ]] && sudo -n rm -f -- "$f"; done
+  # The staging directory and every run directory in it, as on a machine
+  # that never staged: Update makes it again.
+  sudo -n rm -rf -- /var/cache/omabump
   # Every shipped app hidden but grok-cli: its rows would read the real
   # vendors' feeds and look for themselves in the lab's repo.
   mkdir -p "$user_dir"
@@ -327,5 +331,8 @@ case $cmd in
   install) install_built "$1" ;;
   build-ahead) set_build_ahead "$1" ;;
   pin) set_pin "$1" ;;
+  staging)
+    sudo -n rm -rf -- /var/cache/omabump
+    [[ $1 == absent ]] || sudo -n install -d -o root -g root -m "$1" /var/cache/omabump ;;
   *) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 2 ;;
 esac

@@ -283,7 +283,14 @@ expect_none() {
   left=$(g "find $dir -mindepth 1 ${2:-} 2>/dev/null | head -n 5" || true)
   tap "$(holds test -z "$left")" "nothing left: $1${2:+ $2}" "$left"
 }
-expect_staging_empty() { expect_none /var/cache/omabump; }
+# After a run: no run.* directory and no copy left in /var/cache/omabump,
+# and the directory, when it is there, root's, 0755 and no link.
+expect_staging_empty() {
+  local st
+  expect_none /var/cache/omabump
+  st=$(g "stat -c '%U %a %F' /var/cache/omabump 2>/dev/null || echo absent" || true)
+  tap "$(holds test "$st" = 'root 755 directory' -o "$st" = absent)" "/var/cache/omabump is root's and 0755, or not there" "$st"
+}
 expect_clone_clean() {
   local want head dirty
   want=$(g "cat $lab/state/$1.sha")
@@ -572,6 +579,24 @@ sc_prepare() {
   finish
 }
 
+sc_staging_unsafe() {
+  begin staging-unsafe "/var/cache/omabump can be written by every account; Update refuses before it stages, and installs once it is gone"
+  setup publish 1.1.0-1; setup feed 1.1.0; setup staging 0777
+  check
+  log_mark
+  update; expect_rc 1
+  expect_out "/var/cache/omabump, where packages are staged for pacman, can be written by accounts other than root (mode 777); nothing was staged. Remove it with: sudo rm -rf -- /var/cache/omabump"
+  expect_installed 1.0.0-1
+  expect_no_transaction; expect_pacman_not_run
+  expect_none /var/cache/omabump
+  setup staging absent
+  update; expect_rc 0
+  expect_out "Staged copy checked: /var/cache/omabump/run."
+  expect_installed 1.1.0-1; expect_packager repo
+  expect_staging_empty
+  finish
+}
+
 sc_pin_unreachable() {
   begin pin-unreachable "the pinned omarchy-pkgs commit does not exist upstream"
   setup pin bogus; setup feed 1.2.0; setup build-ahead true
@@ -589,7 +614,7 @@ sc_pin_unreachable() {
 
 scenarios=(repo-update repo-tampered repo-badsig repo-nosig repo-untrusted-key repo-unknown-key repo-armored-sig
   ahead-build-off build-now recipe-lags-repo recipe-lags-installed feed-broken repo-catches-up
-  repo-outage answer-no prepare pin-unreachable outside-update)
+  repo-outage answer-no prepare pin-unreachable outside-update staging-unsafe)
 
 cmd_run() {
   local name t0=$SECONDS failed
