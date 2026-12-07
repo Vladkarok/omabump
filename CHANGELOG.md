@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.8 (2026-12-07)
+
+Fixed
+
+- The next Update removed a copy that a stopped run had recorded, using `sudo rm` on the recorded path, before it checked that path on disk. The record is a file you can write (found in the marketplace review of 0.3.7). Now `/var/cache/omabump` and the copy's run directory must both be root-owned directories, not links, that no other account can write to; otherwise the path is named with no command to run, and root removes nothing there. A `/var/cache/omabump` that `stat` cannot read stops the run with the error instead of an offer to `rm -rf` it.
+
 ## 0.3.7 (2026-12-07)
 
 Fixed
