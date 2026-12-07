@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.4 (2026-12-07)
+
+Changed
+
+- A row's details and a button's hint open as a card beside the panel, on the side with room (below the row when neither side has any), instead of a tooltip over the rows. The row's card lists the installed, repo and vendor versions in the row's colours, one note, and the action with its key. Nothing opens until the pointer or the keyboard picks a row.
+- Under a selected row's buttons the second line shows only the newer version, so Update and Build now no longer cover it; the installed version is in the card.
+- With Build now turned off, its hint says so plainly: "Build now is off: it builds here, without Omarchy's signature. Press for details".
+- A new preview image.
+
 ## 0.3.3 (2026-12-06)
 
 Changed
