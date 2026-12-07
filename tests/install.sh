@@ -161,6 +161,7 @@ cat >"$istubs/pacman-conf" <<'EOF'
 echo "pacman-conf $*" >>"$STUB_LOG/calls"
 [[ $* != GPGDir ]] || { echo "$STUB_DB/gnupg/"; exit 0; }
 [[ $* == "--repo omarchy Server" ]] || { echo "pacman-conf stub: unexpected $*" >&2; exit 99; }
+[[ ${STUB_REPO_SERVER:-} != broken ]] || { echo "error: config file /etc/pacman.d/private could not be read: Permission denied" >&2; exit 1; }
 [[ -n ${STUB_REPO_SERVER:-} ]] || { echo "error: repo 'omarchy' not configured" >&2; exit 1; }
 echo "$STUB_REPO_SERVER"
 EOF
@@ -1411,7 +1412,7 @@ says "install --prepare (repo): and again on the staged copy" \
   "Would check: gpg --verify $rp_cache/$rpf.sig $istaging/$rpf (pacman's keyring) finds a good signature by a key pacman trusts"
 says "install --prepare (repo): would check the name and version" "Would check: pacman -Qp $rp_cache/$rpf is rpapp 2.0.0-1, newer than the installed 1.0.0-1"
 says "install --prepare (repo): then the staging the other routes use" "Would run: sudo pacman -U -- $istaging/$rpf (pacman asks before it installs)"
-calls "install --prepare (repo): reads the database" "curl --proto =https --proto-redir =https --connect-timeout 15 --max-time 30 --max-filesize 8M -fsSL $rp_server/omarchy.db"
+calls "install --prepare (repo): reads the database" "curl --no-insecure --proto =https --proto-redir =https --connect-timeout 15 --max-time 30 --max-filesize 8M -fsSL $rp_server/omarchy.db"
 no_call "install --prepare (repo): downloads no package" "$rpf"
 no_call "install --prepare (repo): never calls sudo" 'sudo '
 check "install --prepare (repo): nothing in the packages cache" test ! -e "$rp_cache/$rpf"
@@ -1725,6 +1726,18 @@ same "install --build, the repo unreadable, the vendor's release unknown: refuse
   "1|omabump: could not fetch Omarchy's repo database from $rp_server (curl exit 22), so Omabump cannot tell whether Omarchy's repo already has Test Pkg's newest release, signed; try Build now again once the repo answers" \
   "$irc|$(tail -n1 <<<"$iout")"
 no_call "install --build, the repo unreadable, the vendor's release unknown: nothing built" 'makepkg'
+# pacman.conf itself unreadable as you (an Include only root reads): not
+# "no repo", so refused too, and the way out is pacman.conf, not waiting.
+fresh 'testpkg 1.0.0-1'
+shown testpkg 2.0.0 1.0.0-1
+jq '.apps[0].vendorVersion = "2.0.0"' "$istatus" >"$istatus.new" && mv "$istatus.new" "$istatus"
+inst_env+=(STUB_REPO_SERVER=broken)
+STUB_PACMAN_U=ok inst --build testpkg
+inst_env=("${inst_env[@]:0:${#inst_env[@]}-1}")
+same "install --build, pacman.conf unreadable: refused, pointing at pacman.conf" \
+  "1|omabump: pacman-conf could not read pacman.conf: error: config file /etc/pacman.d/private could not be read: Permission denied, so Omabump cannot tell whether Omarchy's repo already has Test Pkg 2.0.0, signed; fix that (pacman.conf and what it includes must be readable as you), then try Build now again|testpkg 1.0.0-1" \
+  "$irc|$(tail -n1 <<<"$iout")|$(<"$idb/installed")"
+no_call "install --build, pacman.conf unreadable: nothing built" 'makepkg'
 # A repo that answers without the package: the window Build now is for.
 rp_db 'rpapp 2.0.0-1'
 fresh 'testpkg 1.0.0-1'
