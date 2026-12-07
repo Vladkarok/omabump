@@ -1129,10 +1129,15 @@ Panel {
     property var app: null
     property bool quiet: false
     property bool skipped: false
+    // Under the action buttons there is no room for two long versions:
+    // only the newer one then, the installed one is in the row's card.
+    property bool newestOnly: false
+    readonly property bool hasNewer: !!app && app.updateAvailable === true
     spacing: Style.spacing.sm
 
     Text {
       textFormat: Text.PlainText
+      visible: !(versions.newestOnly && versions.hasNewer)
       Layout.fillWidth: true
       Layout.maximumWidth: implicitWidth
       text: Model.installedText(root.tr, versions.app)
@@ -1144,7 +1149,7 @@ Panel {
 
     Text {
       textFormat: Text.PlainText
-      visible: !!versions.app && versions.app.updateAvailable === true
+      visible: versions.hasNewer
       Layout.minimumWidth: implicitWidth
       text: versions.app ? root.forwardGlyph + " " + versions.app.latest : ""
       // Red and bold for a release Update installs from here, which is
@@ -1171,8 +1176,9 @@ Panel {
 
   // One line per app: mark, name, version. A second dim line only for an
   // exception. The row's action shows only while it holds the cursor, in
-  // place of the version, which then moves to the second line: the
-  // exception it covers is in the row's card. A row is as tall as its
+  // place of the version, and the second line then shows the newer one
+  // alone: the installed one and the exception it covers are in the
+  // row's card. A row is as tall as its
   // buttons, so its height stays as the cursor moves.
   component AppRow: CursorSurface {
     id: appRow
@@ -1329,6 +1335,7 @@ Panel {
           visible: appRow.versionsBelow
           Layout.fillWidth: true
           app: appRow.app
+          newestOnly: true
           quiet: appRow.quiet
           skipped: appRow.skipped
         }
