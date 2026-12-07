@@ -22,3 +22,9 @@ What counts as a privileged call: a word naming `sudo`, `doas`, `pkexec`, `run0`
 | `bin/omabump-install` | `drop_orphan_link` | `sudo rm -f -- "$link"` | `$link` is `/usr/bin/$pkg`, with `$pkg` the app table's name after `app_id_ok`. It runs only on a symlink that no package owns and whose target the package just installed owns. `/usr/bin` is root's, so nobody else can swap the link between the check and rm, and rm removes the link, not its target. |
 | `bin/omabump-install` | `build_and_install` | `mkpkg -sfC` | Indirect: makepkg `-s` runs `sudo pacman -S --asdeps` for build dependencies missing from the system, named by the PKGBUILD at the pinned omarchy-pkgs commit (reviewed with each release), from your configured repositories under pacman's own signature checks. No `--noconfirm`: pacman asks first. Runs only for Build now, with `buildAhead` on, in a terminal. |
 
+## Before filing a Verify
+
+1. Run `bash tests/run.sh sudo-surface`. A failure names the call; fix the code or the row.
+2. Run `tests/verify-review` on the commit you will file (HEAD by default). It has Codex review, read-only, the whole files that make privileged calls, with this inventory, against the marketplace reviewer's threat model (`tests/verify-review.prompt`). It takes several minutes.
+3. Fix every finding on a sudo path, or write down in this file why it stays.
+4. Rerun `tests/verify-review` on the fix commits before you push them: a fix on a sudo path is new privileged code.

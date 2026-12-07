@@ -1,0 +1,51 @@
+#!/bin/bash
+# The review to run before filing a marketplace [Verify]: Codex, read-only,
+# on the whole files in bin/ that run something as root at a commit (HEAD
+# by default), against the reviewer's threat model in
+# tests/verify-review.prompt. See docs/sudo-surface.md.
+#
+#   tests/verify-review [<commit>]
+#
+# The commit's tree is exported (git archive) into a repository of its own
+# under .tests/, so what is reviewed is exactly what will be filed, whatever
+# the working tree holds. The findings go to standard output and to
+# .tests/verify-review/<commit>.md, Codex's log beside them. It takes
+# several minutes; VERIFY_REVIEW_TIMEOUT (seconds, default 1800) ends it.
+# The calls go to your ChatGPT plan, not to Omabump.
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+die() { echo "verify-review: $*" >&2; exit 1; }
+(( $# <= 1 )) || die "usage: tests/verify-review [<commit>]"
+command -v codex >/dev/null || die "codex is not installed"
+sha=$(git -C "$root" rev-parse --verify --quiet "${1:-HEAD}^{commit}") || die "no commit '${1:-HEAD}'"
+
+out_dir=$root/.tests/verify-review
+mkdir -p "$out_dir"
+tree=$(mktemp -d -p "$out_dir" "tree.${sha:0:12}.XXXXXX")
+trap 'rm -rf "$tree"' EXIT
+git -C "$root" archive "$sha" | tar -x -C "$tree"
+# A repository of its own holding that one tree, so that git run in it
+# finds neither the checkout around it nor its working tree.
+git -C "$tree" -c init.defaultBranch=main init -q
+git -C "$tree" add -A
+git -C "$tree" -c user.name=verify-review -c user.email=verify-review@localhost -c commit.gpgsign=false \
+  commit -q --no-verify -m "Omabump at $sha" </dev/null
+
+# The files with privileged calls, found by this checkout's extractor (the
+# commit may predate it).
+found=$(cd "$tree" && python3 -I "$root/tests/sudo-surface.py" calls bin/*) || die "tests/sudo-surface.py could not read bin/ at ${sha:0:12}"
+mapfile -t files < <(cut -f1 <<<"$found" | sed '/^$/d' | sort -u)
+(( ${#files[@]} )) || die "no privileged calls found in bin/ at ${sha:0:12}"
+
+prompt=$(<"$root/tests/verify-review.prompt")
+prompt=${prompt//@COMMIT@/$sha}
+prompt=${prompt//@FILES@/$(printf -- '- %s\n' "${files[@]}")}
+
+out=$out_dir/${sha:0:12}.md log=$out_dir/${sha:0:12}.log
+echo "verify-review: ${sha:0:12}, ${files[*]}; Codex's log in $log" >&2
+timeout -k 30 "${VERIFY_REVIEW_TIMEOUT:-1800}" \
+  codex exec -s read-only -m gpt-6.2-sol -C "$tree" --skip-git-repo-check --ephemeral --color never \
+  -o "$out" "$prompt" </dev/null >"$log" 2>&1 || die "codex failed ($?); see $log"
+[[ -s $out ]] || die "codex wrote no findings; see $log"
+cat "$out"

@@ -481,6 +481,8 @@ pacman versions are compared with `vercmp`; mise versions are left to mise; a se
 
 `tests/e2e/lab` runs the unmodified scripts end to end in a disposable lab VM, against a fake Omarchy repo, vendor feed and omarchy-pkgs that it controls; it is not part of `tests/run.sh` or CI. [tests/e2e/README.md](../tests/e2e/README.md) says how to run it and what it covers.
 
+Before you file a marketplace [Verify], follow [Before filing a Verify](sudo-surface.md#before-filing-a-verify): the `sudo-surface` part, then `tests/verify-review`, which has Codex review the files that run something as root, read-only and whole, at the commit you will file.
+
 ### Live canary
 
 The tests stub every outside tool, so they cannot see one change: on 2026-12-04 mise 2026.12.2 dropped its `ubi` backend, `mise ls --backend ... ubi` failed, and every mise row read "Update check skipped" until someone noticed. A weekly workflow (`.github/workflows/live-canary.yml`) runs Omabump's own code against the real thing, each check in a fresh `archlinux:latest` container, as a user of its own (`.github/scripts/live-canary`):
