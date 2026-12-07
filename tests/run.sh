@@ -9,12 +9,12 @@
 #   tests/run.sh --list        the parts
 #
 # unit is this file's tests of bin/omabump-common; model is Model.js under
-# node (tests/model.sh); qml, check, install, pin-watch, apps-watch and
-# live-canary are tests/<part>.sh.
+# node (tests/model.sh); qml, check, install, sudo-surface, pin-watch,
+# apps-watch and live-canary are tests/<part>.sh.
 set -uo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-parts=(unit model qml check install pin-watch apps-watch live-canary)
+parts=(unit model qml check install sudo-surface pin-watch apps-watch live-canary)
 
 # Each part runs in a bash of its own, from the setup below and nothing an
 # earlier part left, so one part can run alone. The counts file carries the
@@ -143,6 +143,7 @@ case $part in
   qml) source "$root/tests/qml.sh"; finish ;;
   check) source "$root/tests/check.sh"; finish ;;
   install) source "$root/tests/install.sh"; finish ;;
+  sudo-surface) source "$root/tests/sudo-surface.sh"; finish ;;
   pin-watch) source "$root/tests/pin-watch.sh"; finish ;;
   apps-watch) source "$root/tests/apps-watch.sh"; finish ;;
   live-canary) source "$root/tests/live-canary.sh"; finish ;;
