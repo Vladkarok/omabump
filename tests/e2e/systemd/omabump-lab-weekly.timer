@@ -1,0 +1,12 @@
+# Runs omabump-lab-weekly.service once a week at night; Persistent=true
+# runs a missed week at the next boot.
+[Unit]
+Description=Omabump lab: the panel on current Omarchy, weekly
+
+[Timer]
+OnCalendar=Sun *-*-* 03:30:00
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

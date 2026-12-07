@@ -1,0 +1,99 @@
+#!/bin/bash
+# The lab's weekly look at the panel on current Omarchy: `lab shell-check
+# --update` (the guest brought to current Omarchy, then the panel driven
+# on its shell) and `lab shots` in English. While shell-check fails, one
+# GitHub issue says so; a later run that passes closes it. Screenshots stay
+# on this machine; the issue names where.
+#
+#   tests/e2e/weekly              run, and open, update or close the issue
+#   tests/e2e/weekly --dry-run    run, and print the gh commands that would
+#                                 change the issue instead of running them
+#                                 (also OMABUMP_WEEKLY_DRY_RUN=1)
+#
+# Exit 0 when shell-check passed, 1 when it failed (the issue says why),
+# 2 when the lab itself did not get as far as the checks (the issue is
+# left as it is). tests/e2e/systemd has a user timer that runs this.
+set -euo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd "$here/../.." && pwd)
+out_dir=$root/.tests/e2e
+log_dir=$out_dir/weekly
+repo=${OMABUMP_WEEKLY_REPO:-Vladkarok/omabump}
+# The lab to run: a stand-in that writes shell-check.json tests this script.
+lab=${OMABUMP_WEEKLY_LAB:-$here/lab}
+title="Lab: the panel fails on current Omarchy"
+dry=${OMABUMP_WEEKLY_DRY_RUN:-}
+case ${1:-} in
+  --dry-run) dry=1 ;;
+  "") ;;
+  -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
+  *) echo "weekly: unknown argument $1" >&2; exit 2 ;;
+esac
+
+say() { echo "weekly: $*" >&2; }
+# A gh command that changes the issue: printed, not run, in a dry run.
+gh_change() {
+  if [[ -n $dry ]]; then
+    printf 'weekly: dry run, would run:'; printf ' %q' gh "$@"; echo
+  else
+    timeout 60 gh "$@" </dev/null
+  fi
+}
+
+mkdir -p "$log_dir"
+stamp=$(date +%Y%m%dT%H%M)
+tap=$log_dir/shell-check-$stamp.tap
+rm -f "$out_dir/shell-check.json"
+
+rc=0
+say "lab shell-check --update (TAP in $tap)"
+timeout 7200 "$lab" shell-check --update </dev/null >"$tap" 2>"$log_dir/shell-check-$stamp.log" || rc=$?
+cat "$tap"
+if [[ ! -s $out_dir/shell-check.json ]]; then
+  say "shell-check did not reach its checks (exit $rc); see $log_dir/shell-check-$stamp.log"
+  exit 2
+fi
+failed=$(jq -r .failed "$out_dir/shell-check.json")
+
+say "lab shots --lang en"
+timeout 3600 "$lab" shots --lang en </dev/null >"$log_dir/shots-$stamp.log" 2>&1 \
+  || say "lab shots failed; see $log_dir/shots-$stamp.log"
+
+open=$(timeout 60 gh issue list --repo "$repo" --state open --limit 100 --json number,title \
+  --jq "map(select(.title == \"$title\"))[0].number // empty" </dev/null) \
+  || { say "could not list the issues of $repo"; exit 2; }
+
+if (( failed == 0 )); then
+  say "shell-check passed"
+  if [[ -n $open ]]; then
+    gh_change issue close "$open" --repo "$repo" \
+      --comment "The lab's weekly run passes again on $(jq -r '"Omarchy \(.versions.omarchy), quickshell \(.versions.quickshell), Hyprland \(.versions.hyprland)"' "$out_dir/shell-check.json")."
+  fi
+  exit 0
+fi
+
+say "shell-check: $failed checks failed"
+body=$(mktemp)
+trap 'rm -f "$body"' EXIT
+{
+  echo "The lab's weekly run (\`tests/e2e/weekly\`) brought its guest to current Omarchy with \`omarchy update -y\`, installed Omabump at $(jq -r .pluginCommit "$out_dir/shell-check.json" | cut -c1-12) and drove the panel. $failed of its checks failed."
+  echo
+  jq -r '"| | before | after |\n|---|---|---|\n| Omarchy | \(.versionsBefore.omarchy // "") | \(.versions.omarchy) (\(.versions.omarchyPackage)) |\n| quickshell | \(.versionsBefore.quickshell // "") | \(.versions.quickshell) |\n| Hyprland | \(.versionsBefore.hyprland // "") | \(.versions.hyprland) |\n| kernel | \(.versionsBefore.kernel // "") | \(.versions.kernel) |"' "$out_dir/shell-check.json"
+  echo
+  echo '```'
+  head -c 50000 "$tap"
+  echo '```'
+  echo
+  echo "Ran at $(jq -r .ranAt "$out_dir/shell-check.json"). The screenshots of each step stay on the lab's host, in \`$(jq -r .screenshots "$out_dir/shell-check.json")\`; the run's log is \`$log_dir/shell-check-$stamp.log\`."
+  echo
+  echo "This issue is updated while the run fails and closed by the first run that passes."
+} >"$body"
+
+if [[ -n $open ]]; then
+  gh_change issue edit "$open" --repo "$repo" --body-file "$body"
+else
+  gh_change issue create --repo "$repo" --title "$title" --body-file "$body"
+fi
+[[ -z $dry ]] || { say "dry run: the issue body would be:"; cat "$body"; }
+exit 1
