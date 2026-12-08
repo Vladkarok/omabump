@@ -110,10 +110,11 @@ class World:
     """One case's scratch machine: the directories, the plugin copy, the
     stubs and their world files."""
 
-    def __init__(self, case, impl, scratch, check_cmd="omabump-check"):
+    def __init__(self, case, impl, scratch, check_cmd="omabump-check", install_cmd="omabump-install"):
         self.case = case
         self.impl = impl
         self.check_cmd = check_cmd
+        self.install_cmd = install_cmd
         self.root = scratch
         self.home = os.path.join(scratch, "home")
         self.config = os.path.join(self.home, ".config")
@@ -583,7 +584,7 @@ class World:
 
     def run(self):
         run = self.case.spec["run"]
-        exe = {"check": self.check_cmd, "install": "omabump-install"}[run["cmd"]]
+        exe = {"check": self.check_cmd, "install": self.install_cmd}[run["cmd"]]
         env = {
             "HOME": self.home, "PATH": self.stubs + ":" + self.hostbin,
             "XDG_CONFIG_HOME": self.config, "XDG_STATE_HOME": os.path.join(self.home, ".local", "state"),
@@ -816,6 +817,9 @@ def main():
     ap.add_argument("--check-cmd", default="omabump-check", metavar="NAME",
                     help="the checker under the plugin's bin/ that check cases run (default: omabump-check; "
                          "omabump-check-bash runs the bash checker)")
+    ap.add_argument("--install-cmd", default="omabump-install", metavar="NAME",
+                    help="the installer under the plugin's bin/ that install cases run (default: omabump-install; "
+                         "omabump-install-py runs the Python installer)")
     ap.add_argument("filters", nargs="*")
     args = ap.parse_args()
     cases = find_cases(args.filters)
@@ -824,7 +828,7 @@ def main():
             print(c.id)
         return 0
     impl = os.path.abspath(args.impl)
-    for exe in (args.check_cmd, "omabump-install"):
+    for exe in (args.check_cmd, args.install_cmd):
         if not os.access(os.path.join(impl, "bin", exe), os.X_OK):
             print(f"tests/contract/run: {impl}/bin/{exe} is not an executable", file=sys.stderr)
             return 2
@@ -837,7 +841,7 @@ def main():
     failed = 0
     for n, case in enumerate(cases, 1):
         scratch = tempfile.mkdtemp(prefix="contract.", dir=base)
-        world = World(case, impl, scratch, args.check_cmd)
+        world = World(case, impl, scratch, args.check_cmd, args.install_cmd)
         try:
             world.build()
             rc, out, err, timed_out = world.run()
