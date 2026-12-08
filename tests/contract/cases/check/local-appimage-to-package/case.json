@@ -62,7 +62,8 @@
           "unchecked": true,
           "unread": true,
           "blocked": true,
-          "note": "Not checked yet"
+          "note": "Not checked yet",
+          "noteParts": [{"key": "note.notChecked", "args": []}]
         }
       }
     ],

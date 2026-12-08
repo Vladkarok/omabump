@@ -1,0 +1,61 @@
+{
+  "about": "a self-updating npm package whose package.json names no version: unknown, unchecked, no update, and the note says so and names the app's own update command, with its parts",
+  "run": {
+    "cmd": "check",
+    "args": [
+      "--no-notify"
+    ]
+  },
+  "world": {
+    "settings": {
+      "showCli": false
+    },
+    "installed": {
+      "openclaw": "2026.1.1-1"
+    },
+    "files": {
+      "$HOME/.openclaw/tools/node/lib/node_modules/openclaw/package.json": {
+        "json": {
+          "name": "openclaw"
+        }
+      }
+    },
+    "http": {
+      "https://registry.npmjs.org/openclaw/latest": {
+        "bodyJson": {
+          "version": "2026.11.2"
+        }
+      }
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {
+        "row": "openclaw",
+        "fields": {
+          "installedName": "~/.openclaw/tools/node/lib/node_modules/openclaw",
+          "installed": "",
+          "latest": "2026.11.2",
+          "updateAvailable": false,
+          "unchecked": true,
+          "selfUpdating": true,
+          "installable": false,
+          "note": "Version unknown: its package.json names none; Updates itself: run openclaw update",
+          "noteParts": [
+            {
+              "key": "note.versionUnknownNpm",
+              "args": []
+            },
+            {
+              "key": "note.updatesItself",
+              "args": [
+                "run openclaw update"
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

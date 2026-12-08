@@ -1,0 +1,66 @@
+{
+  "about": "an AppImage whose desktop entry names no version: its version unknown, unchecked, no update, and the note says 7z could not read it, with its parts",
+  "run": {
+    "cmd": "check",
+    "args": [
+      "--no-notify"
+    ]
+  },
+  "world": {
+    "settings": {
+      "showCli": false
+    },
+    "files": {
+      "$HOME/.local/share/t3code/T3-Code.AppImage": "not really an AppImage"
+    },
+    "commands": {
+      "7z": [
+        {
+          "glob": "e -so -r- -x!*/* -- */T3-Code.AppImage *.desktop",
+          "stdout": "[Desktop Entry]\nName=T3 Code\n"
+        }
+      ]
+    },
+    "http": {
+      "https://github.com/pingdotgg/t3code/releases/latest": {
+        "status": 302,
+        "redirect": "https://github.com/pingdotgg/t3code/releases/tag/v0.2.0"
+      }
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {
+        "row": "t3code-bin",
+        "fields": {
+          "installedName": "~/.local/share/t3code/T3-Code.AppImage",
+          "installed": "",
+          "latest": "0.2.0",
+          "updateAvailable": false,
+          "unchecked": true,
+          "selfUpdating": true,
+          "installable": false,
+          "note": "Version unknown: 7z could not read it from the AppImage; Updates itself: open T3 Code to update",
+          "noteParts": [
+            {
+              "key": "note.versionUnknown7z",
+              "args": []
+            },
+            {
+              "key": "note.updatesItselfOpen",
+              "args": [
+                "T3 Code"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "calls": [
+      {
+        "has": "7z e -so -r- -x!*/* -- $HOME/.local/share/t3code/T3-Code.AppImage *.desktop"
+      }
+    ]
+  }
+}

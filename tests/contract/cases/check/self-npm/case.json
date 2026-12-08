@@ -43,7 +43,11 @@
           "selfUpdating": true,
           "blocked": false,
           "installable": false,
-          "note": "Pre-release build, not compared with the feed's stable releases; Updates itself: run openclaw update"
+          "note": "Pre-release build, not compared with the feed's stable releases; Updates itself: run openclaw update",
+          "noteParts": [
+            {"key": "note.preRelease", "args": []},
+            {"key": "note.updatesItself", "args": ["run openclaw update"]}
+          ]
         }
       }
     ]
