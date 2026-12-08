@@ -1,0 +1,86 @@
+{
+  "about": "--switch whose conflict does not cover the installed version: pacman keeps both, and the run fails saying how to remove the old one",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "--switch",
+      "ct-repo"
+    ],
+    "stdin": "y\n"
+  },
+  "world": {
+    "settings": {
+      "showCli": false
+    },
+    "apps": [
+      {
+        "pkg": "ct-repo",
+        "label": "CT Repo",
+        "source": "repo",
+        "installed": [
+          "ct-repo",
+          "ct-repo-bin"
+        ]
+      }
+    ],
+    "installed": {
+      "ct-repo-bin": "2.0.0-1"
+    },
+    "packages": {
+      "ct-repo-2": {
+        "pkginfo": {
+          "pkgname": "ct-repo",
+          "pkgver": "2.0.0-1",
+          "conflict": [
+            "ct-repo-bin<2"
+          ]
+        }
+      }
+    },
+    "repo": {
+      "server": "https://pkgs.example/edge/x86_64",
+      "packages": [
+        {
+          "name": "ct-repo",
+          "version": "2.0.0-1",
+          "package": "ct-repo-2"
+        }
+      ]
+    },
+    "pacmanKeep": true
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {
+        "contains": "omabump: pacman installed ct-repo 2.0.0-1, but ct-repo-bin 2.0.0-1 is still installed beside it (its conflict does not cover this version); remove it with: sudo pacman -R ct-repo-bin\n"
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^sudo ",
+        "equals": [
+          "sudo install -d -o root -g root -m 0755 -- $STAGING",
+          "sudo mkdir -m 0755 -- $STAGING/run.<RUN>",
+          "sudo install -o root -g root -m 0644 /dev/stdin $STAGING/run.<RUN>/ct-repo-2.0.0-1-x86_64.pkg.tar.zst",
+          "sudo pacman -U -- $STAGING/run.<RUN>/ct-repo-2.0.0-1-x86_64.pkg.tar.zst",
+          "sudo rm -f -d -- $STAGING/run.<RUN>/ct-repo-2.0.0-1-x86_64.pkg.tar.zst $STAGING/run.<RUN>",
+          "sudo -k"
+        ]
+      }
+    ],
+    "files": [
+      {
+        "path": "$ROOT/world/installed",
+        "lines": [
+          "ct-repo-bin 2.0.0-1",
+          "ct-repo 2.0.0-1"
+        ]
+      },
+      {
+        "path": "$STAGING",
+        "entries": []
+      }
+    ]
+  }
+}

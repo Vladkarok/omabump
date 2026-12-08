@@ -16,6 +16,9 @@
     "stdout": [{"contains": ":: Proceed with installation? [Y/n] no"}],
     "stderr": [
       {
+        "contains": "omabump: if pacman stopped on a dependency, run omarchy update: it updates the rest of the system with Omarchy's repo\n"
+      },
+      {
         "contains": "omabump: pacman did not install ct-repo 1.2-1 (you answered no, or it failed above). The verified package stays in $CACHE/packages/ct-repo-1.2-1-x86_64.pkg.tar.zst for a retry"
       }
     ],

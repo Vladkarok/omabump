@@ -1,0 +1,86 @@
+{
+  "about": "an armored signature: refused before gpg is asked, as pacman-key refuses one, both files removed, no sudo",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "ct-repo"
+    ],
+    "stdin": "y\n"
+  },
+  "world": {
+    "settings": {
+      "showCli": false
+    },
+    "apps": [
+      {
+        "pkg": "ct-repo",
+        "label": "CT Repo",
+        "source": "repo",
+        "installed": [
+          "ct-repo",
+          "ct-repo-bin"
+        ]
+      }
+    ],
+    "installed": {
+      "ct-repo": "1.0.0-1"
+    },
+    "packages": {
+      "ct-repo-2": {
+        "pkginfo": {
+          "pkgname": "ct-repo",
+          "pkgver": "2.0.0-1"
+        }
+      }
+    },
+    "repo": {
+      "server": "https://pkgs.example/edge/x86_64",
+      "packages": [
+        {
+          "name": "ct-repo",
+          "version": "2.0.0-1",
+          "package": "ct-repo-2"
+        }
+      ]
+    },
+    "http": {
+      "https://pkgs.example/edge/x86_64/ct-repo-2.0.0-1-x86_64.pkg.tar.zst.sig": {
+        "body": "-----BEGIN PGP SIGNATURE-----\nsigned:e768696d7041fb770dc40474c2a23f3fc51840b091a76b8dba33f2734e7be44b\n"
+      }
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {
+        "lastLine": "omabump: the signature of ct-repo-2.0.0-1-x86_64.pkg.tar.zst did not verify (the signature is armored; pacman takes only a binary one). Removed the download, not installing"
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^sudo ",
+        "count": 0
+      },
+      {
+        "filter": "^gpg ",
+        "count": 0
+      }
+    ],
+    "files": [
+      {
+        "path": "$ROOT/world/installed",
+        "lines": [
+          "ct-repo 1.0.0-1"
+        ]
+      },
+      {
+        "path": "$CACHE/packages/ct-repo-2.0.0-1-x86_64.pkg.tar.zst",
+        "exists": false
+      },
+      {
+        "path": "$CACHE/packages/ct-repo-2.0.0-1-x86_64.pkg.tar.zst.sig",
+        "exists": false
+      }
+    ]
+  }
+}

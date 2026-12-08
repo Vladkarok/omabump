@@ -1,0 +1,86 @@
+{
+  "about": "Update on a row Build now may build, the repo behind the vendor: refused, naming Build now; nothing built, no git",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "ct-repo"
+    ],
+    "stdin": "y\n"
+  },
+  "world": {
+    "settings": {
+      "showCli": false
+    },
+    "apps": [
+      {
+        "pkg": "ct-repo",
+        "label": "CT Repo",
+        "source": "repo",
+        "installed": [
+          "ct-repo",
+          "ct-repo-bin"
+        ],
+        "build": true
+      }
+    ],
+    "installed": {
+      "ct-repo": "1.0.0-1"
+    },
+    "packages": {
+      "ct-repo-1": {
+        "pkginfo": {
+          "pkgname": "ct-repo",
+          "pkgver": "1.0.0-1"
+        }
+      }
+    },
+    "repo": {
+      "server": "https://pkgs.example/edge/x86_64",
+      "packages": [
+        {
+          "name": "ct-repo",
+          "version": "1.0.0-1",
+          "package": "ct-repo-1"
+        }
+      ]
+    },
+    "status": {
+      "schemaVersion": 1,
+      "apps": [
+        {
+          "pkg": "ct-repo",
+          "installed": "1.0.0-1",
+          "latest": "2.0.0",
+          "installable": true,
+          "updateAvailable": true
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {
+        "lastLine": "omabump: Omarchy's repo has 1.0.0-1, not the 2.0.0 the vendor's feed shows; Update cannot install it yet. It usually follows within the hour. Build now (b in the panel) builds it from Omarchy's recipe meanwhile."
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^sudo ",
+        "count": 0
+      },
+      {
+        "filter": "^makepkg ",
+        "count": 0
+      },
+      {
+        "filter": "^git (?!config )",
+        "count": 0
+      },
+      {
+        "filter": "^curl .*\\.pkg\\.tar",
+        "count": 0
+      }
+    ]
+  }
+}

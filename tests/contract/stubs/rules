@@ -8,6 +8,7 @@
 # shellcheck source=_lib.sh
 source "$(dirname "$0")/_lib.sh"
 log "$me" "$@"
+stop_point before "$me" "$@"
 args=("$@")
 if [[ $me == git ]]; then
   args=()

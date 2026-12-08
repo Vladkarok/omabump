@@ -1,0 +1,69 @@
+{
+  "about": "Update of a row installed under another name, neither package declaring a conflict: refused before any sudo",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "ct-repo"
+    ],
+    "stdin": "y\n"
+  },
+  "world": {
+    "settings": {
+      "showCli": false
+    },
+    "apps": [
+      {
+        "pkg": "ct-repo",
+        "label": "CT Repo",
+        "source": "repo",
+        "installed": [
+          "ct-repo",
+          "ct-repo-bin"
+        ]
+      }
+    ],
+    "installed": {
+      "ct-repo-bin": "1.0.0-1"
+    },
+    "packages": {
+      "ct-repo-2": {
+        "pkginfo": {
+          "pkgname": "ct-repo",
+          "pkgver": "2.0.0-1"
+        }
+      }
+    },
+    "repo": {
+      "server": "https://pkgs.example/edge/x86_64",
+      "packages": [
+        {
+          "name": "ct-repo",
+          "version": "2.0.0-1",
+          "package": "ct-repo-2"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {
+        "contains": "omabump: neither ct-repo nor ct-repo-bin declares a conflict with the other, so pacman would keep both; not switching\n"
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^sudo ",
+        "count": 0
+      }
+    ],
+    "files": [
+      {
+        "path": "$ROOT/world/installed",
+        "lines": [
+          "ct-repo-bin 1.0.0-1"
+        ]
+      }
+    ]
+  }
+}

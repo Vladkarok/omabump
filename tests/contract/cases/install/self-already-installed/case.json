@@ -1,0 +1,67 @@
+{
+  "about": "Omabump's own Update after Omabump reached the release the panel showed some other way: a success that says so, and the panel refreshed",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "self:omabump"
+    ]
+  },
+  "world": {
+    "settings": {
+      "showCli": false
+    },
+    "files": {
+      "$PLUGIN/.git": {
+        "dir": true
+      }
+    },
+    "status": {
+      "schemaVersion": 1,
+      "apps": [
+        {
+          "pkg": "self:omabump",
+          "installed": "0.0.1",
+          "latest": "$SELFVER",
+          "installable": true,
+          "updateAvailable": true
+        }
+      ]
+    },
+    "http": {
+      "https://github.com/vladkarok/omabump/releases/latest": {
+        "status": 302,
+        "redirect": "https://github.com/vladkarok/omabump/releases/tag/v$SELFVER"
+      }
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {
+        "contains": "Newest release: "
+      },
+      {
+        "regex": "^Omabump [0-9][^ ]* is already installed; nothing to do\\.$"
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^git ",
+        "hasNot": "* fetch *"
+      },
+      {
+        "filter": "^(omarchy-plugin-validate|omarchy-shell) ",
+        "count": 0
+      }
+    ],
+    "status": [
+      {
+        "row": "self:omabump",
+        "fields": {
+          "installed": "$SELFVER",
+          "updateAvailable": false
+        }
+      }
+    ]
+  }
+}

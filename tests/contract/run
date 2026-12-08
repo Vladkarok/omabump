@@ -32,7 +32,9 @@ import signal
 import subprocess
 import sys
 import tarfile
+import pty
 import tempfile
+import termios
 import threading
 import time
 
@@ -110,10 +112,11 @@ class World:
     """One case's scratch machine: the directories, the plugin copy, the
     stubs and their world files."""
 
-    def __init__(self, case, impl, scratch, check_cmd="omabump-check"):
+    def __init__(self, case, impl, scratch, check_cmd="omabump-check", install_cmd="omabump-install"):
         self.case = case
         self.impl = impl
         self.check_cmd = check_cmd
+        self.install_cmd = install_cmd
         self.root = scratch
         self.home = os.path.join(scratch, "home")
         self.config = os.path.join(self.home, ".config")
@@ -298,13 +301,39 @@ class World:
                 f = {"text": f} if isinstance(f, str) else f
                 self.put(os.path.join(path, rel), self.expand(f.get("text", "")),
                          int(f["mode"], 8) if "mode" in f else None)
-            env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
+            # A fixed date: the same files give the same commit, run after run.
+            env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
+                       GIT_AUTHOR_DATE="2026-01-01T00:00:00Z", GIT_COMMITTER_DATE="2026-01-01T00:00:00Z")
             git = [self.host_git(), "-c", "user.name=t", "-c", "user.email=t@example.com",
                    "-c", "init.defaultBranch=main", "-C", path]
+            def g(*args):
+                subprocess.run(git + list(args), env=env, check=True, stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             for args in (["init", "-q"], ["remote", "add", "origin", spec["origin"]], ["add", "-A"],
                          ["commit", "-q", "-m", "fixture"]):
-                subprocess.run(git + args, env=env, check=True, stdin=subprocess.DEVNULL,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                g(*args)
+            if spec.get("tag"):
+                g("tag", spec["tag"])
+            # Later commits, each with its files (written, or removed when
+            # null; "force": paths added even though .gitignore matches
+            # them) and an optional tag; then "head" (a tag) is checked out
+            # again.
+            for c in spec.get("commits", []):
+                for rel, f in c.get("files", {}).items():
+                    p = os.path.join(path, rel)
+                    if f is None:
+                        os.remove(p)
+                        continue
+                    f = {"text": f} if isinstance(f, str) else f
+                    self.put(p, self.expand(f.get("text", "")), int(f["mode"], 8) if "mode" in f else None)
+                g("add", "-A")
+                if c.get("force"):
+                    g("add", "-f", "--", *c["force"])
+                g("commit", "-q", "-m", c.get("message", "fixture"))
+                if c.get("tag"):
+                    g("tag", c["tag"])
+            if spec.get("head"):
+                g("reset", "-q", "--hard", spec["head"])
             if spec.get("pin"):
                 head = subprocess.run(git + ["rev-parse", "HEAD"], env=env, check=True, capture_output=True,
                                       text=True, stdin=subprocess.DEVNULL).stdout.strip()
@@ -341,8 +370,32 @@ class World:
             self.wfile("sudo-n", sudo["n"])
         if sudo.get("install"):
             self.wfile("sudo-install", sudo["install"])
+        if sudo.get("tamper"):
+            self.wfile("sudo-tamper", "")
+        if "meanwhile" in sudo:
+            self.wfile("sudo-meanwhile", "".join(l + "\n" for l in sudo["meanwhile"]))
         if "makepkgOwner" in w:
             self.wfile("makepkg-owner", w["makepkgOwner"])
+        if w.get("gpgGoodOutsideStaging"):
+            self.wfile("gpg-good-outside-staging", "")
+        if "makepkgInstalls" in w:
+            self.wfile("makepkg-installs", "".join(f"{n} {v}\n" for n, v in w["makepkgInstalls"].items()))
+        if w.get("pacmanKeep"):
+            self.wfile("pacman-keep", "")
+        if "qpStaged" in w:
+            self.wfile("qp-staged", w["qpStaged"] if w["qpStaged"] == "fail" else w["qpStaged"] + "\n")
+        if "ownersFail" in w:
+            self.wfile("owners-fail", "".join(p + "\n" for p in self.expand(w["ownersFail"])))
+        self.wfile("staging", self.staging)
+        for i, st in enumerate(self.expand(w.get("stop", []))):
+            d = os.path.join("stop", f"{i:03d}")
+            self.wfile(os.path.join(d, "match"), st["at"])
+            self.wfile(os.path.join(d, "when"), st.get("when", "before"))
+            self.wfile(os.path.join(d, "signal"), st.get("signal", "TERM"))
+            self.wfile(os.path.join(d, "wait"), str(st.get("wait", "end")))
+            self.wfile(os.path.join(d, "then"), st.get("then", "run"))
+            if st.get("group"):
+                self.wfile(os.path.join(d, "group"), "")
         if w.get("pacmanBusy"):
             open(os.path.join(self.pkgdb, "db.lck"), "w").close()
         http = {k: dict(v) for k, v in self.expand(w.get("http", {})).items()}
@@ -351,7 +404,7 @@ class World:
             self.write_repo(self.expand(repo), http)
         for url, spec in http.items():
             self.write_http(url, spec)
-        self.write_rules(self.expand(w.get("commands", {})))
+        self.write_rules(self.expand(w.get("commands", {})), real_git=bool(w.get("realGit")))
         for name, names in w.get("logEnv", {}).items():
             self.wfile(os.path.join("logenv", name), "".join(n + "\n" for n in names))
 
@@ -415,13 +468,17 @@ class World:
             if key in spec:
                 self.wfile(os.path.join(d, key), str(spec[key]))
 
-    def write_rules(self, commands):
+    def write_rules(self, commands, real_git=False):
         for name in RULE_STUBS:
             rules = list(commands.get(name, []))
+            if name == "git" and real_git and not rules:
+                continue  # the host's git answers every call
             base = os.path.join("rules", name)
             for i, r in enumerate(rules):
                 kind = "exact" if "args" in r else "glob"
                 self.write_rule(os.path.join(base, f"{i:03d}"), kind, r.get("args", r.get("glob", "*")), r)
+            if name == "git" and real_git:
+                continue  # no default rule: what no rule matches, the host's git answers
             for i, (kind, pat, rc, out) in enumerate(RULE_DEFAULTS.get(name, [])):
                 self.write_rule(os.path.join(base, f"9{i:02d}"), kind, pat, {"exit": rc, "stdout": out})
 
@@ -439,6 +496,10 @@ class World:
             self.wfile(os.path.join(rel, "stdout-from"), r["stdoutFrom"])
         if r.get("hang"):
             self.wfile(os.path.join(rel, "hang"), "")
+        if r.get("real") or "realArgs" in r:
+            self.wfile(os.path.join(rel, "real"), "")
+        if "realArgs" in r:
+            self.wfile(os.path.join(rel, "realargs"), "".join(a + "\n" for a in r["realArgs"]))
         for key in ("writes", "appends"):
             lines = []
             for j, (dest, content) in enumerate(r.get(key, {}).items()):
@@ -583,7 +644,7 @@ class World:
 
     def run(self):
         run = self.case.spec["run"]
-        exe = {"check": self.check_cmd, "install": "omabump-install"}[run["cmd"]]
+        exe = {"check": self.check_cmd, "install": self.install_cmd}[run["cmd"]]
         env = {
             "HOME": self.home, "PATH": self.stubs + ":" + self.hostbin,
             "XDG_CONFIG_HOME": self.config, "XDG_STATE_HOME": os.path.join(self.home, ".local", "state"),
@@ -599,9 +660,45 @@ class World:
         self.hang_alive = False
         self.after_signal = None
         threads, bufs = [], {}
+        # run.tty: the run has a terminal of its own (a pty, its controlling
+        # terminal, echo off), and this is typed at it; what the run wrote
+        # to it is self.tty_out. Without it, the run has no terminal.
+        tty = run.get("tty")
+        master = slave = None
+        preexec = None
+        if tty is not None:
+            master, slave = pty.openpty()
+            attrs = termios.tcgetattr(slave)
+            attrs[3] &= ~termios.ECHO
+            termios.tcsetattr(slave, termios.TCSANOW, attrs)
+
+            def preexec():
+                fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+        self.tty_out = b""
         proc = subprocess.Popen([os.path.join(self.plugin, "bin", exe)] + self.expand(run.get("args", [])),
                                 cwd=self.home, env=env, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
+                                preexec_fn=preexec, pass_fds=(slave,) if slave is not None else ())
+        # The stubs' stop points signal this pid (or its process group).
+        self.wfile("run.pid", f"{proc.pid}\n")
+        tty_thread = None
+        if master is not None:
+            os.close(slave)
+            os.write(master, tty.encode())
+
+            def drain_tty():
+                chunks = []
+                while True:
+                    try:
+                        data = os.read(master, 65536)
+                    except OSError:
+                        break
+                    if not data:
+                        break
+                    chunks.append(data)
+                self.tty_out = b"".join(chunks)
+            tty_thread = threading.Thread(target=drain_tty, daemon=True)
+            tty_thread.start()
         try:
             if "signal" in run or self.timed_locks:
                 # The output read by threads while the runner watches the run.
@@ -633,6 +730,9 @@ class World:
             timed_out = True
         finally:
             self.release_locks()
+            if tty_thread is not None:
+                tty_thread.join(timeout=5)
+                os.close(master)
         self.elapsed = time.monotonic() - start
         self.after_signal = None if self.signal_at is None else time.monotonic() - self.signal_at
         self.hang_alive = self.reap_hang()
@@ -738,7 +838,7 @@ def json_checks(world, name, path, checks, problems):
 
 def file_checks(world, checks, problems):
     for c in checks:
-        path = world.expand(c["path"])
+        path = world.expand(c.get("path") or c["glob"])
         exists = os.path.lexists(path)
         if "exists" in c and exists != c["exists"]:
             problems.append(f"{c['path']} {'is missing' if c['exists'] else 'is there'}")
@@ -766,7 +866,7 @@ def file_checks(world, checks, problems):
             if "lines" in c and text.splitlines() != c["lines"]:
                 problems.append(f"{c['path']} lines are {text.splitlines()!r}, not {c['lines']!r}")
         if "json" in c:
-            json_checks(world, c["path"], path, c["json"], problems)
+            json_checks(world, c.get("path") or c["glob"], path, c["json"], problems)
         if "mode" in c and exists:
             got = oct(os.lstat(path).st_mode & 0o7777)[2:].zfill(4)
             if got != c["mode"].zfill(4):
@@ -786,6 +886,8 @@ def judge(world, rc, out, err, timed_out):
             problems.append("no signal was sent: no rule hung")
         elif world.after_signal > exp["maxSecondsAfterSignal"]:
             problems.append(f"it ended {world.after_signal:.1f} s after the signal, not within {exp['maxSecondsAfterSignal']} s")
+    if rc is not None and rc < 0:
+        rc = 128 - rc  # killed by a signal: as a shell's $? has it
     if "exit" in exp:
         want = exp["exit"]
         if (rc not in want) if isinstance(want, list) else rc != want:
@@ -793,6 +895,7 @@ def judge(world, rc, out, err, timed_out):
     text_checks("stdout", out, exp.get("stdout", []), problems)
     text_checks("stderr", err, exp.get("stderr", []), problems)
     text_checks("output", out + err, exp.get("output", []), problems)
+    text_checks("tty", world.normalize(world.tty_out.decode("utf-8", "replace")), exp.get("tty", []), problems)
     status = os.path.join(world.state, "status.json")
     if "status" in exp:
         if exp["status"] is None:
@@ -816,6 +919,9 @@ def main():
     ap.add_argument("--check-cmd", default="omabump-check", metavar="NAME",
                     help="the checker under the plugin's bin/ that check cases run (default: omabump-check; "
                          "omabump-check-bash runs the bash checker)")
+    ap.add_argument("--install-cmd", default="omabump-install", metavar="NAME",
+                    help="the installer under the plugin's bin/ that install cases run (default: omabump-install; "
+                         "omabump-install-py runs the Python installer)")
     ap.add_argument("filters", nargs="*")
     args = ap.parse_args()
     cases = find_cases(args.filters)
@@ -824,7 +930,7 @@ def main():
             print(c.id)
         return 0
     impl = os.path.abspath(args.impl)
-    for exe in (args.check_cmd, "omabump-install"):
+    for exe in (args.check_cmd, args.install_cmd):
         if not os.access(os.path.join(impl, "bin", exe), os.X_OK):
             print(f"tests/contract/run: {impl}/bin/{exe} is not an executable", file=sys.stderr)
             return 2
@@ -837,7 +943,7 @@ def main():
     failed = 0
     for n, case in enumerate(cases, 1):
         scratch = tempfile.mkdtemp(prefix="contract.", dir=base)
-        world = World(case, impl, scratch, args.check_cmd)
+        world = World(case, impl, scratch, args.check_cmd, args.install_cmd)
         try:
             world.build()
             rc, out, err, timed_out = world.run()

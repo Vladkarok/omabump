@@ -1,0 +1,99 @@
+{
+  "about": "mise outdated --bump gives the tool an entry that is not an object: the check's error, a failure, no mise install",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "mise:ct-tool"
+    ]
+  },
+  "world": {
+    "apps": [
+      {
+        "pkg": "mise:ct-tool",
+        "label": "CT Tool",
+        "source": "mise",
+        "tool": "ct-tool"
+      }
+    ],
+    "files": {
+      "$ROOT/mise-ls.json": {
+        "json": {
+          "ct-tool": [
+            {
+              "version": "1.0.0",
+              "active": true,
+              "installed": true
+            }
+          ]
+        }
+      }
+    },
+    "commands": {
+      "mise": [
+        {
+          "args": "settings ls --all --json",
+          "stdoutJson": {
+            "disable_backends": [],
+            "disable_tools": [
+              "mine"
+            ],
+            "use_versions_host": true
+          }
+        },
+        {
+          "args": "config ls --json",
+          "stdoutJson": [
+            {
+              "path": "/etc/mise/x.toml",
+              "tools": [
+                "ct-tool",
+                "ct-unused"
+              ]
+            }
+          ]
+        },
+        {
+          "args": "ls --json --backend aqua --backend github --backend ubi",
+          "stdoutJson": {}
+        },
+        {
+          "glob": "ls --json*",
+          "stdoutFrom": "$ROOT/mise-ls.json"
+        },
+        {
+          "args": "outdated --json -- ct-tool",
+          "stdoutJson": {}
+        },
+        {
+          "args": "outdated --bump --json -- ct-tool",
+          "stdoutJson": {
+            "ct-tool": [
+              "1.1.0"
+            ]
+          }
+        },
+        {
+          "glob": "install -- ct-tool@*"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {
+        "contains": "mise outdated --bump gave an entry for ct-tool that is not an object"
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^mise (install|up) ",
+        "count": 0
+      },
+      {
+        "filter": "^sudo ",
+        "count": 0
+      }
+    ]
+  }
+}

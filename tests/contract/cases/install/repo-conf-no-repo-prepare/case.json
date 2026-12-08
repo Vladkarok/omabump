@@ -1,0 +1,50 @@
+{
+  "about": "--prepare with no [omarchy] repo in pacman.conf: says it would refuse, and why",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "--prepare",
+      "ct-repo"
+    ]
+  },
+  "world": {
+    "settings": {
+      "showCli": false
+    },
+    "apps": [
+      {
+        "pkg": "ct-repo",
+        "label": "CT Repo",
+        "source": "repo",
+        "installed": [
+          "ct-repo",
+          "ct-repo-bin"
+        ]
+      }
+    ],
+    "installed": {
+      "ct-repo": "1.0.0-1"
+    },
+    "repo": {
+      "packages": []
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {
+        "lastLine": "Would refuse: No [omarchy] repo in pacman.conf, so there is no package to install CT Repo from"
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^sudo ",
+        "count": 0
+      },
+      {
+        "filter": "^curl ",
+        "count": 0
+      }
+    ]
+  }
+}

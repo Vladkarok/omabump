@@ -1,0 +1,122 @@
+{
+  "about": "Omabump's own Update, n at the terminal: Not updated., the clone untouched",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "self:omabump"
+    ],
+    "tty": "n\n"
+  },
+  "world": {
+    "settings": {
+      "showCli": false
+    },
+    "realGit": true,
+    "gitRepos": {
+      "$PLUGIN": {
+        "origin": "https://github.com/vladkarok/omabump",
+        "files": {
+          "a.txt": "one\n",
+          "d/keep": "keep\n",
+          ".gitignore": "__pycache__/\n*.log\n"
+        },
+        "commits": [
+          {
+            "files": {
+              "a.txt": "two\n",
+              "c.txt": "new\n",
+              "d/new": "new\n",
+              "n/sub/f": "new\n",
+              "b.log": "new\n"
+            },
+            "force": [
+              "b.log"
+            ],
+            "tag": "v99.0.0",
+            "message": "feat: the next release"
+          }
+        ],
+        "head": "HEAD~1"
+      }
+    },
+    "http": {
+      "https://github.com/vladkarok/omabump/releases/latest": {
+        "status": 302,
+        "redirect": "https://github.com/vladkarok/omabump/releases/tag/v99.0.0"
+      }
+    },
+    "commands": {
+      "git": [
+        {
+          "glob": "-C $PLUGIN fetch -q --no-tags origin -- refs/tags/v99.0.0",
+          "realArgs": [
+            "-C",
+            "$PLUGIN",
+            "fetch",
+            "-q",
+            "--no-tags",
+            ".",
+            "--",
+            "refs/tags/v99.0.0"
+          ]
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {
+        "contains": " feat: the next release\n"
+      },
+      {
+        "lastLine": "Not updated."
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^git ",
+        "hasNot": "* merge -q --ff-only *"
+      },
+      {
+        "filter": "^git ",
+        "hasNot": "* reset *"
+      },
+      {
+        "filter": "^(omarchy-plugin-validate|omarchy-shell) ",
+        "count": 0
+      }
+    ],
+    "files": [
+      {
+        "path": "$PLUGIN/a.txt",
+        "equals": "one\n"
+      },
+      {
+        "path": "$PLUGIN/d/keep",
+        "equals": "keep\n"
+      },
+      {
+        "path": "$PLUGIN/c.txt",
+        "exists": false
+      },
+      {
+        "path": "$PLUGIN/d/new",
+        "exists": false
+      },
+      {
+        "path": "$PLUGIN/n",
+        "exists": false
+      },
+      {
+        "path": "$PLUGIN/b.log",
+        "exists": false
+      }
+    ],
+    "stderr": [
+      {
+        "equals": "Update Omabump to 99.0.0? [y/N] "
+      }
+    ]
+  }
+}

@@ -208,9 +208,11 @@ def regex_first(pattern, body):
     return ""
 
 
-def feed_version(app, net, tag_out=None, err_extra=None):
+def feed_version(app, net, tag_out=None, err_extra=None, body_out=None):
     """The newest version the app's feed names, or FeedError with the
-    reason. tag_out, a list, gets a github-release feed's tag."""
+    reason. tag_out, a list, gets a github-release feed's tag; body_out, a
+    list, the document a feed fetched by its url (the vendor's checksum may
+    be in it)."""
     errs = []
     feed = app.get("feed")
     if feed is not None and not isinstance(feed, dict):
@@ -235,6 +237,8 @@ def feed_version(app, net, tag_out=None, err_extra=None):
         rc, body = net.get(url)
         if rc != 0:
             fail(f"could not fetch {url} (curl exit {rc})")
+        if body_out is not None:
+            body_out.append(body)
     if ftype == "apt-index":
         want = _field_text(feed, "package", app.get("pkg"))
         v = apt_newest(body, want)

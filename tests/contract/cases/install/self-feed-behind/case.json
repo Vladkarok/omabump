@@ -1,0 +1,64 @@
+{
+  "about": "Omabump's own Update when its feed is behind the release the panel showed: a failure naming both versions, no panel refresh",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "self:omabump"
+    ]
+  },
+  "world": {
+    "settings": {
+      "showCli": false
+    },
+    "files": {
+      "$PLUGIN/.git": {
+        "dir": true
+      }
+    },
+    "status": {
+      "schemaVersion": 1,
+      "apps": [
+        {
+          "pkg": "self:omabump",
+          "installed": "$SELFVER",
+          "latest": "9.9.9",
+          "installable": true,
+          "updateAvailable": true
+        }
+      ]
+    },
+    "http": {
+      "https://github.com/vladkarok/omabump/releases/latest": {
+        "status": 302,
+        "redirect": "https://github.com/vladkarok/omabump/releases/tag/v$SELFVER"
+      }
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {
+        "regex": "\\Aomabump: Omabump's newest release is [0-9][^ ]*, not the 9\\.9\\.9 the panel showed; Update cannot install it yet\\.\\n\\Z"
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^git ",
+        "hasNot": "* fetch *"
+      }
+    ],
+    "status": [
+      {
+        "row": "self:omabump",
+        "fields": {
+          "installed": "$SELFVER",
+          "latest": "9.9.9"
+        }
+      },
+      {
+        "q": ".checkedAt",
+        "equals": null
+      }
+    ]
+  }
+}

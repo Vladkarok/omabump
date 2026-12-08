@@ -1,0 +1,28 @@
+{
+  "about": "a self-updating npm package whose selfUpdate text holds control characters: none reach the terminal, the rest stays",
+  "run": {"cmd": "install", "args": ["ct-npmesc"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-npmesc",
+        "label": "CT Npm Esc",
+        "source": "repo",
+        "build": true,
+        "npmPackage": "~/.ct-npmesc/lib/node_modules/ct-npmesc",
+        "selfUpdate": "run \u001b]0;x\u0007ct-npmesc update"
+      }
+    ],
+    "files": {
+      "$HOME/.ct-npmesc/lib/node_modules/ct-npmesc/package.json": {"json": {"name": "ct-npmesc", "version": "2.0.0"}}
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "output": [
+      {"notRegex": "[\\x01-\\x08\\x0b-\\x1f\\x7f]"},
+      {"contains": "ct-npmesc update (it is installed as ~/.ct-npmesc/lib/node_modules/ct-npmesc"}
+    ],
+    "calls": [{"filter": "^sudo ", "count": 0}, {"filter": "^makepkg ", "count": 0}]
+  }
+}

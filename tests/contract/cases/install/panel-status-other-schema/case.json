@@ -1,0 +1,53 @@
+{
+  "about": "nothing newer and a status.json of another schemaVersion, whose row shows a newer version: it counts as none, a success",
+  "run": {"cmd": "install", "args": ["ct-vendor"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-vendor",
+        "label": "CT Vendor",
+        "source": "vendor-pkg",
+        "installed": ["ct-vendor", "ct-vendor-bin"],
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/ct-vendor/latest.yml"},
+        "vendorPkg": "https://vendor.example/ct-vendor/ct-vendor-{version}-1-x86_64.pkg.tar",
+        "checksum": "feed",
+        "configDir": "~/.config/CTVendor"
+      }
+    ],
+    "installed": {"ct-vendor": "2.0.0-1"},
+    "packages": {
+      "ct-vendor-2": {
+        "pkginfo": {"pkgname": "ct-vendor", "pkgver": "2.0.0-1", "conflict": ["ct-vendor-bin"]},
+        "install": "post_install() { echo hello; }\n"
+      }
+    },
+    "http": {
+      "https://vendor.example/ct-vendor/latest.yml": {
+        "latestYml": {
+          "package": "ct-vendor-2",
+          "version": "2.0.0",
+          "url": "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar"
+        }
+      },
+      "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar": {"package": "ct-vendor-2"}
+    },
+    "status": {
+      "schemaVersion": 2,
+      "apps": [
+        {
+          "pkg": "ct-vendor",
+          "installed": "2.0.0-1",
+          "latest": "2.1.0",
+          "installable": true,
+          "updateAvailable": true
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [{"lastLine": "CT Vendor 2.0.0-1 is already installed; nothing to do."}],
+    "calls": [{"filter": "\\.pkg\\.tar", "count": 0}]
+  }
+}

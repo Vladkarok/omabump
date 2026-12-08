@@ -12,12 +12,20 @@ directly, in the check's own group.
 Every child runs with LC_ALL set, as omabump-common exports it, stdin from
 /dev/null unless given, and none of the check's lock files (Python opens
 them close-on-exec).
+
+fg() runs a command in the terminal's foreground instead, with the
+installer's stdin, stdout and stderr: pacman's prompt, sudo's password,
+makepkg's and curl's output. stop_on_signals() is how the installer ends
+on TERM, INT and HUP: it raises Signalled, as bash ends a script that
+traps only EXIT, and lets a Ctrl-C that a foreground command survived pass
+as bash does (see stop_on_signals).
 """
 
 import os
 import selectors
 import signal
 import subprocess
+import sys
 import time
 
 spawned = 0
@@ -94,13 +102,15 @@ def stop_all(wait=0.0):
 
 
 def run(argv, *, timeout=None, kill_after=10, group=None, env=None, cwd=None, stdin=None,
-        capture_err=True, limit=None, stdout_file=None):
+        capture_err=True, limit=None, stdout_file=None, inherit=False, pass_err=False):
     """Runs argv and returns Result(rc, out, err). timeout: seconds before
     TERM (then KILL after kill_after), exit 124 (137 if KILL was needed),
     as GNU timeout. group: a process group of its own (default: with a
     timeout). limit: the most stdout bytes read; a command that writes
     more is stopped and fails, as one whose output `head -c` cut does
-    under pipefail. stdout_file: an open file for stdout instead."""
+    under pipefail. stdout_file: an open file for stdout instead.
+    inherit: stdout and stderr are this process's own, not read; pass_err:
+    stderr alone is."""
     global spawned
     if group is None:
         group = timeout is not None
@@ -109,10 +119,18 @@ def run(argv, *, timeout=None, kill_after=10, group=None, env=None, cwd=None, st
     stdin_arg = subprocess.DEVNULL
     if stdin is not None:
         stdin_arg = subprocess.PIPE
+    if inherit:
+        _flush()
+        out_arg = err_arg = None
+    else:
+        out_arg = stdout_file if stdout_file is not None else subprocess.PIPE
+        err_arg = subprocess.PIPE if capture_err else subprocess.DEVNULL
+        if pass_err:
+            _flush()
+            err_arg = None
     try:
         proc = subprocess.Popen(
-            argv, stdin=stdin_arg, stdout=stdout_file if stdout_file is not None else subprocess.PIPE,
-            stderr=subprocess.PIPE if capture_err else subprocess.DEVNULL, env=env, cwd=cwd,
+            argv, stdin=stdin_arg, stdout=out_arg, stderr=err_arg, env=env, cwd=cwd,
             process_group=0 if group else None, close_fds=True)
     except FileNotFoundError:
         msg = b""
@@ -127,6 +145,14 @@ def run(argv, *, timeout=None, kill_after=10, group=None, env=None, cwd=None, st
     spawned += 1
     entry = (proc, group)
     _running.add(entry)
+    # Both mains run with SIGPIPE at its default, so that a closed stdout
+    # ends them as it ends a shell command. A command that exits (or is
+    # stopped) before it has read all of its input would then kill this
+    # process on the next write, with no message and no cleanup; while the
+    # input goes in, the write gets EPIPE instead.
+    old_pipe = None
+    if proc.stdin is not None:
+        old_pipe = signal.signal(signal.SIGPIPE, signal.SIG_IGN)
     try:
         return _collect(proc, group, timeout, kill_after, stdin, limit)
     except BaseException:
@@ -140,6 +166,8 @@ def run(argv, *, timeout=None, kill_after=10, group=None, env=None, cwd=None, st
                     f.close()
                 except OSError:
                     pass
+        if old_pipe is not None:
+            signal.signal(signal.SIGPIPE, old_pipe)
 
 
 def _collect(proc, group, timeout, kill_after, stdin, limit):
@@ -151,18 +179,31 @@ def _collect(proc, group, timeout, kill_after, stdin, limit):
         sel.register(proc.stdout, selectors.EVENT_READ, out)
     if proc.stderr is not None:
         sel.register(proc.stderr, selectors.EVENT_READ, err)
-    if proc.stdin is not None:
-        try:
-            proc.stdin.write(stdin)
-        except BrokenPipeError:
-            pass
-        try:
+    # The input goes in as the command takes it, beside reading its
+    # output: a command that writes before it has read all of its input
+    # (bsdtar listing a database) would otherwise block us both.
+    pending = memoryview(stdin) if proc.stdin is not None else None
+    if pending is not None:
+        if len(pending):
+            os.set_blocking(proc.stdin.fileno(), False)
+            sel.register(proc.stdin, selectors.EVENT_WRITE, None)
+        else:
             proc.stdin.close()
-        except OSError:
-            pass
     deadline = time.monotonic() + timeout if timeout is not None else None
     timed_out = killed = False
     kill_at = None
+
+    def drop_input():
+        # The command was stopped: what it has not read stays unread.
+        nonlocal pending
+        if pending is not None and len(pending):
+            pending = pending[len(pending):]
+            sel.unregister(proc.stdin)
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+
     while sel.get_map():
         # On every pass, not only when the pipes are quiet: a command that
         # keeps printing is stopped on time too, as timeout(1) stops it.
@@ -170,6 +211,7 @@ def _collect(proc, group, timeout, kill_after, stdin, limit):
         if deadline is not None and not timed_out and now >= deadline:
             timed_out = True
             _signal(proc, group, signal.SIGTERM)
+            drop_input()
             kill_at = now + kill_after if kill_after is not None else None
         elif kill_at is not None and now >= kill_at:
             killed = True
@@ -182,6 +224,23 @@ def _collect(proc, group, timeout, kill_after, stdin, limit):
             wait = max(kill_at - now, 0)
         events = sel.select(wait)
         for key, _ in events:
+            if key.data is None:
+                if not len(pending):
+                    continue  # dropped by drop_input in this same pass
+                try:
+                    n = os.write(key.fd, pending[:65536])
+                except BlockingIOError:
+                    continue
+                except (BrokenPipeError, OSError):
+                    n = len(pending)
+                pending = pending[n:]
+                if not len(pending):
+                    sel.unregister(key.fileobj)
+                    try:
+                        proc.stdin.close()
+                    except OSError:
+                        pass
+                continue
             chunk = os.read(key.fd, 65536)
             if not chunk:
                 sel.unregister(key.fileobj)
@@ -192,6 +251,7 @@ def _collect(proc, group, timeout, kill_after, stdin, limit):
                     over = True
                     out.append(chunk)
                     _signal(proc, group, signal.SIGTERM)
+                    drop_input()
                     sel.unregister(key.fileobj)
                     continue
             key.data.append(chunk)
@@ -227,3 +287,92 @@ def _wait(proc, group, deadline, kill_at, kill_after):
                 killed = True
                 _signal(proc, group, signal.SIGKILL)
                 kill_at = None
+
+
+# --- the installer: the terminal's foreground, and its signals -------------------
+
+
+class Signalled(BaseException):
+    """TERM, INT or HUP ended the run: signum is which."""
+
+    def __init__(self, signum):
+        super().__init__(signum)
+        self.signum = signum
+
+
+_foreground = None
+_int_pending = False
+
+
+def _flush():
+    for f in (sys.stdout, sys.stderr):
+        try:
+            f.flush()
+        except (OSError, ValueError):
+            pass
+
+
+def fg(argv, *, stdin=None, stdout=None, stderr=None, env=None, cwd=None):
+    """Runs argv in the terminal's foreground, in this process group, with
+    this process's stdin, stdout and stderr unless given (a file
+    descriptor or subprocess.DEVNULL), and returns its exit status as a
+    shell has it: 128 + n for a command a signal ended, 127 for one that
+    is not there. A Ctrl-C meanwhile ends the run only when the command
+    itself died of it (stop_on_signals)."""
+    global spawned, _foreground, _int_pending
+    _flush()
+    try:
+        proc = subprocess.Popen(argv, stdin=stdin, stdout=stdout, stderr=stderr,
+                                env=env if env is not None else base_env(), cwd=cwd, close_fds=True)
+    except FileNotFoundError:
+        sys.stderr.write(f"omabump: {argv[0]}: command not found\n")
+        return 127
+    except PermissionError:
+        sys.stderr.write(f"omabump: {argv[0]}: Permission denied\n")
+        return 126
+    spawned += 1
+    _foreground = proc
+    _int_pending = False
+    try:
+        rc = proc.wait()
+    finally:
+        _foreground = None
+    if _int_pending:
+        _int_pending = False
+        if rc == -signal.SIGINT:
+            raise Signalled(signal.SIGINT)
+    return 128 - rc if rc < 0 else rc
+
+
+def stop_on_signals():
+    """TERM and HUP raise Signalled at once, as they end a bash script
+    that traps only EXIT: a command running in the foreground is not
+    waited for and goes on (pacman at its prompt, sudo asking). INT does
+    too, but while a command runs in the foreground (fg) it waits for it,
+    as bash does: the terminal sent the command the same Ctrl-C, and the
+    run ends only when the command died of it, not when it handled it and
+    ended on its own."""
+    def stop(signum, frame):
+        global _int_pending
+        if signum == signal.SIGINT and _foreground is not None:
+            _int_pending = True
+            return
+        raise Signalled(signum)
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, stop)
+
+
+def ignore_signals():
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, signal.SIG_IGN)
+
+
+def die_of(signum):
+    """Ends this process by the signal, as bash does once its EXIT trap
+    has run: the caller sees the command killed by it."""
+    _flush()
+    signal.signal(signum, signal.SIG_DFL)
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, [signum])
+    os.kill(os.getpid(), signum)
+    # A signal that does not end the process (none of these): 128 + n.
+    os._exit(128 + signum)

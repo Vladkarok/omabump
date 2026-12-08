@@ -1,0 +1,52 @@
+{
+  "about": "a run with the staging directory there already: not made again, a run directory of its own made, and only that removed",
+  "run": {"cmd": "install", "args": ["ct-vendor"], "stdin": "n\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-vendor",
+        "label": "CT Vendor",
+        "source": "vendor-pkg",
+        "installed": ["ct-vendor", "ct-vendor-bin"],
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/ct-vendor/latest.yml"},
+        "vendorPkg": "https://vendor.example/ct-vendor/ct-vendor-{version}-1-x86_64.pkg.tar",
+        "checksum": "feed"
+      }
+    ],
+    "installed": {"ct-vendor": "1.0.0-1"},
+    "packages": {
+      "ct-vendor-2": {
+        "pkginfo": {"pkgname": "ct-vendor", "pkgver": "2.0.0-1", "conflict": ["ct-vendor-bin"]},
+        "install": "post_install() { echo hello; }\n"
+      }
+    },
+    "http": {
+      "https://vendor.example/ct-vendor/latest.yml": {
+        "latestYml": {
+          "package": "ct-vendor-2",
+          "version": "2.0.0",
+          "url": "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar"
+        }
+      },
+      "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar": {"package": "ct-vendor-2"}
+    },
+    "files": {"$STAGING": {"dir": true, "mode": "0755"}}
+  },
+  "expect": {
+    "exit": 1,
+    "calls": [
+      {
+        "filter": "^sudo ",
+        "equals": [
+          "sudo mkdir -m 0755 -- $STAGING/run.<RUN>",
+          "sudo install -o root -g root -m 0644 /dev/stdin $STAGING/run.<RUN>/ct-vendor-2.0.0-1-x86_64.pkg.tar",
+          "sudo pacman -U -- $STAGING/run.<RUN>/ct-vendor-2.0.0-1-x86_64.pkg.tar",
+          "sudo rm -f -d -- $STAGING/run.<RUN>/ct-vendor-2.0.0-1-x86_64.pkg.tar $STAGING/run.<RUN>",
+          "sudo -k"
+        ]
+      }
+    ],
+    "files": [{"path": "$STAGING", "entries": []}, {"path": "$STAGING", "mode": "0755"}]
+  }
+}

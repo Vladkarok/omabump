@@ -1,0 +1,110 @@
+{
+  "about": "Build now whose staged copy is not the built file (a byte added after sudo install): refused by the sha256 taken right after the build, pacman -U never runs; the copy stays for a look, named, as do the build's files",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "--build",
+      "ct-build"
+    ],
+    "stdin": "y\n"
+  },
+  "world": {
+    "settings": {
+      "showCli": false,
+      "buildAhead": true
+    },
+    "apps": [
+      {
+        "pkg": "ct-build",
+        "label": "CT Build",
+        "source": "repo",
+        "build": true,
+        "installed": [
+          "ct-build",
+          "ct-build-bin"
+        ]
+      }
+    ],
+    "installed": {
+      "ct-build-bin": "1.5.0-1"
+    },
+    "realGit": true,
+    "gitRepos": {
+      "$CACHE/omarchy-pkgs": {
+        "origin": "https://github.com/omacom/omarchy-pkgs.git",
+        "pin": true,
+        "files": {
+          "bin/sync-upstream": {
+            "text": "#!/bin/bash\n# Moves the recipe to the release 2.0.0.\nsed -i \"s/^pkgver=.*/pkgver=2.0.0/\" \"pkgbuilds/$1/PKGBUILD\"\n",
+            "mode": "0755"
+          },
+          "pkgbuilds/ct-build/.omarchy/package.json": "{\"upstream\": {\"type\": \"github\"}}\n",
+          "pkgbuilds/ct-build/PKGBUILD": "pkgname=ct-build\npkgver=1.0.0\npkgrel=1\narch=(x86_64)\ninstall=$pkgname.install\nconflicts=(ct-build-bin)\nprovides=(ct-build)\nsource=(\"ct-build-$pkgver.tar.gz::https://example.invalid/ct-build-$pkgver.tar.gz\")\n",
+          "pkgbuilds/ct-build/ct-build.install": "post_install() { echo \"ct-build recipe hook\"; }\n"
+        }
+      }
+    },
+    "commands": {
+      "git": [
+        {
+          "glob": "* fetch *",
+          "exit": 128,
+          "stderr": "fatal: no network in a contract case\n"
+        }
+      ]
+    },
+    "qi": {
+      "ct-build-bin": "Name            : ct-build-bin\nVersion         : 1.5.0-1\nProvides        : None\nConflicts With  : None\n"
+    },
+    "sudo": {
+      "tamper": true
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {
+        "regex": "^omabump: sha256 of the staged copy is [0-9a-f]{64}, expected [0-9a-f]{64}; not installing \\(the copy stays in \\$STAGING/run\\.<RUN>/ct-build-2\\.0\\.0-1-x86_64\\.pkg\\.tar\\)$"
+      },
+      {
+        "lastLine": "omabump: the build and download files stay in $CACHE/{build,packages,sources}"
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^makepkg ",
+        "has": "makepkg --config $CACHE/makepkg.conf -sfC"
+      },
+      {
+        "filter": "pacman -U",
+        "count": 0
+      },
+      {
+        "filter": "^sudo ",
+        "equals": [
+          "sudo install -d -o root -g root -m 0755 -- $STAGING",
+          "sudo mkdir -m 0755 -- $STAGING/run.<RUN>",
+          "sudo install -o root -g root -m 0644 /dev/stdin $STAGING/run.<RUN>/ct-build-2.0.0-1-x86_64.pkg.tar",
+          "sudo -k"
+        ]
+      }
+    ],
+    "files": [
+      {
+        "path": "$ROOT/world/installed",
+        "lines": [
+          "ct-build-bin 1.5.0-1"
+        ]
+      },
+      {
+        "path": "$STAGING",
+        "glob": "$STAGING/run.*/ct-build-2.0.0-1-x86_64.pkg.tar",
+        "count": 1
+      },
+      {
+        "path": "$CACHE/omarchy-pkgs/pkgbuilds/ct-build/PKGBUILD",
+        "contains": "pkgver=1.0.0\n"
+      }
+    ]
+  }
+}

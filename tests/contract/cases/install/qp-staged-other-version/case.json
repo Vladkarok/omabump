@@ -1,0 +1,61 @@
+{
+  "about": "a staged copy with the right digest that pacman -Qp reads as 'ct-vendor 2.0.0-2': refused, kept, pacman -U never runs",
+  "run": {"cmd": "install", "args": ["ct-vendor"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-vendor",
+        "label": "CT Vendor",
+        "source": "vendor-pkg",
+        "installed": ["ct-vendor", "ct-vendor-bin"],
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/ct-vendor/latest.yml"},
+        "vendorPkg": "https://vendor.example/ct-vendor/ct-vendor-{version}-1-x86_64.pkg.tar",
+        "checksum": "feed",
+        "configDir": "~/.config/CTVendor"
+      }
+    ],
+    "installed": {"ct-vendor": "1.0.0-1"},
+    "packages": {
+      "ct-vendor-2": {
+        "pkginfo": {"pkgname": "ct-vendor", "pkgver": "2.0.0-1", "conflict": ["ct-vendor-bin"]},
+        "install": "post_install() { echo hello; }\n"
+      }
+    },
+    "http": {
+      "https://vendor.example/ct-vendor/latest.yml": {
+        "latestYml": {
+          "package": "ct-vendor-2",
+          "version": "2.0.0",
+          "url": "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar"
+        }
+      },
+      "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar": {"package": "ct-vendor-2"}
+    },
+    "qpStaged": "ct-vendor 2.0.0-2"
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {
+        "contains": "omabump: the staged copy is 'ct-vendor 2.0.0-2', expected 'ct-vendor 2.0.0-1'; not installing (the copy stays in $STAGING/run.<RUN>/ct-vendor-2.0.0-1-x86_64.pkg.tar)\n"
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^sudo ",
+        "equals": [
+          "sudo install -d -o root -g root -m 0755 -- $STAGING",
+          "sudo mkdir -m 0755 -- $STAGING/run.<RUN>",
+          "sudo install -o root -g root -m 0644 /dev/stdin $STAGING/run.<RUN>/ct-vendor-2.0.0-1-x86_64.pkg.tar",
+          "sudo -k"
+        ]
+      },
+      {"hasNot": "pacman -U *"}
+    ],
+    "files": [
+      {"path": "$STAGING", "glob": "$STAGING/run.*/ct-vendor-2.0.0-1-x86_64.pkg.tar", "count": 1},
+      {"path": "$CACHE/staged-left/ct-vendor", "exists": false}
+    ]
+  }
+}

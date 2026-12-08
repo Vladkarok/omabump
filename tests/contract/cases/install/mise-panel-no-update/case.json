@@ -1,0 +1,109 @@
+{
+  "about": "a row that offered no update (a check whose mise fetch failed kept an older latest): already installed, a success",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "mise:ct-tool"
+    ]
+  },
+  "world": {
+    "apps": [
+      {
+        "pkg": "mise:ct-tool",
+        "label": "CT Tool",
+        "source": "mise",
+        "tool": "ct-tool"
+      }
+    ],
+    "files": {
+      "$ROOT/mise-ls.json": {
+        "json": {
+          "ct-tool": [
+            {
+              "version": "1.0.0",
+              "active": true,
+              "installed": true
+            }
+          ]
+        }
+      }
+    },
+    "commands": {
+      "mise": [
+        {
+          "args": "settings ls --all --json",
+          "stdoutJson": {
+            "disable_backends": [],
+            "disable_tools": [
+              "mine"
+            ],
+            "use_versions_host": true
+          }
+        },
+        {
+          "args": "config ls --json",
+          "stdoutJson": [
+            {
+              "path": "/etc/mise/x.toml",
+              "tools": [
+                "ct-tool",
+                "ct-unused"
+              ]
+            }
+          ]
+        },
+        {
+          "args": "ls --json --backend aqua --backend github --backend ubi",
+          "stdoutJson": {}
+        },
+        {
+          "glob": "ls --json*",
+          "stdoutFrom": "$ROOT/mise-ls.json"
+        },
+        {
+          "args": "outdated --json -- ct-tool",
+          "stdoutJson": {}
+        },
+        {
+          "args": "outdated --bump --json -- ct-tool",
+          "stdoutJson": {}
+        },
+        {
+          "glob": "install -- ct-tool@*"
+        }
+      ]
+    },
+    "status": {
+      "schemaVersion": 1,
+      "apps": [
+        {
+          "pkg": "mise:ct-tool",
+          "installed": "1.0.0",
+          "latest": "0.9.5",
+          "installable": true,
+          "updateAvailable": false
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {
+        "lastLine": "CT Tool 1.0.0 is already installed; nothing to do."
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^mise (install|up) ",
+        "count": 0
+      }
+    ],
+    "status": [
+      {
+        "q": ".checkedAt != null",
+        "equals": true
+      }
+    ]
+  }
+}

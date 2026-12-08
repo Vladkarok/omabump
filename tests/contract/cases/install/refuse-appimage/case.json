@@ -25,6 +25,11 @@
         "lastLine": "omabump: CT Self updates itself: open CT Self to update (it is installed as ~/.local/share/ct-self/Self.AppImage, which Omabump does not replace)"
       }
     ],
+    "output": [
+      {
+        "equals": "omabump: CT Self updates itself: open CT Self to update (it is installed as ~/.local/share/ct-self/Self.AppImage, which Omabump does not replace)\n"
+      }
+    ],
     "calls": [
       {"filter": "^sudo ", "count": 0},
       {"filter": "^(curl|pacman-conf|makepkg|mise) |^pacman -U", "count": 0}

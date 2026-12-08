@@ -1,0 +1,98 @@
+{
+  "about": "Build now with 2.1.0-1 installed, past the recipe's 2.0.0-1: nothing to do, a success; the older recipe never built",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "--build",
+      "ct-build"
+    ],
+    "stdin": "y\n"
+  },
+  "world": {
+    "settings": {
+      "showCli": false,
+      "buildAhead": true
+    },
+    "apps": [
+      {
+        "pkg": "ct-build",
+        "label": "CT Build",
+        "source": "repo",
+        "build": true,
+        "installed": [
+          "ct-build",
+          "ct-build-bin"
+        ]
+      }
+    ],
+    "installed": {
+      "ct-build": "2.1.0-1"
+    },
+    "realGit": true,
+    "gitRepos": {
+      "$CACHE/omarchy-pkgs": {
+        "origin": "https://github.com/omacom/omarchy-pkgs.git",
+        "pin": true,
+        "files": {
+          "bin/sync-upstream": {
+            "text": "#!/bin/bash\n# Moves the recipe to the release 2.0.0.\nsed -i \"s/^pkgver=.*/pkgver=2.0.0/\" \"pkgbuilds/$1/PKGBUILD\"\n",
+            "mode": "0755"
+          },
+          "pkgbuilds/ct-build/.omarchy/package.json": "{\"upstream\": {\"type\": \"github\"}}\n",
+          "pkgbuilds/ct-build/PKGBUILD": "pkgname=ct-build\npkgver=1.0.0\npkgrel=1\narch=(x86_64)\n"
+        }
+      }
+    },
+    "commands": {
+      "git": [
+        {
+          "glob": "* fetch *",
+          "exit": 128,
+          "stderr": "fatal: no network in a contract case\n"
+        }
+      ]
+    },
+    "status": {
+      "schemaVersion": 1,
+      "apps": [
+        {
+          "pkg": "ct-build",
+          "installed": "2.0.0-1",
+          "latest": "2.1.0",
+          "installable": true,
+          "updateAvailable": true
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {
+        "lastLine": "CT Build 2.1.0-1 is already installed; nothing to do."
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^makepkg ",
+        "hasNot": "* -sfC"
+      },
+      {
+        "filter": "^sudo ",
+        "count": 0
+      }
+    ],
+    "files": [
+      {
+        "path": "$ROOT/world/installed",
+        "lines": [
+          "ct-build 2.1.0-1"
+        ]
+      },
+      {
+        "path": "$CACHE/omarchy-pkgs/pkgbuilds/ct-build/PKGBUILD",
+        "contains": "pkgver=1.0.0\n"
+      }
+    ]
+  }
+}

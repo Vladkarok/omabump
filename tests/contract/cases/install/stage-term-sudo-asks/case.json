@@ -1,0 +1,52 @@
+{
+  "about": "TERM while sudo asks for its password, before the run directory is there: the run dies of it, no sudo -n, the copy that would go there recorded and named; sudo makes the directory after the run",
+  "run": {"cmd": "install", "args": ["ct-vendor"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-vendor",
+        "label": "CT Vendor",
+        "source": "vendor-pkg",
+        "installed": ["ct-vendor", "ct-vendor-bin"],
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/ct-vendor/latest.yml"},
+        "vendorPkg": "https://vendor.example/ct-vendor/ct-vendor-{version}-1-x86_64.pkg.tar",
+        "checksum": "feed"
+      }
+    ],
+    "installed": {"ct-vendor": "1.0.0-1"},
+    "packages": {
+      "ct-vendor-2": {
+        "pkginfo": {"pkgname": "ct-vendor", "pkgver": "2.0.0-1", "conflict": ["ct-vendor-bin"]},
+        "install": "post_install() { echo hello; }\n"
+      }
+    },
+    "http": {
+      "https://vendor.example/ct-vendor/latest.yml": {
+        "latestYml": {
+          "package": "ct-vendor-2",
+          "version": "2.0.0",
+          "url": "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar"
+        }
+      },
+      "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar": {"package": "ct-vendor-2"}
+    },
+    "stop": [{"at": "sudo mkdir *", "when": "before", "signal": "TERM"}]
+  },
+  "expect": {
+    "exit": 143,
+    "stderr": [
+      {
+        "contains": "omabump: sudo was still making the staging directory $STAGING/run.<RUN> or copying the package to $STAGING/run.<RUN>/ct-vendor-2.0.0-1-x86_64.pkg.tar, so they may appear there; once sudo has ended, remove them with: sudo rm -f -d -- $STAGING/run.<RUN>/ct-vendor-2.0.0-1-x86_64.pkg.tar $STAGING/run.<RUN> (the next Update of CT Vendor removes it too)\n"
+      }
+    ],
+    "calls": [{"hasNot": "sudo -n *"}, {"hasNot": "sudo install -o root *"}],
+    "files": [
+      {"path": "$STAGING", "glob": "$STAGING/run.*", "count": 1},
+      {
+        "path": "$CACHE/staged-left/ct-vendor",
+        "lines": ["$STAGING/run.<RUN>/ct-vendor-2.0.0-1-x86_64.pkg.tar"]
+      }
+    ]
+  }
+}

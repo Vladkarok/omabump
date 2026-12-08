@@ -176,7 +176,7 @@ class Mise:
                 out.append(n)
         return ",".join(out)
 
-    def run(self, *args, offline=None):
+    def run(self, *args, offline=None, inherit=False):
         offline = self.offline if offline is None else offline
         extra = {"MISE_HIDE_UPDATE_WARNING": "1", "MISE_MINIMUM_RELEASE_AGE": "0",
                  "MISE_USE_VERSIONS_HOST_TRACK": "false"}
@@ -191,7 +191,7 @@ class Mise:
         if not os.path.isdir(self.env.home or "/"):
             return procs.Result(1, b"", b"")
         return procs.run(["mise"] + list(args), timeout=self.timeout, kill_after=10,
-                         env=procs.base_env(extra), cwd=self.env.home or None)
+                         env=procs.base_env(extra), cwd=self.env.home or None, inherit=inherit)
 
     # --- the loads ------------------------------------------------------------
 
@@ -413,9 +413,10 @@ class Mise:
             self.held[key] = f"{why}, so mise was not asked about {key}"
         self.query = rest
 
-    def load(self, full, table):
+    def load(self, full, table, only=None):
         """mise_load: the inventory, and with full the outdated tables of
-        the selected keys."""
+        the selected keys; with only, of that key alone (an Update, which
+        may spend GitHub's last calls: the reserve is a check's)."""
         self.fetch_failed = {}
         self.held = {}
         if shutil.which("mise") is None:
@@ -427,9 +428,12 @@ class Mise:
         self.unused_load()
         self.safe_keys()
         self.select(table)
+        if only is not None:
+            self.query = [k for k in self.query if k == only]
         if not self.query:
             return
-        self.github_reserve()
+        if only is None:
+            self.github_reserve()
         if not self.query:
             return
         r = self.run("outdated", "--json", "--", *self.query)

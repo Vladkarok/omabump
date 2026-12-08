@@ -1,0 +1,16 @@
+{
+  "about": "--switch on a mise row, which it does not work for: refused",
+  "run": {"cmd": "install", "args": ["--switch", "mise:ct-tool"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "mise:ct-tool", "label": "CT Tool", "source": "mise", "tool": "ct-tool"}]
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [{"lastLine": "omabump: --switch works for rows from Omarchy's repo and vendor rows only"}],
+    "calls": [
+      {"filter": "^sudo ", "count": 0},
+      {"filter": "^(?!uname -m$|git config |pacman -Q -- |mise settings ls |mise ls )", "count": 0}
+    ]
+  }
+}

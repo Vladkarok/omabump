@@ -1,7 +1,6 @@
 """Omarchy's package repo [omarchy]: its Server from pacman-conf, and its
 database, read once a check as text (repo_server_find, repo_load)."""
 
-import os
 import re
 
 from . import procs
@@ -134,7 +133,9 @@ class Repo:
         self.error_parts = part("note.noHttpsServer", REPO_NAME)
         return 1
 
-    def load(self, net, scratch_dir, arch):
+    def load(self, net, arch):
+        """repo_load: the database, fetched into memory (8 MB at most)
+        and listed with bsdtar from its stdin. True when it was read."""
         self.entries = {}
         self.error = ""
         rc = self.server_find()
@@ -144,24 +145,14 @@ class Repo:
         if rc:
             self.state = "none"
             return False
-        db = os.path.join(scratch_dir, "repo.db")
-        try:
-            with open(db, "wb") as f:
-                r = net.fetch(["-fsSL", f"{self.server}/{REPO_NAME}.db"], max_size=REPO_DB_MAX, stdout_file=f)
-            rc = r.rc
-            if rc == 0:
-                t = procs.run(["bsdtar", "-xOf", db], timeout=30, kill_after=5, capture_err=False,
-                              limit=REPO_DESC_MAX)
-                entries = db_entries(t.out.decode("utf-8", "surrogateescape"), arch) if t.rc == 0 else []
-        finally:
-            try:
-                os.unlink(db)
-            except OSError:
-                pass
-        if rc:
+        r = net.fetch(["-fsSL", f"{self.server}/{REPO_NAME}.db"], max_size=REPO_DB_MAX)
+        if r.rc:
             self.state = "failed"
-            self.error = f"could not fetch Omarchy's repo database from {self.server} (curl exit {rc})"
+            self.error = f"could not fetch Omarchy's repo database from {self.server} (curl exit {r.rc})"
             return False
+        t = procs.run(["bsdtar", "-xOf", "-"], stdin=r.out, timeout=30, kill_after=5, capture_err=False,
+                      limit=REPO_DESC_MAX)
+        entries = db_entries(t.out.decode("utf-8", "surrogateescape"), arch) if t.rc == 0 else []
         if not entries:
             self.state = "failed"
             self.error = f"Omarchy's repo database from {self.server} could not be read"

@@ -1,0 +1,126 @@
+{
+  "about": "Build now with the vendor ahead of the repo (which is ahead of what is installed): the recipe built and installed, the repo's package not downloaded, no keyring left, sudo -k before the panel's refresh",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "--build",
+      "ct-repo"
+    ],
+    "stdin": "y\n"
+  },
+  "world": {
+    "settings": {
+      "showCli": false,
+      "buildAhead": true
+    },
+    "apps": [
+      {
+        "pkg": "ct-repo",
+        "label": "CT Repo",
+        "source": "repo",
+        "installed": [
+          "ct-repo",
+          "ct-repo-bin"
+        ],
+        "build": true
+      }
+    ],
+    "installed": {
+      "ct-repo": "1.0.0-1"
+    },
+    "packages": {
+      "ct-repo-15": {
+        "pkginfo": {
+          "pkgname": "ct-repo",
+          "pkgver": "1.5.0-1"
+        }
+      }
+    },
+    "repo": {
+      "server": "https://pkgs.example/edge/x86_64",
+      "packages": [
+        {
+          "name": "ct-repo",
+          "version": "1.5.0-1",
+          "package": "ct-repo-15"
+        }
+      ]
+    },
+    "status": {
+      "schemaVersion": 1,
+      "apps": [
+        {
+          "pkg": "ct-repo",
+          "installed": "1.0.0-1",
+          "latest": "2.0.0",
+          "installable": true,
+          "updateAvailable": true,
+          "vendorVersion": "2.0.0"
+        }
+      ]
+    },
+    "realGit": true,
+    "gitRepos": {
+      "$CACHE/omarchy-pkgs": {
+        "origin": "https://github.com/omacom/omarchy-pkgs.git",
+        "pin": true,
+        "files": {
+          "bin/sync-upstream": {
+            "text": "#!/bin/bash\n# Moves the recipe to the release 2.0.0.\nsed -i \"s/^pkgver=.*/pkgver=2.0.0/\" \"pkgbuilds/$1/PKGBUILD\"\n",
+            "mode": "0755"
+          },
+          "pkgbuilds/ct-repo/.omarchy/package.json": "{\"upstream\": {\"type\": \"github\"}}\n",
+          "pkgbuilds/ct-repo/PKGBUILD": "pkgname=ct-repo\npkgver=1.0.0\npkgrel=1\narch=(x86_64)\n"
+        }
+      }
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {
+        "contains": "Omarchy's repo (https://pkgs.example/edge/x86_64) has ct-repo 1.5.0-1\n"
+      },
+      {
+        "contains": "Build now: building CT Repo on this machine from Omarchy's recipe. The package is not signed by Omarchy.\n"
+      },
+      {
+        "lastLine": "Restart CT Repo to use 2.0.0-1."
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^makepkg ",
+        "has": "makepkg * -sfC*"
+      },
+      {
+        "hasNot": "*ct-repo-1.5.0-1*"
+      },
+      {
+        "inOrder": [
+          "sudo pacman -U -- $STAGING/run.<RUN>/ct-repo-2.0.0-1-x86_64.pkg.tar",
+          "sudo -k",
+          "makepkg * --printsrcinfo",
+          "curl * -fsSL https://pkgs.example/edge/x86_64/omarchy.db"
+        ]
+      }
+    ],
+    "files": [
+      {
+        "path": "$ROOT/world/installed",
+        "lines": [
+          "ct-repo 2.0.0-1"
+        ]
+      },
+      {
+        "path": "$CACHE/gnupg.*",
+        "glob": "$CACHE/gnupg.*",
+        "count": 0
+      },
+      {
+        "path": "$STAGING",
+        "entries": []
+      }
+    ]
+  }
+}

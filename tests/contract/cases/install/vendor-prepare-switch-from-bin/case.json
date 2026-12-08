@@ -1,0 +1,45 @@
+{
+  "about": "--prepare --switch on a vendor row installed under another of its names: no rule refuses, the switch is prepared",
+  "run": {"cmd": "install", "args": ["--prepare", "--switch", "ct-vendor"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-vendor",
+        "label": "CT Vendor",
+        "source": "vendor-pkg",
+        "installed": ["ct-vendor", "ct-vendor-bin"],
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/ct-vendor/latest.yml"},
+        "vendorPkg": "https://vendor.example/ct-vendor/ct-vendor-{version}-1-x86_64.pkg.tar",
+        "checksum": "feed"
+      }
+    ],
+    "installed": {"ct-vendor-bin": "1.0.0-1"},
+    "packages": {
+      "ct-vendor-2": {
+        "pkginfo": {"pkgname": "ct-vendor", "pkgver": "2.0.0-1", "conflict": ["ct-vendor-bin"]},
+        "install": "post_install() { echo hello; }\n"
+      }
+    },
+    "http": {
+      "https://vendor.example/ct-vendor/latest.yml": {
+        "latestYml": {
+          "package": "ct-vendor-2",
+          "version": "2.0.0",
+          "url": "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar"
+        }
+      },
+      "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar": {"package": "ct-vendor-2"}
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {"contains": "Switching from ct-vendor-bin to ct-vendor at the same or a newer version.\n"},
+      {"lastLine": "Prepared: stopping before sudo."}
+    ],
+    "output": [{"notContains": "Would refuse"}],
+    "calls": [{"filter": "^sudo ", "count": 0}],
+    "files": [{"path": "$ROOT/world/installed", "lines": ["ct-vendor-bin 1.0.0-1"]}]
+  }
+}

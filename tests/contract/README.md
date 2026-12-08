@@ -7,6 +7,8 @@ Black-box cases for `bin/omabump-check` (the checker, in Python) and `bin/omabum
     python3 -I tests/contract/run --impl ../rewrite    # against another plugin tree
     python3 -I tests/contract/run -v --keep check/notify
     python3 -I tests/contract/run --check-cmd omabump-check-bash check/   # the check cases against the bash checker
+    python3 -I tests/contract/run --install-cmd omabump-install-py install/  # the install cases against the Python installer
+    python3 -I tests/contract/diff-install [-v] [<filter>...]   # both installers on each install case, diffed
 
 The output is TAP, and the exit status is 1 when any case fails. `-v` prints the output and the call log of each case that fails. `--keep` keeps each case's scratch directory (`.tests/contract.*` in the checkout), with the run's `out`, `err` and `rc` in it. `--list` lists the cases. `bash tests/run.sh contract` runs the suite as one part of the test run, one test per case.
 
@@ -47,7 +49,9 @@ A case is a directory under `cases/check` or `cases/install` that holds `case.js
 }
 ```
 
-`run.cmd` is `check` or `install`. `args`, `stdin`, `env` and `timeout` are optional. `--check-cmd` names the program under the plugin's `bin/` that a `check` case runs (`omabump-check` by default; `bash tests/run.sh contract` runs the check cases a second time with `omabump-check-bash`, the bash checker kept as the fallback). `run.signal`, `{"name": "TERM", "group": true}`, sends that signal once a rule's `hang` is reached: to the command alone, or with `group` to its whole process group, as the shell's `timeout` or a terminal's Ctrl-C does. Answer pacman's prompt through `stdin`. The self route's `[y/N]` reads `/dev/tty`, which a case does not have, so that question always reads as no.
+`run.cmd` is `check` or `install`. `args`, `stdin`, `env` and `timeout` are optional. `--check-cmd` names the program under the plugin's `bin/` that a `check` case runs (`omabump-check` by default; `bash tests/run.sh contract` runs the check cases a second time with `omabump-check-bash`, the bash checker kept as the fallback). `run.signal`, `{"name": "TERM", "group": true}`, sends that signal once a rule's `hang` is reached: to the command alone, or with `group` to its whole process group, as the shell's `timeout` or a terminal's Ctrl-C does. `--install-cmd` does the same for an `install` case (`omabump-install`, the bash installer, by default; `omabump-install-py` is the Python one). Answer pacman's prompt through `stdin`. The self route's `[y/N]` reads `/dev/tty`: a case without `run.tty` has no terminal, so that question reads as no. With `run.tty` (`"y\n"`), the run gets a terminal of its own (a pty, as its controlling terminal, echo off) with that text typed at it; `expect.tty` checks what the run wrote to it. A run killed by a signal has the exit code a shell gives it, 128 plus the signal's number.
+
+`diff-install` runs the bash and the Python installer on each install case and diffs what they did: the exit code, stdout, stderr, the call log (without the reads that differ on purpose, see [DIFFS.md](DIFFS.md)), and every file left under the scratch home and root file system. Commit ids (a short one of all digits only when it starts a full id seen or a commit of the world's git clones) and a temporary keyring's random name are named by order of appearance before the diff. A case that differs on purpose lists, in `diffInstall`, regexes for the diff lines that may differ.
 
 ### Placeholders
 
@@ -89,14 +93,21 @@ Every key is optional.
 | `commands` | rules for the rule-driven stubs: `{"git": [rule, ...]}`. A rule matches the arguments joined by spaces, exactly (`args`) or as a bash glob (`glob`); for git, `-c x=y` pairs are left out before matching. It answers with `stdout`, `stdoutJson`, `stdoutFrom` (a file), `stderr` and `exit`, after copying files with `writes` / `appends` (`{"dest": text or JSON}`). With `hang: true` it then sleeps until something stops it, its pid in `world/hang.pid`. The first rule that matches wins. |
 | `logEnv` | `{"mise": ["MISE_OFFLINE", ...]}`: each call of that rule-driven stub also goes to `world/env.log`, with `NAME=value` for each of those variables that is set |
 | `files` | `{"path": spec}`: a string, `{"text", "mode"}`, `{"dir": true, "mode"}`, `{"symlink": target}`, `{"package": id}`, `{"json": value}`. Any of these can add `mtimeDaysAgo`. Paths must be in `$ROOT`. Files are made in order, so list a parent directory before what goes in it. |
-| `gitRepos` | `{"path": {"origin", "files", "pin": true}}`: a real git repository with one commit; `pin` makes it your `pins.json`'s omarchy-pkgs commit. Needs `realGit` to be read by the run. |
-| `realGit` | the host's git instead of the rule-driven stub |
+| `gitRepos` | `{"path": {"origin", "files", "pin": true, "tag", "commits", "head"}}`: a real git repository with one commit (on a fixed date, so its id repeats), tagged `tag`; `pin` makes it your `pins.json`'s omarchy-pkgs commit. `commits` adds commits after it, each `{"files": {path: text or spec, or null to remove}, "force": [paths added despite .gitignore], "tag", "message"}`; `head` (a revision) is then checked out with `git reset --hard`. The plugin copy itself (`$PLUGIN`) can be one. Needs `realGit` to be read by the run. |
+| `realGit` | the host's git instead of the rule-driven stub. The case's own `git` rules still come first (no default rule applies); a rule with `"real": true` hands the call to the host's git, and `"realArgs": [...]` runs the host's git with those arguments instead, without hardening (no `-c` pairs, no `GIT_ALLOW_PROTOCOL`), e.g. to fetch a tag from the repository itself (`fetch . -- refs/tags/v1`) |
+| `stop` | `[{"at", "when", "signal", "group", "wait", "then"}]`: a stop point, each fired once. When a stub's call, as logged, matches the glob `at` (`"sudo install -o root *"`, `"pacman -U *"`, `"git * merge *"`, `"omarchy-plugin-validate *"`), `before` (default) or `after` the stub acts (`after` for sudo's `mkdir`, `install` and `rm`; pacman's `-U` fires once its prompt is printed), the stub sends `signal` (TERM by default) to the command, or with `group` to its whole process group as a terminal does (the stub ignores it itself). It then waits until the command has ended (`wait`: `"end"`, the default, at most 10 s) or for `wait` seconds, and then goes on (`then`: `run`, the default), fails (`fail`: exit 1, what it did so far stays done) or dies of the signal itself (`die`). Stops work in the sudo, pacman, rule-driven and realGit stubs. |
 | `locks` | files the runner holds an flock on while the command runs (another check, another Update): a path, or `{"path", "releaseAfter": seconds}` for a lock let go while the command runs |
 | `pacmanBusy` | pacman's lock file (`$PKGDB/db.lck`) is there |
 | `dbPath` | what `pacman-conf DBPath` prints (`$PKGDB/` by default) |
 | `paths` | keys that override the runner's `paths.json`; `pathsJson`: the file's raw text, or `null` for none |
 | `absent` | stubs or host tools left out of `PATH` (`["sudo"]`) |
 | `arch`, `pacmanU`, `makepkgOwner`, `sudo: {"n": "fail", "install": "fail"}` | the machine's architecture; pacman's answer (`yes`, `no`, `hookfail`); the owner makepkg packs with; sudo `-n` or `install` failing |
+| `sudo: {"tamper": true, "meanwhile": ["name version"]}` | sudo's `install` adds a byte to the staged copy once written; adds those lines to what pacman has installed, as another pacman would while sudo asked |
+| `pacmanKeep` | pacman `-U` leaves installed the packages the new one conflicts with |
+| `qpStaged` | what `pacman -Qp` prints for a staged copy (a path under `$STAGING`), or `"fail"` |
+| `gpgGoodOutsideStaging` | every file outside `$STAGING` verifies as signed, as a file swapped for the signed one while it was checked would; the staged copy is still checked against its signature |
+| `ownersFail` | paths `pacman -Qqo` fails on with an error, not "No package owns" |
+| `makepkgInstalls` | `{"name": "version"}`: what pacman has installed once makepkg's build is done, as when omarchy update installs it meanwhile |
 
 ### expect
 
@@ -105,7 +116,7 @@ Every key is optional. Each one adds checks; the case fails, with each reason, w
 | Key | Checks |
 |---|---|
 | `exit` | the exit code, or one of a list |
-| `stdout`, `stderr`, `output` (both) | a list of `{"contains"}`, `{"notContains"}`, `{"regex"}` / `{"notRegex"}` (Python, multiline), `{"equals"}` or `{"lastLine"}`; a plain string is `contains` |
+| `stdout`, `stderr`, `output` (both), `tty` (what the run wrote to its terminal) | a list of `{"contains"}`, `{"notContains"}`, `{"regex"}` / `{"notRegex"}` (Python, multiline), `{"equals"}` or `{"lastLine"}`; a plain string is `contains` |
 | `status` | `null`: no `status.json`. Otherwise a list of `{"q": jq filter, "equals" / "all" / "contains"}` (`all` is the list of every value the filter gives), or `{"row": pkg, "fields": {...}}` / `{"row": pkg, "absent": true}` |
 | `calls` | a list of checks on the call log, each on the lines matching `filter` (a regex) when given: `equals` (the whole list), `inOrder` (patterns that appear in this order), `has`, `hasNot`, `count`. A pattern is exact but for `*`, which stands for any text, or `{"re": regex}` |
 | `hangStopped` | whether the command a rule hung in has stopped a second after the run (the runner kills it either way) |

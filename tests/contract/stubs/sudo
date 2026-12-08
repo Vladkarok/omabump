@@ -12,14 +12,20 @@
 #   install -o root -g root -m 0644 /dev/stdin F
 #                                            copies stdin to F, 0644
 #                                            (world/sudo-install fail: fails
-#                                            before it writes)
+#                                            before it writes; sudo-tamper:
+#                                            one byte added once written;
+#                                            sudo-meanwhile: that line added
+#                                            to what pacman has installed,
+#                                            as another pacman would)
 #   pacman -U -- F                           the pacman stub
 #   rm -f [-d] -- P...                       rm
 # Anything else, or a path outside the scratch directory, is refused with
-# 97, loudly.
+# 97, loudly. The case's stop points (world/stop) apply before and after
+# each command, to the call as logged ("sudo ...").
 # shellcheck source=_lib.sh
 source "$(dirname "$0")/_lib.sh"
 log sudo "$@"
+stop_point before sudo "$@"
 refuse() { echo "sudo stub: refusing $*" >&2; exit 97; }
 [[ $* != "-k" ]] || exit 0
 case ${1:-} in
@@ -35,11 +41,15 @@ case "$*" in
     mkdir -p -- "$dest" && chmod 0755 -- "$dest" ;;
   "mkdir -m 0755 -- $dest")
     under_root "$dest" || refuse "$@"
-    exec mkdir -m 0755 -- "$dest" ;;
+    mkdir -m 0755 -- "$dest" || exit
+    stop_point after sudo "$@" ;;
   "install -o root -g root -m 0644 /dev/stdin $dest")
     under_root "$dest" || refuse "$@"
     [[ $(cat "$W/sudo-install" 2>/dev/null) != fail ]] || exit 1
-    cat >"$dest" && chmod 0644 -- "$dest" ;;
+    cat >"$dest" && chmod 0644 -- "$dest" || exit
+    [[ ! -f $W/sudo-tamper ]] || printf 'x' >>"$dest"
+    [[ ! -f $W/sudo-meanwhile ]] || cat -- "$W/sudo-meanwhile" >>"$W/installed"
+    stop_point after sudo "$@" ;;
   "pacman -U -- $dest")
     under_root "$dest" || refuse "$@"
     exec pacman -U -- "$dest" ;;
@@ -49,6 +59,7 @@ case "$*" in
     [[ $1 != -d ]] || shift
     shift
     for p; do under_root "$p" || refuse "${cmd[@]}"; done
-    exec "${cmd[@]}" ;;
+    "${cmd[@]}" || exit
+    stop_point after sudo "${cmd[@]}" ;;
   *) refuse "$@" ;;
 esac

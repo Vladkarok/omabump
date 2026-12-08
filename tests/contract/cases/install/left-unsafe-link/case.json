@@ -1,0 +1,69 @@
+{
+  "about": "a recorded copy whose run directory is a symbolic link: named, not removed with sudo, its record dropped",
+  "run": {"cmd": "install", "args": ["ct-vendor"], "stdin": "n\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-vendor",
+        "label": "CT Vendor",
+        "source": "vendor-pkg",
+        "installed": ["ct-vendor", "ct-vendor-bin"],
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/ct-vendor/latest.yml"},
+        "vendorPkg": "https://vendor.example/ct-vendor/ct-vendor-{version}-1-x86_64.pkg.tar",
+        "checksum": "feed",
+        "configDir": "~/.config/CTVendor"
+      }
+    ],
+    "installed": {"ct-vendor": "1.0.0-1"},
+    "packages": {
+      "ct-vendor-2": {
+        "pkginfo": {"pkgname": "ct-vendor", "pkgver": "2.0.0-1", "conflict": ["ct-vendor-bin"]},
+        "install": "post_install() { echo hello; }\n"
+      }
+    },
+    "http": {
+      "https://vendor.example/ct-vendor/latest.yml": {
+        "latestYml": {
+          "package": "ct-vendor-2",
+          "version": "2.0.0",
+          "url": "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar"
+        }
+      },
+      "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar": {"package": "ct-vendor-2"}
+    },
+    "files": {
+      "$ROOT/elsewhere": {"dir": true, "mode": "0755"},
+      "$ROOT/elsewhere/ct-vendor-2.0.0-1-x86_64.pkg.tar": "",
+      "$STAGING": {"dir": true, "mode": "0755"},
+      "$STAGING/run.Bad0000001": {"symlink": "$ROOT/elsewhere"},
+      "$CACHE/staged-left/ct-vendor": "$STAGING/run.Bad0000001/ct-vendor-2.0.0-1-x86_64.pkg.tar\n"
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {
+        "contains": "omabump: not removing $STAGING/run.<RUN>/ct-vendor-2.0.0-1-x86_64.pkg.tar, which a stopped run recorded as its staged copy: $STAGING/run.<RUN> is a symbolic link, not a directory, so root removes nothing there. Look at it, and remove it by hand if it is a staged copy\n"
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^sudo ",
+        "equals": [
+          "sudo mkdir -m 0755 -- $STAGING/run.<RUN>",
+          "sudo install -o root -g root -m 0644 /dev/stdin $STAGING/run.<RUN>/ct-vendor-2.0.0-1-x86_64.pkg.tar",
+          "sudo pacman -U -- $STAGING/run.<RUN>/ct-vendor-2.0.0-1-x86_64.pkg.tar",
+          "sudo rm -f -d -- $STAGING/run.<RUN>/ct-vendor-2.0.0-1-x86_64.pkg.tar $STAGING/run.<RUN>",
+          "sudo -k"
+        ]
+      },
+      {"filter": "^sudo -[kn] ", "count": 0}
+    ],
+    "files": [
+      {"path": "$ROOT/elsewhere/ct-vendor-2.0.0-1-x86_64.pkg.tar", "exists": true},
+      {"path": "$STAGING/run.Bad0000001", "exists": true},
+      {"path": "$CACHE/staged-left/ct-vendor", "exists": false}
+    ]
+  }
+}

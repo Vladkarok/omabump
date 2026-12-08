@@ -39,7 +39,8 @@ under_root() {
 # stdout, stderr, stdout-from (a file to print instead), writes (lines of
 # "<destination>\t<source file>", copied before the answer) and appends
 # (the same, appended), and hang (the answer printed, it sleeps until it is
-# stopped). Returns 98 when no rule matches.
+# stopped). Returns 98 when no rule matches, and 200 for a rule with real
+# (realGit's: the real git answers; RULE_DIR names the rule).
 rules() {
   local name=$1 dir rule pat kind dest src
   shift
@@ -56,6 +57,13 @@ rules() {
         # shellcheck disable=SC2053 # a glob on purpose
         [[ $args == $pat ]] || continue
       fi
+    fi
+    # A rule of realGit's that hands the call to the real git (as it is,
+    # or as realargs says).
+    if [[ -f $rule/real ]]; then
+      # shellcheck disable=SC2034 # read by realgit
+      RULE_DIR=$rule
+      return 200
     fi
     if [[ -f $rule/writes ]]; then
       while IFS=$'\t' read -r dest src; do
@@ -85,4 +93,51 @@ rules() {
     return "$(<"$rule/exit")"
   done
   return 98
+}
+
+# stop_point <when> <words...>: the case's "stop" points (world/stop/<n>/),
+# each once: when one's moment (before or after the stub acts) and pattern
+# (a glob on the call as logged) match, the stub sends its signal to the
+# run (the command's pid, world/run.pid) or, with group, to the run's whole
+# process group as a terminal does (the stub itself ignores it), then
+# waits: until the run has ended ("end", at most 10 s) or that many
+# seconds. Then, by "then": run (the stub goes on), fail (exit 1) or die
+# (by the signal itself, as a command a terminal's Ctrl-C reached).
+stop_point() {
+  local when=$1 dir sig pid line n
+  shift
+  line="$*"
+  line=${line//$'\n'/\\n}
+  for dir in "$W"/stop/[0-9]*; do
+    [[ -d $dir && ! -e $dir/done ]] || continue
+    [[ $(<"$dir/when") == "$when" ]] || continue
+    # shellcheck disable=SC2053 # a glob on purpose
+    [[ $line == $(<"$dir/match") ]] || continue
+    : >"$dir/done"
+    sig=$(<"$dir/signal")
+    for (( n = 0; n < 100; n++ )); do [[ ! -s $W/run.pid ]] || break; sleep 0.05; done
+    pid=$(<"$W/run.pid")
+    trap '' "$sig"
+    if [[ -e $dir/group ]]; then kill -s "$sig" -- "-$pid"; else kill -s "$sig" -- "$pid"; fi
+    echo "$sig" >"$W/stop.sent"
+    case $(<"$dir/wait") in
+      end) for (( n = 0; n < 200; n++ )); do run_ended "$pid" && break; sleep 0.05; done ;;
+      *) sleep "$(<"$dir/wait")" ;;
+    esac
+    case $(<"$dir/then") in
+      fail) exit 1 ;;
+      die) trap - "$sig"; kill -s "$sig" -- "$$"; sleep 1; exit 1 ;;
+    esac
+    return 0
+  done
+  return 0
+}
+
+# run_ended <pid>: the process is gone, or a zombie its parent (the runner)
+# has not reaped yet.
+run_ended() {
+  local stat
+  stat=$(cat "/proc/$1/stat" 2>/dev/null) || return 0
+  stat=${stat##*) }
+  [[ ${stat%% *} == Z ]]
 }

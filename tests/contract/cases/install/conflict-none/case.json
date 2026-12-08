@@ -1,0 +1,88 @@
+{
+  "about": "--switch where neither package conflicts with the other (only with unrelated names): refused, pacman would keep both",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "--switch",
+      "ct-repo"
+    ],
+    "stdin": "y\n"
+  },
+  "world": {
+    "settings": {
+      "showCli": false
+    },
+    "apps": [
+      {
+        "pkg": "ct-repo",
+        "label": "CT Repo",
+        "source": "repo",
+        "installed": [
+          "ct-repo",
+          "ct-repo-bin"
+        ]
+      }
+    ],
+    "installed": {
+      "ct-repo-bin": "1.2-1"
+    },
+    "qi": {
+      "ct-repo-bin": "Name            : ct-repo-bin\nVersion         : 1.2-1\nProvides        : ct-repo-bin\nConflicts With  : other\n"
+    },
+    "packages": {
+      "ct-repo-1.2": {
+        "pkginfo": {
+          "pkgname": "ct-repo",
+          "pkgver": "1.2-1",
+          "conflict": [
+            "other"
+          ],
+          "provides": [
+            "more"
+          ]
+        }
+      }
+    },
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [
+        {
+          "name": "ct-repo",
+          "version": "1.2-1",
+          "package": "ct-repo-1.2"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {
+        "contains": "omabump: neither ct-repo nor ct-repo-bin declares a conflict with the other, so pacman would keep both; not switching\n"
+      }
+    ],
+    "output": [
+      {
+        "notContains": "pacman will ask to remove"
+      }
+    ],
+    "calls": [
+      {
+        "filter": "pacman -U|^sudo ",
+        "count": 0
+      }
+    ],
+    "files": [
+      {
+        "path": "$ROOT/world/installed",
+        "lines": [
+          "ct-repo-bin 1.2-1"
+        ]
+      },
+      {
+        "path": "$STAGING",
+        "exists": false
+      }
+    ]
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "about": "--prepare, Omabump's own row from a local checkout: says it would refuse, exit 0",
+  "run": {"cmd": "install", "args": ["--prepare", "self:omabump"]},
+  "world": {"settings": {"showCli": false}},
+  "expect": {
+    "exit": 0,
+    "stdout": [{"lastLine": "Would refuse: Omabump runs from a local checkout ($PLUGIN); update it with git"}],
+    "calls": [
+      {"filter": "^sudo ", "count": 0},
+      {"filter": "^(?!uname -m$|git config |pacman -Q -- )", "count": 0}
+    ]
+  }
+}

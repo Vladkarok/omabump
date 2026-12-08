@@ -16,7 +16,8 @@
     "stderr": [
       {
         "lastLine": "omabump: the signature of ct-repo-1.2-1-x86_64.pkg.tar.zst did not verify (gpg exited 1: it is not a good signature from a key in pacman's keyring). Removed the download, not installing"
-      }
+      },
+      {"contains": "gpg: BAD signature from"}
     ],
     "calls": [{"filter": "^sudo ", "count": 0}, {"filter": "^pacman -U", "count": 0}],
     "files": [

@@ -1,0 +1,86 @@
+{
+  "about": "the panel's version installed since the check (the repo has nothing newer): already installed, a success, the panel refreshed",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "ct-repo"
+    ],
+    "stdin": "y\n"
+  },
+  "world": {
+    "settings": {
+      "showCli": false
+    },
+    "apps": [
+      {
+        "pkg": "ct-repo",
+        "label": "CT Repo",
+        "source": "repo",
+        "installed": [
+          "ct-repo",
+          "ct-repo-bin"
+        ]
+      }
+    ],
+    "installed": {
+      "ct-repo": "1.0.0-1"
+    },
+    "packages": {
+      "ct-repo-1": {
+        "pkginfo": {
+          "pkgname": "ct-repo",
+          "pkgver": "1.0.0-1"
+        }
+      }
+    },
+    "repo": {
+      "server": "https://pkgs.example/edge/x86_64",
+      "packages": [
+        {
+          "name": "ct-repo",
+          "version": "1.0.0-1",
+          "package": "ct-repo-1"
+        }
+      ]
+    },
+    "status": {
+      "schemaVersion": 1,
+      "apps": [
+        {
+          "pkg": "ct-repo",
+          "installed": "0.9.0-1",
+          "latest": "1.0.0",
+          "installable": true,
+          "updateAvailable": true
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {
+        "lastLine": "CT Repo 1.0.0-1 is already installed; nothing to do."
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^sudo ",
+        "count": 0
+      },
+      {
+        "filter": "^curl .*\\.pkg\\.tar",
+        "count": 0
+      }
+    ],
+    "status": [
+      {
+        "row": "ct-repo",
+        "fields": {
+          "installed": "1.0.0-1",
+          "updateAvailable": false
+        }
+      }
+    ]
+  }
+}

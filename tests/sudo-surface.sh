@@ -1,7 +1,9 @@
 # shellcheck shell=bash disable=SC2154,SC2016 # root, scratch and the helpers come from tests/run.sh; single quotes hold the fixtures' own code
-# Every place bin/ runs something as root, against the reviewed inventory in
-# docs/sudo-surface.md, sourced by tests/run.sh (its helpers, $root and
-# $scratch). tests/sudo-surface.py reads the scripts: a call is its file,
+# Every place bin/ and lib/omabump run something as root, against the
+# reviewed inventory in docs/sudo-surface.md, sourced by tests/run.sh (its
+# helpers, $root and $scratch). tests/sudo-surface.py reads the bash
+# scripts and the Python modules (privileged.py's commands and every call
+# of them; any other way to root fails outright): a call is its file,
 # its enclosing function and its command as written (no line numbers), and
 # a call the code makes that the inventory does not list fails, named, as
 # does a row whose call is gone. Change a sudo call and its row together,
@@ -110,6 +112,80 @@ EOF
 printf 'f() {\n  echo "$(\n}\n' >"$ss_dir/lost"
 refuse "sudo surface: the extractor fails on a script it cannot follow to its end" surface calls "$ss_dir/lost"
 
+# The Python reader, on a module that reaches root every way it can: each
+# way but a call of one of privileged's functions is OUTSIDE, which fails
+# whatever the inventory says.
+mkdir -p "$ss_dir/py"
+cat >"$ss_dir/py/fixture.py" <<'FIXTURE'
+import os
+import shutil
+import subprocess
+
+from . import privileged, procs
+from .privileged import unstage
+from . import privileged as p
+
+
+def a(x):
+    procs.run(["sudo", "id"])
+    procs.fg(["/usr/bin/doas", "id"])
+    cmd = ["pkexec", "true"]
+    procs.run(cmd)
+    subprocess.run(["bash", "-c", "sudo id"])
+    os.system("sudo id")
+    procs.run(["makepkg", "-si"])
+    procs.run(["makepkg", "--printsrcinfo"])
+    procs.run(x)
+    privileged.unstage(x)
+    f = privileged.forget
+    procs.run([shutil.which("su"), "-c", "id"])
+    procs.run(["true"] + [x])
+    procs.run(["echo", "sudo rm -rf /"])
+    procs.run(["git", *x])
+    procs.run(["sudo" if x else "true", "id"])
+    procs.run([os.environ["X"], "id"])
+
+
+def b():
+    a(["run0", "id"])
+
+
+def mk(*args):
+    return procs.run(["makepkg", "--config", "c", *args])
+
+
+def c(y):
+    mk("--packagelist")
+    mk("-s")
+    mk(y)
+
+
+class K:
+    def m(self):
+        privileged.make_run_dir("/x")
+FIXTURE
+same "sudo surface: the Python reader finds every way the fixture reaches root, and a call of privileged as one" "$(cat <<'EOF'
+(top level)	OUTSIDE: from .privileged import unstage
+(top level)	OUTSIDE: from . import privileged as p
+a	OUTSIDE: sudo id
+a	OUTSIDE: /usr/bin/doas id
+a	OUTSIDE: pkexec true
+a	OUTSIDE: a shell string that runs root: bash -c sudo id
+a	OUTSIDE: a command this reader cannot follow: os.system('sudo id')
+a	OUTSIDE: makepkg -si: makepkg -si
+a	OUTSIDE: run0 id
+a	privileged.unstage(x)
+a	OUTSIDE: privileged used as a value: privileged.forget
+a	OUTSIDE: {shutil.which('su')} -c id
+a	OUTSIDE: {'sudo' if x else 'true'} id
+a	OUTSIDE: a command word this reader cannot follow: {os.environ['X']} id
+mk	OUTSIDE: makepkg -s through mk: makepkg --config c {*args}
+K.m	privileged.make_run_dir('/x')
+EOF
+)" "$(surface pycalls "$ss_dir/py/fixture.py" | cut -f2,3)"
+printf 'def f(:\n' >"$ss_dir/py/lost.py"
+refuse "sudo surface: the Python reader fails on a module it cannot parse" surface pycalls "$ss_dir/py/lost.py"
+
 # The inventory's rows, and the code's calls, as "file<TAB>function<TAB>command".
 ss_rows=$scratch/sudo-surface/rows ss_calls=$scratch/sudo-surface/calls
 if surface inventory "$root/docs/sudo-surface.md" >"$ss_rows" 2>"$ss_dir/rows.err"; then
@@ -122,10 +198,27 @@ if (cd "$root" && surface calls bin/*) >"$ss_calls" 2>"$ss_dir/calls.err"; then
 else
   fail "sudo surface: every script in bin/ reads to its end" "$(<"$ss_dir/calls.err")"
 fi
-if [[ -s $ss_calls ]]; then
+if (cd "$root" && surface pycalls lib/omabump/*.py) >"$ss_dir/pycalls" 2>"$ss_dir/pycalls.err"; then
+  pass "sudo surface: every module in lib/omabump parses"
+else
+  fail "sudo surface: every module in lib/omabump parses" "$(<"$ss_dir/pycalls.err")"
+fi
+if grep -q $'\tOUTSIDE: ' "$ss_dir/pycalls"; then
+  fail "sudo surface: lib/omabump runs nothing as root but through privileged.py" \
+    "$(grep $'\tOUTSIDE: ' "$ss_dir/pycalls" | cut -f1-4)"
+else
+  pass "sudo surface: lib/omabump runs nothing as root but through privileged.py"
+fi
+grep -v $'\tOUTSIDE: ' "$ss_dir/pycalls" >>"$ss_calls"
+if grep -q '^bin/' "$ss_calls"; then
   pass "sudo surface: bin/ has privileged calls to check"
 else
   fail "sudo surface: bin/ has privileged calls to check" "the extractor found none"
+fi
+if grep -q '^lib/omabump/privileged\.py'$'\t' "$ss_calls" && grep -q $'\tprivileged\.' "$ss_calls"; then
+  pass "sudo surface: lib/omabump has privileged commands and calls of them to check"
+else
+  fail "sudo surface: lib/omabump has privileged commands and calls of them to check" "the reader found none"
 fi
 
 # Each call the code makes must have a row, once per call: two identical
@@ -154,7 +247,7 @@ ss_keys=()
 for key in "${ss_keys[@]}"; do
   (( ss_listed["$key"] > 0 )) || continue
   IFS=$'\t' read -r file func cmd <<<"$key"
-  fail "sudo surface: docs/sudo-surface.md lists $file $func: $cmd" "no such call in bin/, or more rows than calls: update or drop the row"
+  fail "sudo surface: docs/sudo-surface.md lists $file $func: $cmd" "no such call in bin/ or lib/omabump, or more rows than calls: update or drop the row"
 done
 
 # --- tests/verify-review: each reviewer its own files, both runs both --------------

@@ -1,0 +1,55 @@
+{
+  "about": "a run that stops right after the app's lock is taken (a --switch with nothing to switch) removes a recorded copy too",
+  "run": {"cmd": "install", "args": ["--switch", "ct-vendor"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-vendor",
+        "label": "CT Vendor",
+        "source": "vendor-pkg",
+        "installed": ["ct-vendor", "ct-vendor-bin"],
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/ct-vendor/latest.yml"},
+        "vendorPkg": "https://vendor.example/ct-vendor/ct-vendor-{version}-1-x86_64.pkg.tar",
+        "checksum": "feed",
+        "configDir": "~/.config/CTVendor"
+      }
+    ],
+    "installed": {"ct-vendor": "1.0.0-1"},
+    "packages": {
+      "ct-vendor-2": {
+        "pkginfo": {"pkgname": "ct-vendor", "pkgver": "2.0.0-1", "conflict": ["ct-vendor-bin"]},
+        "install": "post_install() { echo hello; }\n"
+      }
+    },
+    "http": {
+      "https://vendor.example/ct-vendor/latest.yml": {
+        "latestYml": {
+          "package": "ct-vendor-2",
+          "version": "2.0.0",
+          "url": "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar"
+        }
+      },
+      "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar": {"package": "ct-vendor-2"}
+    },
+    "files": {
+      "$STAGING": {"dir": true, "mode": "0755"},
+      "$STAGING/run.Left000001": {"dir": true, "mode": "0755"},
+      "$STAGING/run.Left000001/ct-vendor-2.0.0-1-x86_64.pkg.tar": "",
+      "$CACHE/staged-left/ct-vendor": "$STAGING/run.Left000001/ct-vendor-2.0.0-1-x86_64.pkg.tar\n"
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [{"contains": "CT Vendor is not installed under another name; nothing to switch"}],
+    "calls": [
+      {
+        "filter": "^sudo ",
+        "equals": [
+          "sudo -k rm -f -d -- $STAGING/run.<RUN>/ct-vendor-2.0.0-1-x86_64.pkg.tar $STAGING/run.<RUN>"
+        ]
+      }
+    ],
+    "files": [{"path": "$STAGING", "entries": []}, {"path": "$CACHE/staged-left/ct-vendor", "exists": false}]
+  }
+}
