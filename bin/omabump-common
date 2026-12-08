@@ -420,10 +420,6 @@ skip_version_ok() {
 # setting_show_cli and setting_build_ahead are "true" or "false" as the
 # widget reads them (a boolean, or the string "true" or "false" in any
 # case, as `omarchy bar set` without --json stores it), else empty.
-# showCli was showMise until 0.1.19: the old key counts while the new one
-# is absent (Model.settingValue reads it the same way), and the panel's
-# next settings write stores the new key; the old one can go once no
-# shell.json written before 0.2.0 is left to read.
 shell_json=$HOME/.config/omarchy/shell.json
 muted_json='[]' skipped_json='{}' setting_notify="" setting_show_cli="" setting_build_ahead=""
 quiet_max=200
@@ -440,7 +436,7 @@ load_quiet() {
     [(.bar?.layout? | objects | (.left, .center, .right) | arrays | .[]), (.plugins? | arrays | .[])]
     | map(objects | select(.id == $id))[0] // {}
     | {muted: [.mutedApps | arrays | .[] | strings], skipped: [.skippedVersions | objects | to_entries[] | select(.value | type == "string")],
-       notify: (first(.notify | flag) // ""), showCli: (first(.showCli | flag) // first(.showMise | flag) // ""),
+       notify: (first(.notify | flag) // ""), showCli: (first(.showCli | flag) // ""),
        buildAhead: (first(.buildAhead | flag) // "")}
     | (if (.muted | length) > $max or (.skipped | length) > $max then "more than \($max) muted or skipped entries; using the first \($max)" else "" end) as $cap
     | {muted: .muted[:$max], skipped: .skipped[:$max], cap: $cap, notify, showCli, buildAhead}' 2>/dev/null) \

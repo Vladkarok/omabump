@@ -1,0 +1,24 @@
+{
+  "about": "showMise, the name of showCli until 0.1.19, is not read: false there leaves the CLI section checked",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "settings": {"showMise": false},
+    "apps": [
+      {"pkg": "ct-cli", "label": "CT CLI", "source": "repo", "section": "cli"},
+      {"pkg": "ct-desk", "label": "CT Desk", "source": "repo"}
+    ],
+    "installed": {"ct-cli": "1.0-1", "ct-desk": "1.0-1"},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-cli", "version": "1.1-1"}, {"name": "ct-desk", "version": "1.1-1"}]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {"row": "ct-cli", "fields": {"section": "cli", "latest": "1.1-1", "installable": true}},
+      {"row": "ct-desk", "fields": {"section": "desktop", "latest": "1.1-1"}}
+    ],
+    "calls": [{"inOrder": ["mise settings ls --all --json", "mise ls --json"]}]
+  }
+}

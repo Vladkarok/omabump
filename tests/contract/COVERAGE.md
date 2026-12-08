@@ -11,7 +11,7 @@ State as of the first stage: 27 check cases, 37 install cases.
 | pins.json of the wrong shape | `check/pin-error` (a commit that is not a string: a pin error in `omarchyPkgs.error` and the row's build note, no fetch) | omarchyPkgs not an object; `follow` other than master; a bad `ref`. |
 | mise answers of odd shapes | none (`check/mise-update` is the plain row) | Each odd answer of `mise ls` and `mise outdated` (not JSON, entries that are not objects, a missing tool) and its `miseError` or row error. |
 | the backends mise is told to disable | none | `MISE_DISABLE_BACKENDS` and friends reach mise through the environment. The stubs log argv only, so this needs an env log in the rule stub. |
-| notify and showMise from shell.json | `check/notify`, `check/skipped-version`, `check/show-cli-off`, `check/show-cli-on`, `check/no-mise-removed` (the old name of `--no-cli` is a usage error) | `notify: false` in shell.json; `--no-cli` against `showCli: true`. |
+| notify and showCli from shell.json | `check/notify`, `check/skipped-version`, `check/show-cli-off`, `check/show-cli-on`, `check/show-mise-ignored` (the old name is not read), `check/no-mise-removed` (the old name of `--no-cli` is a usage error) | `notify: false` in shell.json; `--no-cli` against `showCli: true`. |
 | feeds whose output is not one version | `check/feed-fail-stale` (a failing feed keeps the last version) | A feed that prints several versions, or junk. |
 | recipes in a blob-less clone | `check/vendor-ahead-build-on` (the recipe read with `git ls-tree` / `git show` at the pin, no fetch) | The blob-less specifics: a blob missing from the clone, then fetched on demand. |
 | run_killable | none | A bash function, tested directly; the whole-run TERM tests below exercise it. |

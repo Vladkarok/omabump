@@ -137,24 +137,9 @@ function boolSetting(settings, name, fallback) {
   return fallback
 }
 
-// Settings renamed since an earlier release, new name to old: the old key
-// counts while the new one is absent, as load_quiet in bin/omabump-common
-// reads it, and the next settings write stores the new one
-// (settingsEntry). showCli was showMise until 0.1.19; the shim can go once
-// no shell.json written before 0.2.0 is left to read.
-var legacyKeys = { showCli: "showMise" }
-
-// A boolean setting by its current name, the old one standing in.
-function settingValue(settings, name, fallback) {
-  var old = legacyKeys[name]
-  if (old !== undefined && setting(settings, name, undefined) === undefined)
-    return boolSetting(settings, old, fallback)
-  return boolSetting(settings, name, fallback)
-}
-
 // Show CLI tools (default on) and Build now (default off).
-function showCli(settings) { return settingValue(settings, "showCli", true) }
-function buildAhead(settings) { return settingValue(settings, "buildAhead", false) }
+function showCli(settings) { return boolSetting(settings, "showCli", true) }
+function buildAhead(settings) { return boolSetting(settings, "buildAhead", false) }
 
 // Between five minutes and a day, whatever shell.json holds: a check asks
 // every feed, and nothing they say changes faster than that.
@@ -355,13 +340,6 @@ function quietCleared(apps, muted, skipped) {
 function settingsEntry(id, settings, changes, apps, skipped) {
   var entry = { id: id }
   for (var existing in settings) if (existing !== "id") entry[existing] = settings[existing]
-  // A renamed setting goes under its new name (legacyKeys).
-  for (var name in legacyKeys) {
-    var old = legacyKeys[name]
-    if (entry[old] === undefined) continue
-    if (entry[name] === undefined) entry[name] = entry[old]
-    delete entry[old]
-  }
   for (var key in changes) entry[key] = changes[key]
   var skips = liveSkips(apps, changes.skippedVersions !== undefined ? changes.skippedVersions : skipped)
   if (Object.keys(skips).length > 0 || entry.skippedVersions !== undefined) entry.skippedVersions = skips

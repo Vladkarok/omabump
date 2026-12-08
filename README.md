@@ -128,7 +128,7 @@ The scripted equivalent:
 omarchy bar set io.github.vladkarok.omabump <key> <value> --json
 ```
 
-with the keys `refreshIntervalSec` (seconds), `showCli`, `barIconOnlyWithUpdates`, `notify` and `buildAhead`. Without `--json` the value is stored as a string; `"true"` and `"false"` are read as booleans. `showCli` was `showMise` until 0.1.19: a `showMise` in your `shell.json` still counts while `showCli` is absent, and the panel's next settings write stores `showCli` and drops it.
+with the keys `refreshIntervalSec` (seconds), `showCli`, `barIconOnlyWithUpdates`, `notify` and `buildAhead`. Without `--json` the value is stored as a string; `"true"` and `"false"` are read as booleans.
 
 ### Notifications
 
