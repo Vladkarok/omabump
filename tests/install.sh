@@ -1093,6 +1093,18 @@ refuse "install, a record of paths that are no run's copy: a file directly in th
   grep -qF "$istaging/oldstyle.pkg.tar" <<<"$iout"
 rm -rf "$it/victim" "$it/run.Else000001"
 
+# Such a copy gone, its run directory left: named all the same, with the
+# command that removes what is there.
+fresh 'testapp 1.0.0-1'
+mkdir -p "$ileft"
+vgone=$(left_copy run.Semi000002 'y;id.pkg.tar')
+rm -f "$vgone"
+printf '%s\n' "$vgone" >"$ileft/testapp"
+STUB_PACMAN_U=no inst testapp
+check "install, a recorded copy whose name a shell reads, gone, its directory left: named with the quoted command" \
+  grep -qF "remove it with: sudo rm -f -d -- $(printf %q "$vgone") $istaging/run.Semi000002" <<<"$iout"
+rm -rf "$istaging/run.Semi000002"
+
 fresh 'testapp 1.0.0-1'
 STUB_PACMAN_U=hookfail inst testapp
 same "install, a hook fails after pacman installed: a success" 0 "$irc"

@@ -287,9 +287,10 @@ staged_copy_unsafe() {
 # stays recorded, for the Update after it is fixed; one whose run
 # directory is unsafe is dropped, not being a copy this Omabump can tell
 # it staged. A copy that cannot go is named and stays recorded. A recorded
-# copy whose name staging_name_re refuses is never removed: it is named
-# and dropped, with the command that removes it when both directories are
-# safe, else with why there is none.
+# copy whose name staging_name_re refuses is never removed: while it or
+# its run directory is there, it is named and dropped, with the command
+# that removes them when both directories are safe, else with why there
+# is none.
 clear_staged_left() {
   local p bad lines=() keep=()
   [[ -f $staged_left ]] || return 0
@@ -300,7 +301,7 @@ clear_staged_left() {
     if bad=$(staged_copy_unsafe "$p"); then
       [[ -e $p || -L $p ]] || continue
       echo "omabump: a stopped run recorded a staged copy whose name this Omabump does not remove: $(printf %q "$p"); $bad, so root removes nothing there. Look at it, and remove it by hand if it is a staged copy" >&2
-    elif [[ -f $p && ! -L $p ]]; then
+    elif [[ -e $p || -L $p || -e ${p%/*} ]]; then
       echo "omabump: a stopped run recorded a staged copy whose name this Omabump does not remove: $(printf %q "$p"); remove it with: $(unstage_cmd "$p")" >&2
     fi
   done
