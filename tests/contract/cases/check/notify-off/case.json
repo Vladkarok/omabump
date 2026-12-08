@@ -1,0 +1,19 @@
+{
+  "about": "notify turned off in shell.json (\" False \", the string omarchy bar set stores, in any case): a check without --no-notify sends no notification and records none, the update still shows",
+  "run": {"cmd": "check"},
+  "world": {
+    "settings": {"showCli": false, "notify": " False "},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "installed": {"ct-repo": "1.0-1"},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-repo", "version": "1.2-1"}]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [{"row": "ct-repo", "fields": {"updateAvailable": true, "installable": true}}],
+    "calls": [{"filter": "^notify-send ", "count": 0}],
+    "files": [{"path": "$STATE/notified.json", "exists": false}]
+  }
+}

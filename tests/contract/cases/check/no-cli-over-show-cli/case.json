@@ -1,0 +1,26 @@
+{
+  "about": "--no-cli wins over showCli true in shell.json: mise is never called, and a CLI row of any route is left out of the check",
+  "run": {"cmd": "check", "args": ["--no-notify", "--no-cli"]},
+  "world": {
+    "settings": {"showCli": true},
+    "apps": [
+      {"pkg": "ct-cli", "label": "CT CLI", "source": "repo", "section": "cli"},
+      {"pkg": "ct-desk", "label": "CT Desk", "source": "repo"},
+      {"pkg": "mise:ct-tool", "label": "CT Tool", "source": "mise", "tool": "ct-tool"}
+    ],
+    "installed": {"ct-cli": "1.0-1", "ct-desk": "1.0-1"},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-cli", "version": "1.1-1"}, {"name": "ct-desk", "version": "1.1-1"}]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {"row": "ct-desk", "fields": {"section": "desktop", "latest": "1.1-1"}},
+      {"row": "ct-cli", "absent": true},
+      {"row": "mise:ct-tool", "absent": true}
+    ],
+    "calls": [{"filter": "^mise ", "count": 0}]
+  }
+}
