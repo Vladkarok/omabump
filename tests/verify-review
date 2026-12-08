@@ -11,13 +11,13 @@
 # the working tree holds. The findings go to standard output and to
 # .tests/verify-review/<commit>.md, Codex's log beside them. It takes
 # several minutes; VERIFY_REVIEW_TIMEOUT (seconds, default 1800) ends it.
-# The calls go to your ChatGPT plan, not to Omabump.
+# VERIFY_REVIEWER picks Codex (default; Neon when OpenAI's filter refuses),
+# neon, or both. Codex's calls go to your ChatGPT plan.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 die() { echo "verify-review: $*" >&2; exit 1; }
 (( $# <= 1 )) || die "usage: tests/verify-review [<commit>]"
-command -v codex >/dev/null || die "codex is not installed"
 sha=$(git -C "$root" rev-parse --verify --quiet "${1:-HEAD}^{commit}") || die "no commit '${1:-HEAD}'"
 
 out_dir=$root/.tests/verify-review
@@ -43,16 +43,44 @@ prompt=${prompt//@COMMIT@/$sha}
 prompt=${prompt//@FILES@/$(printf -- '- %s\n' "${files[@]}")}
 
 out=$out_dir/${sha:0:12}.md log=$out_dir/${sha:0:12}.log
-echo "verify-review: ${sha:0:12}, ${files[*]}; Codex's log in $log" >&2
-timeout -k 30 "${VERIFY_REVIEW_TIMEOUT:-1800}" \
-  codex exec -s read-only -m gpt-6.2-sol -C "$tree" --skip-git-repo-check --ephemeral --color never \
-  -o "$out" "$prompt" </dev/null >"$log" 2>&1 || {
-  rc=$?
-  # OpenAI's filter sometimes refuses a security review outright; a rerun
-  # often passes. It is no finding either way.
-  ! grep -q 'flagged for possible cybersecurity risk' "$log" \
-    || die "OpenAI's filter refused the review (no findings, none checked); rerun it, or review the files in docs/sudo-surface.md another way"
-  die "codex failed ($rc); see $log"
+limit=${VERIFY_REVIEW_TIMEOUT:-1800}
+
+# Codex (Sol), read-only, in the exported tree.
+review_codex() {
+  echo "verify-review: ${sha:0:12} with Codex, ${files[*]}; log in $log" >&2
+  timeout -k 30 "$limit" \
+    codex exec -s read-only -m gpt-6.2-sol -C "$tree" --skip-git-repo-check --ephemeral --color never \
+    -o "$out" "$prompt" </dev/null >"$log" 2>&1
 }
-[[ -s $out ]] || die "codex wrote no findings; see $log"
+# Gemini 4 Neon through Antigravity's agy, in plan mode, which reads files
+# but runs no commands; it is told where the tree is.
+review_neon() {
+  echo "verify-review: ${sha:0:12} with Neon, ${files[*]}; log in $log" >&2
+  (cd "$tree" && timeout -k 30 "$limit" \
+    agy --model gemini-4-neon-xhigh --mode plan --add-dir "$tree" --print-timeout "${limit}s" \
+    -p "The tree is at $tree. You cannot run commands: read the files.
+
+$prompt" </dev/null >"$out" 2>"$log")
+}
+
+# VERIFY_REVIEWER: codex (the default), neon, or both. OpenAI's filter
+# sometimes refuses a security review outright, which is no finding either
+# way: the default then asks Neon instead.
+case ${VERIFY_REVIEWER:-codex} in
+  codex|both)
+    if ! review_codex; then
+      grep -q 'flagged for possible cybersecurity risk' "$log" || die "codex failed; see $log"
+      echo "verify-review: OpenAI's filter refused the review; asking Neon instead" >&2
+      command -v agy >/dev/null || die "agy is not installed, so nothing reviewed ${sha:0:12}"
+      review_neon || die "Neon failed too; see $log"
+    elif [[ ${VERIFY_REVIEWER:-} == both ]]; then
+      [[ -s $out ]] || die "codex wrote no findings; see $log"
+      cat "$out"; echo
+      out=$out_dir/${sha:0:12}.neon.md log=$out_dir/${sha:0:12}.neon.log
+      review_neon || die "Neon failed; see $log"
+    fi ;;
+  neon) command -v agy >/dev/null || die "agy is not installed"; review_neon || die "Neon failed; see $log" ;;
+  *) die "VERIFY_REVIEWER is codex, neon or both" ;;
+esac
+[[ -s $out ]] || die "the review wrote no findings; see $log"
 cat "$out"

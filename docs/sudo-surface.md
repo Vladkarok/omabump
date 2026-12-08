@@ -47,6 +47,6 @@ Out of scope: code already running as you. It does not need Omabump: it can put 
 ## Before filing a Verify
 
 1. Run `bash tests/run.sh sudo-surface`. A failure names the call; fix the code or the row.
-2. Run `tests/verify-review` on the commit you will file (HEAD by default). It has Codex review, read-only, the whole files that make privileged calls, with this inventory, against the marketplace reviewer's threat model (`tests/verify-review.prompt`). It takes several minutes.
+2. Run `tests/verify-review` on the commit you will file (HEAD by default). It has Codex review, read-only, the whole files that make privileged calls, with this inventory, against the marketplace reviewer's threat model (`tests/verify-review.prompt`). When OpenAI's filter refuses (it has, for this prompt), Gemini 4 Neon reviews instead through `agy`; `VERIFY_REVIEWER=neon` or `both` asks for it directly. It takes several minutes.
 3. Fix every finding on a sudo path, or add it to the decisions above with why it stays.
 4. Rerun `tests/verify-review` on the fix commits before you push them: a fix on a sudo path is new privileged code.
