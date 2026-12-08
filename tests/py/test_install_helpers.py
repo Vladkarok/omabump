@@ -1,9 +1,7 @@
-"""The installer's pure helpers and the omabump-common functions it shares,
-as tests/run.sh's unit part holds the bash ones to them: paths.json,
-vendor_checksum, recipe_version, the omarchy-pkgs pin and clone, a
-recipe's keyring, package signatures, the staging guards and the switch's
-readers. Where a bash function is small enough to run on its own, the test
-runs it too and compares (LC_ALL=C.UTF-8, the locale omabump-common sets)."""
+"""The installer's pure helpers and the checker's functions it shares:
+paths.json, vendor_checksum, recipe_version, the omarchy-pkgs pin and
+clone, a recipe's keyring, package signatures, the staging guards and the
+switch's readers."""
 
 import base64
 import contextlib
@@ -25,8 +23,6 @@ from omabump import env as envmod
 from omabump import install, pkgs, route_build, route_vendor, settings, signature, staging
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-COMMON = os.path.join(ROOT, "bin", "omabump-common")
-INSTALLER = os.path.join(ROOT, "bin", "omabump-install")
 DEFAULT_PATHS = ("/var/cache/omabump", "0", "/var/lib/pacman/db.lck", "/usr/bin", "/var/lib/pacman/local",
                  "/var/lib/pacman/", "/etc/pacman.d/gnupg")
 
@@ -34,18 +30,6 @@ DEFAULT_PATHS = ("/var/cache/omabump", "0", "/var/lib/pacman/db.lck", "/usr/bin"
 def read(path):
     with open(path, encoding="utf-8") as f:
         return f.read()
-
-
-def bash_fn(path, name):
-    """The definition of the bash function name in the script at path."""
-    lines = read(path).split("\n")
-    for i, line in enumerate(lines):
-        if line.startswith(f"{name}() {{"):
-            if line.rstrip().endswith("}"):
-                return line
-            end = lines.index("}", i)
-            return "\n".join(lines[i:end + 1])
-    raise AssertionError(f"no {name}() in {path}")
 
 
 def bash(script, *args, env=None):
@@ -694,12 +678,6 @@ UNDEF = "\n[GNUPG:] TRUST_UNDEFINED 0 pgp"
 GOOD_VERDICT = ("good", FPR, "Omarchy <pkgs@omarchy.org>")
 
 
-def awk_verdict_program():
-    m = re.search(r"verdict=\$\(printf '%s\\n' \"\$out\" \| awk '\n([^']*)'\) \|\| verdict=", read(COMMON))
-    assert m, "package_signature_ok's awk program not found in bin/omabump-common"
-    return m.group(1)
-
-
 class StatusVerdict(unittest.TestCase):
     CASES = (
         ("good, fully trusted", GOOD + FULLY, GOOD_VERDICT),
@@ -737,15 +715,6 @@ class StatusVerdict(unittest.TestCase):
         for name, text, want in self.CASES:
             self.assertEqual(signature.status_verdict(text), want, name)
 
-    @unittest.skipUnless(shutil.which("awk"), "awk is not installed")
-    def test_same_as_the_bash_awk(self):
-        prog = awk_verdict_program()
-        for name, text, _ in self.CASES:
-            r = subprocess.run(["awk", prog], input=(text + "\n").encode(), capture_output=True, timeout=60,
-                               env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LC_ALL": "C.UTF-8"})
-            v = signature.status_verdict(text)
-            py = "\t".join(v) if isinstance(v, tuple) else v
-            self.assertEqual(r.stdout.decode().rstrip("\n"), py, name)
 
 
 class PackageSignature(Scratch):
@@ -842,79 +811,68 @@ class PackageSignature(Scratch):
 
 
 class ShellQuote(unittest.TestCase):
-    """shell_quote against bash's printf %q under C.UTF-8, the locale
-    omabump-common runs in."""
+    """shell_quote: a path quoted for you to paste, in printf %q's form."""
 
-    AGREES = ("plain", "/var/cache/omabump/run.AbCdE12345/app-1.0-1-x86_64.pkg.tar.zst", "a b", "", "~x", "x~", "a=b",
-              "#x", "'", "it's", "$HOME", "a`b", "a|b&c;d", "(x)", "<>", "a^b", 'x"y', "*?[]", "{}", "a\\b",
-              "x%y", "a+b", "a@b:c", "-x", "é", "日本", "\U0001F600", "é", "\x01", "\n", "\x1c", "\x80",
-              " ", "͸", "\udcc3", "/t/x y/app 1.pkg.tar.zst")
-    # The forms an earlier shell_quote got wrong (see the test below).
-    KNOWN = ("a b\n", "\x01\x02", "x\x7f", "a\tb", "\x1b[31m", "a\udcffb", "=a", "a=~b", "a:~b", "!x", "a,b", "x#",
-             " ", "­", "​", "﻿", "　", "")
+    QUOTED = {
+        "plain": "plain", "a b": "a\\ b", "": "''", "~x": "\\~x", "x~": "x~", "a=b": "a=b", "=a": "=a",
+        "a=~b": "a=\\~b", "a:~b": "a:\\~b", "#x": "\\#x", "x#": "x#", "'": "\\'", "it's": "it\\'s",
+        "$HOME": "\\$HOME", "a`b": "a\\`b", "a|b&c;d": "a\\|b\\&c\\;d", "(x)": "\\(x\\)", "<>": "\\<\\>",
+        "a^b": "a\\^b", 'x"y': 'x\\"y', "*?[]": "\\*\\?\\[\\]", "{}": "\\{\\}", "a\\b": "a\\\\b",
+        "x%y": "x%y", "a+b": "a+b", "a@b:c": "a@b:c", "-x": "-x", "!x": "\\!x", "a,b": "a\\,b",
+        "é": "é", "日本": "日本", "\U0001F600": "\U0001F600",
+        "/var/cache/omabump/run.AbCdE12345/app-1.0-1-x86_64.pkg.tar.zst":
+            "/var/cache/omabump/run.AbCdE12345/app-1.0-1-x86_64.pkg.tar.zst",
+        "/t/x y/app 1.pkg.tar.zst": "/t/x\\ y/app\\ 1.pkg.tar.zst",
+        # Anything that does not show as itself: the whole string as one $'...'.
+        "\x01": "$'\\001'", "\n": "$'\\n'", "\x1c": "$'\\034'", "\x80": "$'\\302\\200'",
+        "\u2028": "$'\\342\\200\\250'", "\u0378": "$'\\315\\270'", "\udcc3": "$'\\303'",
+        "a b\n": "$'a b\\n'", "\x01\x02": "$'\\001\\002'", "x\x7f": "$'x\\177'", "a\tb": "$'a\\tb'",
+        "\x1b[31m": "$'\\E[31m'", "a\udcffb": "$'a\\377b'", "it's\n": "$'it\\'s\\n'",
+        # Invisible ones too: a no-break space, a soft hyphen, a zero-width
+        # space, a byte order mark, an ideographic space, private use.
+        "\xa0": "$'\\302\\240'", "\xad": "$'\\302\\255'", "\u200b": "$'\\342\\200\\213'",
+        "\ufeff": "$'\\357\\273\\277'", "\u3000": "$'\\343\\200\\200'", "\ue000": "$'\\356\\200\\200'",
+    }
 
-    def bash_q(self, s):
-        rc, out = bash('printf %q "$1"', s)
-        self.assertEqual(rc, 0)
-        return out
+    def test_quoted(self):
+        for s, want in self.QUOTED.items():
+            self.assertEqual(staging.shell_quote(s), want, repr(s))
 
-    def test_agrees_with_printf_q(self):
-        for s in self.AGREES:
-            self.assertEqual(staging.shell_quote(s), self.bash_q(s), repr(s))
-
-    def test_round_trips_through_bash(self):
-        for s in self.AGREES + self.KNOWN:
-            if "\x00" in s or "\udc80" <= s[:1] <= "\udcff":
+    @unittest.skipUnless(shutil.which("bash"), "needs bash")
+    def test_round_trips_through_a_shell(self):
+        for s in self.QUOTED:
+            if "\udc80" <= s[:1] <= "\udcff" or "\udc80" <= s[-1:] <= "\udcff" or "\udcff" in s:
                 continue
             rc, out = bash(f'printf %s {staging.shell_quote(s)}')
             self.assertEqual((rc, out), (0, s), repr(s))
 
     def test_unstage_cmd(self):
         p = "/var/cache/omabump/run.AbCdE12345/app 1.pkg.tar.zst"
-        rc, out = bash(bash_fn(INSTALLER, "unstage_cmd") + '\nunstage_cmd "$1"', p)
-        self.assertEqual(staging.unstage_cmd(p) + "\n", out)
-
-    def test_whole_string_quoting_and_odd_characters(self):
-        """One $'...' for a string with anything unprintable, \\E, ! and ,
-        escaped, ~ after = or :, # only first, = never, and glibc's
-        printable set (format and private-use characters print)."""
-        for s in self.KNOWN:
-            self.assertEqual(staging.shell_quote(s), self.bash_q(s), repr(s))
+        self.assertEqual(staging.unstage_cmd(p), "sudo rm -f -d -- /var/cache/omabump/run.AbCdE12345/app\\ 1.pkg.tar.zst "
+                                                 "/var/cache/omabump/run.AbCdE12345")
 
 
 class Names(unittest.TestCase):
-    def test_name_and_run_res_as_bash_reads_them(self):
-        script = ("name_re='^[A-Za-z0-9@_+][A-Za-z0-9@._+:~-]*$' run_re='^run\\.[A-Za-z0-9]{10}$'\n"
-                  'if [[ $1 == n ]]; then [[ $2 =~ $name_re ]]; else [[ $2 =~ $run_re ]]; fi')
-        self.assertIn("staging_run_re='^run\\.[A-Za-z0-9]{10}$' staging_name_re='^[A-Za-z0-9@_+][A-Za-z0-9@._+:~-]*$'",
-                      read(INSTALLER))
-        names = ("app-1.2.3-x86_64.pkg.tar.zst", "x-1:2.0-1-any.pkg.tar.zst", "@x", "_x", "+x", "a~b", ".hidden", "-x",
-                 "~x", ":x", "a b", "a\n", "x/y", "a%2Bb", "é", "aé", "a\tb", "a[b", "")
-        runs = ("run.AbCdE12345", "run.AbCdE1234", "run.AbCdE123456", "run.abcdéfghij", "run.ABCDEFGHIJ\n",
-                "xrun.AbCdE12345", "run.AbCdE1234_")
-        for kind, items, rx in (("n", names, staging.NAME_RE), ("r", runs, staging.RUN_RE)):
-            for s in items:
-                rc, _ = bash(script, kind, s)
-                self.assertEqual(rx.fullmatch(s) is not None, rc == 0, repr(s))
+    def test_name_and_run_res(self):
+        names_ok = ("app-1.2.3-x86_64.pkg.tar.zst", "x-1:2.0-1-any.pkg.tar.zst", "@x", "_x", "+x", "a~b")
+        names_bad = (".hidden", "-x", "~x", ":x", "a b", "a\n", "x/y", "a%2Bb", "é", "aé", "a\tb", "a[b", "")
+        runs_ok = ("run.AbCdE12345",)
+        runs_bad = ("run.AbCdE1234", "run.AbCdE123456", "run.abcdéfghij", "run.ABCDEFGHIJ\n", "xrun.AbCdE12345",
+                    "run.AbCdE1234_")
+        for rx, ok, bad in ((staging.NAME_RE, names_ok, names_bad), (staging.RUN_RE, runs_ok, runs_bad)):
+            for s in ok:
+                self.assertIsNotNone(rx.fullmatch(s), repr(s))
+            for s in bad:
+                self.assertIsNone(rx.fullmatch(s), repr(s))
 
 
 class RootDirWhyNot(Scratch):
-    """root_dir_why_not against the bash function, stat and all."""
-
-    def bash_why(self, path, owner):
-        script = (bash_fn(COMMON, "term_safe") + "\n" + bash_fn(INSTALLER, "root_dir_why_not")
-                  + '\nstaging_owner=$2\nroot_dir_why_not "$1"; echo "rc=$?"')
-        rc, out = bash(script, path, str(owner))
-        body, _, tail = out.rstrip("\n").rpartition("\n")
-        if not _:
-            body, tail = "", out.rstrip("\n")
-        return None if tail == "rc=0" else body
+    """root_dir_why_not: why a directory is not one root alone can
+    change, in stat's words."""
 
     def check(self, path, owner=None):
         owner = os.getuid() if owner is None else owner
-        py = staging.root_dir_why_not(path, str(owner))
-        self.assertEqual(py, self.bash_why(path, owner), path)
-        return py
+        return staging.root_dir_why_not(path, str(owner))
 
     def test_cases(self):
         me = os.getuid()
@@ -955,7 +913,8 @@ class RootDirWhyNot(Scratch):
         locked = self.path("locked")
         os.mkdir(locked, 0o000)
         try:
-            self.check(os.path.join(locked, "x"))
+            inside = os.path.join(locked, "x")
+            self.assertEqual(self.check(inside), f"cannot be read (stat: cannot statx '{inside}': Permission denied)")
         finally:
             os.chmod(locked, 0o700)
 
@@ -985,7 +944,7 @@ class RootDirWhyNot(Scratch):
 
 @unittest.skipUnless(shutil.which("bsdtar"), "bsdtar is not installed")
 class ForeignOwners(Scratch):
-    """foreign_owners on packages tarfile makes, against the bash function."""
+    """foreign_owners on packages tarfile makes."""
 
     def package(self, name, entries):
         path = self.path(name)
@@ -997,16 +956,6 @@ class ForeignOwners(Scratch):
                 info.size = 1
                 t.addfile(info, io.BytesIO(b"x"))
         return path
-
-    def bash_owners(self, path):
-        script = (bash_fn(COMMON, "term_safe") + '\npackage_owner_gids="0 5 11 50"\n'
-                  + bash_fn(INSTALLER, "foreign_owners") + '\nforeign_owners "$1"; echo "rc=$?"')
-        _, out = bash(script, path)
-        body, _, tail = out.rstrip("\n").rpartition("\n")
-        if not _:
-            body, tail = "", out.rstrip("\n")
-        rc = tail[3:]
-        return {"0": [], "1": body.split("\n"), "2": None}[rc]
 
     def test_cases(self):
         for name, entries, want in (
@@ -1022,12 +971,10 @@ class ForeignOwners(Scratch):
             path = self.package(name, entries)
             got = staging.foreign_owners(path)
             self.assertEqual(got, want, name)
-            self.assertEqual(got, self.bash_owners(path), name)
 
     def test_not_a_package(self):
         path = write(self.path("junk.pkg.tar.zst"), "not a tar file at all\n")
         self.assertIsNone(staging.foreign_owners(path))
-        self.assertIsNone(self.bash_owners(path))
 
 
 # --- the switch's readers, and text on one line ------------------------------------
@@ -1042,10 +989,6 @@ Replaces        : None
 
 
 class InstallReaders(unittest.TestCase):
-    def bash_qi(self, field, info):
-        _, out = bash(bash_fn(INSTALLER, "qi_names") + '\nqi_names "$1" <<<"$2"', field, info)
-        return [w for w in out.split("\n") if w]
-
     def test_qi_names(self):
         cases = ((QI, "Provides", ["libapp.so", "app-bin", "other"]),
                  (QI, "Conflicts With", []),
@@ -1055,7 +998,6 @@ class InstallReaders(unittest.TestCase):
                  ("", "Provides", []))
         for info, field, want in cases:
             self.assertEqual(install.qi_names(field, info), want, (field, info))
-            self.assertEqual(install.qi_names(field, info), self.bash_qi(field, info), (field, info))
 
     def test_srcinfo_values(self):
         srcinfo = ("pkgbase = app\n\tpkgver = 1.0\n\tconflicts = old-app\n\tconflicts_x86_64 = old-x86>=1\n"
@@ -1065,20 +1007,12 @@ class InstallReaders(unittest.TestCase):
         self.assertEqual(install.srcinfo_values(srcinfo, "provides(_x86_64)?"), ["app-bin"])
         self.assertEqual(install.srcinfo_values(srcinfo, "conflicts(_[a-z0-9_]*)?"),
                          ["old-app", "old-x86", "old-arm", "sub-old"])
-        # The sed switch_conflicts runs on makepkg --printsrcinfo.
-        for arch, key in (("x86_64", "conflicts(_x86_64)?"), ("[a-z0-9_]*", "conflicts(_[a-z0-9_]*)?")):
-            _, out = bash('sed -n "s/^\\tconflicts\\(_$1\\)\\? = //p" <<<"$2" | sed \'s/[<>=].*//\'', arch, srcinfo)
-            self.assertEqual(install.srcinfo_values(srcinfo, key), out.split(), arch)
 
     def test_one_line(self):
-        pipeline = (bash_fn(COMMON, "term_safe")
-                    + "\nprintf '%s\\n' \"$1\" | term_safe | tr '\\t\\n' '  ' | sed 's/ *$//'")
         for text, want in (("Plain", "Plain"), ("a\tb\nc", "a b c"), ("x  \n\n", "x"), ("\x1b[1mBold", "^[[1mBold"),
                            ("a\xc2\x9bb".encode("latin-1").decode("utf-8"), "a?b"), ("cr\r\nlf", "cr lf"),
                            ("\x07bell\x7f", "bell"), ("é ", "é"), ("", "")):
             self.assertEqual(install.one_line(text + "\n"), want, repr(text))
-            _, out = bash(pipeline, text)
-            self.assertEqual(install.one_line(text + "\n"), out.rstrip("\n"), repr(text))
 
     def test_first_line(self):
         self.assertEqual(install.first_line("a\nb\n"), "a")
