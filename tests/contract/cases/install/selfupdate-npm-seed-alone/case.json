@@ -1,0 +1,24 @@
+{
+  "about": "the seed package of a self-updating npm app, with no npm copy: its own updateBlocked refuses",
+  "run": {"cmd": "install", "args": ["ct-npm"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-npm",
+        "label": "CT Npm",
+        "source": "repo",
+        "build": true,
+        "npmPackage": "~/.ct-npm/lib/node_modules/ct-npm",
+        "selfUpdate": "run ct-npm update",
+        "updateBlocked": "its package is the seed"
+      }
+    ],
+    "installed": {"ct-npm": "1.0-1"}
+  },
+  "expect": {
+    "exit": 1,
+    "output": [{"equals": "omabump: Update of CT Npm is off in Omabump: its package is the seed\n"}],
+    "calls": [{"filter": "^sudo ", "count": 0}, {"filter": "^makepkg ", "count": 0}]
+  }
+}

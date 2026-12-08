@@ -1,0 +1,16 @@
+{
+  "about": "--prepare, --switch on a mise row, which it does not work for: says it would refuse, exit 0",
+  "run": {"cmd": "install", "args": ["--prepare", "--switch", "mise:ct-tool"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "mise:ct-tool", "label": "CT Tool", "source": "mise", "tool": "ct-tool"}]
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [{"lastLine": "Would refuse: --switch works for rows from Omarchy's repo and vendor rows only"}],
+    "calls": [
+      {"filter": "^sudo ", "count": 0},
+      {"filter": "^(?!uname -m$|git config |pacman -Q -- |mise settings ls |mise ls )", "count": 0}
+    ]
+  }
+}

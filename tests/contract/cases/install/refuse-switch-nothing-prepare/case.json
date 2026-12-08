@@ -1,0 +1,17 @@
+{
+  "about": "--prepare, --switch on a repo row installed under its own name, with nothing to switch: says it would refuse, exit 0",
+  "run": {"cmd": "install", "args": ["--prepare", "--switch", "ct-repo"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "installed": {"ct-repo": "1.0-1"}
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [{"lastLine": "Would refuse: CT Repo is not installed under another name; nothing to switch"}],
+    "calls": [
+      {"filter": "^sudo ", "count": 0},
+      {"filter": "^(?!uname -m$|git config |pacman -Q -- )", "count": 0}
+    ]
+  }
+}

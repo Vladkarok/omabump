@@ -1,0 +1,54 @@
+{
+  "about": "a run in ru_RU.UTF-8, where stat names a directory in that language: the staging directory passes, the copy is staged",
+  "run": {
+    "cmd": "install",
+    "args": ["ct-vendor"],
+    "stdin": "n\n",
+    "env": {"LC_ALL": "ru_RU.UTF-8", "LANG": "ru_RU.UTF-8"}
+  },
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-vendor",
+        "label": "CT Vendor",
+        "source": "vendor-pkg",
+        "installed": ["ct-vendor", "ct-vendor-bin"],
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/ct-vendor/latest.yml"},
+        "vendorPkg": "https://vendor.example/ct-vendor/ct-vendor-{version}-1-x86_64.pkg.tar",
+        "checksum": "feed"
+      }
+    ],
+    "installed": {"ct-vendor": "1.0.0-1"},
+    "packages": {
+      "ct-vendor-2": {
+        "pkginfo": {"pkgname": "ct-vendor", "pkgver": "2.0.0-1", "conflict": ["ct-vendor-bin"]},
+        "install": "post_install() { echo hello; }\n"
+      }
+    },
+    "http": {
+      "https://vendor.example/ct-vendor/latest.yml": {
+        "latestYml": {
+          "package": "ct-vendor-2",
+          "version": "2.0.0",
+          "url": "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar"
+        }
+      },
+      "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar": {"package": "ct-vendor-2"}
+    },
+    "files": {"$STAGING": {"dir": true, "mode": "0755"}}
+  },
+  "expect": {
+    "exit": 1,
+    "calls": [
+      {
+        "has": "sudo install -o root -g root -m 0644 /dev/stdin $STAGING/run.<RUN>/ct-vendor-2.0.0-1-x86_64.pkg.tar"
+      },
+      {
+        "has": "sudo rm -f -d -- $STAGING/run.<RUN>/ct-vendor-2.0.0-1-x86_64.pkg.tar $STAGING/run.<RUN>"
+      }
+    ],
+    "output": [{"notContains": "where packages are staged for pacman"}],
+    "files": [{"path": "$STAGING", "entries": []}]
+  }
+}

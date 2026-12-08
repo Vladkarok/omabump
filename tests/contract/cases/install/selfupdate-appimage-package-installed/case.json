@@ -1,0 +1,35 @@
+{
+  "about": "an app with an appImage whose package is installed: the package is what Update works on, no refusal",
+  "run": {"cmd": "install", "args": ["--prepare", "ct-self"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-self",
+        "label": "CT Self",
+        "source": "repo",
+        "build": true,
+        "appImage": "~/.local/share/ct-self/Self.AppImage"
+      }
+    ],
+    "installed": {"ct-self": "1.0-1"},
+    "packages": {"ct-self-1.2": {"pkginfo": {"pkgname": "ct-self", "pkgver": "1.2-1"}}},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-self", "version": "1.2-1", "package": "ct-self-1.2"}]
+    },
+    "files": {
+      "$HOME/.local/share/ct-self/Self.AppImage": {"text": "#!/bin/sh\n: >\"$HOME/ran\"\n", "mode": "0755"}
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {"contains": "CT Self: installed 1.0-1 (ct-self, repo)\n"},
+      {"lastLine": "Prepared: stopping before the download."}
+    ],
+    "output": [{"notContains": "updates itself"}, {"notContains": "Would refuse"}],
+    "calls": [{"filter": "^sudo ", "count": 0}],
+    "files": [{"path": "$HOME/ran", "exists": false}]
+  }
+}

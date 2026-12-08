@@ -1,0 +1,56 @@
+{
+  "about": "TERM once pacman has ended (n at its prompt), as sudo removes the copy: the run dies of it, the copy and its directory go with sudo -n, nothing recorded",
+  "run": {"cmd": "install", "args": ["ct-vendor"], "stdin": "n\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-vendor",
+        "label": "CT Vendor",
+        "source": "vendor-pkg",
+        "installed": ["ct-vendor", "ct-vendor-bin"],
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/ct-vendor/latest.yml"},
+        "vendorPkg": "https://vendor.example/ct-vendor/ct-vendor-{version}-1-x86_64.pkg.tar",
+        "checksum": "feed"
+      }
+    ],
+    "installed": {"ct-vendor": "1.0.0-1"},
+    "packages": {
+      "ct-vendor-2": {
+        "pkginfo": {"pkgname": "ct-vendor", "pkgver": "2.0.0-1", "conflict": ["ct-vendor-bin"]},
+        "install": "post_install() { echo hello; }\n"
+      }
+    },
+    "http": {
+      "https://vendor.example/ct-vendor/latest.yml": {
+        "latestYml": {
+          "package": "ct-vendor-2",
+          "version": "2.0.0",
+          "url": "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar"
+        }
+      },
+      "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar": {"package": "ct-vendor-2"}
+    },
+    "stop": [{"at": "sudo rm -f -d -- *", "when": "before", "signal": "TERM"}]
+  },
+  "expect": {
+    "exit": 143,
+    "calls": [
+      {
+        "filter": "^sudo ",
+        "inOrder": [
+          "sudo pacman -U -- $STAGING/run.<RUN>/ct-vendor-2.0.0-1-x86_64.pkg.tar",
+          "sudo rm -f -d -- $STAGING/run.<RUN>/ct-vendor-2.0.0-1-x86_64.pkg.tar $STAGING/run.<RUN>"
+        ]
+      },
+      {
+        "has": "sudo -n rm -f -d -- $STAGING/run.<RUN>/ct-vendor-2.0.0-1-x86_64.pkg.tar $STAGING/run.<RUN>"
+      }
+    ],
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-vendor 1.0.0-1"]},
+      {"path": "$STAGING", "entries": []},
+      {"path": "$CACHE/staged-left/ct-vendor", "exists": false}
+    ]
+  }
+}

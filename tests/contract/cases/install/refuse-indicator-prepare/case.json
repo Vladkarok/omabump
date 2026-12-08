@@ -1,0 +1,21 @@
+{
+  "about": "--prepare, an indicator row, which has no Update: says it would refuse, exit 0",
+  "run": {"cmd": "install", "args": ["--prepare", "ct-ind"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-ind", "label": "CT Ind", "source": "indicator"}],
+    "installed": {"ct-ind": "1.0-1"}
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {
+        "lastLine": "Would refuse: CT Ind has no Update here: omarchy update updates it when pacman or the AUR has its package, else update it the way you installed it"
+      }
+    ],
+    "calls": [
+      {"filter": "^sudo ", "count": 0},
+      {"filter": "^(?!uname -m$|git config |pacman -Q -- )", "count": 0}
+    ]
+  }
+}

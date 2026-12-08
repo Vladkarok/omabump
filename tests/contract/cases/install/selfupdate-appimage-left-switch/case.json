@@ -1,0 +1,49 @@
+{
+  "about": "--switch an app installed as its self-updating AppImage, with a staged copy an earlier Update left: refused, the copy kept and named with the command that removes it, the rest of the record not named",
+  "run": {"cmd": "install", "args": ["--switch", "ct-self"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-self",
+        "label": "CT Self",
+        "source": "repo",
+        "build": true,
+        "appImage": "~/.local/share/ct-self/Self.AppImage"
+      }
+    ],
+    "files": {
+      "$HOME/.local/share/ct-self/Self.AppImage": {"text": "#!/bin/sh\n: >\"$HOME/ran\"\n", "mode": "0755"},
+      "$STAGING": {"dir": true, "mode": "0755"},
+      "$STAGING/run.Self000001": {"dir": true, "mode": "0755"},
+      "$STAGING/run.Self000001/ct-self-old.pkg.tar": "",
+      "$ROOT/elsewhere.pkg.tar": "",
+      "$CACHE/staged-left/ct-self": "$STAGING/run.Self000001/ct-self-old.pkg.tar\n$ROOT/elsewhere.pkg.tar\n$STAGING/run.Gone000001/gone.pkg.tar\n"
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "output": [
+      {
+        "contains": "omabump: CT Self updates itself: open CT Self to update (it is installed as ~/.local/share/ct-self/Self.AppImage, which Omabump does not replace)\n"
+      },
+      {
+        "contains": "omabump: a stopped Update of the ct-self package left its staged copy in $STAGING/run.<RUN>/ct-self-old.pkg.tar, and no Update of CT Self will remove it now; remove it with: sudo rm -f -d -- $STAGING/run.<RUN>/ct-self-old.pkg.tar $STAGING/run.<RUN>\n"
+      },
+      {"notRegex": "left its staged copy[\\s\\S]*left its staged copy"}
+    ],
+    "calls": [{"filter": "^sudo ", "count": 0}, {"filter": "^makepkg ", "count": 0}],
+    "files": [
+      {"path": "$STAGING/run.Self000001/ct-self-old.pkg.tar", "exists": true},
+      {
+        "path": "$CACHE/staged-left/ct-self",
+        "lines": [
+          "$STAGING/run.<RUN>/ct-self-old.pkg.tar",
+          "$ROOT/elsewhere.pkg.tar",
+          "$STAGING/run.<RUN>/gone.pkg.tar"
+        ]
+      },
+      {"path": "$HOME/ran", "exists": false}
+    ]
+  }
+}

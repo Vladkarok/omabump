@@ -1,0 +1,59 @@
+{
+  "about": "no paths.json: --prepare stages in /var/cache/omabump and reads pacman's lock in pacman-conf's DBPath, whatever the environment says",
+  "run": {
+    "cmd": "install",
+    "args": ["--prepare", "ct-vendor"],
+    "env": {
+      "OMABUMP_TEST_STAGING_DIR": "$ROOT/envstaging",
+      "staging_dir": "$ROOT/envstaging",
+      "staging_owner": "$UID",
+      "pacman_lock": "$ROOT/envdb/db.lck"
+    }
+  },
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-vendor",
+        "label": "CT Vendor",
+        "source": "vendor-pkg",
+        "installed": ["ct-vendor", "ct-vendor-bin"],
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/ct-vendor/latest.yml"},
+        "vendorPkg": "https://vendor.example/ct-vendor/ct-vendor-{version}-1-x86_64.pkg.tar",
+        "checksum": "feed"
+      }
+    ],
+    "installed": {"ct-vendor": "1.0.0-1"},
+    "packages": {
+      "ct-vendor-2": {
+        "pkginfo": {"pkgname": "ct-vendor", "pkgver": "2.0.0-1", "conflict": ["ct-vendor-bin"]},
+        "install": "post_install() { echo hello; }\n"
+      }
+    },
+    "http": {
+      "https://vendor.example/ct-vendor/latest.yml": {
+        "latestYml": {
+          "package": "ct-vendor-2",
+          "version": "2.0.0",
+          "url": "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar"
+        }
+      },
+      "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar": {"package": "ct-vendor-2"}
+    },
+    "pathsJson": null,
+    "dbPath": "$SYS/confdb/",
+    "files": {"$SYS/confdb/db.lck": "", "$ROOT/envdb/db.lck": ""}
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {
+        "regex": "^(Would run: sudo pacman -U -- /var/cache/omabump/run\\.X{10}/ct-vendor-2\\.0\\.0-1-x86_64\\.pkg\\.tar \\(|Would refuse: /var/cache/omabump, where packages are staged)"
+      },
+      {"contains": "Would refuse while pacman's lock file $SYS/confdb/db.lck is there"}
+    ],
+    "output": [{"notContains": "$ROOT/envdb"}, {"notContains": "$ROOT/envstaging"}],
+    "calls": [{"filter": "^sudo ", "count": 0}],
+    "files": [{"path": "$ROOT/envstaging", "exists": false}]
+  }
+}

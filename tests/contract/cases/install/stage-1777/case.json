@@ -1,0 +1,51 @@
+{
+  "about": "a staging directory that can be written by accounts other than root (mode 1777): refused, saying what to do, nothing staged",
+  "run": {"cmd": "install", "args": ["ct-vendor"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-vendor",
+        "label": "CT Vendor",
+        "source": "vendor-pkg",
+        "installed": ["ct-vendor", "ct-vendor-bin"],
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/ct-vendor/latest.yml"},
+        "vendorPkg": "https://vendor.example/ct-vendor/ct-vendor-{version}-1-x86_64.pkg.tar",
+        "checksum": "feed"
+      }
+    ],
+    "installed": {"ct-vendor": "1.0.0-1"},
+    "packages": {
+      "ct-vendor-2": {
+        "pkginfo": {"pkgname": "ct-vendor", "pkgver": "2.0.0-1", "conflict": ["ct-vendor-bin"]},
+        "install": "post_install() { echo hello; }\n"
+      }
+    },
+    "http": {
+      "https://vendor.example/ct-vendor/latest.yml": {
+        "latestYml": {
+          "package": "ct-vendor-2",
+          "version": "2.0.0",
+          "url": "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar"
+        }
+      },
+      "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar": {"package": "ct-vendor-2"}
+    },
+    "files": {"$STAGING": {"dir": true, "mode": "1777"}},
+    "pacmanU": "yes"
+  },
+  "expect": {
+    "exit": 1,
+    "output": [
+      {
+        "contains": "omabump: $STAGING, where packages are staged for pacman, can be written by accounts other than root (mode 1777); nothing was staged. Remove it with: sudo rm -rf -- $STAGING (Update makes it again, root's)\n"
+      }
+    ],
+    "calls": [{"filter": "^sudo ", "count": 0}],
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-vendor 1.0.0-1"]},
+      {"path": "$STAGING", "entries": []},
+      {"path": "$STAGING", "mode": "1777"}
+    ]
+  }
+}
