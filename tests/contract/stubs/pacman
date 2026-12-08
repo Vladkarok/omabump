@@ -12,7 +12,11 @@
 #                 there, answers instead: yes, no, or hookfail (installs,
 #                 then fails as a failed hook does). Installing puts the
 #                 package in world/installed and takes out what it
-#                 declares a conflict with.
+#                 declares a conflict with (world/pacman-keep: leaves
+#                 them). A stop point (world/stop) on "pacman -U *"
+#                 fires once the prompt is printed.
+#   -Qp on a staged copy (under the staging directory): world/qp-staged
+#                 says what it prints instead, or "fail" for a failure
 # Any other call fails loudly with 99.
 # shellcheck source=_lib.sh
 source "$(dirname "$0")/_lib.sh"
@@ -36,9 +40,18 @@ case $1 in
       exit 1
     fi ;;
   -Qqo)
+    if [[ -f $W/owners-fail ]] && grep -qxF -- "$last" "$W/owners-fail"; then
+      echo "error: could not open file /var/lib/pacman/local/ALPM_DB_VERSION: Permission denied" >&2
+      exit 1
+    fi
     awk -F'\t' -v p="$last" '$1 == p { print $2; found = 1 } END { exit !found }' "$W/owners" 2>/dev/null \
       || { echo "error: No package owns $last" >&2; exit 1; } ;;
   -Qp)
+    if [[ -f $W/qp-staged && $last == "$(<"$W/staging")"/* ]]; then
+      [[ $(<"$W/qp-staged") != fail ]] || { echo "error: could not load package '$last'" >&2; exit 1; }
+      cat -- "$W/qp-staged"
+      exit 0
+    fi
     info=$(pkginfo "$last") || { echo "error: could not load package '$last'" >&2; exit 1; }
     echo "$(field pkgname "$info") $(field pkgver "$info")" ;;
   -Qip)
@@ -51,6 +64,7 @@ case $1 in
     name=$(field pkgname "$info") version=$(field pkgver "$info")
     echo "Packages (1) $name-$version"
     printf ':: Proceed with installation? [Y/n] '
+    stop_point before pacman "$@"
     answer=""
     [[ ! -f $W/pacman-u ]] || answer=$(<"$W/pacman-u")
     if [[ -z $answer ]]; then
@@ -62,7 +76,7 @@ case $1 in
     fi
     echo "$answer"
     [[ $answer == yes || $answer == hookfail ]] || exit 1
-    { echo "$name"; field conflict "$info" | sed 's/[<>=].*//'; } >"$W/drop"
+    { echo "$name"; [[ -f $W/pacman-keep ]] || field conflict "$info" | sed 's/[<>=].*//'; } >"$W/drop"
     awk 'NR == FNR { d[$1]; next } !($1 in d)' "$W/drop" "$W/installed" >"$W/installed.new" 2>/dev/null || true
     echo "$name $version" >>"$W/installed.new"
     mv -f -- "$W/installed.new" "$W/installed"

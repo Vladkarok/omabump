@@ -55,6 +55,27 @@ def norm(world, text):
     return re.sub(r"(/gnupg\.)[A-Za-z0-9_]{6,8}\b", r"\1<TMP>", world.normalize(text))
 
 
+SHA = re.compile(r"\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*[0-9])(?:[0-9a-f]{40}|[0-9a-f]{7,12})\b")
+
+
+def name_commits(snap):
+    """git commit ids, full (40) or short (7 to 12), named in the order
+    they first appear (<commit1>, ...), a short one as the full one it
+    starts: a commit of the plugin's own clone holds the scratch paths of
+    its paths.json, so its id differs between the two runs."""
+    names = {}
+    keys = ("calls", "stdout", "stderr", "home", "sys", "installed")
+    fulls = [m.group(0) for k in keys for m in SHA.finditer(snap.get(k) or "") if len(m.group(0)) == 40]
+
+    def name(m):
+        t = m.group(0)
+        full = t if len(t) == 40 else next((f for f in fulls if f.startswith(t)), t)
+        if full not in names:
+            names[full] = f"<commit{len(names) + 1}>"
+        return names[full]
+    return {k: SHA.sub(name, v) if isinstance(v, str) else v for k, v in snap.items()}
+
+
 def norm_status(text):
     return re.sub(r'^( *"(?:%s)": )"[^"]*"' % "|".join(TIMES), r'\1"<time>"', text, flags=re.M)
 
@@ -136,7 +157,7 @@ def main():
                     "home": tree(world, world.home),
                     "sys": tree(world, world.sys),
                     "installed": run_read(os.path.join(world.world, "installed"))}
-            results.append(snap)
+            results.append(name_commits(snap))
         lines = []
         for key in sorted(set(results[0]) | set(results[-1])):
             lines += diff(results[0].get(key), results[-1].get(key), key)

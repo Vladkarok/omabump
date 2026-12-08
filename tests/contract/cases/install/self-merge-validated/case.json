@@ -1,0 +1,62 @@
+{
+  "about": "Omabump's own Update, y at the terminal: the clone fast-forwarded to the release tag's commit, validated, the shell rescans and the panel refreshes",
+  "run": {"cmd": "install", "args": ["self:omabump"], "tty": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "realGit": true,
+    "gitRepos": {
+      "$PLUGIN": {
+        "origin": "https://github.com/vladkarok/omabump",
+        "files": {"a.txt": "one\n", "d/keep": "keep\n", ".gitignore": "__pycache__/\n*.log\n"},
+        "commits": [
+          {
+            "files": {"a.txt": "two\n", "c.txt": "new\n", "d/new": "new\n", "n/sub/f": "new\n", "b.log": "new\n"},
+            "force": ["b.log"],
+            "tag": "v99.0.0",
+            "message": "feat: the next release"
+          }
+        ],
+        "head": "HEAD~1"
+      }
+    },
+    "http": {
+      "https://github.com/vladkarok/omabump/releases/latest": {
+        "status": 302,
+        "redirect": "https://github.com/vladkarok/omabump/releases/tag/v99.0.0"
+      }
+    },
+    "commands": {
+      "git": [
+        {
+          "glob": "-C $PLUGIN fetch -q --no-tags origin -- refs/tags/v99.0.0",
+          "realArgs": ["-C", "$PLUGIN", "fetch", "-q", "--no-tags", ".", "--", "refs/tags/v99.0.0"]
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {"contains": "Commits after the installed "},
+      {"contains": " feat: the next release\n"},
+      {"lastLine": "Omabump is now 99.0.0. Restart the shell to load its new panel: omarchy restart shell"}
+    ],
+    "stderr": [{"contains": "Update Omabump to 99.0.0? [y/N] "}],
+    "calls": [
+      {
+        "inOrder": [
+          "git * merge -q --ff-only *",
+          "omarchy-plugin-validate $PLUGIN",
+          "omarchy-shell shell rescanPlugins"
+        ]
+      },
+      {"hasNot": "git * reset *"}
+    ],
+    "files": [
+      {"path": "$PLUGIN/a.txt", "equals": "two\n"},
+      {"path": "$PLUGIN/c.txt", "exists": true},
+      {"path": "$PLUGIN/n/sub/f", "exists": true},
+      {"path": "$PLUGIN/b.log", "exists": true}
+    ]
+  }
+}

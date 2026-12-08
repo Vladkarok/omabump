@@ -4,7 +4,9 @@
 # makes, --printsrcinfo prints the recipe's fields, and -sfC "builds" a
 # plain tar of a .PKGINFO (and .INSTALL when the recipe has an install=),
 # owned by root as under fakeroot, or by the "<uid>:<gid>" in
-# world/makepkg-owner. Any other call fails loudly with 99.
+# world/makepkg-owner; with world/makepkg-installs, what pacman has
+# installed is those lines once the build is done (omarchy update
+# installing the package meanwhile). Any other call fails loudly with 99.
 # shellcheck source=_lib.sh
 source "$(dirname "$0")/_lib.sh"
 log makepkg "$@"
@@ -29,6 +31,7 @@ case " $* " in
       for v in "${provides[@]}"; do echo "provides = $v"; done; } >"$d/.PKGINFO"
     [[ -z $install ]] || { cp "$install" "$d/.INSTALL"; files+=(.INSTALL); }
     owner=$(cat "$W/makepkg-owner" 2>/dev/null) || owner=0:0
-    bsdtar -cf "$file" --uid "${owner%:*}" --gid "${owner#*:}" -C "$d" "${files[@]}" ;;
+    bsdtar -cf "$file" --uid "${owner%:*}" --gid "${owner#*:}" -C "$d" "${files[@]}" || exit
+    [[ ! -f $W/makepkg-installs ]] || cp -- "$W/makepkg-installs" "$W/installed" ;;
   *) echo "makepkg stub: unexpected $*" >&2; exit 99 ;;
 esac
