@@ -56,6 +56,10 @@ Gemini 4 Neon's review gave 3 findings. Fixed: makepkg `-s` asks sudo with `-k`,
 
 Gemini 4 Neon's review gave 1 finding, fixed: `package_signature_ok` passed when awk returned no verdict, since only named bad verdicts refused. gpg's status lines went to awk as a here-string, which past 64 KiB needs a scratch file in `/tmp` that another account can fill. They now go through a pipe, and anything but a good verdict refuses.
 
+## Decisions on the review of eefe7e9 (2026-12-08)
+
+Gemini 4 Neon's review of the fix above found no way left for `package_signature_ok` to pass without a good, class `00`, trusted signature. Fixed: a `PACMAN_AUTH` whose sudo takes `-k` further along (`sudo -p "enter -k" %c`) now gets `-k` right after sudo too, since only the word after sudo counts; a `mktemp` failure in the signature check says so instead of blaming gpg; the tests now fail on the old code (awk that fails after a good verdict, status lines that reach awk other than through a pipe, `set -u` in your makepkg.conf, a `source` that fails). Not a bug, handled anyway: a plain-string `PACMAN_AUTH=sudo` was said to become `(sudo -k udo)`; bash 5.3 makes it an array before the assignment expands, so it gave `sudo -k`. It is made an array of one first all the same.
+
 ## Before filing a Verify
 
 1. Run `bash tests/run.sh sudo-surface`. A failure names the call; fix the code or the row.
