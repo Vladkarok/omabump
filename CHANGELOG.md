@@ -22,7 +22,7 @@ Fixed
 Removed
 
 - The bash checker (`bin/omabump-check-bash`), the fallback of 0.4.0, and the bash installer with `bin/omabump-common` and `bin/omabump-prompt`.
-- The panel's reading of `status.json` rows a checker of 0.1.17 or earlier wrote, without `section` or `switchRoute`: until the next check rewrites the file, such a row shows among the desktop apps, with no Switch.
+- The panel's reading of `status.json` rows a checker of 0.1.17 or earlier wrote, without `switchRoute`: until the next check rewrites the file, such a row offers no Switch.
 
 ## 0.4.0 (2026-12-08)
 

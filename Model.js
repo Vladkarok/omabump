@@ -1146,11 +1146,14 @@ function selfRowShown(app) {
 }
 
 // The row's section: "desktop", "cli" (a CLI tool, of pacman or mise) or
-// "plugin" (Omabump itself), the checker's section (lib/omabump/rules.py);
-// "desktop" for a row with none it knows.
+// "plugin" (Omabump itself). As route_section in lib/omabump/apps.py reads
+// it, which decides the rows a check counts: the one the row names, else
+// its source's, else desktop.
 var rowSections = ["desktop", "cli", "plugin"]
 function rowSection(app) {
-  return app && rowSections.indexOf(app.section) !== -1 ? app.section : "desktop"
+  if (!app) return "desktop"
+  if (rowSections.indexOf(app.section) !== -1) return app.section
+  return app.source === "mise" ? "cli" : app.source === "self" ? "plugin" : "desktop"
 }
 
 // The panel's rows by section (Panel.qml's three Repeaters): desktop apps,

@@ -983,13 +983,13 @@ test("panelLayout: no rows, and a QVariantList of rows", () => {
     { desktop: ["b"], cli: ["mise:a"], plugin: [], rows: ["b", "mise:a"], offsets: { desktop: 0, cli: 1, plugin: 2 } })
 })
 
-test("rowSection: the row's section field; desktop for a row with none it knows", () => {
+test("rowSection: the row's section field, else its source's, as route_section", () => {
   same([row({}), row({ source: "vendor-pkg" }), row({ source: "indicator" }), row({ source: "mise" }), self({})]
     .map(app => m.rowSection(app)), ["desktop", "desktop", "desktop", "cli", "plugin"])
   same([row({ section: "cli" }), row({ source: "mise", section: "desktop" }), self({ section: "plugin" }),
     row({ source: "mise", section: "elsewhere" }), row({ source: "mise", section: 1 }),
-    row({ source: "self", section: undefined }), null].map(app => m.rowSection(app)),
-    ["cli", "desktop", "plugin", "desktop", "desktop", "desktop", "desktop"])
+    row({ source: "self", section: undefined }), row({ source: "other", section: undefined }), null]
+    .map(app => m.rowSection(app)), ["cli", "desktop", "plugin", "cli", "cli", "plugin", "desktop", "desktop"])
 })
 
 test("panelLayout: by the rows' section field when they have one", () => {
