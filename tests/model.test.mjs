@@ -933,7 +933,7 @@ test("iconPath: the light twin on a light surface, nothing unsafe", () => {
     ["assets/codex.svg", "assets/codex-light.svg", "", ""])
 })
 
-// Panel.qml calls luminance and clamp itself; no other function here does.
+// The QML calls luminance and clamp itself; no other function here does.
 test("luminance: black is 0, white is 1", () => {
   same([m.luminance({ r: 0, g: 0, b: 0 }), m.luminance({ r: 1, g: 1, b: 1 }), m.luminance({ r: 0.5, g: 0.5, b: 0.5 }) < 0.5], [0, 1, true])
 })
@@ -1155,7 +1155,7 @@ test("tooltipText: the bar icon's tooltip and IPC status", () => {
 // Where keys are used: Model.js picks most of them, the QML the labels,
 // and the checker (lib/omabump) the notes it writes parts for and the
 // notifications.
-const keySources = ["Model.js", "Main.qml", "Panel.qml", "Translator.qml", "Strings.qml",
+const keySources = ["Model.js", ...fs.readdirSync(root).filter(f => f.endsWith(".qml")).sort(),
   ...fs.readdirSync(path.join(root, "lib/omabump")).filter(f => f.endsWith(".py")).sort().map(f => `lib/omabump/${f}`)]
   .map(f => [f, fs.readFileSync(path.join(root, f), "utf8")])
 const english = catalog("en")

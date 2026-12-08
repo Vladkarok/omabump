@@ -2,8 +2,12 @@
 # Sourced by tests/run.sh: where Main.qml or Model.js repeats a rule of the
 # checker (lib/omabump), the two must agree. The QML itself needs a shell to run, so these
 # run the command lines Model.js builds for it, or read it; tests/model.sh
-# runs Model.js under node, and the panel's pointer test runs offscreen
+# runs Model.js under node, and qmllint and the panel's pointer test run
 # below.
+
+# The widget's QML: Panel.qml (the entry point), the parts it is drawn
+# with, Main.qml (the checker's side) and the translator.
+qml_files=("$root"/*.qml)
 
 # --- the checker's protocol, run ------------------------------------------------
 
@@ -273,9 +277,10 @@ check "Model.js reads them" grep -q 'app.releaseNotesVersion' "$root/Model.js"
 check "and the changelog field" grep -q 'app.releaseNotesChangelog === true' "$root/Model.js"
 check "Panel.qml closes only once the browser has the link" grep -q '^    if (Qt.openUrlExternally(url)) {$' "$root/Panel.qml"
 check "the release notes button gives way to two of Update, Build now and Switch" \
-  grep -q 'appRow.hasNotes && appRow.textButtons < 2$' "$root/Panel.qml"
+  grep -q 'appRow.hasNotes && appRow.textButtons < 2$' "$root/AppRow.qml"
 check "and Panel.qml opens only the link Model.notesUrl takes" grep -q '^    var url = Model.notesUrl(app)$' "$root/Panel.qml"
-refuse "Panel.qml opens no other link" grep -qE 'openUrlExternally\((app|root|appRow)\.' "$root/Panel.qml"
+same "and the panel opens no other link" "Panel.qml:1" \
+  "$(grep -c 'openUrlExternally' "${qml_files[@]}" | grep -v ':0$' | sed "s|^$root/||" | paste -sd' ')"
 if command -v node >/dev/null 2>&1; then
   notes_samples=(https://ex.com https://ex.com:8443/a?b=1\&c=2#d https://github.com/o/r/releases/tag/v1.2%2B3
     https://github.com/MoonshotAI/kimi-code/releases/tag/@moonshot-ai/kimi-code@2.9.1 https://ex.com/%2e
@@ -293,23 +298,86 @@ if command -v node >/dev/null 2>&1; then
 fi
 
 # A row without Update has no action at all: the panel starts no agent.
-refuse "the widget starts no coding agent" grep -qE 'omarchy-agent' "$root/Main.qml" "$root/Panel.qml"
+refuse "the widget starts no coding agent" grep -qE 'omarchy-agent' "${qml_files[@]}"
 
 # The widget reads states from status.json's fields, never from the
 # checker's wording: no "Update check skipped" prefix for unchecked, no
 # pattern that strips a switch clause out of a note.
 refuse "the widget recognises no state by the checker's wording" \
   grep -qE 'Update check skipped|\(Update switches\|switch\)|(Update switches|switch) to "\)' \
-  "$root/Main.qml" "$root/Panel.qml" "$root/Model.js"
+  "${qml_files[@]}" "$root/Model.js"
 
 # Every Model.x the QML reads is a function or value Model.js defines: a
 # typo would show only as a binding error in the shell's log.
 model_missing=$(comm -23 \
-  <(grep -ho 'Model\.[A-Za-z]*' "$root/Main.qml" "$root/Panel.qml" "$root/Translator.qml" | grep -vx 'Model\.js' \
+  <(grep -ho 'Model\.[A-Za-z]*' "${qml_files[@]}" | grep -vx 'Model\.js' \
     | sed 's/^Model\.//' | sort -u) \
   <(sed -n 's/^function \([A-Za-z]*\)(.*/\1/p; s/^var \([A-Za-z]*\) = .*/\1/p' "$root/Model.js" | sort -u) | paste -sd' ')
-same "Main.qml, Panel.qml and Translator.qml read only what Model.js defines" "" "$model_missing"
+same "the QML reads only what Model.js defines" "" "$model_missing"
 check "and they read some" grep -q 'Model\.tooltipText(' "$root/Panel.qml"
+
+# Panel.qml hands its parts (PanelHeader, AppList, AppRow, SettingsView,
+# ...) what they read as properties and hears back by their signals: no
+# other file reaches an object of Panel.qml by its id, which would bind it
+# to that one parent. The ids each file declares are its own, and a
+# catalog key in quotes ("panel.empty") names no id. An id is one on its
+# own line or inline ({ id: scrollBar; ... }).
+qml_ids() { grep -oE '\bid: *[A-Za-z_][A-Za-z0-9_]*' "$1" | sed 's/^id: *//' | sort -u; }
+reached=""
+for f in "${qml_files[@]}"; do
+  [[ $f == "$root/Panel.qml" ]] && continue
+  for id in $(comm -23 <(qml_ids "$root/Panel.qml") <(qml_ids "$f")); do
+    grep -v '^ *//' "$f" | grep -qE "(^|[^A-Za-z0-9_.\"])$id\.[A-Za-z]" && reached+=" ${f##*/}:$id"
+  done
+done
+same "no other QML file reaches an object of Panel.qml by its id" "" "${reached# }"
+check "and Panel.qml has the ids it asks about" test "$(qml_ids "$root/Panel.qml" | wc -l)" -gt 10
+
+# --- the QML, linted -------------------------------------------------------------
+
+# qmllint (Qt 6's, from qt6-declarative) reads every QML file of the
+# widget: each must parse. With Omarchy's shell here, its qs.Commons and
+# qs.Ui on the import path as the shell names them, each must also resolve
+# every type, name and member it reads, but the members of Style's groups
+# (Style.font.body), which qmllint sees as bare QObjects, and the colour
+# roles PanelLook.qml and RowCard.qml ask for before they read them
+# (Color.warning, Color.tooltip), which an older shell lacks. CI has no
+# Omarchy, so there only the parse is checked.
+qml_lint=$(command -v /usr/lib/qt6/bin/qmllint || command -v qmllint6 || true)
+if [[ -z $qml_lint ]]; then
+  if [[ ${GITHUB_ACTIONS:-} == true ]]; then
+    fail "QML is linted on CI" "qmllint is not installed"
+  else
+    echo "SKIP - QML lint: qmllint is not installed (qt6-declarative)"
+  fi
+else
+  shell_dir=${OMARCHY_PATH:-/usr/share/omarchy}/shell
+  lint_imports=()
+  if [[ -f $shell_dir/Ui/qmldir && -f $shell_dir/Commons/qmldir ]]; then
+    mkdir -p "$scratch/qml-imports"
+    ln -sfn "$shell_dir" "$scratch/qml-imports/qs"
+    lint_imports=(-I "$scratch/qml-imports")
+  else
+    echo "SKIP - QML resolved against Omarchy's shell: no shell at $shell_dir"
+  fi
+  (cd "$root" && timeout 300 "$qml_lint" "${lint_imports[@]}" \
+    --json "$scratch/qmllint.json" "${qml_files[@]##*/}" </dev/null >/dev/null 2>&1)
+  for f in "${qml_files[@]}"; do
+    name=${f##*/}
+    # lint_found <jq condition on a warning>: those of this file.
+    lint_found() {
+      jq -r --arg f "$name" ".files[]? | select(.filename == \$f) | .warnings[] | select($1)
+        | \"\(.line):\(.column) \(.id) \(.message | split(\"\n\")[0])\"" "$scratch/qmllint.json" 2>/dev/null | paste -sd';'
+    }
+    check "QML: qmllint read $name" jq -e --arg f "$name" "any(.files[]; .filename == \$f)" "$scratch/qmllint.json"
+    same "QML: $name parses" "" "$(lint_found '.id == "syntax"')"
+    if (( ${#lint_imports[@]} )); then
+      same "QML: $name resolves what it reads" "" "$(lint_found '.id != "block-scope-var-declaration"
+        and (.id != "missing-property" or (.message
+          | test("on type \"QObject\"$|^Member \"(warning|tooltip)\" not found on type \"Color\"$") | not))')"
+    fi
+  done
+fi
 
 # --- the cursor under the pointer, in Qt ---------------------------------------
 

@@ -54,7 +54,7 @@ Item {
     }
     onRowIndexChanged: noteCursorPkg()
 
-    // A hover over row index, at (x, y) in its MouseArea: Panel.qml's
+    // A hover over row index, at (x, y) in its MouseArea: AppRow.qml's
     // rowMouse.onPositionChanged.
     function rowHover(area, index, x, y) {
       win.rowHovers++
