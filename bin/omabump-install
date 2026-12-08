@@ -327,8 +327,12 @@ clear_staged_left() {
       keep+=("$p")
     elif (( prepare )); then
       echo "Would run: $(unstage_cmd "$p") (the staged copy a stopped run left, then its directory)"
-    # -k: this sudo neither uses nor leaves a cached credential, so the
-    # recipe code and downloads that come next cannot run sudo on it.
+    # -k: this sudo ignores a cached credential and caches none of its own,
+    # so it adds nothing the recipe code and downloads that come next could
+    # reuse. It does not remove one cached before the run (a sudo you ran in
+    # this terminal shortly before): sudo -k with a command leaves that
+    # alone, and only sudo_forget, once the run's own sudo calls are done, or
+    # sudo's own timeout drops it.
     elif run_unlocked sudo -k rm -f -d -- "$p" "${p%/*}"; then
       echo "Removed the staged copy a stopped run left: $p"
     else
@@ -430,12 +434,13 @@ elif [[ -r $HOME/.makepkg.conf ]]; then
 fi
 unset c
 # makepkg -s asks sudo for build dependencies before the build runs the
-# recipe's code: -k, so that sudo neither uses nor leaves a cached
-# credential that code could reuse. A sudo of yours gets -k too; doas, run0
-# and other values stay as you set them, as does makepkg's own choice when
-# there is no sudo. A plain string is one word to makepkg, as an array of
-# one is; -k goes right after sudo unless it is there already (sudo takes
-# it twice).
+# recipe's code: -k, so that this sudo ignores a cached credential and
+# caches none of its own for that code to reuse (one you cached before the
+# run stays: -k with a command does not remove it). A sudo of yours gets
+# -k too; doas, run0 and other values stay as you set them, as does
+# makepkg's own choice when there is no sudo. A plain string is one word
+# to makepkg, as an array of one is; -k goes right after sudo unless it is
+# there already (sudo takes it twice).
 if [[ -n ${PACMAN_AUTH-} && $(declare -p PACMAN_AUTH) != "declare -a"* ]]; then
   PACMAN_AUTH=("$PACMAN_AUTH")
 fi
@@ -1030,7 +1035,8 @@ build_and_install() {
 
   started=1
   # -s installs missing build dependencies with sudo -k pacman -S --asdeps
-  # (-k from write_download_policy: nothing cached for the build's code);
+  # (-k from write_download_policy: it caches no credential of its own for
+  # the build's code, though one cached before the run stays);
   # without --noconfirm pacman asks for those too. Signed sources are
   # verified against the recipe's own keys alone (build_keyring).
   mkpkg -sfC
