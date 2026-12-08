@@ -730,16 +730,8 @@ function latestTone(app, quiet) {
 
 // Whether the row's route installs a package by the row's pkg, and so can
 // replace one installed under another name: the checker's switchRoute
-// (route_table in bin/omabump-common). A row a checker of 0.1.17 or
-// earlier wrote has no such field; the routes of then that could are
-// omarchy and vendor-pkg (and repo, as route_table has it now, which no
-// such row names). A shim for such a status.json, which the next check
-// replaces: it can go once no 0.1.17 is expected to be upgraded from.
-function switchRoute(app) {
-  if (!app) return false
-  if (typeof app.switchRoute === "boolean") return app.switchRoute
-  return app.source === "omarchy" || app.source === "repo" || app.source === "vendor-pkg"
-}
+// (the route table's switch fact, lib/omabump/apps.py).
+function switchRoute(app) { return !!app && app.switchRoute === true }
 
 // Installed under another package name at a version the canonical package
 // matches (the checker's switchable): Switch replaces it.
@@ -1153,15 +1145,12 @@ function selfRowShown(app) {
   return !!app && rowSection(app) === "plugin" && (app.updateAvailable === true || String(app.error || "") !== "")
 }
 
-// The row's section: "desktop", "cli" (a CLI tool, of pacman or mise) or "plugin" (Omabump
-// itself), the checker's section (route_table in bin/omabump-common). A
-// row a checker of 0.1.17 or earlier wrote has no such field, and its
-// source says it.
+// The row's section: "desktop", "cli" (a CLI tool, of pacman or mise) or
+// "plugin" (Omabump itself), the checker's section (lib/omabump/rules.py);
+// "desktop" for a row with none it knows.
 var rowSections = ["desktop", "cli", "plugin"]
 function rowSection(app) {
-  if (!app) return "desktop"
-  if (rowSections.indexOf(app.section) !== -1) return app.section
-  return app.source === "mise" ? "cli" : app.source === "self" ? "plugin" : "desktop"
+  return app && rowSections.indexOf(app.section) !== -1 ? app.section : "desktop"
 }
 
 // The panel's rows by section (Panel.qml's three Repeaters): desktop apps,

@@ -127,7 +127,6 @@ class LocalRows:
         if not jqlike.truthy(vendor):
             vendor = prev.get("latest") if prev.get("versionFrom") == "feed" else ""
         p_vendor = jqlike.tostring(vendor).split("\n", 1)[0]
-        p_vendor_known = "vendorVersion" in prev or prev.get("versionFrom") != "repo"
         p_note = _t(prev.get("note"))
         p_ahead = prev.get("ahead") is True
         p_build_note = _t(prev.get("buildNote"))
@@ -231,9 +230,6 @@ class LocalRows:
                 why = f"{pkg} {installed} is not checked yet"
             elif r.ahead and not p_ahead:
                 why = f"{pkg} {installed} is behind the vendor's {r.vendor_version} again"
-            elif not p_vendor_known and not r.update:
-                why = (f"{pkg} reached {p_latest}, the newest Omarchy's repo had; the vendor's newest is not "
-                       "known here")
             return row, why
 
         update = bool(p_latest) and row_newer(p_latest, installed, p_from)

@@ -44,13 +44,22 @@ function cardText(c) {
   return out
 }
 
-// A row as bin/omabump-check writes it.
+// A row as bin/omabump-check writes it: section and switchRoute as its
+// route table has them for the row's source (ROUTES in lib/omabump/apps.py),
+// unless the fields say otherwise.
+const routeFields = {
+  repo: ["desktop", true], "vendor-pkg": ["desktop", true], indicator: ["desktop", false],
+  mise: ["cli", false], self: ["plugin", false]
+}
 function row(fields) {
+  const source = fields && "source" in fields ? fields.source : "repo"
+  const route = routeFields[source] || ["desktop", false]
   return Object.assign({
     pkg: "app", label: "App", source: "repo", installedName: "app", installed: "1.0.0-1",
     latest: "1.0.0", versionFrom: "feed", updateAvailable: false, installable: true, error: "", note: "",
     stale: false, switchable: false, skipped: false, skipEnded: "",
-    unchecked: false, held: false, omarchyUpdate: false, blocked: false, selfUpdating: false, icon: "", iconLight: ""
+    unchecked: false, held: false, omarchyUpdate: false, blocked: false, selfUpdating: false, icon: "", iconLight: "",
+    section: route[0], switchRoute: route[1]
   }, fields)
 }
 // QML hands lists over as QVariantList: indexable, with a length, not an Array.
@@ -563,7 +572,8 @@ test("switchClause: Update switches when newer, switch at the same version", () 
 })
 
 test("switchClause: none for mise, an indicator, no install path, the same name or nothing to switch", () => {
-  same([m.switchClause(tr, Object.assign({}, renamed, { source: "mise" })), m.switchClause(tr, Object.assign({}, renamed, { source: "indicator" })),
+  same([m.switchClause(tr, Object.assign({}, renamed, { source: "mise", switchRoute: false })),
+    m.switchClause(tr, Object.assign({}, renamed, { source: "indicator", switchRoute: false })),
     m.switchClause(tr, Object.assign({}, renamed, { installable: false })), m.switchClause(tr, Object.assign({}, renamed, { installedName: "chatgpt" })),
     m.switchClause(tr, Object.assign({}, sameVersion, { switchable: false })), m.switchClause(tr, null)], ["", "", "", "", "", ""])
 })
@@ -973,13 +983,13 @@ test("panelLayout: no rows, and a QVariantList of rows", () => {
     { desktop: ["b"], cli: ["mise:a"], plugin: [], rows: ["b", "mise:a"], offsets: { desktop: 0, cli: 1, plugin: 2 } })
 })
 
-test("rowSection: the row's section field, else its source's (a 0.1.17 row has none)", () => {
-  same([row({}), row({ source: "vendor-pkg" }), row({ source: "indicator" }), row({ source: "mise" }), self({}),
-    row({ source: "other" }), row({ source: undefined }), row({ source: "repo" })].map(app => m.rowSection(app)),
-    ["desktop", "desktop", "desktop", "cli", "plugin", "desktop", "desktop", "desktop"])
+test("rowSection: the row's section field; desktop for a row with none it knows", () => {
+  same([row({}), row({ source: "vendor-pkg" }), row({ source: "indicator" }), row({ source: "mise" }), self({})]
+    .map(app => m.rowSection(app)), ["desktop", "desktop", "desktop", "cli", "plugin"])
   same([row({ section: "cli" }), row({ source: "mise", section: "desktop" }), self({ section: "plugin" }),
-    row({ source: "mise", section: "elsewhere" }), row({ source: "mise", section: 1 }), null].map(app => m.rowSection(app)),
-    ["cli", "desktop", "plugin", "cli", "cli", "desktop"])
+    row({ source: "mise", section: "elsewhere" }), row({ source: "mise", section: 1 }),
+    row({ source: "self", section: undefined }), null].map(app => m.rowSection(app)),
+    ["cli", "desktop", "plugin", "desktop", "desktop", "desktop", "desktop"])
 })
 
 test("panelLayout: by the rows' section field when they have one", () => {
@@ -991,15 +1001,13 @@ test("panelLayout: by the rows' section field when they have one", () => {
   })
 })
 
-test("switchRoute: the row's field, else omarchy and vendor-pkg (a 0.1.17 row has none)", () => {
+test("switchRoute: the row's field, true alone", () => {
   same([row({}), row({ source: "vendor-pkg" }), row({ source: "indicator" }), row({ source: "mise" }), self({}),
-    row({ switchRoute: false }), row({ source: "mise", switchRoute: true }), null, row({ source: "omarchy" })]
-    .map(app => m.switchRoute(app)), [true, true, false, false, false, false, true, false, true])
-  // A field that is not a boolean is no answer: the source decides, against
-  // what the value would say coerced.
-  same([row({ source: "mise", switchRoute: "yes" }), row({ source: "mise", switchRoute: 1 }),
-    row({ switchRoute: 0 }), row({ switchRoute: "" }), row({ source: "vendor-pkg", switchRoute: null })]
-    .map(app => m.switchRoute(app)), [false, false, true, true, true])
+    row({ switchRoute: false }), row({ source: "mise", switchRoute: true }), null]
+    .map(app => m.switchRoute(app)), [true, true, false, false, false, false, true, false])
+  // Not true is no: the source decides nothing, and nothing is coerced.
+  same([row({ switchRoute: "yes" }), row({ switchRoute: 1 }), row({ switchRoute: undefined }),
+    row({ source: "vendor-pkg", switchRoute: null })].map(app => m.switchRoute(app)), [false, false, false, false])
 })
 
 test("switchClause: by the row's switchRoute when it has one", () => {

@@ -76,7 +76,7 @@ else
     # omarchy-pkgs: its error counts while one of them is not muted.
     local a='{"pkg": "a", "source": "repo", "ahead": true, "error": ""}' b='{"pkg": "b", "source": "repo", "ahead": true, "error": ""}'
     local s='{"pkg": "s", "source": "repo", "selfUpdating": true, "error": ""}'
-    local m='{"pkg": "mise:m", "source": "mise", "error": ""}' v='{"pkg": "v", "source": "vendor-pkg", "error": ""}'
+    local m='{"pkg": "mise:m", "source": "mise", "section": "cli", "error": ""}' v='{"pkg": "v", "source": "vendor-pkg", "error": ""}'
     local r='{"pkg": "r", "source": "repo", "section": "cli", "error": ""}'
     local rows="[$a, $b, $s, $m, $v, $r]" perr='"omarchyPkgs": {"error": "Could not fetch omarchy-pkgs"}'
     jq -c --argjson rows "$rows" '.file.apps //= $rows' <<EOF
@@ -159,8 +159,8 @@ EOF
   # rows while Show CLI tools is off, as Model.parseStatus does. An array
   # row is the one difference: an object to JavaScript, so parseStatus keeps
   # it (no checker writes one, and it counts toward no failure, above).
-  model_rows_doc='{"apps": [{"pkg": "a", "source": "repo"}, {"pkg": "mise:m", "source": "mise"}, 7, null, "x", [],
-    {"pkg": "s", "source": "repo", "selfUpdating": true}, {"pkg": "n"}, {"pkg": "mise:o", "source": "mise"}]}'
+  model_rows_doc='{"apps": [{"pkg": "a", "source": "repo"}, {"pkg": "mise:m", "source": "mise", "section": "cli"}, 7, null, "x", [],
+    {"pkg": "s", "source": "repo", "selfUpdating": true}, {"pkg": "n"}, {"pkg": "mise:o", "source": "mise", "section": "cli"}]}'
   for model_mise in 1 0; do
     same "status_apps lists the rows Model.parseStatus lists, Show CLI tools $model_mise, an array row aside" \
       "$(jq -c --argjson s "$model_mise" '[., $s == 1]' <<<"$model_rows_doc" | py_call statusApps)" \

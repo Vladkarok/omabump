@@ -114,9 +114,7 @@ def row_order(rows, order):
 
 
 def row_unread(r):
-    if "unread" in r:
-        return r.get("unread") is True
-    return r.get("unchecked") is True and r.get("note") == "Not checked yet"
+    return r.get("unread") is True
 
 
 def status_apps(doc, mise):
