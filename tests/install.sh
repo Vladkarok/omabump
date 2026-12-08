@@ -157,6 +157,10 @@ case "$*" in
     is_run "$dest" && [[ ${*: -2:1} == "$dest"/* && ${*: -2:1} != "$dest"/*/* ]] || refuse "$@"
     [[ -z ${STUB_SUDO_RM:-} ]] || signal_installer "$STUB_SUDO_RM"
     exec rm -f -d -- "${@: -2}" ;;
+  # -k: the recorded copy of a stopped run, which caches no credential.
+  "-k rm -f -d -- $dest/"*" $dest")
+    is_run "$dest" && [[ ${*: -2:1} == "$dest"/* && ${*: -2:1} != "$dest"/*/* ]] || refuse "$@"
+    exec rm -f -d -- "${@: -2}" ;;
   "-n rm -f -d -- $dest/"*" $dest")
     is_run "$dest" && [[ ${*: -2:1} == "$dest"/* && ${*: -2:1} != "$dest"/*/* ]] || refuse "$@"
     [[ ${STUB_SUDO_N:-} != fail ]] || { echo "sudo: a password is required" >&2; exit 1; }
@@ -334,6 +338,9 @@ staging_empty() { [[ -z $(find "$istaging" -mindepth 1 2>/dev/null | head -n1) ]
 # rm_staged <copy>: the sudo rm that removes a staged copy, then its run
 # directory.
 rm_staged() { echo "rm -f -d -- $1 ${1%/*}"; }
+# rm_left <copy>: the sudo arguments that remove a copy a stopped run
+# recorded, without using or caching a credential.
+rm_left() { echo "-k rm -f -d -- $1 ${1%/*}"; }
 # left_copy <run dir name> <file>: a copy a stopped run left, in the test
 # staging directory (0755, as a real one is), printed.
 left_copy() {
@@ -750,7 +757,7 @@ says "install, TERM while sudo asks: the message names the directory and the cop
   "omabump: sudo was still making the staging directory ${vstaged%/*} or copying the package to $vstaged, so they may appear there; once sudo has ended, remove them with: sudo $(rm_staged "$vstaged") (the next Update of Test App removes it too)"
 : >"$ilog/calls"
 STUB_PACMAN_U=no inst testapp
-calls "install, after a run stopped while sudo asked: the directory it left is removed" "sudo $(rm_staged "$vstaged")"
+calls "install, after a run stopped while sudo asked: the directory it left is removed" "sudo $(rm_left "$vstaged")"
 says "install, after a run stopped while sudo asked: and says so" "Removed the staged copy a stopped run left: $vstaged"
 check "install, after a run stopped while sudo asked: nothing left" staging_empty
 check "install, after a run stopped while sudo asked: nor recorded" test ! -e "$ileft/testapp"
@@ -823,7 +830,7 @@ no_call "install --prepare: without sudo" 'sudo rm'
 check "install --prepare: the record stays" test -f "$ileft/testapp"
 : >"$ilog/calls"
 STUB_PACMAN_U=no inst testapp
-same "install, after a stopped run: its copy is removed first, then its directory" "sudo $(rm_staged "$vstaged")" "$(grep -m1 '^sudo ' "$ilog/calls")"
+same "install, after a stopped run: its copy is removed first, then its directory" "sudo $(rm_left "$vstaged")" "$(grep -m1 '^sudo ' "$ilog/calls")"
 says "install, after a stopped run: and says so" "Removed the staged copy a stopped run left: $vstaged"
 check "install, after a stopped run: the record goes" test ! -e "$ileft/testapp"
 check "install, after a stopped run: no staged copy or run directory left, its own or the stopped run's" staging_empty
@@ -882,7 +889,23 @@ inst_env=("${inst_env[@]:0:${#inst_env[@]}-1}")
 says "install, the staging directory not root's: the recorded copy named, not removed" "omabump: not removing $vstaged"
 same "install, the staging directory not root's: the record stays for the Update after it is fixed" "$vstaged" "$(cat "$ileft/testapp" 2>&1)"
 STUB_PACMAN_U=no inst testapp
-same "install, once the staging directory is fine: the recorded copy goes first" "sudo $(rm_staged "$vstaged")" "$(grep -m1 '^sudo ' "$ilog/calls")"
+same "install, once the staging directory is fine: the recorded copy goes first" "sudo $(rm_left "$vstaged")" "$(grep -m1 '^sudo ' "$ilog/calls")"
+
+# A copy 0.3.6 recorded directly in the staging directory: named with a
+# command only while that directory is root's alone.
+fresh 'testapp 1.0.0-1'
+mkdir -p "$ileft" "$istaging"
+: >"$istaging/old.pkg.tar"
+printf '%s\n' "$istaging/old.pkg.tar" >"$ileft/testapp"
+inst_env+=(STUB_STAGING_OWNER=$(( $(id -u) + 1 )))
+STUB_PACMAN_U=no inst testapp
+inst_env=("${inst_env[@]:0:${#inst_env[@]}-1}")
+no_call_out "install, a 0.3.6 copy, the staging directory not root's: no command offered for it" "sudo rm -f -- $istaging/old.pkg.tar"
+mkdir -p "$ileft"
+printf '%s\n' "$istaging/old.pkg.tar" >"$ileft/testapp"
+STUB_PACMAN_U=no inst testapp
+says "install, a 0.3.6 copy, the staging directory fine: named with its command" "remove it with: sudo rm -f -- $istaging/old.pkg.tar"
+rm -f "$istaging/old.pkg.tar"
 
 # Before anything else the route does: an Update that finds nothing newer
 # to install, so stages nothing, removes the copy all the same, before it
@@ -893,7 +916,7 @@ vstaged=$(left_copy run.Left000001 "$vpkg")
 printf '%s\n' "$vstaged" >"$ileft/testapp"
 inst testapp
 says "install, nothing newer: says so" 'Test App 2.0.0-1 is already installed; nothing to do.'
-same "install, nothing newer: a recorded copy is removed before the feed is read" "sudo $(rm_staged "$vstaged")" \
+same "install, nothing newer: a recorded copy is removed before the feed is read" "sudo $(rm_left "$vstaged")" \
   "$(grep -m1 -e '^sudo ' -e '^curl ' "$ilog/calls")"
 check "install, nothing newer: the copy and its directory are gone" staging_empty
 check "install, nothing newer: and so is the record" test ! -e "$ileft/testapp"
@@ -985,7 +1008,7 @@ vstaged=$(left_copy run.Left000001 "$vpkg")
 printf '%s\n' "$vstaged" >"$ileft/testapp"
 inst --switch testapp
 says "install, a refused --switch: says why" 'Test App is not installed under another name; nothing to switch'
-calls "install, a refused --switch: a recorded copy is removed all the same" "sudo $(rm_staged "$vstaged")"
+calls "install, a refused --switch: a recorded copy is removed all the same" "sudo $(rm_left "$vstaged")"
 check "install, a refused --switch: the copy and its directory are gone" staging_empty
 check "install, a refused --switch: and so is the record" test ! -e "$ileft/testapp"
 inst --prepare --switch testapp
@@ -1013,7 +1036,7 @@ printf '%s\n' "$it/victim" "$istaging/../victim" "$istaging/.." "$istaging/run.D
 STUB_PACMAN_U=no inst testapp
 vstaged=$(staged_in_run "$vpkg")
 same "install, a record of paths that are no run's copy: only the run's own copy reaches sudo rm" "$(rm_staged "$vstaged")" \
-  "$(sed -n 's/^sudo \(rm .*\)/\1/p' "$ilog/calls")"
+  "$(sed -n 's/^sudo \(-k \)\{0,1\}\(rm .*\)/\2/p' "$ilog/calls")"
 no_call "install, a record naming files outside the staging directory: never passed to sudo" 'victim'
 for f in "$it/victim" "$it/run.Else000001/x.pkg.tar" "$istaging/run.Nest000001/sub/x.pkg.tar" "$istaging/run.short/x.pkg.tar" \
   "$istaging/run.Dots000001/.x.pkg.tar" "$istaging/oldstyle.pkg.tar" "$istaging/run.Semi000001/x;id.pkg.tar"; do

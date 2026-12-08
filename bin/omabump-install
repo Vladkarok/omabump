@@ -287,9 +287,11 @@ clear_staged_left() {
   local p bad lines=() keep=()
   [[ -f $staged_left ]] || return 0
   mapfile -t lines <"$staged_left"
+  # A command is offered only for a $staging_dir root alone can change.
+  root_dir_why_not "$staging_dir" >/dev/null || lines=()
   for p in "${lines[@]}"; do
     [[ ${p%/*} == "$staging_dir" && ${p##*/} == [!.]* && -f $p && ! -L $p ]] || continue
-    echo "omabump: an older Omabump left a staged copy in $p, which this one does not remove; remove it with: sudo rm -f -- $(printf %q "$p")" >&2
+    echo "omabump: an older Omabump left a staged copy in $(printf %q "$p"), which this one does not remove; remove it with: sudo rm -f -- $(printf %q "$p")" >&2
   done
   for p in "${lines[@]}"; do
     [[ ${p%/*/*} == "$staging_dir" && ${p%/*} =~ /run\.[A-Za-z0-9]{10}$ && ! ${p##*/} =~ $staging_name_re && ${p##*/} == [!.]* && -f $p && ! -L $p ]] || continue
@@ -311,7 +313,9 @@ clear_staged_left() {
       keep+=("$p")
     elif (( prepare )); then
       echo "Would run: $(unstage_cmd "$p") (the staged copy a stopped run left, then its directory)"
-    elif run_unlocked sudo rm -f -d -- "$p" "${p%/*}"; then
+    # -k: this sudo neither uses nor leaves a cached credential, so the
+    # recipe code and downloads that come next cannot run sudo on it.
+    elif run_unlocked sudo -k rm -f -d -- "$p" "${p%/*}"; then
       echo "Removed the staged copy a stopped run left: $p"
     else
       echo "omabump: could not remove the staged copy a stopped run left; remove it with: $(unstage_cmd "$p")" >&2

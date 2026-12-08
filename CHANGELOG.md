@@ -6,6 +6,7 @@ Fixed
 
 - Update now checks that the staging name `mktemp` gave has the run directory's form before root makes it, and limits recorded staged copies to package file names. The `sudo rm` commands it prints for you to paste are quoted.
 - A package file name with characters Omabump does not stage (a vendor URL with `%2B` in it) is refused before the download, and in `--prepare`, rather than after it.
+- Removing a stopped run's leftover copy ran `sudo` in a way that cached your credential for the recipe code and downloads that follow in the same run; it now runs `sudo -k`, which neither uses nor caches one. A copy 0.3.6 left is named with a command only while `/var/cache/omabump` is root's alone.
 - An orphan link in `/usr/bin` was removed when `pacman -Qqo` failed for any reason; now only when pacman says no package owns it.
 
 Added
