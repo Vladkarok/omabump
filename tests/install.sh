@@ -1998,13 +1998,21 @@ in_order "install --build: sudo -k drops the cached credential after pacman, bef
 # doas, run0 and the rest stay yours.
 pa_user=$ihome/.config/pacman/makepkg.conf
 inst_src 'write_download_policy'
+# The configuration is read with PATH $2: by default a directory with a
+# sudo in it (CI's runner has none of its own), else as given.
+mkdir -p "$it/pa-sudo" "$it/pa-nosudo"
+printf '#!/bin/sh\nexit 0\n' >"$it/pa-sudo/sudo"
+chmod +x "$it/pa-sudo/sudo"
 pacman_auth() {
   mkdir -p "${pa_user%/*}"
   printf '%s\n' "$1" >"$pa_user"
   # shellcheck disable=SC2016 # expanded by the child bash
-  HOME=$ihome XDG_CONFIG_HOME=$ihome/.config bash -c 'source "$1" >/dev/null 2>&1; echo "${PACMAN_AUTH[*]}"' _ "$it/cache/omabump/makepkg.conf"
+  HOME=$ihome XDG_CONFIG_HOME=$ihome/.config bash -c 'PATH=$2; source "$1" >/dev/null 2>&1; echo "${PACMAN_AUTH[*]}"' _ \
+    "$it/cache/omabump/makepkg.conf" "${2:-$it/pa-sudo}"
 }
 same "install --build, makepkg.conf: no PACMAN_AUTH gives sudo -k" 'sudo -k' "$(pacman_auth 'PACMAN_AUTH=()')"
+same "install --build, makepkg.conf: no PACMAN_AUTH and no sudo: left empty, makepkg's own choice" '' \
+  "$(pacman_auth 'PACMAN_AUTH=()' "$it/pa-nosudo")"
 same "install --build, makepkg.conf: sudo gets -k" 'sudo -k' "$(pacman_auth 'PACMAN_AUTH=(sudo)')"
 same "install --build, makepkg.conf: sudo with options and %c gets -k first" 'sudo -k --preserve-env %c' "$(pacman_auth 'PACMAN_AUTH=(sudo --preserve-env %c)')"
 same "install --build, makepkg.conf: /usr/bin/sudo gets -k" '/usr/bin/sudo -k' "$(pacman_auth 'PACMAN_AUTH=(/usr/bin/sudo)')"
