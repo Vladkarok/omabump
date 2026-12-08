@@ -1,0 +1,47 @@
+{
+  "about": "--local while a check holds the lock: exit 75, one line says no local refresh ran, nothing written",
+  "run": {
+    "cmd": "check",
+    "args": [
+      "--local"
+    ]
+  },
+  "world": {
+    "locks": [
+      "$STATE/.check.lock"
+    ],
+    "status": {
+      "schemaVersion": 1,
+      "checkedAt": "$NOW-3600",
+      "startedAt": "$NOW-3600",
+      "checking": false,
+      "omarchyPkgs": {
+        "commit": "",
+        "following": false,
+        "error": "",
+        "note": ""
+      },
+      "apps": []
+    }
+  },
+  "expect": {
+    "exit": 75,
+    "stderr": [
+      {
+        "contains": "a check or another local refresh is running; no local refresh ran"
+      }
+    ],
+    "status": [
+      {
+        "q": ".checkedAt",
+        "equals": "$NOW-3600"
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^(curl|pacman|mise) ",
+        "count": 0
+      }
+    ]
+  }
+}

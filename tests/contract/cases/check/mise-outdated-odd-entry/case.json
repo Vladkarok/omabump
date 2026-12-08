@@ -1,0 +1,73 @@
+{
+  "about": "mise outdated gives an entry that is not an object: the row says the answer could not be read",
+  "run": {
+    "cmd": "check",
+    "args": [
+      "--no-notify"
+    ]
+  },
+  "world": {
+    "apps": [
+      {
+        "pkg": "mise:ct-tool",
+        "label": "CT Tool",
+        "source": "mise",
+        "tool": "ct-tool"
+      }
+    ],
+    "commands": {
+      "mise": [
+        {
+          "args": "ls --json",
+          "stdoutJson": {
+            "ct-tool": [
+              {
+                "version": "1.0.0",
+                "active": true,
+                "installed": true
+              }
+            ]
+          }
+        },
+        {
+          "args": "ls --json --backend aqua --backend github --backend ubi",
+          "stdoutJson": {}
+        },
+        {
+          "glob": "ls --json --backend *",
+          "stdoutJson": {
+            "ct-tool": [
+              {
+                "version": "1.0.0",
+                "active": true,
+                "installed": true
+              }
+            ]
+          }
+        },
+        {
+          "args": "outdated --json -- ct-tool",
+          "stdoutJson": {
+            "ct-tool": "1.1.0"
+          }
+        },
+        {
+          "args": "outdated --bump --json -- ct-tool",
+          "stdoutJson": {}
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {
+        "row": "mise:ct-tool",
+        "fields": {
+          "error": "mise outdated gave an entry for ct-tool that is not an object",
+          "updateAvailable": false
+        }
+      }
+    ]
+  }
+}

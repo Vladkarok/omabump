@@ -1,0 +1,40 @@
+{
+  "about": "--wait while another check holds the lock: says it waits, runs once the lock is let go, exit 0",
+  "run": {
+    "cmd": "check",
+    "args": [
+      "--wait",
+      "--no-notify"
+    ],
+    "timeout": 60
+  },
+  "world": {
+    "settings": {
+      "showCli": false
+    },
+    "locks": [
+      {
+        "path": "$STATE/.check.lock",
+        "releaseAfter": 1.5
+      }
+    ]
+  },
+  "expect": {
+    "exit": 0,
+    "stderr": [
+      {
+        "contains": "Waiting for the running check to end..."
+      }
+    ],
+    "status": [
+      {
+        "q": ".runError",
+        "equals": ""
+      },
+      {
+        "q": ".checking",
+        "equals": false
+      }
+    ]
+  }
+}

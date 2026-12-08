@@ -1,0 +1,72 @@
+{
+  "about": "mise outdated leaves out a tool whose versions it could not fetch and only warns: the row fails with mise's reason, never reads as current",
+  "run": {
+    "cmd": "check",
+    "args": [
+      "--no-notify"
+    ]
+  },
+  "world": {
+    "apps": [
+      {
+        "pkg": "mise:ct-tool",
+        "label": "CT Tool",
+        "source": "mise",
+        "tool": "ct-tool"
+      }
+    ],
+    "commands": {
+      "mise": [
+        {
+          "args": "ls --json",
+          "stdoutJson": {
+            "ct-tool": [
+              {
+                "version": "1.0.0",
+                "active": true,
+                "installed": true
+              }
+            ]
+          }
+        },
+        {
+          "args": "ls --json --backend aqua --backend github --backend ubi",
+          "stdoutJson": {}
+        },
+        {
+          "glob": "ls --json --backend *",
+          "stdoutJson": {
+            "ct-tool": [
+              {
+                "version": "1.0.0",
+                "active": true,
+                "installed": true
+              }
+            ]
+          }
+        },
+        {
+          "args": "outdated --json -- ct-tool",
+          "stdoutJson": {},
+          "stderr": "mise WARN  Error getting latest version for ct-tool: HTTP 403\n"
+        },
+        {
+          "args": "outdated --bump --json -- ct-tool",
+          "stdoutJson": {}
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {
+        "row": "mise:ct-tool",
+        "fields": {
+          "error": "mise could not fetch the versions of ct-tool: HTTP 403",
+          "updateAvailable": false
+        }
+      }
+    ]
+  }
+}

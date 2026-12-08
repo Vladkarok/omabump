@@ -1,0 +1,215 @@
+#!/usr/bin/env -S python3 -I
+"""Runs bin/omabump-check and bin/omabump-check-py on the same world and
+diffs what each left: the exit code, status.json without its times, the
+other state files, stdout, stderr and the stubs' call log.
+
+    tests/contract/diff-check [-v] [<filter>...]     every check case (or those matching)
+    tests/contract/diff-check --live [--runs N]      this machine, read only
+
+A contract case only asserts what it names; this compares everything, so a
+difference no case asserts still shows. The call logs are compared without
+the reads that differ on purpose (the Python checker lists pacman's
+packages once, asks `uname -m` once, and reads git's http settings only
+when it runs git): see DIFFS.md.
+
+--live runs both checkers against the real machine with --no-notify, each
+with XDG_STATE_HOME and XDG_CACHE_HOME in a scratch directory of its own,
+seeded with a copy of the real status.json, notified.json, seen.json and
+omarchy-pkgs clone (so neither makes a cold clone). Nothing of the real
+state or cache is written. It asks GitHub's API what each check asks, so
+run it a few times an hour at most. Exit 1 when anything differs.
+"""
+
+import argparse
+import difflib
+import importlib.machinery
+import importlib.util
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+PLUGIN_ID = "io.github.vladkarok.omabump"
+CHECKERS = ("omabump-check", "omabump-check-py")
+TIMES = ("checkedAt", "startedAt", "inventoryAt")
+# Calls that differ on purpose: one pacman -Q for every installed package
+# (bash asks per name), uname -m once, git config only when git runs.
+SKIP_CALL = re.compile(r"^(pacman -Q( -- .*)?|uname -m|git config .*)$")
+
+
+def load_runner():
+    loader = importlib.machinery.SourceFileLoader("contract_run", os.path.join(HERE, "run"))
+    spec = importlib.util.spec_from_loader("contract_run", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+def norm_status(text):
+    """status.json byte for byte, as jq wrote it, but its times."""
+    return re.sub(r'^( *"(?:%s)": )"[^"]*"' % "|".join(TIMES), r'\1"<time>"', text, flags=re.M)
+
+
+def read(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def snapshot(state_dir, normalize=lambda t: t):
+    """The state files a run left, normalized."""
+    out = {}
+    for name in ("status.json", "notified.json", "seen.json", "check-attempt"):
+        text = read(os.path.join(state_dir, name))
+        if text is None:
+            continue
+        if name == "status.json":
+            text = norm_status(normalize(text))
+        elif name == "check-attempt":
+            text = re.sub(r"^[0-9]+", "<now>", text)
+        elif name == "seen.json":
+            text = re.sub(r'"at": [0-9]+', '"at": <now>', text)
+        out[name] = normalize(text)
+    leftovers = sorted(n for n in os.listdir(state_dir) if n.startswith(".") and not n.endswith(".lock")) \
+        if os.path.isdir(state_dir) else []
+    out["leftovers"] = "\n".join(leftovers) + "\n"
+    return out
+
+
+def diff(a, b, name):
+    if a == b:
+        return []
+    return list(difflib.unified_diff((a or "").splitlines(True), (b or "").splitlines(True),
+                                     f"bash/{name}", f"py/{name}"))
+
+
+def compare(left, right):
+    lines = []
+    for key in sorted(set(left) | set(right)):
+        lines += diff(left.get(key), right.get(key), key)
+    return lines
+
+
+def contract(args):
+    run = load_runner()
+    cases = [c for c in run.find_cases(args.filters) if c.id.startswith("check/")]
+    if not cases:
+        print("diff-check: no check case matches", file=sys.stderr)
+        return 2
+    base = os.path.join(REPO, ".tests")
+    os.makedirs(base, exist_ok=True)
+    print(f"1..{len(cases)}")
+    differ = 0
+    for n, case in enumerate(cases, 1):
+        results = []
+        scratches = []
+        for exe in CHECKERS:
+            scratch = tempfile.mkdtemp(prefix="diff.", dir=base)
+            scratches.append(scratch)
+            world = run.World(case, REPO, scratch, exe)
+            try:
+                world.build()
+                rc, out, err, timed_out = world.run()
+            except Exception as e:  # a malformed case is reported, the others still run
+                results.append({"setup": f"{type(e).__name__}: {e}\n"})
+                continue
+            with open(os.path.join(world.world, "calls.log"), encoding="utf-8", errors="replace") as f:
+                calls = [world.normalize(line.rstrip("\n")) for line in f]
+            calls = [c for c in calls if not SKIP_CALL.match(c)]
+            env_log = read(os.path.join(world.world, "env.log"))
+            snap = snapshot(world.state, world.normalize)
+            snap.update({"exit": f"{rc}{' (timed out)' if timed_out else ''}\n", "stdout": world.normalize(out),
+                         "stderr": world.normalize(err), "calls": "\n".join(calls) + "\n"})
+            if env_log is not None:
+                snap["env.log"] = world.normalize(env_log)
+            results.append(snap)
+        lines = compare(*results)
+        if lines:
+            differ += 1
+            print(f"not ok {n} - {case.id}")
+            for line in (lines if args.verbose else lines[:40]):
+                print("#   " + line.rstrip("\n"))
+        else:
+            print(f"ok {n} - {case.id}")
+        for s in scratches:
+            shutil.rmtree(s, ignore_errors=True)
+    try:
+        os.rmdir(base)
+    except OSError:
+        pass
+    print(f"# {differ} of {len(cases)} cases differ" if differ else f"# bash and Python agree on all {len(cases)} cases")
+    return 1 if differ else 0
+
+
+def live(args):
+    home = os.environ["HOME"]
+    real_state = os.path.join(os.environ.get("XDG_STATE_HOME") or home + "/.local/state", "omarchy/plugins", PLUGIN_ID)
+    real_cache = os.path.join(os.environ.get("XDG_CACHE_HOME") or home + "/.cache", "omabump")
+    base = tempfile.mkdtemp(prefix="omabump-live.", dir=args.scratch)
+    differ = 0
+    try:
+        for i in range(args.runs):
+            results = []
+            for exe in CHECKERS:
+                root = os.path.join(base, f"{i}-{exe}")
+                state = os.path.join(root, "state")
+                cache = os.path.join(root, "cache")
+                sdir = os.path.join(state, "omarchy/plugins", PLUGIN_ID)
+                os.makedirs(sdir)
+                os.makedirs(os.path.join(cache, "omabump"))
+                for name in ("status.json", "notified.json", "seen.json"):
+                    if os.path.isfile(os.path.join(real_state, name)):
+                        shutil.copy2(os.path.join(real_state, name), os.path.join(sdir, name))
+                clone = os.path.join(real_cache, "omarchy-pkgs")
+                if os.path.isdir(clone):
+                    subprocess.run(["cp", "-a", "--", clone, os.path.join(cache, "omabump", "omarchy-pkgs")],
+                                   check=True, stdin=subprocess.DEVNULL)
+                env = dict(os.environ, XDG_STATE_HOME=state, XDG_CACHE_HOME=cache)
+                argv = [os.path.join(REPO, "bin", exe), "--no-notify"] + args.args
+                start = time.monotonic()
+                p = subprocess.run(argv, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                   timeout=660)
+                took = time.monotonic() - start
+                print(f"# {exe} {' '.join(args.args)}: exit {p.returncode} in {took:.1f} s")
+                snap = snapshot(sdir)
+                snap.update({"exit": f"{p.returncode}\n", "stdout": p.stdout,
+                             "stderr": p.stderr.replace(root, "<root>")})
+                results.append(snap)
+            lines = compare(*results)
+            if lines:
+                differ += 1
+                print(f"not ok {i + 1} - live run {i + 1}")
+                for line in lines:
+                    print("#   " + line.rstrip("\n"))
+            else:
+                print(f"ok {i + 1} - live run {i + 1}: bash and Python agree")
+    finally:
+        if args.keep:
+            print(f"# kept {base}")
+        else:
+            shutil.rmtree(base, ignore_errors=True)
+    return 1 if differ else 0
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--live", action="store_true", help="run both checkers on this machine (read only)")
+    ap.add_argument("--runs", type=int, default=1, help="--live: how many times")
+    ap.add_argument("--arg", dest="args", action="append", default=[], help="--live: an argument for both checkers")
+    ap.add_argument("--scratch", default=None, help="--live: where the scratch directories go (default: $TMPDIR)")
+    ap.add_argument("--keep", action="store_true", help="--live: keep the scratch directories")
+    ap.add_argument("-v", "--verbose", action="store_true", help="print each difference whole")
+    ap.add_argument("filters", nargs="*")
+    args = ap.parse_args()
+    return live(args) if args.live else contract(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

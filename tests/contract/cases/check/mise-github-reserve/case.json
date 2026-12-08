@@ -1,0 +1,119 @@
+{
+  "about": "with GitHub's API near its unauthenticated limit and no token, mise is not asked about a tool whose versions come from GitHub: the row keeps the last check's answer and says why",
+  "run": {
+    "cmd": "check",
+    "args": [
+      "--no-notify"
+    ]
+  },
+  "world": {
+    "apps": [
+      {
+        "pkg": "mise:ct-tool",
+        "label": "CT Tool",
+        "source": "mise",
+        "tool": "ct-tool"
+      }
+    ],
+    "commands": {
+      "mise": [
+        {
+          "args": "ls --json",
+          "stdoutJson": {
+            "ct-tool": [
+              {
+                "version": "1.0.0",
+                "active": true,
+                "installed": true
+              }
+            ]
+          }
+        },
+        {
+          "args": "ls --json --backend aqua --backend github --backend ubi",
+          "stdoutJson": {
+            "ct-tool": [
+              {
+                "version": "1.0.0",
+                "active": true,
+                "installed": true
+              }
+            ]
+          }
+        },
+        {
+          "glob": "ls --json --backend *",
+          "stdoutJson": {
+            "ct-tool": [
+              {
+                "version": "1.0.0",
+                "active": true,
+                "installed": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "http": {
+      "https://api.github.com/rate_limit": {
+        "bodyJson": {
+          "resources": {
+            "core": {
+              "remaining": 12,
+              "limit": 60
+            }
+          }
+        }
+      }
+    },
+    "status": {
+      "schemaVersion": 1,
+      "checkedAt": "$NOW-3600",
+      "startedAt": "$NOW-3600",
+      "checking": false,
+      "omarchyPkgs": {
+        "commit": "",
+        "following": false,
+        "error": "",
+        "note": ""
+      },
+      "apps": [
+        {
+          "pkg": "mise:ct-tool",
+          "label": "CT Tool",
+          "source": "mise",
+          "installedName": "ct-tool",
+          "installed": "1.0.0",
+          "latest": "1.1.0",
+          "versionFrom": "mise",
+          "updateAvailable": true,
+          "installable": true,
+          "error": "",
+          "note": "",
+          "section": "cli"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {
+        "row": "mise:ct-tool",
+        "fields": {
+          "latest": "1.1.0",
+          "stale": true,
+          "updateAvailable": true,
+          "error": "GitHub's API has 12 of its 60 calls an hour left here, which Omabump leaves to you, so mise was not asked about ct-tool"
+        }
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^mise ",
+        "hasNot": "mise outdated*"
+      }
+    ]
+  }
+}

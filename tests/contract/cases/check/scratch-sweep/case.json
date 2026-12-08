@@ -1,0 +1,99 @@
+{
+  "about": "the start of a check removes a killed run's scratch files and the day-old ones an Update left, and keeps the lock files and fresh files",
+  "run": {
+    "cmd": "check",
+    "args": [
+      "--no-notify"
+    ]
+  },
+  "world": {
+    "settings": {
+      "showCli": false
+    },
+    "files": {
+      "$STATE/.run.AbC123": {
+        "dir": true
+      },
+      "$STATE/.status.AbC123": "x",
+      "$STATE/.state.AbC123": "x",
+      "$STATE/.check.lock": "",
+      "$CACHE/.mise.Old123": {
+        "text": "x",
+        "mtimeDaysAgo": 2
+      },
+      "$CACHE/.feed.New123": "x",
+      "$STATE/.repo.Old123": {
+        "text": "x",
+        "mtimeDaysAgo": 2
+      },
+      "$CACHE/packages": {
+        "dir": true
+      },
+      "$CACHE/packages/ct-1-1-x86_64.pkg.tar.zst.part": {
+        "text": "x",
+        "mtimeDaysAgo": 2
+      },
+      "$CACHE/packages/ct-2-1-x86_64.pkg.tar.zst.part": "x",
+      "$CACHE/scratch": {
+        "dir": true
+      },
+      "$CACHE/scratch/tmp.Abcdefghij": {
+        "text": "x",
+        "mtimeDaysAgo": 2
+      },
+      "$CACHE/scratch/hook.file": {
+        "text": "x",
+        "mtimeDaysAgo": 2
+      }
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "files": [
+      {
+        "path": "$STATE/.run.AbC123",
+        "exists": false
+      },
+      {
+        "path": "$STATE/.status.AbC123",
+        "exists": false
+      },
+      {
+        "path": "$STATE/.state.AbC123",
+        "exists": false
+      },
+      {
+        "path": "$STATE/.check.lock",
+        "exists": true
+      },
+      {
+        "path": "$CACHE/.mise.Old123",
+        "exists": false
+      },
+      {
+        "path": "$CACHE/.feed.New123",
+        "exists": true
+      },
+      {
+        "path": "$STATE/.repo.Old123",
+        "exists": false
+      },
+      {
+        "path": "$CACHE/packages/ct-1-1-x86_64.pkg.tar.zst.part",
+        "exists": false
+      },
+      {
+        "path": "$CACHE/packages/ct-2-1-x86_64.pkg.tar.zst.part",
+        "exists": true
+      },
+      {
+        "path": "$CACHE/scratch/tmp.Abcdefghij",
+        "exists": false
+      },
+      {
+        "path": "$CACHE/scratch/hook.file",
+        "exists": true
+      }
+    ]
+  }
+}

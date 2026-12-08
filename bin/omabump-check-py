@@ -1,0 +1,15 @@
+#!/usr/bin/env -S python3 -I
+# omabump-check in Python (lib/omabump): the same flags, exit codes and
+# files as bin/omabump-check. See lib/omabump/check.py.
+import os
+import sys
+
+if sys.version_info < (3, 11):
+    sys.stderr.write("omabump-check-py: needs Python 3.11 or newer\n")
+    sys.exit(1)
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
+
+from omabump.check import main  # noqa: E402
+
+sys.exit(main(sys.argv[1:]))

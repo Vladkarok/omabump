@@ -1,0 +1,77 @@
+{
+  "about": "mise outdated answers with something that is not JSON: the row fails with mise's first error line, never reads as current",
+  "run": {
+    "cmd": "check",
+    "args": [
+      "--no-notify"
+    ]
+  },
+  "world": {
+    "apps": [
+      {
+        "pkg": "mise:ct-tool",
+        "label": "CT Tool",
+        "source": "mise",
+        "tool": "ct-tool"
+      }
+    ],
+    "commands": {
+      "mise": [
+        {
+          "args": "ls --json",
+          "stdoutJson": {
+            "ct-tool": [
+              {
+                "version": "1.0.0",
+                "active": true,
+                "installed": true
+              }
+            ]
+          }
+        },
+        {
+          "args": "ls --json --backend aqua --backend github --backend ubi",
+          "stdoutJson": {}
+        },
+        {
+          "glob": "ls --json --backend *",
+          "stdoutJson": {
+            "ct-tool": [
+              {
+                "version": "1.0.0",
+                "active": true,
+                "installed": true
+              }
+            ]
+          }
+        },
+        {
+          "args": "outdated --json -- ct-tool",
+          "stdout": "not json\n",
+          "stderr": "WARN slow\nboom: it broke\n"
+        },
+        {
+          "args": "outdated --bump --json -- ct-tool",
+          "stdoutJson": {}
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {
+        "q": ".miseError",
+        "equals": ""
+      },
+      {
+        "row": "mise:ct-tool",
+        "fields": {
+          "installed": "1.0.0",
+          "updateAvailable": false,
+          "error": "mise outdated failed: boom: it broke"
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "about": "an app installed as its self-updating npm package wins over its seed package: the package.json's version against the feed's, no Update, the note names the app's own update command",
+  "run": {
+    "cmd": "check",
+    "args": [
+      "--no-notify"
+    ]
+  },
+  "world": {
+    "settings": {
+      "showCli": false
+    },
+    "installed": {
+      "openclaw": "2026.1.1-1"
+    },
+    "files": {
+      "$HOME/.openclaw/tools/node/lib/node_modules/openclaw/package.json": {
+        "json": {
+          "name": "openclaw",
+          "version": "2026.10.9-beta.1"
+        }
+      }
+    },
+    "http": {
+      "https://registry.npmjs.org/openclaw/latest": {
+        "bodyJson": {
+          "version": "2026.11.2"
+        }
+      }
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {
+        "row": "openclaw",
+        "fields": {
+          "installedName": "~/.openclaw/tools/node/lib/node_modules/openclaw",
+          "installed": "2026.10.9-beta.1",
+          "latest": "2026.11.2",
+          "updateAvailable": false,
+          "unchecked": true,
+          "selfUpdating": true,
+          "blocked": false,
+          "installable": false,
+          "note": "Pre-release build, not compared with the feed's stable releases; Updates itself: run openclaw update"
+        }
+      }
+    ]
+  }
+}

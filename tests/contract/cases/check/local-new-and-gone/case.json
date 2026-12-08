@@ -1,0 +1,127 @@
+{
+  "about": "--local after one app was installed and another removed: the new row reads not checked yet and asks for a check (exit 80, the reason on stderr), the removed row goes, the network is never asked",
+  "run": {
+    "cmd": "check",
+    "args": [
+      "--local"
+    ]
+  },
+  "world": {
+    "settings": {
+      "showCli": false
+    },
+    "apps": [
+      {
+        "pkg": "ct-repo",
+        "label": "CT Repo",
+        "source": "repo"
+      },
+      {
+        "pkg": "ct-gone",
+        "label": "CT Gone",
+        "source": "repo"
+      },
+      {
+        "pkg": "ct-new",
+        "label": "CT New",
+        "source": "indicator",
+        "feed": {
+          "type": "json",
+          "url": "https://vendor.example/ct-new.json"
+        }
+      }
+    ],
+    "installed": {
+      "ct-repo": "1.0-1",
+      "ct-new": "3.0-1"
+    },
+    "status": {
+      "schemaVersion": 1,
+      "checkedAt": "$NOW-3600",
+      "startedAt": "$NOW-3600",
+      "checking": false,
+      "omarchyPkgs": {
+        "commit": "",
+        "following": false,
+        "error": "",
+        "note": ""
+      },
+      "apps": [
+        {
+          "pkg": "ct-repo",
+          "label": "CT Repo",
+          "source": "repo",
+          "installedName": "ct-repo",
+          "installed": "1.0-1",
+          "latest": "1.1-1",
+          "versionFrom": "repo",
+          "updateAvailable": true,
+          "installable": true,
+          "error": "",
+          "note": "",
+          "repoVersion": "1.1-1",
+          "vendorVersion": "",
+          "unread": false
+        },
+        {
+          "pkg": "ct-gone",
+          "label": "CT Gone",
+          "source": "repo",
+          "installedName": "ct-gone",
+          "installed": "1.0-1",
+          "latest": "1.1-1",
+          "versionFrom": "repo",
+          "updateAvailable": true,
+          "installable": true,
+          "error": "",
+          "note": "",
+          "repoVersion": "1.1-1",
+          "vendorVersion": "",
+          "unread": false
+        }
+      ],
+      "inventoryAt": "$NOW-3600"
+    }
+  },
+  "expect": {
+    "exit": 80,
+    "stderr": [
+      {
+        "contains": "omabump-check: ct-new 3.0-1 is installed since the last check; a full check is needed"
+      }
+    ],
+    "status": [
+      {
+        "q": ".checkedAt",
+        "equals": "$NOW-3600"
+      },
+      {
+        "row": "ct-gone",
+        "absent": true
+      },
+      {
+        "row": "ct-repo",
+        "fields": {
+          "installed": "1.0-1",
+          "updateAvailable": true
+        }
+      },
+      {
+        "row": "ct-new",
+        "fields": {
+          "installed": "3.0-1",
+          "unchecked": true,
+          "unread": true,
+          "note": "Not checked yet",
+          "latest": ""
+        }
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^(curl|mise) |^git (?!config )",
+        "count": 0
+      }
+    ]
+  }
+}

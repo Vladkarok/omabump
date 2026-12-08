@@ -1,0 +1,124 @@
+{
+  "about": "every mise call runs offline where it can, with asdf, vfox, each plugin and your disabled backends turned off, your disabled tools and the unused ones of your config left alone, and no cooldown",
+  "run": {
+    "cmd": "check",
+    "args": [
+      "--no-notify"
+    ]
+  },
+  "world": {
+    "apps": [
+      {
+        "pkg": "mise:ct-tool",
+        "label": "CT Tool",
+        "source": "mise",
+        "tool": "ct-tool"
+      }
+    ],
+    "files": {
+      "$HOME/.local/share/mise/plugins/ct-plugin": {
+        "dir": true
+      }
+    },
+    "logEnv": {
+      "mise": [
+        "MISE_OFFLINE",
+        "MISE_DISABLE_BACKENDS",
+        "MISE_DISABLE_TOOLS",
+        "MISE_USE_VERSIONS_HOST",
+        "MISE_MINIMUM_RELEASE_AGE",
+        "MISE_USE_VERSIONS_HOST_TRACK",
+        "MISE_HIDE_UPDATE_WARNING"
+      ]
+    },
+    "commands": {
+      "mise": [
+        {
+          "args": "settings ls --all --json",
+          "stdoutJson": {
+            "disable_backends": [
+              "ct-off"
+            ],
+            "disable_tools": [
+              "ct-gone"
+            ]
+          }
+        },
+        {
+          "args": "config ls --json",
+          "stdoutJson": [
+            {
+              "path": "~/.config/mise/config.toml",
+              "tools": [
+                "ct-tool",
+                "ct-unused"
+              ]
+            }
+          ]
+        },
+        {
+          "args": "ls --json",
+          "stdoutJson": {
+            "ct-tool": [
+              {
+                "version": "1.0.0",
+                "active": true,
+                "installed": true
+              }
+            ]
+          }
+        },
+        {
+          "args": "ls --json --backend aqua --backend github --backend ubi",
+          "stdoutJson": {}
+        },
+        {
+          "glob": "ls --json --backend *",
+          "stdoutJson": {
+            "ct-tool": [
+              {
+                "version": "1.0.0",
+                "active": true,
+                "installed": true
+              }
+            ]
+          }
+        },
+        {
+          "args": "outdated --json -- ct-tool",
+          "stdoutJson": {}
+        },
+        {
+          "args": "outdated --bump --json -- ct-tool",
+          "stdoutJson": {}
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {
+        "row": "mise:ct-tool",
+        "fields": {
+          "latest": "1.0.0",
+          "error": ""
+        }
+      }
+    ],
+    "files": [
+      {
+        "path": "$ROOT/world/env.log",
+        "lines": [
+          "mise settings ls --all --json MISE_MINIMUM_RELEASE_AGE=0 MISE_USE_VERSIONS_HOST_TRACK=false MISE_HIDE_UPDATE_WARNING=1",
+          "mise ls --json MISE_OFFLINE=1 MISE_DISABLE_BACKENDS=asdf,vfox,ct-plugin,ct-off MISE_DISABLE_TOOLS=ct-gone MISE_USE_VERSIONS_HOST=false MISE_MINIMUM_RELEASE_AGE=0 MISE_USE_VERSIONS_HOST_TRACK=false MISE_HIDE_UPDATE_WARNING=1",
+          "mise config ls --json MISE_OFFLINE=1 MISE_DISABLE_BACKENDS=asdf,vfox,ct-plugin,ct-off MISE_DISABLE_TOOLS=ct-gone MISE_USE_VERSIONS_HOST=false MISE_MINIMUM_RELEASE_AGE=0 MISE_USE_VERSIONS_HOST_TRACK=false MISE_HIDE_UPDATE_WARNING=1",
+          "mise ls --json --backend aqua --backend github --backend gitlab --backend forgejo --backend npm --backend http --backend ubi --backend pipx --backend cargo MISE_OFFLINE=1 MISE_DISABLE_BACKENDS=asdf,vfox,ct-plugin,ct-off MISE_DISABLE_TOOLS=ct-gone,ct-unused MISE_USE_VERSIONS_HOST=false MISE_MINIMUM_RELEASE_AGE=0 MISE_USE_VERSIONS_HOST_TRACK=false MISE_HIDE_UPDATE_WARNING=1",
+          "mise ls --json --backend aqua --backend github --backend ubi MISE_OFFLINE=1 MISE_DISABLE_BACKENDS=asdf,vfox,ct-plugin,ct-off MISE_DISABLE_TOOLS=ct-gone,ct-unused MISE_USE_VERSIONS_HOST=false MISE_MINIMUM_RELEASE_AGE=0 MISE_USE_VERSIONS_HOST_TRACK=false MISE_HIDE_UPDATE_WARNING=1",
+          "mise outdated --json -- ct-tool MISE_DISABLE_BACKENDS=asdf,vfox,ct-plugin,ct-off MISE_DISABLE_TOOLS=ct-gone,ct-unused MISE_USE_VERSIONS_HOST=false MISE_MINIMUM_RELEASE_AGE=0 MISE_USE_VERSIONS_HOST_TRACK=false MISE_HIDE_UPDATE_WARNING=1",
+          "mise outdated --bump --json -- ct-tool MISE_DISABLE_BACKENDS=asdf,vfox,ct-plugin,ct-off MISE_DISABLE_TOOLS=ct-gone,ct-unused MISE_USE_VERSIONS_HOST=false MISE_MINIMUM_RELEASE_AGE=0 MISE_USE_VERSIONS_HOST_TRACK=false MISE_HIDE_UPDATE_WARNING=1"
+        ]
+      }
+    ]
+  }
+}

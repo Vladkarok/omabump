@@ -1,0 +1,69 @@
+{
+  "about": "an app installed as its self-updating AppImage: the version its desktop entry names (read with 7z, never run), against the feed's, no Update, and the note says how it updates",
+  "run": {
+    "cmd": "check",
+    "args": [
+      "--no-notify"
+    ]
+  },
+  "world": {
+    "settings": {
+      "showCli": false
+    },
+    "files": {
+      "$HOME/.local/share/t3code/T3-Code.AppImage": "not really an AppImage"
+    },
+    "commands": {
+      "7z": [
+        {
+          "glob": "e -so -r- -x!*/* -- */T3-Code.AppImage *.desktop",
+          "stdout": "[Desktop Entry]\r\nName=T3 Code\r\nX-AppImage-Version = v0.1.1 \r\n[Desktop Action New]\r\nX-AppImage-Version=9\r\n"
+        }
+      ]
+    },
+    "http": {
+      "https://github.com/pingdotgg/t3code/releases/latest": {
+        "status": 302,
+        "redirect": "https://github.com/pingdotgg/t3code/releases/tag/v0.2.0"
+      }
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {
+        "row": "t3code-bin",
+        "fields": {
+          "installedName": "~/.local/share/t3code/T3-Code.AppImage",
+          "installed": "0.1.1",
+          "latest": "0.2.0",
+          "versionFrom": "feed",
+          "updateAvailable": true,
+          "installable": false,
+          "selfUpdating": true,
+          "unchecked": false,
+          "switchable": false,
+          "note": "Updates itself: open T3 Code to update",
+          "noteParts": [
+            {
+              "key": "note.updatesItselfOpen",
+              "args": [
+                "T3 Code"
+              ]
+            }
+          ],
+          "error": ""
+        }
+      }
+    ],
+    "calls": [
+      {
+        "has": "7z e -so -r- -x!*/* -- $HOME/.local/share/t3code/T3-Code.AppImage *.desktop"
+      },
+      {
+        "filter": "T3-Code\\.AppImage",
+        "count": 1
+      }
+    ]
+  }
+}
