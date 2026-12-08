@@ -246,9 +246,12 @@ staged_left_copies() {
 }
 
 # Refuses a package file name root would not stage (staging_name_re):
-# before a download, and again before staging.
+# before a download, and again before staging. Scratch files the run made
+# so far, $2 on, go first: the refusal ends it.
 pkg_file_ok() {
-  [[ $1 =~ $staging_name_re ]] || refuse "the package file name $(printf %q "$1") holds characters Omabump does not stage (letters, digits and @._+:~- only); nothing was staged"
+  [[ $1 =~ $staging_name_re ]] && return 0
+  (( $# < 2 )) || rm -f -- "${@:2}"
+  refuse "the package file name $(printf %q "$1") holds characters Omabump does not stage (letters, digits and @._+:~- only); nothing was staged"
 }
 
 # The command that removes the staged copy $1 and then its run directory,
@@ -1207,7 +1210,7 @@ install_vendor_pkg() {
   fi
   url=$(vendor_pkg_url "$app" "$latest") || { rm -f "$feed_file"; refuse "the vendor publishes no https $pkg package for $(uname -m)"; }
   echo "Vendor package: $url"
-  pkg_file_ok "${url##*/}"
+  pkg_file_ok "${url##*/}" "$feed_file"
   sum=$(vendor_checksum "$app" "$url" "$latest" "$feed_file") || { rm -f "$feed_file"; refuse "no published checksum for ${url##*/}; not downloading"; }
   rm -f "$feed_file"
   read -r algo want <<<"$sum"

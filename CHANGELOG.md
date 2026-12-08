@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+Fixed
+
+- A vendor package refused for its file name (a URL with `%2B` in it) left the feed's scratch copy, `~/.cache/omabump/.feed.XXXXXX`, behind.
+
 ## 0.3.9 (2026-12-08)
 
 Fixed
