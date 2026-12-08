@@ -233,7 +233,7 @@ rule_ask() {
 # whose copy or run directory is still there, one per line. The record is a
 # file of yours, so only $staging_dir/run.<10 letters or digits>/<a plain
 # file name> counts, the form stage_and_install makes; other lines do not,
-# nor does a copy older versions staged in $staging_dir itself.
+# nor does a file directly in $staging_dir.
 staged_left_copies() {
   local p d f lines=()
   [[ -f $staged_left ]] || return 0
@@ -280,29 +280,21 @@ staged_copy_unsafe() {
 # there, a pacman may be reading a copy, so the copies stay recorded. Only
 # what staged_left_copies names, in directories root alone can change
 # (staged_copy_unsafe), reaches sudo rm, the copy and then its run
-# directory (unstage_cmd); other lines, and copies already gone with their
-# directory, are dropped. A copy in an unsafe place is named without a
-# command: while $staging_dir itself is the unsafe one (no Update stages
-# then either) it stays recorded, for the Update after it is fixed; one
-# whose run directory is unsafe is dropped, not being a copy this Omabump
-# can tell it staged. A copy that cannot go is named and stays recorded. A
-# recorded copy whose name staging_name_re refuses is never removed: it is
-# named and dropped, with the command that removes it when both
-# directories are safe, else with why there is none. A
-# copy 0.3.6 or older recorded directly in $staging_dir is named once, with
-# the command that removes it, and dropped: no sudo runs on a line of that
-# form.
+# directory (unstage_cmd); other lines (a file directly in $staging_dir
+# among them), and copies already gone with their directory, are dropped.
+# A copy in an unsafe place is named without a command: while
+# $staging_dir itself is the unsafe one (no Update stages then either) it
+# stays recorded, for the Update after it is fixed; one whose run
+# directory is unsafe is dropped, not being a copy this Omabump can tell
+# it staged. A copy that cannot go is named and stays recorded. A recorded
+# copy whose name staging_name_re refuses is never removed: it is named
+# and dropped, with the command that removes it when both directories are
+# safe, else with why there is none.
 clear_staged_left() {
-  local p bad lines=() old=() keep=()
+  local p bad lines=() keep=()
   [[ -f $staged_left ]] || return 0
   pacman_paths
   mapfile -t lines <"$staged_left"
-  # A command is offered only for a $staging_dir root alone can change.
-  ! root_dir_why_not "$staging_dir" >/dev/null || old=("${lines[@]}")
-  for p in "${old[@]}"; do
-    [[ ${p%/*} == "$staging_dir" && ${p##*/} == [!.]* && -f $p && ! -L $p ]] || continue
-    echo "omabump: an older Omabump left a staged copy in $(printf %q "$p"), which this one does not remove; remove it with: sudo rm -f -- $(printf %q "$p")" >&2
-  done
   for p in "${lines[@]}"; do
     [[ ${p%/*/*} == "$staging_dir" && ${p%/*} =~ /run\.[A-Za-z0-9]{10}$ && ! ${p##*/} =~ $staging_name_re && ${p##*/} == [!.]* ]] || continue
     if bad=$(staged_copy_unsafe "$p"); then

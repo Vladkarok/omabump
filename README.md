@@ -274,7 +274,7 @@ That leaves the cache (the omarchy-pkgs clone, downloaded recipe sources, any fa
 rm -rf ~/.cache/omabump
 rm -rf ~/.local/state/omarchy/plugins/io.github.vladkarok.omabump
 rm -rf ~/.config/omarchy/omabump   # only if you created overrides
-sudo rm -rf /var/cache/omabump     # the staging directory: empty unless a staged package failed its check or a stopped run left one (in a run.* directory, or directly in it from 0.3.6 and older)
+sudo rm -rf /var/cache/omabump     # the staging directory: empty unless a staged package failed its check or a stopped run left one (in a run.* directory)
 ```
 
 Packages Omabump installed stay installed; pacman manages them like any other. Build dependencies that Build now's `makepkg -s` installed stay too, marked as dependencies, also after a failed or declined build: `pacman -Qdtq` lists the packages nothing needs, every orphan and not only Omabump's; check the list, then remove the ones you want with `sudo pacman -Rns <package>...`.

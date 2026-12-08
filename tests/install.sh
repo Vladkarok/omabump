@@ -951,22 +951,6 @@ same "install, the staging directory not root's: the record stays for the Update
 STUB_PACMAN_U=no inst testapp
 same "install, once the staging directory is fine: the recorded copy goes first" "sudo $(rm_left "$vstaged")" "$(grep -m1 '^sudo ' "$ilog/calls")"
 
-# A copy 0.3.6 recorded directly in the staging directory: named with a
-# command only while that directory is root's alone.
-fresh 'testapp 1.0.0-1'
-mkdir -p "$ileft" "$istaging"
-: >"$istaging/old.pkg.tar"
-printf '%s\n' "$istaging/old.pkg.tar" >"$ileft/testapp"
-inst_env+=(STUB_STAGING_OWNER=$(( $(id -u) + 1 )))
-STUB_PACMAN_U=no inst testapp
-inst_env=("${inst_env[@]:0:${#inst_env[@]}-1}")
-no_call_out "install, a 0.3.6 copy, the staging directory not root's: no command offered for it" "sudo rm -f -- $istaging/old.pkg.tar"
-mkdir -p "$ileft"
-printf '%s\n' "$istaging/old.pkg.tar" >"$ileft/testapp"
-STUB_PACMAN_U=no inst testapp
-says "install, a 0.3.6 copy, the staging directory fine: named with its command" "remove it with: sudo rm -f -- $istaging/old.pkg.tar"
-rm -f "$istaging/old.pkg.tar"
-
 # Before anything else the route does: an Update that finds nothing newer
 # to install, so stages nothing, removes the copy all the same, before it
 # reads the feed.
@@ -1078,8 +1062,8 @@ same "install --prepare, a refused --switch: says it would refuse" \
 # The record is a file of yours: only a plain file name in a run directory
 # of the staging directory reaches sudo rm, with that directory. Not a
 # path outside it, one through "..", one nested deeper, a run directory
-# of another form, a hidden name, nor a copy older versions staged in the
-# staging directory itself; all of these are there.
+# of another form, a hidden name, nor a file directly in the staging
+# directory; all of these are there.
 fresh 'testapp 1.0.0-1'
 mkdir -p "$ileft" "$it/run.Else000001"
 : >"$it/victim"
@@ -1105,9 +1089,8 @@ done
 check "install, a record of paths that are no run's copy: the record goes" test ! -e "$ileft/testapp"
 check "install, a recorded copy whose name a shell reads: named with a quoted command, not removed" \
   grep -qF "remove it with: sudo rm -f -d -- $(printf %q "$istaging/run.Semi000001/x;id.pkg.tar") $istaging/run.Semi000001" <<<"$iout"
-says "install, a copy 0.3.6 recorded in the staging directory itself: named, with the command that removes it" \
-  "omabump: an older Omabump left a staged copy in $istaging/oldstyle.pkg.tar, which this one does not remove; remove it with: sudo rm -f -- $istaging/oldstyle.pkg.tar"
-same "install, a record of paths that are no run's copy: no other line is named as an older copy" 1 "$(grep -c 'an older Omabump left' <<<"$iout")"
+refuse "install, a record of paths that are no run's copy: a file directly in the staging directory is not named" \
+  grep -qF "$istaging/oldstyle.pkg.tar" <<<"$iout"
 rm -rf "$it/victim" "$it/run.Else000001"
 
 fresh 'testapp 1.0.0-1'
