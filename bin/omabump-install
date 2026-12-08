@@ -416,10 +416,15 @@ unset c
 # recipe's code: -k, so that sudo neither uses nor leaves a cached
 # credential that code could reuse. A sudo of yours gets -k too; doas, run0
 # and other values stay as you set them, as does makepkg's own choice when
-# there is no sudo.
-if [[ -z ${PACMAN_AUTH[*]-} ]] && type -p sudo >/dev/null; then
-  PACMAN_AUTH=(sudo -k)
-elif [[ ${PACMAN_AUTH[0]##*/} == sudo && " ${PACMAN_AUTH[*]:1} " != *" -k "* && " ${PACMAN_AUTH[*]:1} " != *" --reset-timestamp "* ]]; then
+# there is no sudo. A plain string is one word to makepkg, as an array of
+# one is; -k goes right after sudo unless it is there already (sudo takes
+# it twice).
+if [[ -n ${PACMAN_AUTH-} && $(declare -p PACMAN_AUTH) != "declare -a"* ]]; then
+  PACMAN_AUTH=("$PACMAN_AUTH")
+fi
+if [[ -z ${PACMAN_AUTH[*]-} ]]; then
+  if type -p sudo >/dev/null; then PACMAN_AUTH=(sudo -k); fi
+elif [[ ${PACMAN_AUTH[0]##*/} == sudo && ${PACMAN_AUTH[1]-} != -k && ${PACMAN_AUTH[1]-} != --reset-timestamp ]]; then
   PACMAN_AUTH=("${PACMAN_AUTH[0]}" -k "${PACMAN_AUTH[@]:1}")
 fi
 DLAGENTS=('https::/usr/bin/curl -qgb "" --proto =https --proto-redir =https --connect-timeout 15 --max-time 1800 --max-filesize 4G -fLC - --retry 3 --retry-delay 3 -o %o %u'

@@ -1398,22 +1398,25 @@ same "package_signature_ok: an ERRSIG beside a good, trusted signature: refused"
 same "package_signature_ok: an untrusted signature, then a trusted one: the trusted one's signer" \
   '0|Omarchy <pkgs@omarchy.org>, key 40DFB630FF42BCFFB047046CF0134EE680CAC571|' \
   "$(sig_of "$gpg_other"$'\n[GNUPG:] TRUST_UNDEFINED 0 pgp\n'"$gpg_good"$'\n[GNUPG:] TRUST_FULLY 0 pgp' | cut -d'|' -f1-3)"
-# awk failing, or printing nothing, leaves no verdict: refused, never taken
-# for a pass.
+# awk failing, even after a good verdict, or printing nothing, leaves no
+# verdict: refused, never taken for a pass.
 mkdir -p "$scratch/awkfail"
-printf '#!/bin/sh\nexit 2\n' >"$scratch/awkfail/awk"
+printf '#!/bin/sh\ncat >/dev/null\nprintf "good\\tF\\tU\\n"\nexit 2\n' >"$scratch/awkfail/awk"
 chmod +x "$scratch/awkfail/awk"
-same "package_signature_ok: awk failing on gpg's status lines: refused" \
+same "package_signature_ok: awk failing on gpg's status lines, after a good verdict: refused" \
   "1||Omabump could not read gpg's verification status" \
   "$(PATH=$scratch/awkfail:$PATH sig_of "$gpg_good"$'\n[GNUPG:] TRUST_FULLY 0 pgp' | cut -d'|' -f1-3)"
 printf '#!/bin/sh\ncat >/dev/null\n' >"$scratch/awkfail/awk"
 same "package_signature_ok: awk printing nothing: refused" \
   "1||Omabump could not read gpg's verification status" \
   "$(PATH=$scratch/awkfail:$PATH sig_of "$gpg_good"$'\n[GNUPG:] TRUST_FULLY 0 pgp' | cut -d'|' -f1-3)"
+# Past 64 KiB a here-string is a file in /tmp: the status lines reach awk
+# through a pipe whatever their size (the stub refuses anything else).
+printf '#!/bin/sh\n[ -p /dev/stdin ] || exit 3\nexec %s "$@"\n' "$(command -v awk)" >"$scratch/awkfail/awk"
 big=$(printf '%s\n' "$gpg_other" "[GNUPG:] TRUST_UNDEFINED 0 pgp"); big=$(for _ in $(seq 300); do printf '%s\n' "$big"; done)
-same "package_signature_ok: status lines past 64 KiB still read: the trusted signature after them passes" \
+same "package_signature_ok: status lines past 64 KiB reach awk through a pipe: the trusted signature after them passes" \
   '0|Omarchy <pkgs@omarchy.org>, key 40DFB630FF42BCFFB047046CF0134EE680CAC571|' \
-  "$(sig_of "$big"$'\n'"$gpg_good"$'\n[GNUPG:] TRUST_FULLY 0 pgp' | cut -d'|' -f1-3)"
+  "$(PATH=$scratch/awkfail:$PATH sig_of "$big"$'\n'"$gpg_good"$'\n[GNUPG:] TRUST_FULLY 0 pgp' | cut -d'|' -f1-3)"
 printf -- '-----BEGIN PGP SIGNATURE-----\n' >"$scratch/sig.sig"
 same "package_signature_ok: an armored signature: refused, as pacman-key refuses one, gpg not run" \
   "1||the signature is armored; pacman takes only a binary one|" "$(sig_of "$gpg_good"$'\n[GNUPG:] TRUST_FULLY 0 pgp')"

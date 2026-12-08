@@ -2007,13 +2007,20 @@ pacman_auth() {
   mkdir -p "${pa_user%/*}"
   printf '%s\n' "$1" >"$pa_user"
   # shellcheck disable=SC2016 # expanded by the child bash
-  HOME=$ihome XDG_CONFIG_HOME=$ihome/.config bash -c 'PATH=$2; source "$1" >/dev/null 2>&1; echo "${PACMAN_AUTH[*]}"' _ \
+  HOME=$ihome XDG_CONFIG_HOME=$ihome/.config bash -c 'PATH=$2; source "$1" >/dev/null 2>&1 || echo "source failed:"; echo "${PACMAN_AUTH[*]}"' _ \
     "$it/cache/omabump/makepkg.conf" "${2:-$it/pa-sudo}"
 }
 same "install --build, makepkg.conf: no PACMAN_AUTH gives sudo -k" 'sudo -k' "$(pacman_auth 'PACMAN_AUTH=()')"
 same "install --build, makepkg.conf: no PACMAN_AUTH and no sudo: left empty, makepkg's own choice" '' \
   "$(pacman_auth 'PACMAN_AUTH=()' "$it/pa-nosudo")"
 same "install --build, makepkg.conf: sudo gets -k" 'sudo -k' "$(pacman_auth 'PACMAN_AUTH=(sudo)')"
+same "install --build, makepkg.conf: PACMAN_AUTH unset gives sudo -k" 'sudo -k' "$(pacman_auth 'unset PACMAN_AUTH')"
+same "install --build, makepkg.conf: no PACMAN_AUTH, no sudo, and set -u in yours: left empty" '' \
+  "$(pacman_auth $'set -u\nPACMAN_AUTH=()' "$it/pa-nosudo")"
+same "install --build, makepkg.conf: PACMAN_AUTH=sudo, a string, gets -k" 'sudo -k' "$(pacman_auth 'PACMAN_AUTH=sudo')"
+same "install --build, makepkg.conf: PACMAN_AUTH=/usr/bin/sudo, a string, gets -k" '/usr/bin/sudo -k' "$(pacman_auth 'PACMAN_AUTH=/usr/bin/sudo')"
+same "install --build, makepkg.conf: a -k past sudo's own options still gets one first" 'sudo -k -p enter -k %c' \
+  "$(pacman_auth 'PACMAN_AUTH=(sudo -p "enter -k" %c)')"
 same "install --build, makepkg.conf: sudo with options and %c gets -k first" 'sudo -k --preserve-env %c' "$(pacman_auth 'PACMAN_AUTH=(sudo --preserve-env %c)')"
 same "install --build, makepkg.conf: /usr/bin/sudo gets -k" '/usr/bin/sudo -k' "$(pacman_auth 'PACMAN_AUTH=(/usr/bin/sudo)')"
 same "install --build, makepkg.conf: sudo -k stays as it is" 'sudo -k' "$(pacman_auth 'PACMAN_AUTH=(sudo -k)')"

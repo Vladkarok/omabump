@@ -2040,7 +2040,10 @@ package_signature_ok() {
     return 1
   fi
   mkdir -p "$cache_dir"
-  err=$(mktemp "${run_tmp:-$cache_dir}/.gpg.XXXXXX")
+  err=$(mktemp "${run_tmp:-$cache_dir}/.gpg.XXXXXX") || {
+    sig_error="could not make a scratch file in ${run_tmp:-$cache_dir} for gpg's messages"
+    return 1
+  }
   out=$(run_unlocked timeout -k 5 60 gpg --homedir "$dir" --batch --no-tty --no-permission-warning --status-fd 1 \
     --verify -- "$sig" "$file" 2>"$err" </dev/null) || rc=$?
   # One line: bad, none, untrusted, class <class>, noclass, or good with the good
