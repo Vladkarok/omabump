@@ -2,13 +2,12 @@
 else, without the network (local_refresh and local_row in
 bin/omabump-check)."""
 
-import os
 import shutil
-import time
 
 from . import state
 from .apps import SELF_APP, apps_table, route
-from .i18n import NOT_CHECKED, parts_cat
+from .checkcore import Exit, err, now_iso
+from .i18n import NOT_CHECKED
 from .installed import Installed
 from .mise import Mise
 from .pkgs import missing_tools, repo_missing
@@ -22,7 +21,6 @@ def _parts(v):
 
 
 def local_refresh(c):
-    from .check import Exit, err, now_iso
     env = c.env
 
     def busy():

@@ -16,10 +16,12 @@ import traceback
 
 from . import jsonio, procs, state
 from .apps import SELF_APP, apps_table, per_arch, route
+from .checkcore import Exit, err, now_iso
 from .env import Env
 from .feeds import FeedError, Net, feed_version, release_notes_url
 from .i18n import Catalog, part, parts_cat
 from .installed import Installed
+from .local import local_refresh
 from .mise import Mise
 from .pkgs import (Clone, build_hold, missing_tools, recipe_blocker_parts, recipe_blocker_text, repo_missing,
                    tail1)
@@ -36,24 +38,6 @@ FULL_CHECK_EXIT, NO_STATUS_EXIT, PACMAN_BUSY_EXIT = 80, 81, 82
 NOT_DUE_EXIT, RETRY_SEC = 76, 300
 PKGS_BUSY_NOTE = "The omarchy-pkgs clone is busy with an update; Build now reads its recipe when asked"
 DAY_OLD_SEC = 1441 * 60
-
-
-class Exit(BaseException):
-    """Ends the run with a status, as bash's exit does."""
-
-    def __init__(self, code):
-        super().__init__(code)
-        self.code = code
-
-
-def err(line):
-    sys.stderr.write(line + "\n")
-    sys.stderr.flush()
-
-
-def now_iso(epoch=None):
-    t = datetime.datetime.now() if epoch is None else datetime.datetime.fromtimestamp(epoch)
-    return t.astimezone().isoformat(timespec="seconds")
 
 
 _ISO = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([+-][0-9]{2}:[0-9]{2}|Z)")
@@ -320,7 +304,6 @@ class Checker:
         now_s = self.due() if o.if_due else None
         sweep(env)
         if o.local:
-            from .local import local_refresh
             local_refresh(self)
         self.check(now_s)
 
