@@ -248,5 +248,5 @@ else
   check "verify-review: a bash-era commit: says so" grep -qF "${vr_tag:0:12} has no lib/omabump/privileged.py: reviewing its bin/ as d57ca0d did" "$vr/err"
   check "verify-review: a bash-era commit: the review names its bin/" grep -qF 'bin/omabump-install' "$vr/err"
   same "verify-review: a bash-era commit: its findings and log beside the others, nothing else left" \
-    "${vr_tag:0:12}.codex.log ${vr_tag:0:12}.codex.md" "$(ls "$vr/clone/.tests/verify-review" | paste -sd' ')"
+    "${vr_tag:0:12}.codex.log ${vr_tag:0:12}.codex.md" "$(cd "$vr/clone/.tests/verify-review" && shopt -s nullglob dotglob && printf '%s\n' * | sort | paste -sd' ')"
 fi
