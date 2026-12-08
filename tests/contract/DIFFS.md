@@ -72,6 +72,7 @@ These show up in the call log only. `diff-install` leaves them out when it compa
   - *Proposal for bash:* check that `/dev/tty` opens before the `read`, and print the same line.
 - **The run directory's random name.** bash takes it from the `mktemp -u` it finds on `PATH` and then checks its form; Python picks it in process (`secrets`). The form is the same, `run.` and 10 letters or digits. The bash test of a `mktemp` that names another directory has no counterpart, since nothing outside the installer names it.
 - **An updateBlocked that cannot be read.** In bash it is a `jq` killed on that one read, and the run fails. Python reads apps.json in process: there is no reader to kill, so there is no counterpart.
+- **No package after the options** (`omabump-install --prepare`). bash's `${1:?usage}` prints the shell's own error, `…/bin/omabump-install: line 119: 1: usage: …`, and exits 1. Python prints the usage line and exits 2, as both do for an unknown option (`install/usage-no-package`, `diffInstall`). *Proposal for bash:* test `$#` and exit 2 with the plain line.
 - **The package file root reads.** bash checks it through `/proc/self/fd` with `readlink`. Python opens it with `O_NONBLOCK` and checks the descriptor with `fstat`. Both have root read only the regular file the run opened, and a FIFO cannot hang either (see docs/sudo-surface.md).
 
 ## bash bugs
@@ -83,6 +84,12 @@ These show up in the call log only. `diff-install` leaves them out when it compa
   - *Proposal:* check `self_stop` once more after the validation and roll back then too; better, run the merge as a background job and `wait` for it, which a trapped signal interrupts at once, as `run_killable` does.
   - The case asserts the rollback.
 
+- **Build now can remove a keyring it did not make.**
+  - **What happens:** the keyring's name comes from `mktemp -u` before `pgp_keyring` makes it, so `build_keyring` is set even when the `mkdir` fails because the name is taken. The run then refuses, and on its way out `pgp_keyring_drop` stops that keyring's gpg-agent and removes it: another run's keyring, while that run's makepkg checks signatures with it.
+  - **Effect:** two Build now runs that draw the same six characters; rare.
+  - Python keeps the name only once the directory is made (`KeyringNotMade`, unit-tested).
+  - *Proposal for bash:* `mktemp -d` the keyring, or set `build_keyring` only after the `mkdir`.
+
 ## Port bugs the diff and the cases found, fixed
 
 - **The signature's download** used the package's bounds (1800 s, 4G). It now uses bash's 30 s and 8M (`diff-install`).
@@ -91,6 +98,9 @@ These show up in the call log only. `diff-install` leaves them out when it compa
   - Python did not escape `!`, `,`, or `~` after `:` or `=`.
   - Python escaped `#` in places bash does not, and a leading `=`.
   - glibc's printable set, which includes format and private-use characters.
+- **Found by `/code-review`:**
+  - A command stopped before it had read all of its input (bsdtar, once the repo database's listing passes its size limit or 30 s) killed the run with SIGPIPE, since both mains keep SIGPIPE at its default: no message, no status.json, no cleanup. `procs.run` now ignores SIGPIPE while it feeds a command, and stops feeding one it has stopped (unit-tested).
+  - A HUP whose wind-up wrote to the closed terminal exited 1, not by the signal: the write's EIO escaped. A line the terminal cannot take is now lost, as bash's echo loses it, and the run goes on to its cleanup and dies of the signal (unit-tested).
 - **A vendor checksum's `"algo": ""` or `0`** was read as sha256. jq's `.algo // "sha256"` keeps it, and the run refuses it as neither sha256 nor sha512; Python now does the same.
 
 ## Known gaps
