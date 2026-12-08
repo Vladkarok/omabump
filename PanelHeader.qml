@@ -3,13 +3,14 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import qs.Commons
 import qs.Ui
+import "." as Omabump
 
 // The panel's head, which stays put while the rows scroll: the hero with
 // the state line and the Refresh and settings buttons, why the check
 // failed or is not fresh, then a separator.
 Column {
   id: header
-  property PanelLook look: null
+  property Omabump.PanelLook look: null
   // The hero's state line (Model.heroMeta).
   property string meta: ""
   // The hero icon's colour: the bar icon's while it signals something.

@@ -5,6 +5,7 @@ import QtQuick.Layouts
 import qs.Commons
 import qs.Ui
 import "Model.js" as Model
+import "." as Omabump
 
 // One line per app: mark, name, version. A second dim line only for an
 // exception. The row's action shows only while it holds the cursor, in
@@ -14,7 +15,7 @@ import "Model.js" as Model
 // buttons, so its height stays as the cursor moves.
 CursorSurface {
   id: appRow
-  property PanelLook look: null
+  property Omabump.PanelLook look: null
   property var app: null
   // The row's place in the panel's cursor order (Model.panelLayout's rows).
   property int rowIndex: 0
@@ -26,7 +27,7 @@ CursorSurface {
   property bool settingsOpen: false
   // The panel's PointerGate: a hover moves the cursor only when the
   // pointer moved.
-  property PointerGate pointerGate: null
+  property Omabump.PointerGate pointerGate: null
   // Where the panel's card is, for this row's card (RowCard's frame).
   property var cardFrame: null
   // The checker's settings and state, as Main.qml has them.
@@ -129,7 +130,7 @@ CursorSurface {
 
   // The card of the row under the pointer, or, after a key moved the
   // cursor, of the cursor's row: one card at a time.
-  RowCard {
+  Omabump.RowCard {
     id: rowTip
     look: appRow.look
     row: appRow
@@ -227,7 +228,7 @@ CursorSurface {
         elide: Text.ElideRight
       }
 
-      RowVersions {
+      Omabump.RowVersions {
         visible: appRow.versionsBelow
         Layout.fillWidth: true
         look: appRow.look
@@ -238,7 +239,7 @@ CursorSurface {
       }
     }
 
-    RowVersions {
+    Omabump.RowVersions {
       visible: !appRow.showAction
       Layout.fillWidth: false
       Layout.alignment: Qt.AlignVCenter

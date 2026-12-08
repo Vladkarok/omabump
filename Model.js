@@ -721,7 +721,7 @@ function buildButtonText(tr, step) { return say(tr, step === "enable" ? "build.b
 
 // How the row's "→ newest" reads: "dim" on a quiet row, "urgent" for an
 // update Update installs, "warning" for a release only the vendor has,
-// else "plain". Panel.qml maps it to the theme's colours.
+// else "plain". RowVersions.qml maps it to the theme's colours.
 function latestTone(app, quiet) {
   if (quiet) return "dim"
   if (updatable(app)) return "urgent"
@@ -948,7 +948,7 @@ function extraLine(tr, app, actionNote) {
 // --- the row's card ------------------------------------------------------------
 
 // What the card beside the panel shows for a row under the pointer or for
-// one of its buttons (Panel.qml's SideTip), as
+// one of its buttons (RowCard.qml), as
 //   { title, tag, versions: [{ label, value, tone, tag }], lines: [{ key, text }] }
 // title: the row's name ("" on a button's card); tag: "muted" beside it;
 // versions: a small table of the versions known, each in a tone (the
@@ -1091,7 +1091,7 @@ function skipCard(tr, skipped, app) {
 function muteCard(tr, muted, app) { return buttonCard("m", say(tr, isMuted(muted, app) ? "row.unmuteTip" : "row.muteTip")) }
 function notesCard(tr, app) { return notesUrl(app) !== "" ? buttonCard("n", notesText(tr, app)) : null }
 
-// Where the card goes (Panel.qml's SideTip), in the window's pixels (the
+// Where the card goes (RowCard.qml), in the window's pixels (the
 // panel's window covers the screen): beside the panel's card on the side
 // of the screen with more room, its top level with the row's, never over
 // the panel; as wide as its text wants (natural) up to maxWidth, narrower
@@ -1156,7 +1156,7 @@ function rowSection(app) {
   return app.source === "mise" ? "cli" : app.source === "self" ? "plugin" : "desktop"
 }
 
-// The panel's rows by section (Panel.qml's three Repeaters): desktop apps,
+// The panel's rows by section (AppList.qml's three Repeaters): desktop apps,
 // then the CLI tools, then Omabump's own row (selfRowShown). rows is all of
 // them in that order, the one the keyboard cursor walks across sections,
 // and offsets says where each section starts in it. Only the rows apps

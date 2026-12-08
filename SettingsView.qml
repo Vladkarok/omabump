@@ -5,6 +5,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "Model.js" as Model
+import "." as Omabump
 
 // The settings view, which swaps in for the app list. Its rows are the
 // check interval dropdown, then the toggles in rows, then the "Muted: …"
@@ -14,7 +15,7 @@ import "Model.js" as Model
 // instead of past its bottom.
 Column {
   id: view
-  property PanelLook look: null
+  property Omabump.PanelLook look: null
   // The widget's settings as the bar hands them over, and the checker's
   // reading of them (Main.qml).
   property var settings: ({})

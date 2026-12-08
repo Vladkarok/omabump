@@ -4,6 +4,7 @@ import QtQuick
 import qs.Commons
 import qs.Ui
 import "Model.js" as Model
+import "." as Omabump
 
 // The app list: desktop apps, the CLI tools, then Omabump's own row while
 // it has something to say (Model.panelLayout), each section under its
@@ -11,7 +12,7 @@ import "Model.js" as Model
 // place while it is open.
 Column {
   id: list
-  property PanelLook look: null
+  property Omabump.PanelLook look: null
   // Model.panelLayout's answer: the rows by section, and where each
   // section starts in the cursor's order.
   property var layout: ({ desktop: [], cli: [], plugin: [], rows: [], offsets: { desktop: 0, cli: 0, plugin: 0 } })
@@ -23,7 +24,7 @@ Column {
   property int cursorIndex: 0
   property bool keyCursor: false
   property bool settingsOpen: false
-  property PointerGate pointerGate: null
+  property Omabump.PointerGate pointerGate: null
   property var cardFrame: null
   property bool buildAhead: false
   property var mutedApps: []
@@ -95,7 +96,7 @@ Column {
         id: repeater
         model: list.rowsShown ? section.apps : []
 
-        AppRow {
+        Omabump.AppRow {
           id: row
           required property var modelData
           required property int index

@@ -5,6 +5,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "Model.js" as Model
+import "." as Omabump
 
 // A row's card beside the panel: the row's (Model.rowCard) or one of its
 // buttons' (Model.updateCard and the others). The shell's own tooltip,
@@ -14,7 +15,7 @@ import "Model.js" as Model
 // hot is false, so the card does not empty as it fades out.
 PanelToolTip {
   id: tip
-  property PanelLook look: null
+  property Omabump.PanelLook look: null
   property Item row: null
   property bool hot: false
   property var card: null

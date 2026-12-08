@@ -320,8 +320,9 @@ check "and they read some" grep -q 'Model\.tooltipText(' "$root/Panel.qml"
 # ...) what they read as properties and hears back by their signals: no
 # other file reaches an object of Panel.qml by its id, which would bind it
 # to that one parent. The ids each file declares are its own, and a
-# catalog key in quotes ("panel.empty") names no id.
-qml_ids() { sed -n 's/^ *id: \([A-Za-z_][A-Za-z0-9_]*\)$/\1/p' "$1" | sort -u; }
+# catalog key in quotes ("panel.empty") names no id. An id is one on its
+# own line or inline ({ id: scrollBar; ... }).
+qml_ids() { grep -oE '\bid: *[A-Za-z_][A-Za-z0-9_]*' "$1" | sed 's/^id: *//' | sort -u; }
 reached=""
 for f in "${qml_files[@]}"; do
   [[ $f == "$root/Panel.qml" ]] && continue
@@ -338,7 +339,9 @@ check "and Panel.qml has the ids it asks about" test "$(qml_ids "$root/Panel.qml
 # widget: each must parse. With Omarchy's shell here, its qs.Commons and
 # qs.Ui on the import path as the shell names them, each must also resolve
 # every type, name and member it reads, but the members of Style's groups
-# (Style.font.body), which qmllint sees as bare QObjects. CI has no
+# (Style.font.body), which qmllint sees as bare QObjects, and the colour
+# roles PanelLook.qml and RowCard.qml ask for before they read them
+# (Color.warning, Color.tooltip), which an older shell lacks. CI has no
 # Omarchy, so there only the parse is checked.
 qml_lint=$(command -v /usr/lib/qt6/bin/qmllint || command -v qmllint6 || true)
 if [[ -z $qml_lint ]]; then
@@ -370,7 +373,8 @@ else
     same "QML: $name parses" "" "$(lint_found '.id == "syntax"')"
     if (( ${#lint_imports[@]} )); then
       same "QML: $name resolves what it reads" "" "$(lint_found '.id != "block-scope-var-declaration"
-        and (.id != "missing-property" or (.message | test("on type \"QObject\"$") | not))')"
+        and (.id != "missing-property" or (.message
+          | test("on type \"QObject\"$|^Member \"(warning|tooltip)\" not found on type \"Color\"$") | not))')"
     fi
   done
 fi

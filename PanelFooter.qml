@@ -1,12 +1,13 @@
 import QtQuick
 import qs.Commons
+import "." as Omabump
 
 // The panel's foot, which stays put while the rows scroll: what the keys
 // do (Model.hintText), and that omarchy-pkgs follows master when it does
 // (Model.followingText).
 Column {
   id: footer
-  property PanelLook look: null
+  property Omabump.PanelLook look: null
   property string hint: ""
   property string following: ""
 

@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import qs.Commons
 import "Model.js" as Model
+import "." as Omabump
 
 // The installed version, and the newer one in the colour of what it is
 // (Model.latestTone), as the row shows them on the right; under the
@@ -9,7 +10,7 @@ import "Model.js" as Model
 // way first when they do not fit.
 RowLayout {
   id: versions
-  property PanelLook look: null
+  property Omabump.PanelLook look: null
   property var app: null
   property bool quiet: false
   property bool skipped: false

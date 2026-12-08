@@ -6,6 +6,10 @@ import Quickshell.Io
 import qs.Commons
 import qs.Ui
 import "Model.js" as Model
+// This directory's types by name, here and in every part: an unqualified
+// one would give way to a type of the same name qs.Ui or qs.Commons may
+// add later (an explicit import outranks the file's own directory).
+import "." as Omabump
 
 // The widget: the bar icon, and the panel it opens. This file holds the
 // panel's state (the cursor, the settings view, the notes the last keys
@@ -24,7 +28,7 @@ Panel {
   readonly property color iconColor: iconLevel === "warning" ? root.look.warning : root.look.urgent
   // The theme's colours, the font, the marks and the words every part of
   // the panel takes.
-  readonly property PanelLook look: PanelLook {
+  readonly property Omabump.PanelLook look: Omabump.PanelLook {
     bar: root.bar
     tr: root.tr
     rightToLeft: translator.i18nValue("rightToLeft", false)
@@ -352,17 +356,17 @@ Panel {
   onRowIndexChanged: noteCursorPkg()
 
   // A hover moves the cursor only when the pointer moved.
-  PointerGate {
+  Omabump.PointerGate {
     id: gate
   }
 
-  Main {
+  Omabump.Main {
     id: checker
     settings: root.settings
     tr: root.tr
   }
 
-  Translator {
+  Omabump.Translator {
     id: translator
     englishText: root.englishCatalog
   }
@@ -467,7 +471,7 @@ Panel {
         anchors.fill: parent
         spacing: Style.space(12)
 
-        PanelHeader {
+        Omabump.PanelHeader {
           id: header
           width: parent.width
           look: root.look
@@ -502,7 +506,7 @@ Panel {
             width: panelFlick.width - (panelFlick.interactive ? scrollBar.width + Style.space(4) : 0)
             spacing: Style.space(12)
 
-            AppList {
+            Omabump.AppList {
               id: appList
               visible: !root.settingsOpen
               width: parent.width
@@ -532,7 +536,7 @@ Panel {
               onActionRequested: function(action, app) { root.rowAction(action, app) }
             }
 
-            SettingsView {
+            Omabump.SettingsView {
               id: settingsView
               visible: root.settingsOpen
               width: parent.width
@@ -561,7 +565,7 @@ Panel {
           }
         }
 
-        PanelFooter {
+        Omabump.PanelFooter {
           id: footer
           width: parent.width
           look: root.look
