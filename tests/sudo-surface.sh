@@ -187,9 +187,11 @@ echo "neon log" >&2
 EOF
 chmod +x "$vr/bin/codex" "$vr/bin/agy"
 # vr_run [<reviewer>]: a run, its stdout in vr_stdout, stderr in vr_stderr,
-# the stubs it ran in vr_ran.
+# the stubs it ran in vr_ran; the files of earlier runs go first unless
+# VR_KEEP is set.
 vr_run() {
-  rm -rf "$vr/repo/.tests" "$vr/calls"
+  [[ -n ${VR_KEEP:-} ]] || rm -rf "$vr/repo/.tests"
+  rm -f "$vr/calls"
   vr_stdout=$(PATH="$vr/bin:$PATH" VR_CALLS="$vr/calls" VERIFY_REVIEWER=${1:-} timeout 60 "$vr/repo/tests/verify-review" 2>"$vr/err" </dev/null)
   vr_rc=$?
   vr_stderr=$(<"$vr/err")
@@ -219,3 +221,6 @@ vr_run neon
 same "verify-review: neon runs Neon alone" "0|agy ran" "$vr_rc|$vr_ran"
 vr_run other
 same "verify-review: another reviewer is a usage error, nothing run" "1|" "$vr_rc|$vr_ran"
+vr_run neon
+VR_KEEP=1 vr_run
+same "verify-review: a Codex run keeps Neon's earlier findings for the commit" "0|neon findings" "$vr_rc|$(cat "$vr_out.neon.md")"

@@ -47,14 +47,15 @@ prompt=${prompt//@COMMIT@/$sha}
 prompt=${prompt//@FILES@/$(printf -- '- %s\n' "${files[@]}")}
 
 limit=${VERIFY_REVIEW_TIMEOUT:-1800}
-# Each reviewer's findings and log: one never overwrites the other's.
+# Each reviewer's findings and log: one never overwrites the other's, and
+# a reviewer's own go only when it reviews again.
 codex_out=$out_dir/${sha:0:12}.codex.md codex_log=$out_dir/${sha:0:12}.codex.log
 neon_out=$out_dir/${sha:0:12}.neon.md neon_log=$out_dir/${sha:0:12}.neon.log
-rm -f "$codex_out" "$codex_log" "$neon_out" "$neon_log"
 
 # Codex (Sol), read-only, in the exported tree. Fails with 2 when OpenAI's
 # filter refused the review, which is no finding either way.
 review_codex() {
+  rm -f "$codex_out" "$codex_log"
   echo "verify-review: ${sha:0:12} with Codex, ${files[*]}; log in $codex_log" >&2
   timeout -k 30 "$limit" \
     codex exec -s read-only -m gpt-6.2-sol -C "$tree" --skip-git-repo-check --ephemeral --color never \
@@ -66,6 +67,7 @@ review_codex() {
 # but runs no commands; it is told where the tree is.
 review_neon() {
   command -v agy >/dev/null || { echo "verify-review: agy is not installed" >&2; return 1; }
+  rm -f "$neon_out" "$neon_log"
   echo "verify-review: ${sha:0:12} with Neon, ${files[*]}; log in $neon_log" >&2
   (cd "$tree" && timeout -k 30 "$limit" \
     agy --model gemini-4-neon-xhigh --mode plan --add-dir "$tree" --print-timeout "${limit}s" \
@@ -102,8 +104,8 @@ if [[ $reviewer != codex ]] || (( instead )); then
   if review_neon; then
     show "$neon_out" Neon || failed=1
   else
-    echo "verify-review: Neon failed; see $neon_log" >&2
+    if [[ -e $neon_log ]]; then echo "verify-review: Neon failed; see $neon_log" >&2; else echo "verify-review: Neon did not review" >&2; fi
     failed=1
   fi
 fi
-(( ! failed )) || die "not every review of ${sha:0:12} finished; the findings above are all there are"
+(( ! failed )) || die "not every review of ${sha:0:12} finished: what is printed above, if anything, is all there is"
