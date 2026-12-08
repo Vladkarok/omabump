@@ -1,0 +1,34 @@
+#!/bin/bash
+# The installer in Python, lib/omabump (lib/omabump/install.py says what it
+# does), with the flags, exit codes, files, privileged calls and lines on
+# stdout and stderr that bin/omabump-install has:
+#
+#   omabump-install-py [--prepare] [--switch | --build] <pkg>
+#
+# This launcher only checks python3 and execs it, so that the installer is
+# the process the terminal and its signals reach. It refuses a python3
+# older than 3.11, with one line on stderr and exit 1: there is no bash
+# fallback here; bin/omabump-install is the bash installer until it is
+# switched to this one.
+set -euo pipefail
+here=$(dirname "$(readlink -f "$0")")
+
+why=""
+if ! command -v python3 >/dev/null 2>&1; then
+  why="no python3 on PATH"
+elif ! version=$(python3 -I -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null </dev/null) \
+    || [[ ! $version =~ ^([0-9]+)\.([0-9]+)$ ]]; then
+  why="python3 does not say its version"
+elif (( BASH_REMATCH[1] < 3 || (BASH_REMATCH[1] == 3 && BASH_REMATCH[2] < 11) )); then
+  why="python3 is $version, older than 3.11"
+fi
+if [[ -n $why ]]; then
+  echo "omabump-install: $why; the installer needs Python 3.11 or newer" >&2
+  exit 1
+fi
+
+# As `python3 -I -m omabump.install`, with lib/ on the path, which -I keeps off.
+exec python3 -I -c 'import sys
+sys.path.insert(0, sys.argv.pop(1))
+from omabump.install import main
+sys.exit(main(sys.argv[1:]))' "${here%/*}/lib" "$@"

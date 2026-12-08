@@ -1,0 +1,270 @@
+"""OpenPGP signatures: a package's, checked in pacman's keyring
+(package_signature), and the keyring Build now gives makepkg, made from
+the keys a recipe ships (recipe_fingerprints, recipe_keyring).
+
+gpg runs in batch, with -- before its files, and only its status lines
+(--status-fd 1) decide anything: never its exit status alone, never a word
+of its human output.
+"""
+
+import os
+import re
+import shutil
+
+from . import procs
+from .text import term_safe, term_safe_bytes
+
+_BAD = frozenset(("BADSIG", "ERRSIG", "EXPSIG", "EXPKEYSIG", "REVKEYSIG"))
+_TRUSTED = re.compile(r"\[GNUPG:\] TRUST_(FULLY|ULTIMATE)( .*)?")
+_GOODSIG = re.compile(r"\[GNUPG:\] GOODSIG [^ ]* ?")
+_FPR = re.compile(r"[0-9A-F]{40}")
+_FPR_ANY = re.compile(r"[0-9A-Fa-f]{40}")
+_ARMOR = b"BEGIN PGP SIGNATURE"
+
+
+class Verdict:
+    """package_signature's answer: ok, and the signer ("<user ID>, key
+    <fingerprint>", terminal-safe) or the error that says why not."""
+
+    def __init__(self, ok, signer="", error=""):
+        self.ok, self.signer, self.error = ok, signer, error
+
+
+def gpg_dir(default):
+    """pacman's keyring: the GPGDir pacman-conf names, else default."""
+    r = procs.run(["pacman-conf", "GPGDir"], timeout=10, kill_after=None, capture_err=False)
+    first = r.text.split("\n", 1)[0]
+    return first or default
+
+
+def _armored(path):
+    try:
+        with open(path, "rb") as f:
+            tail = b""
+            while True:
+                chunk = f.read(65536)
+                if not chunk:
+                    return False
+                if _ARMOR in tail + chunk:
+                    return True
+                tail = chunk[-len(_ARMOR):]
+    except OSError:
+        return False
+
+
+def status_verdict(text):
+    """The status lines of one gpg --verify, read per signature (each from
+    its NEWSIG to the next): bad, none, untrusted, "class <c>", noclass, or
+    ("good", fingerprint, user ID) for the first signature that has all of
+    a GOODSIG, a VALIDSIG of class 00 and a TRUST_FULLY or TRUST_ULTIMATE.
+    A BADSIG, ERRSIG, EXPSIG, EXPKEYSIG or REVKEYSIG anywhere is bad."""
+    bad = seen = noclass = untrusted = False
+    other = ""
+    found = None
+    cur = {}
+
+    def done():
+        nonlocal seen, noclass, untrusted, other, found
+        good, valid, cls = cur.get("good"), cur.get("valid"), cur.get("class", "")
+        if good and valid and cls == "00" and cur.get("trusted") and found is None:
+            found = (cur.get("fpr", ""), cur.get("uid", ""))
+        if good and valid:
+            seen = True
+            if cls == "":
+                noclass = True
+            elif cls != "00":
+                other = cls
+            elif not cur.get("trusted"):
+                untrusted = True
+        cur.clear()
+
+    for line in text.split("\n"):
+        f = line.split()
+        if not f or f[0] != "[GNUPG:]":
+            continue
+        word = f[1] if len(f) > 1 else ""
+        if word == "NEWSIG":
+            done()
+            continue
+        if word in _BAD:
+            bad = True
+        if word == "GOODSIG":
+            cur["good"] = True
+            cur["uid"] = _GOODSIG.sub("", line, count=1)
+        if word == "VALIDSIG":
+            cur["valid"] = True
+            cur["class"] = f[10] if len(f) > 10 else ""
+            cur["fpr"] = f[11] if len(f) > 11 and f[11] else (f[2] if len(f) > 2 else "")
+        if _TRUSTED.fullmatch(line):
+            cur["trusted"] = True
+    done()
+    if bad:
+        return "bad"
+    if found is not None:
+        return ("good",) + found
+    if not seen:
+        return "none"
+    if untrusted:
+        return "untrusted"
+    if other:
+        return f"class {other}"
+    return "noclass"
+
+
+def package_signature(sig, file, default_gpg_dir):
+    """Whether file carries a good signature, the detached binary one sig,
+    by a key pacman's keyring trusts fully or ultimately, as pacman trusts
+    a package. pacman-key --verify cannot say so: pacman 7.1.0 tests the
+    trust in a PIPESTATUS an earlier test has reset, so a good signature by
+    a key in the keyring but not trusted passes. gpg may exit 0 on an
+    expired or revoked signature, which pacman's gpgme refuses: the status
+    lines must hold no BADSIG, ERRSIG, EXPSIG, EXPKEYSIG or REVKEYSIG, and
+    one signature a GOODSIG, a VALIDSIG of class 00 (01 is over canonical
+    text, 02 a standalone one that does not cover the file) and full or
+    ultimate trust. An armored signature is refused, as pacman-key refuses
+    one. On a failure gpg's own words go to stderr, terminal-safe."""
+    home = gpg_dir(default_gpg_dir)
+    if not home.startswith("/"):
+        return Verdict(False, error=f"pacman-conf names GPGDir '{term_safe(home)}', not an absolute path")
+    if _armored(sig):
+        return Verdict(False, error="the signature is armored; pacman takes only a binary one")
+    r = procs.run(["gpg", "--homedir", home, "--batch", "--no-tty", "--no-permission-warning", "--status-fd", "1",
+                   "--verify", "--", sig, file], timeout=60, kill_after=5)
+    verdict = status_verdict(r.text)
+    error = ""
+    if r.rc:
+        error = f"gpg exited {r.rc}: it is not a good signature from a key in pacman's keyring"
+    elif verdict == "bad":
+        error = "gpg found a signature that is bad, has expired, or is by an expired or revoked key"
+    elif verdict == "none":
+        error = "gpg found no valid signature"
+    elif isinstance(verdict, str) and verdict.startswith("class "):
+        error = f"the signature is of class {verdict[6:]}, not a signature over the file's bytes (class 00)"
+    elif verdict == "untrusted":
+        error = "the signature is good, but its key is not one pacman's keyring trusts"
+    elif verdict == "noclass":
+        error = "gpg's VALIDSIG line names no signature class, so nothing shows the signature covers the file"
+    if error:
+        procs._flush()
+        os.write(2, term_safe_bytes(r.err))
+        return Verdict(False, error=error)
+    _, fpr, uid = verdict
+    signer = term_safe((f"{uid}, " if uid else "") + f"key {fpr}").replace("\t", " ").replace("\n", " ")
+    return Verdict(True, signer=signer)
+
+
+# --- the keys a recipe's sources are signed with --------------------------------
+#
+# A recipe that checks a vendor's signature on its sources lists the keys
+# in validpgpkeys, and omarchy-pkgs ships each one beside it as
+# keys/pgp/<FINGERPRINT>.asc. makepkg verifies such a source against
+# GNUPGHOME: the build gets a keyring made here from those files alone, at
+# the pinned commit, never your own keyring and never a keyserver, and
+# never --skippgpcheck.
+
+_VALIDPGP_START = re.compile(r"[ \t]*validpgpkeys[ \t]*\+?=[ \t]*\(")
+_COMMENT = re.compile(r"[ \t]*#")
+
+
+class KeyError_(Exception):
+    """Why a recipe's keys cannot make its keyring; the run refuses."""
+
+
+def recipe_fingerprints(text):
+    """The fingerprints PKGBUILD text lists in validpgpkeys, upper case,
+    from every assignment (= and +=): parsed, never sourced. A mention of
+    validpgpkeys in any other form outside a comment, or an entry that is
+    not a 40-hex fingerprint, raises KeyError_."""
+    for line in text.split("\n"):
+        if _COMMENT.match(line) or "validpgpkeys" not in line:
+            continue
+        if not _VALIDPGP_START.match(line):
+            raise KeyError_("validpgpkeys is set in a form Omabump does not read")
+    out = []
+    on = False
+    for line in text.split("\n"):
+        if not on:
+            m = _VALIDPGP_START.match(line)
+            if not m:
+                continue
+            on = True
+            line = line[line.index("(") + 1:]
+        line = line.split("#", 1)[0]
+        if ")" in line:
+            line = line.split(")", 1)[0]
+            on = False
+        for word in line.split():
+            word = word.replace('"', "").replace("'", "")
+            if not word:
+                continue
+            if not _FPR_ANY.fullmatch(word):
+                raise KeyError_(f"validpgpkeys lists '{term_safe(word)}', not a 40-hex fingerprint")
+            out.append(word.upper())
+    return out
+
+
+def _primaries(home, args):
+    r = procs.run(["gpg", "--homedir", home, "--batch", "--no-tty", "--with-colons"] + args,
+                  timeout=30, kill_after=5, capture_err=False)
+    out = []
+    want = False
+    for line in r.text.split("\n"):
+        f = line.split(":")
+        if f[0] == "pub":
+            want = True
+        elif f[0] == "fpr" and want and len(f) > 9:
+            out.append(f[9].upper())
+            want = False
+    return out
+
+
+def recipe_keyring(clone, rev, recipe, home, fprs):
+    """Makes the keyring home, a new directory (mode 700), from the key
+    files the recipe ships at commit rev for the fingerprints fprs: each
+    keys/pgp/<FPR>.asc, read from git at that commit (not a work tree a
+    sync or a hook may have touched), whose one primary key must be that
+    fingerprint exactly; and the keyring must end up holding those keys
+    and no other. With none it is empty. Raises KeyError_ with why; the
+    caller removes home either way (keyring_drop)."""
+    try:
+        os.mkdir(home, 0o700)
+    except OSError:
+        raise KeyError_(f"could not make the keyring {home}")
+    with open(os.path.join(home, "gpg.conf"), "w") as f:
+        f.write("no-auto-key-retrieve\nno-auto-key-locate\n")
+    for fpr in fprs:
+        if not _FPR.fullmatch(fpr):
+            raise KeyError_(f"'{fpr}' is not a 40-hex fingerprint")
+        rc, data, why = clone.file_bytes(rev, recipe, f"keys/pgp/{fpr}.asc")
+        if rc == 1:
+            raise KeyError_(f"the {recipe} recipe lists the key {fpr} in validpgpkeys, but omarchy-pkgs ships no "
+                            f"keys/pgp/{fpr}.asc at {rev[:12]}; not building")
+        if rc:
+            raise KeyError_(why)
+        path = os.path.join(home, f"{fpr}.asc")
+        with open(path, "wb") as f:
+            f.write(data)
+        got = _primaries(home, ["--import-options", "show-only", "--import", "--", path])
+        if got != [fpr]:
+            raise KeyError_(f"keys/pgp/{fpr}.asc of the {recipe} recipe holds the primary key(s) "
+                            f"{' '.join(got) or 'none'}, not exactly {fpr}; not building")
+        r = procs.run(["gpg", "--homedir", home, "--batch", "--no-tty", "--quiet", "--import", "--", path],
+                      timeout=30, kill_after=5, capture_err=False)
+        if r.rc:
+            raise KeyError_(f"gpg could not import keys/pgp/{fpr}.asc of the {recipe} recipe; not building")
+        os.unlink(path)
+    if not fprs:
+        return
+    got = sorted(set(_primaries(home, ["--list-keys"])))
+    if got != sorted(set(fprs)):
+        raise KeyError_(f"the keyring made for the {recipe} recipe holds {' '.join(got)}, not exactly the keys "
+                        "validpgpkeys lists; not building")
+
+
+def keyring_drop(home):
+    """Stops the gpg-agent a keyring of recipe_keyring's started and
+    removes it. Never fails."""
+    if not home or not os.path.isdir(home):
+        return
+    procs.run(["gpgconf", "--homedir", home, "--kill", "all"], timeout=10, kill_after=None, capture_err=False)
+    shutil.rmtree(home, ignore_errors=True)
