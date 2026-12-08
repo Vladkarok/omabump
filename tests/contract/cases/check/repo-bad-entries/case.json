@@ -1,0 +1,51 @@
+{
+  "about": "a repo database with bad entries (another arch's file, a file name with a path, a bad checksum, a package listed twice) beside a good one: the good entry is read, each bad one counts as not in the repo",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {"pkg": "ct-good", "label": "CT Good", "source": "repo"},
+      {"pkg": "ct-arch", "label": "CT Arch", "source": "repo"},
+      {"pkg": "ct-path", "label": "CT Path", "source": "repo"},
+      {"pkg": "ct-sum", "label": "CT Sum", "source": "repo"},
+      {"pkg": "ct-dup", "label": "CT Dup", "source": "repo"}
+    ],
+    "installed": {"ct-good": "1.0-1", "ct-arch": "1.0-1", "ct-path": "1.0-1", "ct-sum": "1.0-1", "ct-dup": "1.0-1"},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [
+        {"name": "ct-good", "version": "1.2-1"},
+        {"name": "ct-arch", "version": "1.2-1", "file": "ct-arch-1.2-1-aarch64.pkg.tar.zst"},
+        {"name": "ct-path", "version": "1.2-1", "file": "../ct-path-1.2-1-x86_64.pkg.tar.zst"},
+        {"name": "ct-sum", "version": "1.2-1", "sha256": "not-a-sha256"},
+        {"name": "ct-dup", "version": "1.2-1"},
+        {"name": "ct-dup", "version": "1.3-1"}
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {"q": ".runError", "equals": ""},
+      {
+        "row": "ct-good",
+        "fields": {"repoVersion": "1.2-1", "latest": "1.2-1", "updateAvailable": true, "installable": true, "error": ""}
+      },
+      {
+        "row": "ct-arch",
+        "fields": {
+          "repoVersion": "",
+          "repoFailed": false,
+          "installable": false,
+          "error": "",
+          "note": "Omarchy's repo has no ct-arch",
+          "noteParts": [{"key": "note.repoHasNo", "args": ["ct-arch"]}]
+        }
+      },
+      {"row": "ct-path", "fields": {"repoVersion": "", "installable": false, "note": "Omarchy's repo has no ct-path"}},
+      {"row": "ct-sum", "fields": {"repoVersion": "", "installable": false, "note": "Omarchy's repo has no ct-sum"}},
+      {"row": "ct-dup", "fields": {"repoVersion": "", "installable": false, "note": "Omarchy's repo has no ct-dup"}}
+    ],
+    "calls": [{"filter": "omarchy\\.db", "count": 1}]
+  }
+}
