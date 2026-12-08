@@ -1,0 +1,60 @@
+{
+  "about": "a json feed whose path gives two versions, or that holds two documents, is the row's error, never the two run together; a path to one of them reads",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-list",
+        "label": "CT List",
+        "source": "indicator",
+        "feed": {"type": "json", "url": "https://vendor.example/versions.json", "path": ".versions[]"}
+      },
+      {
+        "pkg": "ct-one",
+        "label": "CT One",
+        "source": "indicator",
+        "feed": {"type": "json", "url": "https://vendor.example/versions.json", "path": ".versions[1]"}
+      },
+      {
+        "pkg": "ct-docs",
+        "label": "CT Docs",
+        "source": "indicator",
+        "feed": {"type": "json", "url": "https://vendor.example/docs.json"}
+      }
+    ],
+    "installed": {"ct-list": "1.0-1", "ct-one": "1.0-1", "ct-docs": "1.0-1"},
+    "http": {
+      "https://vendor.example/versions.json": {"body": "{\"versions\": [\"1.0\", \"2.0\"]}\n"},
+      "https://vendor.example/docs.json": {"body": "{\"version\": \"1.0\"}\n{\"version\": \"2.0\"}\n"}
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {"q": ".runError", "equals": ""},
+      {
+        "row": "ct-list",
+        "fields": {
+          "latest": "",
+          "stale": true,
+          "updateAvailable": false,
+          "error": "the feed path gives 2 values, not one"
+        }
+      },
+      {
+        "row": "ct-one",
+        "fields": {"latest": "2.0", "versionFrom": "feed", "stale": false, "updateAvailable": true, "error": ""}
+      },
+      {
+        "row": "ct-docs",
+        "fields": {
+          "latest": "",
+          "stale": true,
+          "updateAvailable": false,
+          "error": "the feed holds 2 JSON documents, not one"
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,81 @@
+{
+  "about": "feeds that answer something other than one version (an object, blanks inside it, a regex group that took no part, trailing text, nothing, a path that fails) each fail their row with why; blanks around a version go",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-obj",
+        "label": "CT Obj",
+        "source": "indicator",
+        "feed": {"type": "json", "url": "https://vendor.example/doc.json", "path": ".o"}
+      },
+      {
+        "pkg": "ct-trim",
+        "label": "CT Trim",
+        "source": "indicator",
+        "feed": {"type": "json", "url": "https://vendor.example/doc.json", "path": ".v"}
+      },
+      {
+        "pkg": "ct-blank",
+        "label": "CT Blank",
+        "source": "indicator",
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/latest.yml"}
+      },
+      {
+        "pkg": "ct-nogroup",
+        "label": "CT No Group",
+        "source": "indicator",
+        "feed": {"type": "regex", "url": "https://vendor.example/rx", "pattern": "release: (?:v([0-9.]+)|unknown)"}
+      },
+      {
+        "pkg": "ct-trailing",
+        "label": "CT Trailing",
+        "source": "indicator",
+        "feed": {"type": "json", "url": "https://vendor.example/trailing.json"}
+      },
+      {
+        "pkg": "ct-empty",
+        "label": "CT Empty",
+        "source": "indicator",
+        "feed": {"type": "json", "url": "https://vendor.example/empty.json"}
+      },
+      {
+        "pkg": "ct-pathfail",
+        "label": "CT Path Fail",
+        "source": "indicator",
+        "feed": {"type": "json", "url": "https://vendor.example/string.json"}
+      }
+    ],
+    "installed": {
+      "ct-obj": "1.0-1",
+      "ct-trim": "1.0-1",
+      "ct-blank": "1.0-1",
+      "ct-nogroup": "1.0-1",
+      "ct-trailing": "1.0-1",
+      "ct-empty": "1.0-1",
+      "ct-pathfail": "1.0-1"
+    },
+    "http": {
+      "https://vendor.example/doc.json": {"body": "{\"o\": {\"a\": 1}, \"v\": \" 3.1 \\n\"}\n"},
+      "https://vendor.example/latest.yml": {"body": "version: 1.2 3\n"},
+      "https://vendor.example/rx": {"body": "release: unknown\n"},
+      "https://vendor.example/trailing.json": {"body": "{\"version\": \"1.0\"} trailing\n"},
+      "https://vendor.example/empty.json": {"body": ""},
+      "https://vendor.example/string.json": {"body": "\"3.1\"\n"}
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {"q": ".runError", "equals": ""},
+      {"row": "ct-obj", "fields": {"latest": "", "stale": true, "error": "feed returned an odd version '{\"a\":1}'"}},
+      {"row": "ct-trim", "fields": {"latest": "3.1", "stale": false, "updateAvailable": true, "error": ""}},
+      {"row": "ct-blank", "fields": {"latest": "", "stale": true, "error": "feed returned an odd version '1.2 3'"}},
+      {"row": "ct-nogroup", "fields": {"latest": "", "stale": true, "error": "feed returned no version"}},
+      {"row": "ct-trailing", "fields": {"latest": "", "stale": true, "error": "feed is not JSON"}},
+      {"row": "ct-empty", "fields": {"latest": "", "stale": true, "error": "the feed is empty"}},
+      {"row": "ct-pathfail", "fields": {"latest": "", "stale": true, "error": "the feed path fails on this feed"}}
+    ]
+  }
+}
