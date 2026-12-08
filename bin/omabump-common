@@ -252,7 +252,24 @@ home_path_ok() {
 # A mise row is mise's tool, never a file, so its appImage and npmPackage
 # can only be none. selfUpdate is text for the note, at most 100
 # characters.
+#
+# notes_url_ok is the rule for a release notes link (release_notes_url):
+# at most 512 characters, https, a host name of dotted labels whose last
+# is no number (no IP address in any spelling), an optional port from 1 to
+# 65535, then a path, query and fragment of a URL's plain characters only.
+# So no blank, control character, quote, backslash, < or >, and no user
+# part (an @ before the host). A % starts an escape of two hex digits, and
+# none of a control character, % or \ (an escape that would mean another
+# URL once decoded). Model.notesUrlOk is the same rule for the panel. A
+# releaseNotes in apps.json is a link by that rule once {version} in it
+# reads as a version (notes_ok), else the entry is dropped.
 jq_name_rules='
+  def notes_url_ok: type == "string" and length <= 512
+    and test("^https://[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+(?::[0-9]{1,5})?(?:[/?#][A-Za-z0-9._~%!$&()*+,;=:@/?#-]*)?\\z")
+    and (test("^https://[^:/?#]*\\.(?:[0-9]+|0[Xx][0-9A-Fa-f]*)(?:[:/?#]|\\z)") | not)
+    and ((capture("^https://[^:/?#]*:(?<p>[0-9]+)") // {p: "443"}).p | tonumber | . >= 1 and . <= 65535)
+    and (test("%(?![0-9A-Fa-f]{2})|%(?:[01][0-9A-Fa-f]|7[Ff]|25|5[Cc])") | not);
+  def notes_ok: type == "string" and (gsub("\\{version\\}"; "0") | notes_url_ok);
   def pkg_ok: type == "string" and test("^[a-z0-9@_+][a-z0-9@._+-]*\\z");
   def id_ok: pkg_ok or (type == "string" and startswith("mise:") and (.[5:] | pkg_ok));
   def tool_ok: type == "string" and test("^[A-Za-z0-9@_+:][A-Za-z0-9@._+:/-]*\\z") and (contains("..") | not);
@@ -267,7 +284,8 @@ jq_name_rules='
     and ((.updateBlocked // "") | type == "string" and length <= 200)
     and ((.selfUpdate // "") | type == "string" and length <= 100)
     and ((.appImage // "") == "" or (.source != "mise" and (.appImage | home_path_ok)))
-    and ((.npmPackage // "") == "" or (.source != "mise" and (.npmPackage | home_path_ok)));'
+    and ((.npmPackage // "") == "" or (.source != "mise" and (.npmPackage | home_path_ok)))
+    and ((.releaseNotes // "") == "" or (.releaseNotes | notes_ok));'
 
 # A version as mise or a feed prints it, for a skipped version: what
 # version_ok allows plus "-" (mise versions such as 1.0.0-beta.1), or a
@@ -581,7 +599,7 @@ jq_apps_merge='
 # whose feed the user's file set carries "_userFeed": true (never taken from
 # either file), which feed_version requires for a command feed. An entry
 # whose pkg, installed names, tool names, appImage, npmPackage, updateBlocked,
-# selfUpdate or build break the rules above is dropped with a line on
+# selfUpdate, build or releaseNotes break the rules above is dropped with a line on
 # stderr. The source must be one of the four route names a file may give;
 # "self" is Omabump's own row and never comes from a file. An entry larger than app_entry_max bytes is
 # dropped the same way: an entry goes to jq as one argv string (--argjson
@@ -605,7 +623,7 @@ apps_table() {
        | if .source == "omarchy" then .source = "repo" | (if has("build") then . else .build = true end) else . end]' \
     "$shipped_apps") || return 1
   jq -r --argjson max "$app_entry_max" "$jq_name_rules"' .[]
-    | if entry_ok | not then "ignoring app \(.pkg | tojson): a pkg, installed or tool name with characters Omabump does not accept, an appImage or npmPackage that is not a ~/ path Omabump accepts, an updateBlocked or selfUpdate too long, a source other than repo, vendor-pkg, mise or indicator (omarchy reads as repo), a build that is not true or false, or a section other than desktop or cli"
+    | if entry_ok | not then "ignoring app \(.pkg | tojson): a pkg, installed or tool name with characters Omabump does not accept, an appImage or npmPackage that is not a ~/ path Omabump accepts, an updateBlocked or selfUpdate too long, a source other than repo, vendor-pkg, mise or indicator (omarchy reads as repo), a build that is not true or false, a section other than desktop or cli, or a releaseNotes that is not an https link Omabump accepts"
       elif (tojson | utf8bytelength) > $max then "ignoring app \(.pkg | tojson): its entry is larger than \($max) bytes"
       else empty end' <<<"$merged" >&2
   jq -c --argjson max "$app_entry_max" "$jq_name_rules"' map(select(entry_ok and (tojson | utf8bytelength) <= $max))' <<<"$merged"
@@ -1599,7 +1617,8 @@ github_latest_tag() {
 # nothing fetched is ever run (a command feed is the user's own code, see
 # user_command_version). Every fetch is checked on its own: a failed or
 # cut-off download is an error, never a version. With $feed_save set, the
-# fetched document is also written to that file (vendor_checksum reads it).
+# fetched document is also written to that file (vendor_checksum reads it),
+# and with $feed_tag_save set, a github-release feed's tag to that one.
 feed_version() {
   local app=$1 type url body v repo want n
   type=$(jq -r '.feed.type // ""' <<<"$app")
@@ -1641,6 +1660,9 @@ feed_version() {
     github-release)
       repo=$(jq -r '.feed.repo // ""' <<<"$app")
       v=$(github_latest_tag "$repo") || return 1
+      # The tag as the release names it, for its release notes
+      # (release_notes_url): v1.2 and 1.2 are two tags.
+      [[ -z ${feed_tag_save:-} ]] || printf '%s\n' "$v" >"$feed_tag_save"
       v=${v#v} ;;
     command)
       v=$(user_command_version "$app") || return 1 ;;
@@ -1656,6 +1678,80 @@ feed_version() {
   [[ -n $v ]] || { echo "feed returned no version" >&2; return 1; }
   version_ok "$v" || { echo "feed returned an odd version '$(printf '%s' "${v//[[:space:]]/ }" | head -c 200 | term_safe)'" >&2; return 1; }
   echo "$v"
+}
+
+# --- release notes ---------------------------------------------------------------
+#
+# A row with an update whose newest version is the feed's links to that
+# version's release notes, so you can read what changed before Update. The
+# link is built only from what Omabump holds, never from a feed's
+# document: the entry's releaseNotes in apps.json, an https URL in which
+# {version} stands for the version, or else, for a github-release feed,
+# the release's own page on github.com, by the repo apps.json names and
+# the tag github.com named as the latest release (as it is: v1.2 or 1.2).
+# An entry with neither has no link. The link is notes_url_ok's
+# (jq_name_rules), and the panel checks it again (Model.notesUrl) before
+# Qt.openUrlExternally opens it.
+
+# $1 percent-encoded: every byte but a letter, a digit and . _ ~ -.
+url_encode() {
+  local LC_ALL=C s=$1 out="" c i
+  for (( i = 0; i < ${#s}; i++ )); do
+    c=${s:i:1}
+    case $c in
+      [A-Za-z0-9._~-]) out+=$c ;;
+      *) printf -v c '%%%02X' "'$c"; out+=$c ;;
+    esac
+  done
+  printf '%s' "$out"
+}
+
+# True when $1 is a link notes_url_ok takes.
+notes_url_ok() { jq -en --arg u "$1" "$jq_name_rules"' $u | notes_url_ok' >/dev/null 2>&1; }
+
+# The release notes link of the app $1 for its feed's version $2, printed
+# as "notes <link>", or "changelog <link>" for a releaseNotes without
+# {version} (a page of every release's notes, which the panel words so):
+#   - releaseNotes with {version} filled in, percent-encoded, by
+#     notes_url_ok's rule;
+#   - else, while releaseNotes is unset or null, for a github-release feed,
+#     the release page of the tag $3 the feed named for $2, v$2 or $2 (so
+#     no other release's tag), percent-encoded. A feed not read this time
+#     names none: $4, the last check's link for this version, stands in
+#     when it is exactly that page (never a releaseNotes link since
+#     removed). The repo, the tag and the version make the link, so it is
+#     one notes_url_ok takes without asking it.
+# "releaseNotes": "" is no link. Fails, printing nothing, without one. One
+# jq call, two for a releaseNotes.
+release_notes_url() {
+  local app=$1 version=$2 tag=${3:-} prev=${4:-} mode="" given="" url base
+  version_ok "$version" || return 1
+  IFS=$'\x1f' read -r mode given < <(jq -r 'if .releaseNotes == "" then "off"
+    elif (.releaseNotes | type) == "string" then
+      if .releaseNotes | test("[\u0000-\u001f\u007f]") then "none" else "template\u001f" + .releaseNotes end
+    elif .releaseNotes == null and .feed.type == "github-release" then "github\u001f" + (.feed.repo | strings)
+    else "none" end' <<<"$app" 2>/dev/null) || return 1
+  case $mode in
+    template)
+      if [[ $given == *"{version}"* ]]; then mode=notes; else mode=changelog; fi
+      url=${given//\{version\}/$(url_encode "$version")}
+      notes_url_ok "$url" || return 1 ;;
+    github)
+      [[ ${#given} -le 200 && $given =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ && $given != *..* && $given != .* && $given != */.* ]] \
+        || return 1
+      base=https://github.com/$given/releases/tag/
+      if [[ -n $tag ]]; then
+        [[ $tag == "$version" || $tag == "v$version" ]] || return 1
+        url=$base$(url_encode "$tag")
+      elif [[ -n $prev && ( $prev == "$base$(url_encode "$version")" || $prev == "$base$(url_encode "v$version")" ) ]]; then
+        url=$prev
+      else
+        return 1
+      fi
+      mode=notes ;;
+    *) return 1 ;;
+  esac
+  printf '%s %s\n' "$mode" "$url"
 }
 
 # --- Omarchy's package repo ------------------------------------------------
@@ -2702,13 +2798,21 @@ row_derive() {
 # unknown), repo_failed (repoFailed: true when that is because the repo's
 # database could not be read), vendor_version (vendorVersion, the feed's
 # newest on such a row, "" without one), ahead, buildable, build_note
-# (buildNote), build_note_parts (buildNoteParts) and build_note_from (buildNoteFrom), and
-# the icon and iconLight of the entry app; section and switchRoute are its
-# route's (route_table), for the panel. Every string from a feed, mise,
-# pacman or apps.json goes through clean_text on its way in. The fields
-# are listed under status.json below.
+# (buildNote), build_note_parts (buildNoteParts) and build_note_from (buildNoteFrom),
+# release_notes (releaseNotes, the link to the release notes of the
+# version release_notes_version, releaseNotesVersion, and whether it is a
+# changelog page rather than that version's notes, release_notes_changelog,
+# releaseNotesChangelog: release_notes_url), and the icon and iconLight of
+# the entry app; section and switchRoute are its route's (route_table), for
+# the panel. Every string from a feed, mise, pacman or apps.json goes
+# through clean_text on its way in, but the link, which release_notes_url
+# made by notes_url_ok's rule instead: clean_text would change its &.
+# The fields are listed under status.json below.
 # shellcheck disable=SC2154 # the row's fields, the caller's variables
 row_json() {
+  local notes=${release_notes:-} notes_version=${release_notes_version:-} notes_changelog=${release_notes_changelog:-false}
+  [[ -n $notes && -n $notes_version ]] || notes="" notes_version=""
+  [[ -n $notes && $notes_changelog == true ]] || notes_changelog=false
   jq -cn --arg pkg "$pkg" --arg label "$(clean_text "$label")" --arg source "$source" \
     --arg installedName "$(clean_text "$installed_name")" --arg installed "$(clean_text "$installed")" \
     --arg latest "$(clean_text "$latest")" --arg versionFrom "$from" --argjson update "$update" \
@@ -2722,6 +2826,8 @@ row_json() {
     --arg buildNoteFrom "${build_note_from:-}" --argjson repoFailed "${repo_failed:-false}" \
     --argjson noteParts "${note_parts:-null}" --argjson buildNoteParts "${build_note_parts:-[]}" \
     --arg section "${route_facts[$source.section]:-desktop}" --argjson switchRoute "$(route "$source" switch yes && echo true || echo false)" \
+    --arg releaseNotes "$notes" --arg releaseNotesVersion "$(clean_text "$notes_version")" \
+    --argjson releaseNotesChangelog "$notes_changelog" \
     --argjson app "$app" \
     '{pkg: $pkg, label: $label, source: $source, installedName: $installedName,
       installed: $installed, latest: $latest, versionFrom: $versionFrom,
@@ -2734,7 +2840,8 @@ row_json() {
       section: (($app.section | select(IN("desktop", "cli"))) // $section), switchRoute: $switchRoute,
       repoVersion: $repoVersion, vendorVersion: $vendorVersion, ahead: $ahead, buildable: $buildable,
       buildNote: $buildNote, buildNoteFrom: $buildNoteFrom, noteParts: $noteParts, buildNoteParts: $buildNoteParts,
-      repoFailed: $repoFailed}'
+      repoFailed: $repoFailed, releaseNotes: $releaseNotes, releaseNotesVersion: $releaseNotesVersion,
+      releaseNotesChangelog: $releaseNotesChangelog}'
 }
 
 # --- status.json -----------------------------------------------------------------
@@ -2772,12 +2879,17 @@ row_json() {
 # buildNoteFrom is build_why's entry, off, tools or recipe), then (after
 # 0.3.1) repoFailed (repoVersion is "" because the repo's database could not be
 # read, not because the repo lacks the package: the local refresh keeps
-# such a row not ahead). A file from an
+# such a row not ahead), then (after 0.3.8) releaseNotes,
+# releaseNotesVersion and releaseNotesChangelog (the link to the release
+# notes of that version, and whether it is a changelog page; "", "" and
+# false without one: release_notes_url). A file from an
 # older checker may lack the later ones: inventoryAt, retry, selfUpdating,
 # holdClause, unread, section, switchRoute, repoVersion, vendorVersion,
 # ahead, buildable, buildNote, buildNoteFrom and repoFailed (read as
-# false), and a row the local refresh carries over from such a file lacks
-# the last eight until a check reads it. No field a
+# false), and releaseNotes, releaseNotesVersion and releaseNotesChangelog
+# (no link); a row the local refresh carries over from such a file lacks
+# the last eight of the first list, and the link's three, until a check
+# reads it. No field a
 # reader uses is removed or renamed within a version: a panel still loaded
 # from an older release reads a newer checker's file. 0.2.0 stopped
 # writing recipe, request and muted, which no panel read (a 0.1.x panel

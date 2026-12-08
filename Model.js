@@ -793,6 +793,46 @@ function primaryAction(app) {
   return updatable(app) ? "update" : ""
 }
 
+// The rule for a release notes link the panel opens: notes_url_ok's in
+// bin/omabump-common (jq_name_rules), by the same expressions. https, a
+// host name of dotted labels whose last is no number, an optional port
+// from 1 to 65535, then a URL's plain characters only: no blank, control character, quote,
+// backslash, < or >, no user part, and no % but an escape of two hex
+// digits that is not a control character, % or \.
+var notesUrlMax = 512
+function notesUrlOk(url) {
+  return typeof url === "string" && url.length <= notesUrlMax
+    && /^https:\/\/[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+(?::[0-9]{1,5})?(?:[\/?#][A-Za-z0-9._~%!$&()*+,;=:@\/?#-]*)?$/.test(url)
+    && !/^https:\/\/[^:\/?#]*\.(?:[0-9]+|0[Xx][0-9A-Fa-f]*)(?:[:\/?#]|$)/.test(url)
+    && !/%(?![0-9A-Fa-f]{2})|%(?:[01][0-9A-Fa-f]|7[Ff]|25|5[Cc])/.test(url)
+    && notesPortOk(/^https:\/\/[^:\/?#]*:([0-9]+)/.exec(url))
+}
+function notesPortOk(port) { return !port || Number(port[1]) >= 1 && Number(port[1]) <= 65535 }
+
+// The link to the release notes of the row's newer version (n, or the
+// row's button), or "": the checker's releaseNotes while it is for the
+// version the row offers (releaseNotesVersion, its latest) and that one
+// is newer than the installed one (release_notes_url in
+// bin/omabump-common).
+function notesUrl(app) {
+  if (!app || app.updateAvailable !== true) return ""
+  var version = String(app.releaseNotesVersion || "")
+  if (version === "" || version !== String(app.latest || "") || !notesUrlOk(app.releaseNotes)) return ""
+  return app.releaseNotes
+}
+
+// What the link opens, for the row's card and its button's: the newer
+// version's release notes, or, for a link to a changelog page rather than
+// one release's notes (the checker's releaseNotesChangelog), the
+// changelog.
+function notesText(tr, app) {
+  return app.releaseNotesChangelog === true ? say(tr, "row.changelogTip") : say(tr, "row.notesTip", [String(app.latest)])
+}
+
+// The row's note when the browser could not be asked to open the link
+// (Qt.openUrlExternally failed), as noteText reads it.
+function notesFailedNote(app) { return app ? { key: "row.notesFailed", args: [] } : null }
+
 // A fresh list puts the cursor on the first row with something to do (else
 // the first row), so Enter acts without an arrow key first.
 function firstActionIndex(rows, muted, skipped) {
@@ -1025,6 +1065,7 @@ function cardLines(tr, app, pkgsCommit) {
     lines.push(cardLine("b", commit !== "" ? say(tr, "tip.buildAt", [commit.substring(0, 7)]) : say(tr, "tip.build")))
   }
   if (switchOnly) lines.push(cardLine("w", say(tr, "tip.switch", [String(app.installedName), String(app.pkg)])))
+  if (notesUrl(app) !== "") lines.push(cardLine("n", notesText(tr, app)))
   if (ahead(app) && !buildable(app)) {
     var why = buildNoteText(tr, app, false)
     // A reason the note already gives, every clause of it, is not given
@@ -1078,6 +1119,7 @@ function skipCard(tr, skipped, app) {
     : say(tr, "row.skipTip", [String(app.latest)]))
 }
 function muteCard(tr, muted, app) { return buttonCard("m", say(tr, isMuted(muted, app) ? "row.unmuteTip" : "row.muteTip")) }
+function notesCard(tr, app) { return notesUrl(app) !== "" ? buttonCard("n", notesText(tr, app)) : null }
 
 // Where the card goes (Panel.qml's SideTip), in the window's pixels (the
 // panel's window covers the screen): beside the panel's card on the side
@@ -1201,7 +1243,7 @@ var shiftModifier = 0x02000000
 // Shift+K, a settings write. With CapsLock on, j and k arrive as J and K
 // without Shift and move the cursor as j and k do. A shell whose catcher
 // passes no modifiers keeps K as skip. b is Build now (buildStep says what
-// it does on the row).
+// it does on the row), n the release notes (notesUrl).
 function keyAction(text, modifiers, settingsOpen, cursorActive) {
   var shifted = modifiers === undefined || modifiers === null || (modifiers & shiftModifier) !== 0
   if ((text === "J" || text === "K") && !shifted) return text === "J" ? "down" : "up"
@@ -1213,6 +1255,7 @@ function keyAction(text, modifiers, settingsOpen, cursorActive) {
   if (text === "w" || text === "W") return "switch"
   if (text === "b" || text === "B") return "build"
   if (text === "m" || text === "M") return "mute"
+  if (text === "n" || text === "N") return "notes"
   return text === "K" ? "skip" : ""
 }
 
@@ -1220,7 +1263,9 @@ function keyAction(text, modifiers, settingsOpen, cursorActive) {
 var hintJoin = " · "
 
 // The footer's keys for the cursor's row. buildStepNow is buildStep's
-// answer for it: b is listed only on a row that offers Build now.
+// answer for it: b is listed only on a row that offers Build now. Not n:
+// the footer is full on a row with an update, and the row's card, which
+// follows the cursor, names it (cardLines).
 function hintText(tr, settingsOpen, app, rowCount, muted, skipped, buildStepNow) {
   if (settingsOpen) return say(tr, "hint.settings")
   var quiet = []

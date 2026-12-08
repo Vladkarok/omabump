@@ -786,11 +786,13 @@ while IFS=$'\x1f' read -r pkg source app facts; do
   # What the last check's row says, for a feed that fails now. A row
   # written before 0.2.0 has no vendorVersion: its feed's latest stands in
   # (a shim the next check makes needless).
-  IFS=$'\x1f' read -r p_latest p_from p_installed p_update p_vendor < <(status_row "$pkg" "$previous" '
+  IFS=$'\x1f' read -r p_latest p_from p_installed p_update p_vendor p_notes p_notes_version < <(status_row "$pkg" "$previous" '
     [.latest // "", .versionFrom // "", .installed // "", .updateAvailable == true,
-     (.vendorVersion // (if .versionFrom == "feed" then .latest else "" end))]
+     (.vendorVersion // (if .versionFrom == "feed" then .latest else "" end)),
+     ((.releaseNotes | strings) // ""), ((.releaseNotesVersion | strings) // "")]
     | map(tostring) | join("\u001f")')
-  latest="" from="" note="" note_parts='[]' installable=false stale=false
+  latest="" from="" note="" note_parts='[]' installable=false stale=false feed_read=false
+  release_notes="" release_notes_version="" release_notes_changelog=false
   route_error="" feed_error="" mise_update=false request="" unchecked=false
   held=false omarchy_update=false self_updating=false unread=false repo_version="" vendor_version="" repo_failed=false
 
@@ -862,8 +864,9 @@ while IFS=$'\x1f' read -r pkg source app facts; do
   # Every route but mise reads its newest version from the feed in apps.json;
   # the repo's route only when the entry has one.
   if route "$source" newest feed || { route "$source" newest repo && has_feed "$app"; }; then
-    if latest=$(feed_version "$app" 2>"$tmp/err"); then
-      from=feed
+    rm -f "$tmp/tag"
+    if latest=$(feed_tag_save=$tmp/tag feed_version "$app" 2>"$tmp/err"); then
+      from=feed feed_read=true
     else
       latest="" feed_error=$(<"$tmp/err")
     fi
@@ -908,6 +911,19 @@ while IFS=$'\x1f' read -r pkg source app facts; do
   # release by repo_derive's. The panel words a switch from installedName,
   # updateAvailable and switchable, so the note holds only the rest.
   row_derive
+
+  # The release notes of the row's newer version, when it has one and it is
+  # the feed's (release_notes_url). A github-release feed not read this time
+  # names no tag: the last check's link for that version stands in.
+  if [[ $update == true && $from == feed && -n $latest ]]; then
+    tag="" prev=""
+    [[ $feed_read == false || ! -s $tmp/tag ]] || tag=$(head -c 256 "$tmp/tag")
+    [[ $feed_read == true || $p_notes_version != "$latest" ]] || prev=$p_notes
+    if notes_line=$(release_notes_url "$app" "$latest" "$tag" "$prev"); then
+      release_notes=${notes_line#* } release_notes_version=$latest
+      [[ ${notes_line%% *} != changelog ]] || release_notes_changelog=true
+    fi
+  fi
 
   # Their lines that are not empty, joined by "; ", as is every ";" in them.
   error=""

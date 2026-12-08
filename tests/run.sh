@@ -1117,8 +1117,19 @@ derived() {
 mkdir -p "$state_dir"
 row_fields='"\(.updateAvailable)|\(.installable)|\(.held)|\(.switchable)|\(.unchecked)|\(.note)"'
 same "row: a vendor row with an update, the whole row" \
-  '{"pkg":"r-app","label":"R ‹App›","source":"vendor-pkg","installedName":"r-app","installed":"1.0-1","latest":"1.2","versionFrom":"feed","updateAvailable":true,"installable":true,"error":"","note":"A note of the route","stale":false,"switchable":false,"skipped":false,"skipEnded":"","unchecked":false,"held":false,"omarchyUpdate":false,"blocked":false,"selfUpdating":false,"icon":"assets/r.svg","iconLight":"","holdClause":"","unread":false,"section":"desktop","switchRoute":true,"repoVersion":"","vendorVersion":"","ahead":false,"buildable":false,"buildNote":"","buildNoteFrom":"","noteParts":null,"buildNoteParts":[],"repoFailed":false}' \
+  '{"pkg":"r-app","label":"R ‹App›","source":"vendor-pkg","installedName":"r-app","installed":"1.0-1","latest":"1.2","versionFrom":"feed","updateAvailable":true,"installable":true,"error":"","note":"A note of the route","stale":false,"switchable":false,"skipped":false,"skipEnded":"","unchecked":false,"held":false,"omarchyUpdate":false,"blocked":false,"selfUpdating":false,"icon":"assets/r.svg","iconLight":"","holdClause":"","unread":false,"section":"desktop","switchRoute":true,"repoVersion":"","vendorVersion":"","ahead":false,"buildable":false,"buildNote":"","buildNoteFrom":"","noteParts":null,"buildNoteParts":[],"repoFailed":false,"releaseNotes":"","releaseNotesVersion":"","releaseNotesChangelog":false}' \
   "$(derived vendor-pkg r-app 1.0-1 1.2 feed)"
+# The link to the release notes goes in as it is, its & too (clean_text
+# would change it: release_notes_url made it by notes_url_ok's rule), with
+# its version and whether it is a changelog; no field says anything of a
+# link without its version.
+notes_row() {
+  release_notes=$1 release_notes_version=$2 release_notes_changelog=${3:-false} derived vendor-pkg r-app 1.0-1 1.2 feed \
+    | jq -r '"\(.releaseNotes)|\(.releaseNotesVersion)|\(.releaseNotesChangelog)"'
+}
+same "row: the release notes link as it is, with its version" 'https://ex.com/n?v=1.2&x=1|1.2|false' "$(notes_row 'https://ex.com/n?v=1.2&x=1' 1.2)"
+same "row: a changelog link says so" 'https://ex.com/c|1.2|true' "$(notes_row https://ex.com/c 1.2 true)"
+same "row: none without its version" '||false' "$(notes_row https://ex.com/n '' true)"
 same "row: no field nothing reads (muted, request, recipe)" 'false|false|false' \
   "$(derived vendor-pkg r-app 1.0-1 1.2 feed | jq -r '"\(has("muted"))|\(has("request"))|\(has("recipe"))"')"
 same "row: the feed's version is the installed one's upstream part: no update" \
@@ -1671,6 +1682,76 @@ same "github-release: no answer from /rate_limit is kept too: asked once" 1 \
   "$(feed_version "$self_app" 2>/dev/null; feed_version "$self_app" 2>/dev/null; grep -c 'rate_limit$' "$scratch/fetch.log")"
 rm -rf "$run_tmp"
 run_tmp=""
+
+# --- release notes ------------------------------------------------------------------
+
+# The tag as github.com names the latest release, v or not, for the link to
+# its release notes.
+rm -f "$scratch/feed-tag"
+for tag in v0.4.0 0.4.0; do
+  echo "302 https://github.com/vladkarok/omabump/releases/tag/$tag" >"$scratch/served/latest"
+  same "github-release: the version less a v, the tag $tag as it is in feed_tag_save" "0.4.0|$tag" \
+    "$(feed_tag_save=$scratch/feed-tag feed_version "$self_app")|$(cat "$scratch/feed-tag")"
+done
+rm -f "$scratch/feed-tag"
+same "feed_version: no feed_tag_save, no tag file" "0.4.0|" "$(feed_version "$self_app")|$(ls "$scratch/feed-tag" 2>/dev/null)"
+same "url_encode: all but letters, digits and ._~- as %XX" "1.0%2Bb~x-y_z%40%2F%20%25" "$(url_encode '1.0+b~x-y_z@/ %')"
+gh_app='{"pkg": "x", "feed": {"type": "github-release", "repo": "o/r.s"}}'
+same "release_notes_url: a github-release feed's release page, by its exact tag" \
+  "notes https://github.com/o/r.s/releases/tag/v1.2|notes https://github.com/o/r.s/releases/tag/1.2|notes https://github.com/o/r.s/releases/tag/v1.2%2B3" \
+  "$(release_notes_url "$gh_app" 1.2 v1.2)|$(release_notes_url "$gh_app" 1.2 1.2)|$(release_notes_url "$gh_app" 1.2+3 v1.2+3)"
+# A tag of another version (a feed not read, an older run's), none, or a
+# repo that is not one: no link.
+for case in "1.2|v1.3" "1.2|" "1.2|rust-v1.2" "1..2|v1..2" "1.2|v1.2/../x"; do
+  refuse "release_notes_url: no github link for version and tag ${case/|/ and }" release_notes_url "$gh_app" "${case%%|*}" "${case#*|}"
+done
+for repo in o '../r' 'o/r/x' 'o/r?x' '.o/r' 'o/.r' 'o/r#'; do
+  refuse "release_notes_url: no link for the repo $repo" release_notes_url "$(jq -cn --arg r "$repo" '{feed: {type: "github-release", repo: $r}}')" 1.2 v1.2
+done
+refuse "release_notes_url: none for another feed without releaseNotes" release_notes_url '{"feed": {"type": "json", "url": "https://x.com/v"}}' 1.2 ""
+# A feed not read this time names no tag: the last check's link stands in
+# when it is that version's release page, v or not, and only then.
+same "release_notes_url: no tag, the last link when it is the version's release page" \
+  "notes https://github.com/o/r.s/releases/tag/v1.2|notes https://github.com/o/r.s/releases/tag/1.2%2B3" \
+  "$(release_notes_url "$gh_app" 1.2 "" https://github.com/o/r.s/releases/tag/v1.2)|$(release_notes_url "$gh_app" 1.2+3 "" https://github.com/o/r.s/releases/tag/1.2%2B3)"
+for prev in https://github.com/o/r.s/releases/tag/v1.1 https://github.com/o/other/releases/tag/v1.2 https://ex.com/r/1.2 \
+  https://github.com/o/r.s/releases/tag/v1.2/x https://github.com/o/r.s/releases/tag/rust-v1.2 ""; do
+  refuse "release_notes_url: no tag, not the last link ${prev:-(none)}" release_notes_url "$gh_app" 1.2 "" "$prev"
+done
+refuse "release_notes_url: a tag of another version, not the last link either" release_notes_url "$gh_app" 1.2 v1.3 https://github.com/o/r.s/releases/tag/v1.2
+notes_app() { jq -cn --arg n "$1" '{pkg: "x", releaseNotes: $n, feed: {type: "github-release", repo: "o/r"}}'; }
+same "release_notes_url: releaseNotes wins, {version} filled in and percent-encoded; without it, a changelog" \
+  "notes https://ex.com/r/1.2%2B3?v=1.2%2B3&x=1|changelog https://ex.com/changelog" \
+  "$(release_notes_url "$(notes_app 'https://ex.com/r/{version}?v={version}&x=1')" 1.2+3 v1.2+3)|$(release_notes_url "$(notes_app https://ex.com/changelog)" 1.2 "")"
+refuse "release_notes_url: a releaseNotes with a control character" release_notes_url "$(notes_app $'https://ex.com/a\nhttps://ex.com/{version}')" 1.2 ""
+refuse "release_notes_url: no version, no link" release_notes_url "$(notes_app https://ex.com/changelog)" "" ""
+refuse "release_notes_url: releaseNotes \"\" turns a github-release feed's link off" release_notes_url "$(notes_app "")" 1.2 v1.2
+same "release_notes_url: releaseNotes null is none: the github link, the last one with no tag" \
+  "notes https://github.com/o/r/releases/tag/v1.2|notes https://github.com/o/r/releases/tag/v1.2" \
+  "$(release_notes_url "$(jq -c '.releaseNotes = null' <<<"$(notes_app x)")" 1.2 v1.2)|$(release_notes_url "$(jq -c '.releaseNotes = null' <<<"$(notes_app x)")" 1.2 "" https://github.com/o/r/releases/tag/v1.2)"
+refuse "release_notes_url: a releaseNotes that is no link it takes" release_notes_url "$(notes_app 'http://ex.com/{version}')" 1.2 ""
+# notes_url_ok, the rule Model.notesUrlOk shares (tests/qml.sh holds them
+# together).
+for u in https://ex.com https://ex.com:8443/a?b=1\&c=2#d https://github.com/o/r/releases/tag/@s/p@1.0 https://ex.com/%2e \
+  https://ex.com:1/ https://ex.com:65535; do
+  check "notes_url_ok: $u" notes_url_ok "$u"
+done
+for u in http://ex.com/ https://localhost/ https://1.2.3.4/ https://ex.0x7f/ https://u@ex.com/ 'https://ex.com/a b' \
+  "https://ex.com/'" 'https://ex.com/"' 'https://ex.com/<x>' 'https://ex.com/\x' $'https://ex.com/\n' https://ex.com/% \
+  https://ex.com/%25 https://ex.com/%0a https://ex.com/é "https://ex.com/$(printf 'a%.0s' {1..500})" '' \
+  https://ex.com:0/ https://ex.com:00 https://ex.com:65536/ https://ex.com:99999; do
+  refuse "notes_url_ok: not ${u:0:40}" notes_url_ok "$u"
+done
+# An entry whose releaseNotes is no link by that rule is dropped, with the
+# others it breaks; "" or null is none.
+printf '%s\n' '[{"pkg": "n-ok", "source": "indicator", "releaseNotes": "https://ex.com/{version}"},
+  {"pkg": "n-off", "source": "indicator", "releaseNotes": ""}, {"pkg": "n-null", "source": "indicator", "releaseNotes": null},
+  {"pkg": "n-http", "source": "indicator", "releaseNotes": "http://ex.com/"}, {"pkg": "n-num", "source": "indicator", "releaseNotes": 5},
+  {"pkg": "n-brace", "source": "indicator", "releaseNotes": "https://ex.com/{ver}"}]' >"$user_apps"
+same "apps_table: an entry with a releaseNotes that is no https link Omabump takes is dropped, and says so" \
+  "n-ok n-off n-null|3" \
+  "$(apps_table 2>/dev/null | jq -r '[.[] | select(.pkg | startswith("n-")) | .pkg] | join(" ")')|$(apps_table 2>&1 >/dev/null | grep -c 'releaseNotes that is not an https link')"
+rm -f "$user_apps"
 rm -f "$scratch/served/latest" "$scratch/served/api-rate_limit" "$scratch/fetch.log"
 real_plugins=$plugins_dir real_plugin_dir=$plugin_dir
 plugins_dir=$scratch/plugins
@@ -1761,6 +1842,21 @@ while IFS= read -r icon_path; do
   [[ $icon_path == assets/*.svg && $icon_path != *..* && -f $root/$icon_path && ! -L $root/$icon_path ]] || icons_missing+=("$icon_path")
 done < <(jq -r '.[] | (.icon // empty), (.iconLight // empty)' "$root/apps.json" | sort -u)
 same "every icon in apps.json is a regular SVG under assets/" "" "${icons_missing[*]}"
+# Each releaseNotes a link the check takes, for a version, on an entry whose
+# newest version is a feed's: a mise tool or a row without a feed never has
+# one (release_notes_url).
+same "every releaseNotes in apps.json is an https link Omabump takes" '[]' \
+  "$(jq -c "$jq_name_rules"'[.[] | select(has("releaseNotes") and ((.releaseNotes | notes_ok) | not)) | .pkg]' "$root/apps.json")"
+notes_bad=()
+while IFS= read -r app; do
+  release_notes_url "$app" 1.2.3 v1.2.3 >/dev/null || notes_bad+=("$(jq -r .pkg <<<"$app")")
+done < <(jq -c '.[] | select(has("releaseNotes"))' "$root/apps.json")
+same "every releaseNotes in apps.json gives a link for a version" "" "${notes_bad[*]}"
+same "apps.json: releaseNotes only on entries with a feed, never on a github-release one (its link is the tag's)" '[]' \
+  "$(jq -c '[.[] | select(has("releaseNotes") and (.feed == null or .feed.type == "github-release" or .source == "mise")) | .pkg]' "$root/apps.json")"
+same "apps.json: the entries with a link to their release notes" \
+  'antigravity-cli claude-code claude-desktop crush-bin github-copilot-cli hermes-desktop kilocode-cli kimi-code lmstudio-bin oh-my-pi openai-codex openai-codex-desktop openclaw opencode pi-coding-agent qwen-code t3code-bin' \
+  "$(jq -r '[.[] | select(has("releaseNotes") or .feed.type == "github-release") | .pkg] | sort | join(" ")' "$root/apps.json")"
 check "pins.json pins a 40-hex commit" jq -e '.omarchyPkgs.commit | test("^[0-9a-f]{40}$")' "$root/pins.json"
 # Since Omarchy's migration 1795441383 each agent is a package of the
 # [omarchy] repo (omarchy-install-ai-cli names them), Pi among them: each

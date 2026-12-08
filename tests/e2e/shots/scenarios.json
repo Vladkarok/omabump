@@ -8,8 +8,30 @@
       "repoVersion": "18.36010.1-1",
       "vendorVersion": "18.36010.1",
       "updateAvailable": true,
-      "installable": true
+      "installable": true,
+      "releaseNotes": "https://claude.com/changelog",
+      "releaseNotesVersion": "18.36010.1",
+      "releaseNotesChangelog": true
     }
+  },
+  {
+    "name": "release-notes",
+    "about": "Omarchy's repo has a newer package with release notes: the notes button",
+    "target": "claude-desktop",
+    "patch": {
+      "latest": "18.36010.1",
+      "repoVersion": "18.36010.1-1",
+      "vendorVersion": "18.36010.1",
+      "updateAvailable": true,
+      "installable": true,
+      "releaseNotes": "https://claude.com/changelog",
+      "releaseNotesVersion": "18.36010.1",
+      "releaseNotesChangelog": true
+    },
+    "button": [
+      1799,
+      155
+    ]
   },
   {
     "name": "ahead-build-off",
@@ -33,7 +55,10 @@
           "key": "note.notInRepo",
           "args": []
         }
-      ]
+      ],
+      "releaseNotes": "https://developers.openai.com/codex/changelog",
+      "releaseNotesVersion": "26.1201.41126",
+      "releaseNotesChangelog": true
     }
   },
   {
@@ -58,7 +83,10 @@
           "key": "note.notInRepo",
           "args": []
         }
-      ]
+      ],
+      "releaseNotes": "https://developers.openai.com/codex/changelog",
+      "releaseNotesVersion": "26.1201.41126",
+      "releaseNotesChangelog": true
     }
   },
   {
@@ -75,7 +103,10 @@
       "updateAvailable": true,
       "installable": true,
       "ahead": true,
-      "buildable": true
+      "buildable": true,
+      "releaseNotes": "https://developers.openai.com/codex/changelog",
+      "releaseNotesVersion": "26.1201.41126",
+      "releaseNotesChangelog": true
     }
   },
   {
@@ -99,7 +130,9 @@
       "installed": "0.1.11",
       "latest": "0.1.14",
       "updateAvailable": true,
-      "installable": false
+      "installable": false,
+      "releaseNotes": "https://github.com/pingdotgg/t3code/releases/tag/v0.1.14",
+      "releaseNotesVersion": "0.1.14"
     }
   },
   {
@@ -122,7 +155,10 @@
       "repoVersion": "18.36010.1-1",
       "vendorVersion": "18.36010.1",
       "updateAvailable": true,
-      "installable": true
+      "installable": true,
+      "releaseNotes": "https://claude.com/changelog",
+      "releaseNotesVersion": "18.36010.1",
+      "releaseNotesChangelog": true
     }
   },
   {
@@ -140,7 +176,10 @@
       "vendorVersion": "18.36010.1",
       "updateAvailable": true,
       "installable": true,
-      "skipped": true
+      "skipped": true,
+      "releaseNotes": "https://claude.com/changelog",
+      "releaseNotesVersion": "18.36010.1",
+      "releaseNotesChangelog": true
     }
   },
   {
@@ -166,7 +205,9 @@
       "updateAvailable": true,
       "installable": true,
       "note": "",
-      "noteParts": []
+      "noteParts": [],
+      "releaseNotes": "https://github.com/vladkarok/omabump/releases/tag/v0.3.5",
+      "releaseNotesVersion": "0.3.5"
     }
   }
 ]

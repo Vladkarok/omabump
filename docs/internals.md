@@ -11,6 +11,7 @@ How Omabump works inside: when it checks, what it reads, and what Update and Bui
   - [IPC](#ipc)
 - [Exit codes](#exit-codes)
 - [status.json](#statusjson)
+- [Release notes](#release-notes)
 - [Mute and skip in detail](#mute-and-skip-in-detail)
 - [Notifications](#notifications)
 - [Languages](#languages)
@@ -103,10 +104,23 @@ A row:
 | `omarchyUpdate` | an indicator row that `omarchy update` updates |
 | `selfUpdating` | the app updates itself (see [Self-updating apps](#self-updating-apps)); its `installedName` is the AppImage's or npm package's path as `apps.json` writes it |
 | `icon`, `iconLight` | the marks, from `apps.json` |
+| `releaseNotes`, `releaseNotesVersion`, `releaseNotesChangelog` | the link to the release notes of the version `releaseNotesVersion`, and whether it is a changelog page of every release rather than that version's notes; without one the first two are empty and `releaseNotesChangelog` is false (see [Release notes](#release-notes)) |
 
-0.2.0 added `vendorVersion`, `ahead`, `buildable`, `buildNote` and `buildNoteFrom`, and no longer writes `muted`, `request` and `recipe`, which nothing read. The release after it added `noteParts`, `buildNoteParts` and `omarchyPkgs.noteParts`, and the release after 0.3.1 `repoFailed`. `schemaVersion` stays 1. A row the local refresh carries over from an older file lacks the new fields until a check reads it.
+0.2.0 added `vendorVersion`, `ahead`, `buildable`, `buildNote` and `buildNoteFrom`, and no longer writes `muted`, `request` and `recipe`, which nothing read. The release after it added `noteParts`, `buildNoteParts` and `omarchyPkgs.noteParts`, the release after 0.3.1 `repoFailed`, and the release after 0.3.8 `releaseNotes`, `releaseNotesVersion` and `releaseNotesChangelog`. `schemaVersion` stays 1. A row the local refresh carries over from an older file lacks the new fields until a check reads it.
 
 Meanings that changed in 0.2.0: `latest` is the vendor's version while the row is ahead, else the repo's (by its upstream version when that equals the vendor's), and the repo's alone without a feed. Every packaged app's `source` is `repo` now, and `switchRoute` is true on those rows. `omarchyPkgs.error` fails the check only while an unmuted row is ahead; it used to fail it unless every omarchy row was muted.
+
+## Release notes
+
+A row with an update whose newest version is the feed's (`versionFrom` `feed`) gets a link to that version's release notes, so you can read what changed before Update. The check builds it only from what Omabump holds, never from a feed's document (`release_notes_url` in `bin/omabump-common`):
+
+- the entry's `releaseNotes` in `apps.json`, with `{version}` replaced by the version, percent-encoded (`1.2+3` becomes `1.2%2B3`); without `{version}` it is a changelog page of every release (`releaseNotesChangelog`);
+- else, while `releaseNotes` is unset or `null`, for a `github-release` feed, `https://github.com/<repo>/releases/tag/<tag>`: the repo `apps.json` names and the exact tag github.com named as the latest release (`v1.2` or `1.2`, as the project tags it), percent-encoded, and only when that tag is the version less at most one `v`;
+- else none.
+
+The link must be https, of at most 512 characters, with a host name (no IP address, no user part) and only a URL's plain characters after it: no blank, control character, quote, backslash, `<` or `>`, and no `%` but an escape of two hex digits that is not a control character, `%` or `\`. `apps_table` drops an entry whose `releaseNotes` breaks that rule, the check writes no link that breaks it, and the panel checks it again (`Model.notesUrlOk`, the same rule) before `Qt.openUrlExternally` opens it. Omabump never fetches the page; your browser does.
+
+When a `github-release` feed fails, it names no tag: the row keeps the last check's link only while its newest version stays the one the link is for and the link is exactly that version's release page (a `releaseNotes` link since removed goes with it). A `releaseNotes` link needs no feed answer. A row the check found current has no link, so one that gains an update by the local refresh alone (a downgrade) gets it at the next check. The panel shows the link only while the row has a newer version and `releaseNotesVersion` is that version: on the row's card (`n Release notes for <version>, in the browser`, or `n Changelog, in the browser` for a changelog page), which follows the keyboard cursor too, as a button on the row under the cursor (but not on a row with two of Update, Build now and Switch, whose buttons leave the name no room), and with `n`. The footer does not list `n`: it is full on a row with an update. The panel closes once the browser has the link; when no handler takes it, the row's second line says the browser could not be opened.
 
 ## Mute and skip in detail
 
@@ -435,6 +449,8 @@ Update and Build now additionally contact:
 - mise rows: mise's versions host `mise-versions.jdx.dev` (the release's metadata, from its cache) and the tool's download host
 - Omabump's own row: `github.com` (the release tag)
 
+A row's release notes link (`n`) is opened by your browser, not by Omabump: the hosts in `apps.json`'s `releaseNotes` and `github.com`.
+
 No other host, no telemetry.
 
 ### GitHub API calls
@@ -462,6 +478,7 @@ How your own `~/.config/omarchy/omabump/apps.json` is merged over the shipped on
 - `appImage` (optional, not for mise): the app's self-updating AppImage, a path under your home written `~/...` (letters, digits and `._+-`, no `.` or `..` component, at most 200 characters), used only when none of the `installed` packages is there. It must be a regular file you own, not a symlink, at most 2 GiB. `"appImage": ""` in your own file turns a shipped one off.
 - `npmPackage` (optional, not for mise): the directory of the app's self-updating npm package, a path written as for `appImage`. Its `package.json`, a regular file you own, not a symlink, at most 1 MiB, gives the version, and while it is there the row is that copy's, whatever packages are installed. `"npmPackage": ""` in your own file turns a shipped one off.
 - `selfUpdate` (optional): how the app updates itself, at most 100 characters, for a self-updating row's note (`Updates itself: <selfUpdate>`), its notification and the installer's refusal. The default is `open <label> to update`.
+- `releaseNotes` (optional; a mise row has no link): an https link to the app's release notes, with `{version}` standing for the feed's version, or a changelog page without it. It is the row's [release notes](#release-notes) link, and wins over a `github-release` feed's own. An entry whose link breaks the rule there is dropped with a line on stderr; `"releaseNotes": ""` in your own file turns the link off, a `github-release` feed's too.
 - `updateBlocked` (optional): a short reason, at most 200 characters, that turns Omabump's Update off for the row: the row still shows its versions and notifies, and says "Update off: <reason>", and `bin/omabump-install` refuses it. The shipped table uses it for a known problem in what Update would install. `"updateBlocked": ""` in your own file turns a shipped block off.
 - `feed`: where the newest version comes from. Optional on a `repo` entry: without one the repo's version is the only newest one and the row is never ahead. `url` may be a string or an object keyed by `uname -m`, and must be HTTPS.
   - `apt-index` with `url` and `package`: a Debian `Packages` file.
