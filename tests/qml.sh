@@ -63,7 +63,7 @@ PACMAN
   qml_status=$(sed -n 's|^  readonly property string statusPath: stateDir + "\([^"]*\)"$|\1|p' "$root/Main.qml")
   check "Main.qml's state directory, lock and status file are read from it" test -n "$qml_dir" -a -n "$qml_lock" -a -n "$qml_status"
   qml_lock=$proto/state$qml_dir$qml_lock qml_status=$proto/state$qml_dir$qml_status
-  check_script=$root/bin/omabump-check
+  check_script=$root/bin/omabump-check bash_check=$root/bin/omabump-check-bash
 
   # proto_run <command...>: runs it as the shell would, stdout to
   # $proto/out, stderr to $proto/err; prints its exit. proto_flock runs it
@@ -80,13 +80,16 @@ PACMAN
   # widget_command <function> <arguments as JSON>: the command line Model.js
   # builds, into the array cmd. check_args <options as JSON> and local_args:
   # Main.qml's arguments to checkCommand and to localCommand (Show mise
-  # tools off).
+  # tools off); check_args takes another checker as a second argument.
   widget_command() { mapfile -d '' cmd < <(model_call "$1" <<<"$2" | jq -j '.[] | ., "\u0000"'); }
-  check_args() { jq -nc --arg c "$check_script" --arg l "$qml_lock" --argjson o "$1" '[$c, $l, $o]'; }
+  check_args() { jq -nc --arg c "${2:-$check_script}" --arg l "$qml_lock" --argjson o "$1" '[$c, $l, $o]'; }
   local_args=$(jq -nc --arg c "$check_script" '[$c, false]')
-  # The waits the checker asked flock for, on fd <n>, in the last
-  # proto_flock run.
+  # The waits the bash checker asked flock for, on fd <n>, in the last
+  # proto_flock run. The Python checker locks in process, where the fake
+  # flock cannot see it: py_waits <local|check> reads the waits it takes
+  # on .local.lock or .check.lock from lib/omabump/check.py instead.
   flock_waits() { sed -n "s/^-w \([0-9]*\) $1\$/\1/p" "$proto/flock.log" | sort -u | paste -sd' '; }
+  py_waits() { sed -n "s/.*flock(self\.$1_fd, \([0-9]*\)).*/\1/p" "$root/lib/omabump/check.py" | sort -u | paste -sd' '; }
   # outcome <function> <exit> [waited]: what Model.js makes of the exit.
   outcome() { model_call "$1" <<<"[$2${3:+, $3}]" | jq -r .; }
   timer_opts='{"wait": false, "ifDue": true, "intervalSec": 3600, "notify": false, "showCli": false}'
@@ -130,7 +133,12 @@ PACMAN
   # long as Main.qml lets one run: its deadline, then the KILL after it.
   # So does an --if-due run, which takes .local.lock (fd 6) while it decides.
   same "--if-due waits for a local refresh as long as Model.localCommand lets one run" \
-    "$(( local_deadline + kill_after ))" "$(flock_waits 6)"
+    "$(( local_deadline + kill_after ))" "$(py_waits local)"
+  widget_command checkCommand "$(check_args "$timer_opts" "$bash_check")"
+  rc=$(proto_flock "${cmd[@]}")
+  same "and so does the bash checker's, not due right after it" \
+    "$not_due_exit|$(( local_deadline + kill_after ))" "$rc|$(flock_waits 6)"
+  widget_command checkCommand "$(check_args "$timer_opts")"
   rc=$(proto_run "${cmd[@]}")
   same "--if-due right after it: exits Model.notDueExit, says nothing, read as none due" \
     "$not_due_exit||notDue" "$rc|$(cat "$proto/out")|$(outcome checkOutcome "$rc" false)"
@@ -155,8 +163,10 @@ PACMAN
   rc=$(proto_flock "${cmd[@]}")
   same "a check, Main.qml's lock held: exits Model.lockBusyExit, read as one that left on it" \
     "$busy_exit|left" "$rc|$(outcome checkOutcome "$rc" false)"
-  same "a check waits for a local refresh as long as Model.localCommand lets one run" \
-    "$(( local_deadline + kill_after ))" "$(flock_waits 6)"
+  widget_command checkCommand "$(check_args "$(jq -c '.ifDue = false' <<<"$timer_opts")" "$bash_check")"
+  rc=$(proto_flock "${cmd[@]}")
+  same "a check waits for a local refresh as long as Model.localCommand lets one run (the bash checker's, the lock held)" \
+    "$busy_exit|$(( local_deadline + kill_after ))" "$rc|$(flock_waits 6)"
   widget_command checkCommand "$(check_args "$timer_opts")"
   rc=$(proto_run "${cmd[@]}")
   same "--if-due, Main.qml's lock held: exits Model.lockBusyExit, says nothing" "$busy_exit|" "$rc|$(cat "$proto/out")"
@@ -167,10 +177,11 @@ PACMAN
   # The installer's refresh passes --wait (the widget never does: see
   # tests/model.test.mjs's checkCommand). The widget's own wait
   # (Model.lockWaitSec) lasts as long as the checker's, and both outlast a
-  # check: its deadline and the KILL after it.
-  rc=$(proto_flock "$check_script" --no-notify --no-cli --wait)
-  same "--wait, the lock held past its wait: exits Model.lockBusyExit" "$busy_exit" "$rc"
-  same "Model.lockWaitSec is as long as the checker's --wait" "$lock_wait" "$(flock_waits 9)"
+  # check: its deadline and the KILL after it. The fake flock cuts the
+  # bash checker's wait short; the Python one's is read from its source.
+  rc=$(proto_flock "$bash_check" --no-notify --no-cli --wait)
+  same "--wait, the lock held past its wait: exits Model.lockBusyExit (the bash checker)" "$busy_exit" "$rc"
+  same "Model.lockWaitSec is as long as the checker's --wait" "$lock_wait|$lock_wait" "$(flock_waits 9)|$(py_waits check)"
   check "and a check under Model.checkCommand's deadline ends before that wait gives up" \
     test "$(( check_deadline + kill_after ))" -le "$(flock_waits 9)"
   let_go

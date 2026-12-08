@@ -9,9 +9,11 @@
 #   tests/run.sh --list        the parts
 #
 # unit is this file's tests of bin/omabump-common; model is Model.js under
-# node (tests/model.sh); qml, check, install, contract, py (the Python
-# checker: its unit tests and the check contract cases), sudo-surface,
-# pin-watch, apps-watch and live-canary are tests/<part>.sh.
+# node (tests/model.sh); qml, check (the bash checker, white box),
+# install, contract (black box: the Python checker and the installer, then
+# the check cases against the bash checker), py (the Python checker's unit
+# tests), sudo-surface, pin-watch, apps-watch and live-canary are
+# tests/<part>.sh.
 set -uo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -106,6 +108,34 @@ check() { local name=$1; shift; if "$@" >/dev/null; then pass "$name"; else fail
 refuse() { local name=$1; shift; if "$@" >/dev/null 2>&1; then fail "$name" "expected a failure"; else pass "$name"; fi; }
 # same <name> <expected> <actual>
 same() { if [[ $3 == "$2" ]]; then pass "$1"; else fail "$1" "expected '$2', got '$3'"; fi; }
+# tap_part <label> <output> <exit>: a runner's TAP (tests/contract/run,
+# tests/py/run) as tests here, one per TAP line, a failure with its reasons,
+# and the runner itself failing (no line, fewer lines than its plan) as a
+# failure too.
+tap_part() {
+  local label=$1 out=$2 rc=$3 line="" why="" count=0 plan l
+  flush_tap() {
+    [[ -n $line ]] || return 0
+    if [[ $line == ok* ]]; then pass "$label: ${line#ok * - }"; else fail "$label: ${line#not ok * - }" "$why"; fi
+    line="" why=""
+  }
+  while IFS= read -r l; do
+    case $l in
+      "ok "*|"not ok "*) flush_tap; line=$l count=$((count + 1)) ;;
+      "#   kept "*) ;;
+      "#   "*) why+=${why:+; }${l#\#   } ;;
+    esac
+  done <<<"$out"
+  flush_tap
+  plan=$(sed -n 's/^1\.\.\([0-9]*\)$/\1/p' <<<"$out" | head -n1)
+  if (( count == 0 )); then
+    fail "$label: the runner ran tests" "exit $rc: $(tail -n 5 <<<"$out")"
+  elif [[ $plan != "$count" ]]; then
+    fail "$label: the runner reported every test" "$count of ${plan:-?}: $(tail -n 5 <<<"$out")"
+  elif (( rc != 0 )) && ! grep -q '^not ok ' <<<"$out"; then
+    fail "$label: the runner ended well" "exit $rc: $(tail -n 5 <<<"$out")"
+  fi
+}
 
 # git, quiet and with a test author, for the repositories the tests make.
 tgit() { git -c user.name=t -c user.email=t@example.com -c init.defaultBranch=main -c advice.detachedHead=false "$@" >/dev/null 2>&1; }
@@ -252,7 +282,7 @@ same "pacman_paths: both in paths.json: pacman-conf is not asked" '/t/l/db.lck|/
   "$(lock_of /t/db/ '{"pacmanLock": "/t/l/db.lck", "pacmanLocalDir": "/t/loc"}')"
 rm -f "$scratch/plugin-paths.json" "$scratch/dbpath.log"
 check "paths_load: the installer reads paths.json" grep -qx '  paths_load || exit 1' "$root/bin/omabump-install"
-check "paths_load: the checker reads paths.json" grep -qx 'paths_load || exit 1' "$root/bin/omabump-check"
+check "paths_load: the checker reads paths.json" grep -qx 'paths_load || exit 1' "$root/bin/omabump-check-bash"
 
 # --- clean_text ---------------------------------------------------------------
 
@@ -1167,7 +1197,7 @@ printf '{"bar": {"layout": {"right": [{"id": "io.github.vladkarok.omabump", "ski
 load_quiet
 check "skip: a check without arguments keeps a pacman skip across a feed rollback" \
   row_skipped omarchy true 0.66.0 "$(jq -r '.["grok-bot"]' <<<"$skipped_json")"
-check "omabump-check takes no settings arguments" bash -c "! grep -q -- '--skipped\|--muted' '$root/bin/omabump-check' '$root/Main.qml'"
+check "omabump-check takes no settings arguments" bash -c "! grep -q -- '--skipped\|--muted' '$root/bin/omabump-check' '$root/bin/omabump-check-bash' '$root/lib/omabump/check.py' '$root/Main.qml'"
 rm -f "$shell_json"
 load_quiet
 

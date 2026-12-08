@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+Changed
+
+- The checker runs in Python (`lib/omabump/`, Python 3.11 or newer) instead of bash, with the same flags, files, output and exit codes. On the host a full check takes 3.3 to 3.7 s instead of 7.1 to 8.3 s, and starts 43 processes instead of 1405; the local refresh (`--local`) takes 0.1 s instead of 1.4 s.
+- `bin/omabump-check` now picks the checker. When `python3` is missing or older than 3.11, it says so in one line on stderr and runs the bash checker, now `bin/omabump-check-bash`, with the same arguments. The bash checker stays for this release as that fallback, and goes in the next.
+- A `json` feed's `path` in your own `apps.json` may use only jq's path syntax: `.name`, `."name"`, `.["name"]`, `.[N]`, `.[]`, `?` and `|`. A path with anything else, which the bash checker handed to `jq`, now fails the feed ("the feed path fails on this feed").
+
 ## 0.3.10 (2026-12-08)
 
 Fixed

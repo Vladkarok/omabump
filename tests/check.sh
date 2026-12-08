@@ -2,7 +2,7 @@
 # Tests for the background check: the agent wrapper parser and its
 # warnings, mise answers of odd shapes, pins.json of the wrong shape, feed
 # outputs that are not versions, recipe reads in a blob-less clone, and
-# whole runs of bin/omabump-check against fake tools (runError, TERM, INT
+# whole runs of bin/omabump-check-bash against fake tools (runError, TERM, INT
 # and HUP, the lock, scratch files, the shell.json settings). Sourced by
 # tests/run.sh, whose helpers, stubs and $scratch it uses.
 # Variables set here are read by the functions under test, and those read
@@ -393,7 +393,7 @@ run_env=(HOME="$run_dir/home" XDG_CONFIG_HOME="$run_dir/config" XDG_STATE_HOME="
 check_bg() {
   : >"$run_dir/mise.log"
   : >"$run_dir/net.log"
-  env "${run_env[@]}" timeout -k 5 120 "$root/bin/omabump-check" --no-notify "$@" >/dev/null 2>&1 &
+  env "${run_env[@]}" timeout -k 5 120 "$root/bin/omabump-check-bash" --no-notify "$@" >/dev/null 2>&1 &
 }
 check_run() { check_bg "$@"; wait "$!"; }
 # Each read of a run's status.json also keeps its rows and its omarchyPkgs
@@ -439,7 +439,7 @@ same "TERM: the check reached the hanging mise" yes "$([[ -s $run_dir/hang.pid ]
 # none failed), and says why in one line.
 lock_busy_exit=$(sed -n 's/^var lockBusyExit = \([0-9]*\)$/\1/p' "$root/Model.js")
 : >"$run_dir/mise.log"
-env "${run_env[@]}" timeout -k 5 120 "$root/bin/omabump-check" --no-notify >/dev/null 2>"$run_dir/busy.err"; rc=$?
+env "${run_env[@]}" timeout -k 5 120 "$root/bin/omabump-check-bash" --no-notify >/dev/null 2>"$run_dir/busy.err"; rc=$?
 same "a second check while one runs: exits Model.lockBusyExit, mise never called" "${lock_busy_exit:-none}|" \
   "$rc|$(cat "$run_dir/mise.log")"
 same "a second check while one runs: one line on stderr says no check ran" '1|no check ran' \
@@ -468,7 +468,7 @@ same "TERM: no scratch files are left, an earlier killed run's included" '' "$(l
 check_signalled() {
   rm -f "$run_dir/hang.pid"
   ( set -m
-    env "${run_env[@]}" OMABUMP_TEST_HANG="$run_dir/hang.pid" "$root/bin/omabump-check" --no-notify >/dev/null 2>&1 &
+    env "${run_env[@]}" OMABUMP_TEST_HANG="$run_dir/hang.pid" "$root/bin/omabump-check-bash" --no-notify >/dev/null 2>&1 &
     appears "$run_dir/hang.pid"
     kill "-$1" -- "-$!"
     wait "$!"; echo "$?" ) 2>/dev/null
@@ -493,7 +493,7 @@ holder=$!
 appears "$run_dir/held"
 run_settings ', "showCli": true'
 : >"$run_dir/mise.log"
-env "${run_env[@]}" timeout -k 5 120 "$root/bin/omabump-check" --no-notify --wait >/dev/null 2>"$run_dir/wait.err" &
+env "${run_env[@]}" timeout -k 5 120 "$root/bin/omabump-check-bash" --no-notify --wait >/dev/null 2>"$run_dir/wait.err" &
 waiter=$!
 appears "$run_dir/wait.err"
 check "--wait: still waiting while the lock is held" kill -0 "$waiter"
@@ -510,7 +510,7 @@ mkdir -p "$run_dir/busy"
 printf '#!/bin/sh\nexit 1\n' >"$run_dir/busy/flock"
 chmod +x "$run_dir/busy/flock"
 before=$(md5sum <"$run_state/status.json")
-env "${run_env[@]}" PATH="$run_dir/busy:$run_dir/bin:$PATH" timeout -k 5 120 "$root/bin/omabump-check" --no-notify --wait \
+env "${run_env[@]}" PATH="$run_dir/busy:$run_dir/bin:$PATH" timeout -k 5 120 "$root/bin/omabump-check-bash" --no-notify --wait \
   >/dev/null 2>"$run_dir/wait.err"; rc=$?
 same "--wait: a wait that gives up exits Model.lockBusyExit, saying no check ran" "${lock_busy_exit:-none}|no check ran" \
   "$rc|$(tail -1 "$run_dir/wait.err" | grep -o 'no check ran')"
@@ -525,7 +525,7 @@ mkdir -p "$run_dir/jq-killed"
 printf '#!/bin/bash\nfor a; do [[ $a == %q ]] && exit 137; done\nexec %q "$@"\n' '.updateBlocked // ""' "$(command -v jq)" \
   >"$run_dir/jq-killed/jq"
 chmod +x "$run_dir/jq-killed/jq"
-env "${run_env[@]}" PATH="$run_dir/jq-killed:$run_dir/bin:$PATH" timeout -k 5 120 "$root/bin/omabump-check" --no-notify \
+env "${run_env[@]}" PATH="$run_dir/jq-killed:$run_dir/bin:$PATH" timeout -k 5 120 "$root/bin/omabump-check-bash" --no-notify \
   >/dev/null 2>"$run_dir/jq.err"; rc=$?
 same "updateBlocked unread: the check fails with jq's status, and status.json says it stopped early" \
   '137|The check stopped early (exit 137)|false|0' \
@@ -542,26 +542,91 @@ check_run
 mkdir -p "$scratch/paths-plugin/bin"
 pcopy=$(cd "$scratch/paths-plugin" && pwd -P)
 cp -r "$root/apps.json" "$root/pins.json" "$root/manifest.json" "$root/i18n" "$pcopy/"
-cp "$root/bin/omabump-check" "$root/bin/omabump-common" "$pcopy/bin/"
+cp "$root/bin/omabump-check-bash" "$root/bin/omabump-common" "$pcopy/bin/"
 echo '{"pacmanDbPath": "relative/db"}' >"$pcopy/paths.json"
 rm -rf "$run_dir/paths-state"
-out=$(env "${run_env[@]}" XDG_STATE_HOME="$run_dir/paths-state" timeout -k 5 120 "$pcopy/bin/omabump-check" --no-notify 2>&1 >/dev/null); rc=$?
+out=$(env "${run_env[@]}" XDG_STATE_HOME="$run_dir/paths-state" timeout -k 5 120 "$pcopy/bin/omabump-check-bash" --no-notify 2>&1 >/dev/null); rc=$?
 same "a paths.json that cannot be read: the check exits 1, saying why" \
   "1|omabump: $pcopy/paths.json: pacmanDbPath is not a plain absolute path; not running" "$rc|$out"
 same "a paths.json that cannot be read: nothing written, not even the state directory" no \
   "$([[ -e $run_dir/paths-state ]] && echo yes || echo no)"
 echo "{\"pacmanDbPath\": \"$run_dir/pacman-db/\"}" >"$pcopy/paths.json"
-env "${run_env[@]}" XDG_STATE_HOME="$run_dir/paths-state" timeout -k 5 120 "$pcopy/bin/omabump-check" --no-notify >/dev/null 2>&1; rc=$?
+env "${run_env[@]}" XDG_STATE_HOME="$run_dir/paths-state" timeout -k 5 120 "$pcopy/bin/omabump-check-bash" --no-notify >/dev/null 2>&1; rc=$?
 same "a paths.json it reads: the check runs" '0|false' \
   "$rc|$(jq -r .checking "$run_dir/paths-state/omarchy/plugins/io.github.vladkarok.omabump/status.json" 2>&1)"
 # Its pacmanLock is the lock file the checker looks for, not the one in
 # pacman-conf's DBPath.
 echo "{\"pacmanLock\": \"$run_dir/elsewhere.lck\"}" >"$pcopy/paths.json"
 : >"$run_dir/elsewhere.lck"
-out=$(env "${run_env[@]}" XDG_STATE_HOME="$run_dir/paths-state" timeout -k 5 120 "$pcopy/bin/omabump-check" --local 2>&1 >/dev/null); rc=$?
+out=$(env "${run_env[@]}" XDG_STATE_HOME="$run_dir/paths-state" timeout -k 5 120 "$pcopy/bin/omabump-check-bash" --local 2>&1 >/dev/null); rc=$?
 same "a paths.json's pacmanLock: --local finds pacman busy by that file" \
   "82|omabump-check: pacman is running ($run_dir/elsewhere.lck); nothing changed, a later try reads the installed versions" "$rc|$out"
 rm -rf "$pcopy" "$run_dir/paths-state" "$run_dir/elsewhere.lck"
+
+# --- the launcher, bin/omabump-check -------------------------------------------------------
+
+# It execs the Python checker when python3 on PATH is 3.11 or newer, and
+# the bash checker otherwise, after one line on stderr. In a copy of the
+# plugin whose two checkers are stubs that say which ran, with what
+# arguments and (the Python one) whether python3 ran isolated, and exit 5
+# (Python) or 7 (bash). PATH holds only what the launcher runs, and a
+# python3 that answers its version probe with $STUB_PY ("fail" fails it)
+# and runs the host's python3 for anything else.
+lcopy=$scratch/launcher/plugin lpath=$scratch/launcher/path lold=$scratch/launcher/old
+mkdir -p "$lcopy/bin" "$lcopy/lib/omabump" "$lpath" "$lold"
+cp "$root/bin/omabump-check" "$lcopy/bin/"
+cat >"$lcopy/bin/omabump-check-bash" <<'EOF'
+#!/bin/bash
+printf 'bash'; printf ' <%s>' "$@"; echo; exit 7
+EOF
+chmod +x "$lcopy/bin/omabump-check-bash"
+: >"$lcopy/lib/omabump/__init__.py"
+cat >"$lcopy/lib/omabump/check.py" <<'EOF'
+import sys
+
+
+def main(argv):
+    print("python", sys.flags.isolated, *("<%s>" % a for a in argv))
+    return 5
+EOF
+for t in readlink dirname; do ln -s "$(command -v "$t")" "$lpath/$t"; done
+cp -P "$lpath/readlink" "$lpath/dirname" "$lold/"
+cat >"$lold/python3" <<'EOF'
+#!/bin/sh
+case $* in
+  *version_info*) [ "$STUB_PY" != fail ] || exit 1; echo "$STUB_PY" ;;
+  *) exec "$STUB_REAL" "$@" ;;
+esac
+EOF
+chmod +x "$lold/python3"
+# launch <PATH> [<STUB_PY>] [<launcher>]: stdout|exit|stderr.
+launch() {
+  local out rc
+  out=$(timeout -k 5 60 env -i PATH="$1" STUB_PY="${2-}" STUB_REAL="$(command -v python3)" "${3:-$lcopy/bin/omabump-check}" \
+    --no-notify 'a b' 2>"$scratch/launcher/err" </dev/null); rc=$?
+  echo "$out|$rc|$(<"$scratch/launcher/err")"
+}
+fallback="the bash checker runs instead"
+ln -s "$(command -v python3)" "$lpath/python3"
+same "launcher: python3 3.11 or newer on PATH: the Python checker, isolated, with the arguments, nothing on stderr" \
+  "python 1 <--no-notify> <a b>|5|" "$(launch "$lpath")"
+ln -s "$lcopy/bin/omabump-check" "$scratch/launcher/linked"
+same "launcher: run by a symlink, it finds the plugin it is in" \
+  "python 1 <--no-notify> <a b>|5|" "$(launch "$lpath" "" "$scratch/launcher/linked")"
+rm "$lpath/python3"
+same "launcher: python3 3.11: the Python checker" "python 1 <--no-notify> <a b>|5|" "$(launch "$lold" 3.11)"
+same "launcher: python3 10.0 is newer than 3.11, not older" "python 1 <--no-notify> <a b>|5|" "$(launch "$lold" 10.0)"
+same "launcher: python3 3.10: the bash checker, with the arguments, after one line saying why" \
+  "bash <--no-notify> <a b>|7|omabump-check: python3 is 3.10, older than 3.11; $fallback" "$(launch "$lold" 3.10)"
+same "launcher: python3 2.7: the bash checker" \
+  "bash <--no-notify> <a b>|7|omabump-check: python3 is 2.7, older than 3.11; $fallback" "$(launch "$lold" 2.7)"
+same "launcher: a python3 that fails: the bash checker" \
+  "bash <--no-notify> <a b>|7|omabump-check: python3 does not say its version; $fallback" "$(launch "$lold" fail)"
+same "launcher: a python3 that says no version: the bash checker" \
+  "bash <--no-notify> <a b>|7|omabump-check: python3 does not say its version; $fallback" "$(launch "$lold" "")"
+same "launcher: no python3 on PATH: the bash checker" \
+  "bash <--no-notify> <a b>|7|omabump-check: no python3 on PATH; $fallback" "$(launch "$lpath")"
+rm -rf "$scratch/launcher"
 
 # --- status.json's shape: schemaVersion, the switch, old scratch files ---------------------
 
@@ -715,7 +780,7 @@ loc_row() { run_status ".apps[] | select(.pkg == \"$1\") | $2"; }
 loc_was() { jq -c --arg p "$1" '.apps[] | select(.pkg == $p)' "$run_dir/fixture.json"; }
 loc_md5() { md5sum <"$run_state/status.json"; }
 read -r local_full local_nostatus local_busy < <(sed -n \
-  's/^full_check_exit=\([0-9]*\) no_status_exit=\([0-9]*\) pacman_busy_exit=\([0-9]*\)$/\1 \2 \3/p' "$root/bin/omabump-check")
+  's/^full_check_exit=\([0-9]*\) no_status_exit=\([0-9]*\) pacman_busy_exit=\([0-9]*\)$/\1 \2 \3/p' "$root/bin/omabump-check-bash")
 
 loc_status
 loc_same
@@ -1026,7 +1091,7 @@ term_in_write() {
   rm -f "$run_dir/term.pid" "$run_dir/term.pid.sent" "$run_dir/term.pid.seen"
   env "${run_env[@]}" PATH="$run_dir/jq-term:$run_dir/bin:$PATH" OMABUMP_TEST_TERM="$run_dir/term.pid" \
     OMABUMP_TEST_STATUS="$run_state/status.json" OMABUMP_TEST_PKGS="$run_dir/pkgs" OMABUMP_TEST_MISE_LS="$run_dir/mise-ls.json" \
-    timeout -k 5 120 bash -c 'echo $$ >"$0"; exec "$@"' "$run_dir/term.pid" "$root/bin/omabump-check" --no-notify "$@" \
+    timeout -k 5 120 bash -c 'echo $$ >"$0"; exec "$@"' "$run_dir/term.pid" "$root/bin/omabump-check-bash" --no-notify "$@" \
     >/dev/null 2>&1
 }
 loc_status
@@ -1162,9 +1227,9 @@ same "--if-due: a start ahead of the clock (it was set back): a check" '0|ran|fa
 # Its one line on stdout says a check runs (Main.qml's runIfDue); none
 # when it is not due.
 due_status -3580
-due_out=$(env "${run_env[@]}" timeout -k 5 120 "$root/bin/omabump-check" --no-notify --if-due --interval 3600 2>/dev/null)
+due_out=$(env "${run_env[@]}" timeout -k 5 120 "$root/bin/omabump-check-bash" --no-notify --if-due --interval 3600 2>/dev/null)
 same "--if-due: says due on stdout, then nothing more, and nothing when not due" 'due|' \
-  "$due_out|$(env "${run_env[@]}" timeout -k 5 120 "$root/bin/omabump-check" --no-notify --if-due --interval 3600 2>/dev/null)"
+  "$due_out|$(env "${run_env[@]}" timeout -k 5 120 "$root/bin/omabump-check-bash" --no-notify --if-due --interval 3600 2>/dev/null)"
 due_status -3580
 loc_hold 8
 same "--if-due: another check holds the lock: exit 75, no mise call" '75|none|false' "$(due_run)"
@@ -1231,7 +1296,7 @@ ai_run() {
   : >"$run_dir/7z.log"
   : >"$run_dir/net.log"
   env "${run_env[@]}" PATH="${ai_bins:-$run_dir/7zbin:$run_dir/bin:$PATH}" OMABUMP_TEST_PKGS="$run_dir/pkgs" \
-    OMABUMP_TEST_7Z="$run_dir/7z.log" timeout -k 5 120 "$root/bin/omabump-check" --no-notify "$@" >/dev/null 2>"$run_dir/ai.err"
+    OMABUMP_TEST_7Z="$run_dir/7z.log" timeout -k 5 120 "$root/bin/omabump-check-bash" --no-notify "$@" >/dev/null 2>"$run_dir/ai.err"
 }
 # A check as ai_run's that notifies: no --no-notify, and the fake
 # notify-send first on PATH.
@@ -1239,7 +1304,7 @@ ai_notify() {
   : >"$run_dir/notify.log"
   env "${run_env[@]}" PATH="$run_dir/notifybin:$run_dir/7zbin:$run_dir/bin:$PATH" OMABUMP_TEST_PKGS="$run_dir/pkgs" \
     OMABUMP_TEST_7Z="$run_dir/7z.log" OMABUMP_TEST_NOTIFY="$run_dir/notify.log" \
-    timeout -k 5 120 "$root/bin/omabump-check" >/dev/null 2>"$run_dir/ai.err"
+    timeout -k 5 120 "$root/bin/omabump-check-bash" >/dev/null 2>"$run_dir/ai.err"
 }
 ai_row() { run_status ".apps[] | select(.pkg == \"t3code-bin\") | $1"; }
 ai_fields='"\(.installedName)|\(.installed)|\(.selfUpdating)|\(.installable)|\(.switchable)|\(.updateAvailable)|\(.unchecked)|\(.latest)|\(.versionFrom)|\(.error)|\(.note)"'
@@ -1590,13 +1655,13 @@ rp_same() { loc_pkgs 'rp-a 1.0-1' 'rp-b 1.0-1' 'rp-c 3.0-1' 'rp-x 1.0-1' 'om-a 1
 rp_run() {
   : >"$run_dir/net.log"
   env "${run_env[@]}" OMABUMP_TEST_PKGS="$run_dir/pkgs" OMABUMP_TEST_SERVERS="${rp_servers-https://pkgs.example/edge/x86_64}" \
-    OMABUMP_TEST_SERVED="${rp_serve-$rp_served}" timeout -k 5 120 "$root/bin/omabump-check" --no-notify "$@" >/dev/null 2>"$run_dir/rp.err"
+    OMABUMP_TEST_SERVED="${rp_serve-$rp_served}" timeout -k 5 120 "$root/bin/omabump-check-bash" --no-notify "$@" >/dev/null 2>"$run_dir/rp.err"
 }
 rp_notify() {
   : >"$run_dir/notify.log"
   env "${run_env[@]}" PATH="$run_dir/rpnotify:$run_dir/bin:$PATH" OMABUMP_TEST_PKGS="$run_dir/pkgs" \
     OMABUMP_TEST_SERVERS=https://pkgs.example/edge/x86_64 OMABUMP_TEST_SERVED="$rp_served" OMABUMP_TEST_NOTIFY="$run_dir/notify.log" \
-    timeout -k 5 120 "$root/bin/omabump-check" >/dev/null 2>"$run_dir/rp.err"
+    timeout -k 5 120 "$root/bin/omabump-check-bash" >/dev/null 2>"$run_dir/rp.err"
 }
 rp_row() { run_status ".apps[] | select(.pkg == \"$1\") | $2"; }
 rp_fields='"\(.updateAvailable)|\(.installable)|\(.held)|\(.latest)|\(.versionFrom)|\(.error)|\(.note)|\(.repoVersion)"'
@@ -1947,7 +2012,7 @@ for d in "${nosudo_dirs[@]}"; do
   [[ -d $d ]] || continue
   find "$d" -maxdepth 1 \( -type f -o -type l \) ! -name sudo -exec ln -s -t "$run_dir/nosudo" -- {} + 2>/dev/null
 done
-env "${run_env[@]}" PATH="$run_dir/nosudo" OMABUMP_TEST_PKGS="$run_dir/pkgs" timeout -k 5 120 "$root/bin/omabump-check" --no-notify \
+env "${run_env[@]}" PATH="$run_dir/nosudo" OMABUMP_TEST_PKGS="$run_dir/pkgs" timeout -k 5 120 "$root/bin/omabump-check-bash" --no-notify \
   >/dev/null 2>&1
 same "reasons: without sudo, the vendor row and the repo row say what is missing" \
   "Missing: sudo or curl; sudo pacman -S --needed base-devel curl|Missing: sudo; sudo pacman -S --needed base-devel; No [omarchy] repo in pacman.conf" \
@@ -1974,7 +2039,7 @@ jq -n '[{pkg: "rn-gh", label: "Rn Gh", source: "indicator", feed: {type: "github
 loc_pkgs 'rn-gh 1.0-1' 'rn-tpl 1.0-1' 'rn-none 1.0-1' 'rn-gt 1.0-1' 'rn-chg 1.0-1'
 rn_run() {
   env "${run_env[@]}" OMABUMP_TEST_PKGS="$run_dir/pkgs" OMABUMP_TEST_SERVED="$rn_served" \
-    timeout -k 5 120 "$root/bin/omabump-check" --no-notify >/dev/null 2>"$run_dir/rn.err"
+    timeout -k 5 120 "$root/bin/omabump-check-bash" --no-notify >/dev/null 2>"$run_dir/rn.err"
 }
 rn_rows() {
   run_status '[.apps[] | select(.pkg | startswith("rn-")) | "\(.pkg) \(.latest) \(.stale) \(.releaseNotes) \(.releaseNotesVersion) \(.releaseNotesChangelog)"] | join("|")'
@@ -2085,7 +2150,7 @@ same "notes: Model.js words omarchyPkgs' note as its English field" \
   "$(jq -c '.note' "$scratch/pkgs-parts")" "$(jq -c '[.]' "$scratch/pkgs-parts" | node "$root/tests/model.mjs" pkgsNoteText en)"
 # The keys the scripts write parts with, against those the runs wrote.
 notes_keys=$(grep -ohE '\bpart (note|build)\.[A-Za-z]+|"key":"note\.[A-Za-z]+"|key: "build\.[A-Za-z]+"' \
-  "$root/bin/omabump-common" "$root/bin/omabump-check" | grep -oE '(note|build)\.[A-Za-z]+' | sort -u)
+  "$root/bin/omabump-common" "$root/bin/omabump-check-bash" | grep -oE '(note|build)\.[A-Za-z]+' | sort -u)
 notes_seen=$(jq -r '(.noteParts, .buildNoteParts, .omarchyPkgs.noteParts) | arrays | .[].key' "$scratch/rows" | sort -u)
 same "notes: the runs above wrote a part of every key the checker has" "" "$(comm -23 <(echo "$notes_keys") <(echo "$notes_seen") | paste -sd' ')"
 rm -f "$scratch/rows-seen" "$scratch/rows" "$scratch/rows-parts" "$scratch/pkgs-parts"

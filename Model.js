@@ -495,7 +495,7 @@ function ipcRefreshAction(pending, running, checking, nowMs, lastEndMs) {
 var lockBusyExit = 75
 
 // What bin/omabump-check --if-due exits with when no check is due
-// (not_due_exit there): it ran nothing and wrote nothing.
+// (NOT_DUE_EXIT in lib/omabump/check.py): it ran nothing and wrote nothing.
 var notDueExit = 76
 
 // The words a check's run says on stdout (Main.qml's checkProcess):
@@ -514,7 +514,7 @@ var dueWord = "due"
 var checkDeadlineSec = 600
 var killAfterSec = 10
 // How long a run waits for a check holding the lock (waitScript): as long
-// as the checker's own --wait (flock -w in bin/omabump-check).
+// as the checker's own --wait (its flock wait in lib/omabump/check.py).
 var lockWaitSec = 660
 
 // What a run that waits for the lock runs before the checker's deadline
@@ -627,8 +627,8 @@ var localNoStatusExit = 81
 var localRetryExit = 82
 
 // A local refresh's deadline, then KILL killAfterSec later: a check that
-// finds one holding the lock waits for it as long as that (flock -w in
-// bin/omabump-check).
+// finds one holding the lock waits for it as long as that (its flock wait
+// in lib/omabump/check.py).
 var localDeadlineSec = 120
 
 // The command line of a local refresh (Main.qml's localRefresh).

@@ -815,7 +815,7 @@ def main():
     ap.add_argument("-v", "--verbose", action="store_true", help="print output and calls of failing cases")
     ap.add_argument("--check-cmd", default="omabump-check", metavar="NAME",
                     help="the checker under the plugin's bin/ that check cases run (default: omabump-check; "
-                         "omabump-check-py runs the Python port)")
+                         "omabump-check-bash runs the bash checker)")
     ap.add_argument("filters", nargs="*")
     args = ap.parse_args()
     cases = find_cases(args.filters)
