@@ -97,23 +97,34 @@ def probe_mise(app_id, tool, old):
         fail("mise", f"the row's newest version, {row['latest']}, is not newer than {have}")
 
 
+def read_feed(app, net):
+    """The feed's version, or None and why. Anything feed_version raises
+    is the feed's failure: one feed never stops the others."""
+    try:
+        return feed_version(app, net), ""
+    except FeedError as e:
+        return None, str(e).strip()[:300]
+    except Exception as e:  # noqa: BLE001 - a bug is a failure to report too
+        return None, f"{type(e).__name__}: {e}"[:300]
+
+
 def probe_feeds(pause):
     env = Env(plugin_dir)
     net = Net()
     apps = [a for a in table(env) if isinstance(a.get("feed"), dict)] + [SELF_APP]
     for app in apps:
         pkg = app.get("pkg")
-        try:
-            print(f"ok {pkg} {feed_version(app, net)}", flush=True)
+        v, why = read_feed(app, net)
+        if v is not None:
+            print(f"ok {pkg} {v}", flush=True)
             continue
-        except FeedError as e:
-            why = str(e).strip()[:300]
         print(f"retry {pkg} in {pause}s: {why}", flush=True)
         time.sleep(pause)
-        try:
-            print(f"ok {pkg} {feed_version(app, net)} (second try)", flush=True)
-        except FeedError as e:
-            fail(f"feed:{pkg}", f"{json.dumps(app.get('feed'), separators=(',', ':'))}: {str(e).strip()[:300]}")
+        v, why = read_feed(app, net)
+        if v is not None:
+            print(f"ok {pkg} {v} (second try)", flush=True)
+        else:
+            fail(f"feed:{pkg}", f"{json.dumps(app.get('feed'), separators=(',', ':'))}: {why}")
     print(f"{len(apps)} feeds read.")
 
 
@@ -127,15 +138,16 @@ def probe_owners(path):
 
 def main():
     what, args = sys.argv[2], sys.argv[3:]
-    if what == "mise" and len(args) == 3:
-        probe_mise(*args)
-    elif what == "feeds" and len(args) == 1:
-        probe_feeds(int(args[0]))
-    elif what == "owners" and len(args) == 1:
-        probe_owners(args[0])
-    else:
+    probes = {("mise", 3): probe_mise, ("feeds", 1): lambda pause: probe_feeds(int(pause)),
+              ("owners", 1): probe_owners}
+    probe = probes.get((what, len(args)))
+    if probe is None:
         stderr("usage: live_canary_probe.py PLUGIN_DIR mise APP TOOL OLD | feeds PAUSE | owners FILE")
         return 2
+    try:
+        probe(*args)
+    except Exception as e:  # noqa: BLE001 - the check's failure, with its id
+        fail("build" if what == "owners" else what, f"the probe failed: {type(e).__name__}: {e}")
     return 1 if failed else 0
 
 
