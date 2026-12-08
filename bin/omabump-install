@@ -286,24 +286,31 @@ staged_copy_unsafe() {
 # then either) it stays recorded, for the Update after it is fixed; one
 # whose run directory is unsafe is dropped, not being a copy this Omabump
 # can tell it staged. A copy that cannot go is named and stays recorded. A
+# recorded copy whose name staging_name_re refuses is never removed: it is
+# named and dropped, with the command that removes it when both
+# directories are safe, else with why there is none. A
 # copy 0.3.6 or older recorded directly in $staging_dir is named once, with
 # the command that removes it, and dropped: no sudo runs on a line of that
 # form.
 clear_staged_left() {
-  local p bad lines=() keep=()
+  local p bad lines=() old=() keep=()
   [[ -f $staged_left ]] || return 0
   pacman_paths
   mapfile -t lines <"$staged_left"
   # A command is offered only for a $staging_dir root alone can change.
-  root_dir_why_not "$staging_dir" >/dev/null || lines=()
-  for p in "${lines[@]}"; do
+  ! root_dir_why_not "$staging_dir" >/dev/null || old=("${lines[@]}")
+  for p in "${old[@]}"; do
     [[ ${p%/*} == "$staging_dir" && ${p##*/} == [!.]* && -f $p && ! -L $p ]] || continue
     echo "omabump: an older Omabump left a staged copy in $(printf %q "$p"), which this one does not remove; remove it with: sudo rm -f -- $(printf %q "$p")" >&2
   done
   for p in "${lines[@]}"; do
-    [[ ${p%/*/*} == "$staging_dir" && ${p%/*} =~ /run\.[A-Za-z0-9]{10}$ && ! ${p##*/} =~ $staging_name_re && ${p##*/} == [!.]* && -f $p && ! -L $p ]] || continue
-    ! staged_copy_unsafe "$p" >/dev/null || continue
-    echo "omabump: a stopped run recorded a staged copy whose name this Omabump does not remove: $(printf %q "$p"); remove it with: $(unstage_cmd "$p")" >&2
+    [[ ${p%/*/*} == "$staging_dir" && ${p%/*} =~ /run\.[A-Za-z0-9]{10}$ && ! ${p##*/} =~ $staging_name_re && ${p##*/} == [!.]* ]] || continue
+    if bad=$(staged_copy_unsafe "$p"); then
+      [[ -e $p || -L $p ]] || continue
+      echo "omabump: a stopped run recorded a staged copy whose name this Omabump does not remove: $(printf %q "$p"); $bad, so root removes nothing there. Look at it, and remove it by hand if it is a staged copy" >&2
+    elif [[ -f $p && ! -L $p ]]; then
+      echo "omabump: a stopped run recorded a staged copy whose name this Omabump does not remove: $(printf %q "$p"); remove it with: $(unstage_cmd "$p")" >&2
+    fi
   done
   mapfile -t lines < <(staged_left_copies)
   for p in "${lines[@]}"; do
