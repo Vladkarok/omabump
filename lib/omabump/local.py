@@ -78,7 +78,8 @@ def local_refresh(c):
             need_full = True
     if env.pacman_busy():
         busy()
-    state.write_local(env.status_file, c.tmp, previous, table, changes, at)
+    if not state.write_local(env.status_file, c.tmp, previous, table, changes, at):
+        raise Exit(1)
     raise Exit(80 if need_full else 0)
 
 

@@ -100,8 +100,11 @@ class Installed:
 
     def pacman_line(self, name):
         if self._pacman is None:
+            # A listing taken while pacman is busy can miss a package being
+            # replaced; ask per name then, as bash does, row by row.
+            busy = self.env.pacman_busy()
             r = procs.run(["pacman", "-Q"])
-            if r.rc == 0:
+            if r.rc == 0 and not busy and not self.env.pacman_busy():
                 table = {}
                 for line in r.text.split("\n"):
                     first = line.split(" ", 1)[0]

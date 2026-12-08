@@ -54,6 +54,19 @@ class Paths(unittest.TestCase):
         self.assertEqual(list(jqlike.path_values('.a."b c"[1]', doc)), [20])
         self.assertEqual(list(jqlike.path_values('.a["b c"][]', doc)), [10, 20])
 
+    def test_optional_is_per_step(self):
+        # jq 1.8: ? covers its own index, not the path before it.
+        doc = [{"a": 1}, 2, {"a": 3}]
+        self.assertEqual(list(jqlike.path_values(".[].a?", doc)), [1, 3])
+        with self.assertRaises(jqlike.JqError):
+            list(jqlike.path_values(".x.b?", doc))
+
+    def test_ascii_names_only(self):
+        for path in (".\u0432\u0435\u0440\u0441\u0456\u044f", ".[\u0660]", ".a.\u00e9"):
+            with self.assertRaises(jqlike.PathSyntaxError):
+                list(jqlike.path_values(path, {"a": {}}))
+        self.assertEqual(list(jqlike.path_values(".a_1.b2", {"a_1": {"b2": 5}})), [5])
+
     def test_unsupported_syntax(self):
         with self.assertRaises(jqlike.JqError):
             list(jqlike.path_values(".a | length", {}))

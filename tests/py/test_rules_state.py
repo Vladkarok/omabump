@@ -89,3 +89,31 @@ class Status(unittest.TestCase):
             with open(path, "w") as f:
                 json.dump({"schemaVersion": 2, "apps": []}, f)
             self.assertIsNone(state.status_load(path))
+
+
+class Failures(unittest.TestCase):
+    """What a check does when it cannot write: fail the run, as bash's set -e."""
+
+    def test_status_write_fails_the_run(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        from omabump import check
+        me = SimpleNamespace(
+            env=SimpleNamespace(status_file="/nonexistent/status.json"), tmp="/nonexistent", rows=[],
+            o=SimpleNamespace(retry=False), pkgs_commit="", pkgs_error="", pkgs_note="", mise_note="",
+            previous={"apps": []}, order=[], pkgs_note_parts=[], pins=SimpleNamespace(follow=False),
+            previous_at="", started="")
+        with mock.patch.object(state, "write_check", return_value=False):
+            with self.assertRaises(check.Exit) as e:
+                check.Checker.write_status(me, 0)
+            self.assertEqual(e.exception.code, 1)
+            self.assertFalse(check.Checker.write_status(me, 2))
+
+    def test_unopenable_clone_lock_is_busy(self):
+        from types import SimpleNamespace
+        from omabump import pkgs
+        with tempfile.TemporaryDirectory() as d:
+            lock = os.path.join(d, "omarchy-pkgs.lock")
+            os.mkdir(lock)
+            clone = pkgs.Clone(SimpleNamespace(cache_dir=d, pkgs_lock=lock), SimpleNamespace(base=""))
+            self.assertFalse(clone.take_lock())

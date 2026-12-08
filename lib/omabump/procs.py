@@ -25,13 +25,22 @@ _running = set()
 
 
 def _lc_all():
-    for d in ("/usr/lib/locale/C.utf8", "/usr/lib/locale/C.UTF-8"):
-        if os.path.isdir(d):
-            return "C.UTF-8"
-    return "C"
+    """omabump-common's choice: C.UTF-8 when the system has it (`locale -a`,
+    which counts locale-archive and glibc's built-in one too), else C."""
+    import locale
+    old = locale.setlocale(locale.LC_CTYPE)
+    try:
+        locale.setlocale(locale.LC_CTYPE, "C.UTF-8")
+        return "C.UTF-8"
+    except locale.Error:
+        return "C"
+    finally:
+        locale.setlocale(locale.LC_CTYPE, old)
 
 
 LC_ALL = _lc_all()
+# timeout(1) quotes a command it cannot run as its locale does.
+_Q = ("\u2018", "\u2019") if LC_ALL == "C.UTF-8" else ("'", "'")
 
 
 def base_env(extra=None, drop=()):
@@ -108,12 +117,12 @@ def run(argv, *, timeout=None, kill_after=10, group=None, env=None, cwd=None, st
     except FileNotFoundError:
         msg = b""
         if timeout is not None:
-            msg = ("timeout: failed to run command ‘%s’: No such file or directory\n" % argv[0]).encode()
+            msg = ("timeout: failed to run command %s%s%s: No such file or directory\n" % (_Q[0], argv[0], _Q[1])).encode()
         return Result(127, b"", msg)
     except PermissionError:
         msg = b""
         if timeout is not None:
-            msg = ("timeout: failed to run command ‘%s’: Permission denied\n" % argv[0]).encode()
+            msg = ("timeout: failed to run command %s%s%s: Permission denied\n" % (_Q[0], argv[0], _Q[1])).encode()
         return Result(126, b"", msg)
     spawned += 1
     entry = (proc, group)
@@ -155,24 +164,23 @@ def _collect(proc, group, timeout, kill_after, stdin, limit):
     timed_out = killed = False
     kill_at = None
     while sel.get_map():
-        wait = None
+        # On every pass, not only when the pipes are quiet: a command that
+        # keeps printing is stopped on time too, as timeout(1) stops it.
         now = time.monotonic()
+        if deadline is not None and not timed_out and now >= deadline:
+            timed_out = True
+            _signal(proc, group, signal.SIGTERM)
+            kill_at = now + kill_after if kill_after is not None else None
+        elif kill_at is not None and now >= kill_at:
+            killed = True
+            _signal(proc, group, signal.SIGKILL)
+            kill_at = None
+        wait = None
         if deadline is not None and not timed_out:
             wait = max(deadline - now, 0)
         elif kill_at is not None:
             wait = max(kill_at - now, 0)
         events = sel.select(wait)
-        if not events:
-            now = time.monotonic()
-            if deadline is not None and not timed_out and now >= deadline:
-                timed_out = True
-                _signal(proc, group, signal.SIGTERM)
-                kill_at = now + kill_after if kill_after is not None else None
-            elif kill_at is not None and now >= kill_at:
-                killed = True
-                _signal(proc, group, signal.SIGKILL)
-                kill_at = None
-            continue
         for key, _ in events:
             chunk = os.read(key.fd, 65536)
             if not chunk:

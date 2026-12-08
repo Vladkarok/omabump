@@ -119,8 +119,16 @@ class Clone:
     # the lock -----------------------------------------------------------------
 
     def take_lock(self):
-        os.makedirs(self.env.cache_dir, exist_ok=True)
-        fd = os.open(self.env.pkgs_lock, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o666)
+        # A lock that cannot be opened reads as busy, as bash's failed
+        # `exec 8>` makes its flock fail.
+        try:
+            os.makedirs(self.env.cache_dir, exist_ok=True)
+        except OSError:
+            pass
+        try:
+            fd = os.open(self.env.pkgs_lock, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o666)
+        except OSError:
+            return False
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:

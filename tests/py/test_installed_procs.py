@@ -57,6 +57,13 @@ class Procs(unittest.TestCase):
         r = procs.run(["sh", "-c", "trap '' TERM; sleep 30"], timeout=0.2, kill_after=0.3)
         self.assertEqual(r.rc, 137)
 
+    def test_timeout_while_printing(self):
+        # The deadline holds when the pipe is never quiet.
+        start = time.monotonic()
+        r = procs.run(["sh", "-c", "while :; do echo 0123456789; done"], timeout=0.3, kill_after=0.3)
+        self.assertIn(r.rc, (124, 137))
+        self.assertLess(time.monotonic() - start, 5)
+
     def test_limit(self):
         r = procs.run(["sh", "-c", "head -c 100000 /dev/zero"], limit=1000)
         self.assertNotEqual(r.rc, 0)

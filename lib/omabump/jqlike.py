@@ -242,6 +242,12 @@ class PathSyntaxError(JqError):
     pass
 
 
+# jq's identifiers and indexes are ASCII only.
+_DIGITS = frozenset("0123456789")
+_IDENT_START = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_")
+_IDENT = _IDENT_START | _DIGITS
+
+
 def _parse_path(src):
     pos = 0
     n = len(src)
@@ -285,7 +291,7 @@ def _parse_path(src):
             start = pos
             if pos < n and src[pos] == "-":
                 pos += 1
-            while pos < n and src[pos].isdigit():
+            while pos < n and src[pos] in _DIGITS:
                 pos += 1
             if start == pos or src[start:pos] == "-":
                 raise PathSyntaxError("bad index")
@@ -307,9 +313,9 @@ def _parse_path(src):
         while True:
             if first:
                 first = False
-                if pos < n and (src[pos].isalpha() or src[pos] == "_"):
+                if pos < n and src[pos] in _IDENT_START:
                     start = pos
-                    while pos < n and (src[pos].isalnum() or src[pos] == "_"):
+                    while pos < n and src[pos] in _IDENT:
                         pos += 1
                     term.append(["index", src[start:pos], opt()])
                 elif pos < n and src[pos] == '"':
@@ -326,7 +332,7 @@ def _parse_path(src):
                 kind, key = bracket()
                 term.append([kind, key, opt()])
                 continue
-            if pos + 1 < n and src[pos] == "." and (src[pos + 1].isalpha() or src[pos + 1] in '_"['):
+            if pos + 1 < n and src[pos] == "." and (src[pos + 1] in _IDENT_START or src[pos + 1] in '"['):
                 pos += 1
                 if src[pos] == "[":
                     kind, key = bracket()
@@ -335,7 +341,7 @@ def _parse_path(src):
                     term.append(["index", string(), opt()])
                 else:
                     start = pos
-                    while pos < n and (src[pos].isalnum() or src[pos] == "_"):
+                    while pos < n and src[pos] in _IDENT:
                         pos += 1
                     term.append(["index", src[start:pos], opt()])
                 continue

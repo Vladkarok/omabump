@@ -398,12 +398,17 @@ class Checker:
 
     def write_status(self, final, why=""):
         at = now_iso() if final == 1 else self.previous_at
-        return state.write_check(
+        ok = state.write_check(
             self.env.status_file, self.tmp, self.rows, final=final, at=at, started=self.started,
             retry=1 if self.o.retry else 0, run_error=clean_text(why), commit=self.pkgs_commit,
             pkgs_error=clean_text(self.pkgs_error), pkgs_note=clean_text(self.pkgs_note),
             mise_error=self.mise_note, previous=self.previous, order=self.order,
             pkgs_note_parts=self.pkgs_note_parts, following=bool(self.pins.follow))
+        # A status that cannot be written fails the run, as under set -e;
+        # the dying run's own write (2) only tries.
+        if not ok and final != 2:
+            raise Exit(1)
+        return ok
 
     # --- omarchy-pkgs ----------------------------------------------------------
 
@@ -480,7 +485,8 @@ class Checker:
                 return
         self.notified = dict(self.notified)
         self.notified[key] = version
-        state.save_json(self.notified, self.env.notified_file, self.tmp)
+        if not state.save_json(self.notified, self.env.notified_file, self.tmp):
+            raise Exit(1)
 
     def prev_fields(self, pkg):
         p = state.status_row(self.previous, pkg)
@@ -680,9 +686,12 @@ def main(argv):
         except Exception:
             traceback.print_exc()
             rc = 1
+        # The run's code is set: a second signal while it winds up does not
+        # change it (bash's EXIT trap).
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(sig, signal.SIG_IGN)
         if c.tmp is not None and not c.status_done and not opts.local:
             # The run dies half way: the EXIT trap's write.
-            signal.signal(signal.SIGTERM, signal.SIG_IGN)
             try:
                 c.write_status(2, f"The check stopped early (exit {rc})")
             except Exception:
