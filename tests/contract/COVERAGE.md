@@ -1,6 +1,6 @@
 # What the contract cases cover
 
-This file maps each test group (`# --- ...`) of `tests/check.sh`, `tests/install.sh` and the installer's part of `tests/run.sh` to the contract cases that cover the same behaviour from outside. It also says what is left. "Covered" means the cases pin the user-visible result: exit code, the lines that matter, `status.json`, the sudo calls in order, and the files left behind. It does not mean every assertion of the bash group has a counterpart. Some of what is left needs a seam the black box does not have: a terminal, a signal sent mid-run, a hung child, or a bash function called directly. Some of it is just not written yet.
+This file maps each test group (`# --- ...`) of `tests/check.sh`, `tests/install.sh` and the unit part of `tests/run.sh` to the contract cases that cover the same behaviour from outside, and the unit part's groups to the Python unit tests that took them over. It also says what is left. "Covered" means the cases pin the user-visible result: exit code, the lines that matter, `status.json`, the sudo calls in order, and the files left behind. It does not mean every assertion of the bash group has a counterpart. Some of what is left needs a seam the black box does not have: a terminal, a signal sent mid-run, a hung child, or a bash function called directly. Some of it is just not written yet.
 
 State as of the first stage: 27 check cases, 37 install cases. Now: 86 check cases, 216 install cases. Every check case runs against `bin/omabump-check`, the Python checker, and again against the bash checker, `bin/omabump-check-bash` (`--check-cmd omabump-check-bash`). Every install case runs against `bin/omabump-install`, the bash installer, and again against the Python one, `bin/omabump-install-py` (`--install-cmd omabump-install-py`). Both second passes are part of the `contract` part of `tests/run.sh`.
 
@@ -80,8 +80,33 @@ The unit part of `tests/run.sh` tests functions of `bin/omabump-common` and `bin
 | Omarchy's repo, `package_signature_ok` | `repo-bad-signature`, `repo-untrusted-key`, `repo-sig-*` | `PackageSignature`, `StatusVerdict` | awk failing or printing nothing: Python runs no awk. | |
 | the arguments: an unknown option, no package after the options | `usage-error`, `usage-no-package` | `Usage` (exit 2 and the usage line; bash's `${1:?}` exits 1, see DIFFS.md) | | |
 | the installer no longer runs omarchy plugin update (line 1965) | | `NoPluginUpdate` | | |
-| clean_text, version_ok, apt_newest, recipe release-age hold, notifications, release notes, say | | already in `test_text`, `test_feeds_repo`, `test_settings_apps` (the checker's) | | The release-age hold (`Clone.release_age`, `build_hold`) has no Python unit test; it is checker code. |
-| rows (`update_blocked`, `switch_target_ok`), apps that update themselves (`self_update_text`), `repo_lookup` / `repo_file_url`, the self route's `self_plan` / `self_origin_ok` | The `refuse-*`, `selfupdate-*`, `repo-*` and `self-*` cases reach each through a run | | | No direct Python unit test of these helpers. |
+| clean_text, version_ok, apt_newest, recipe release-age hold, notifications, release notes, say | | the checker's: see the next table; the release-age hold in `test_release_hold.ReleaseAge` and `BlobLess` (`Clone.release_age`, with real git) and `Hold` (`seen_since`, `build_hold`) | | |
+| rows (`update_blocked`, `switch_target_ok`), apps that update themselves (`self_update_text`), `repo_lookup` / `repo_file_url`, the self route's `self_plan` / `self_origin_ok` | The `refuse-*`, `selfupdate-*`, `repo-*` and `self-*` cases reach each through a run | `test_rows.UpdateBlocked`, `test_rows.SwitchTarget`, `test_app_table.SelfUpdateText`, `test_repo_db.Load` (`Repo.load`, `lookup`) and `FileUrl` (the URL `route_repo` downloads), `test_own_row.Plan` (`route_self.plan`, `origin_ok`, on a real clone) and `SelfGit` | | |
+
+### tests/run.sh, the checker's part
+
+The checker's groups of the unit part are in `tests/py`, in a file per group or two (`test_app_table`, `test_self_updating`, `test_versions_notes`, `test_mise_load`, `test_quiet_skips`, `test_rows`, `test_repo_db`, `test_status_file`, `test_own_row`, `test_release_hold`, `test_say`, `test_shipped_data`), beside the older `test_text`, `test_feeds_repo`, `test_settings_apps`, `test_rules_state` and `test_mise`. They call `lib/omabump` alone; none runs the bash.
+
+| Group | Contract cases | Unit tests | Dropped (why) | Still open |
+|---|---|---|---|---|
+| apps_table | `check/user-override`, `check/source-omarchy-dropped` | `test_app_table.Merge`, `EntryRules`, `Names` | `home_path_ok` and apps_table agreeing on every path: bash had the rule twice (shell and jq), Python once. | |
+| apps that update themselves | `check/self-appimage`, `check/self-appimage-no-7z`, `check/self-npm` | `test_self_updating.AppImageFile`, `AppImageVersion`, `RealSevenZip`, `NpmPackage`, `InstalledApp` (`self_updating_name` as the `~/` the check tests), `test_app_table.SelfUpdateText` | | |
+| the app table's sources | `check/source-omarchy-dropped` | `test_app_table.Sources` | | |
+| route | | `test_app_table.Route`, `test_rules_state.Status.test_row_order` | | |
+| version_ok, upstream_part | | `test_versions_notes.Versions`, `test_text.Versions` | | |
+| apt_newest | | `test_versions_notes.AptNewest`, `test_feeds_repo.Feeds.test_apt_index` | | |
+| recipe release-age hold | `check/vendor-ahead-build-on` | `test_release_hold.ReleaseAge` (real git, not a stubbed `recipe_file`), `BlobLess`, `Hold` | | |
+| mise: inventory, safe backends, outdated | `check/mise-*` | `test_mise_load.Load` (mise stubbed per call), `Environment` (a fake mise on `PATH`), `test_mise.Readers`, `Rows` | A selection that fails (`app_table` not JSON): the Python table is a list, never text. The `set -e` and `pipefail` forms: bash mechanisms; their answers are tested. | |
+| mute and skip settings, read from shell.json | `check/notify`, `check/skipped-version`, `check/show-cli-*` | `test_quiet_skips.LoadQuiet`, `test_settings_apps.Quiet` | | |
+| notifications and skips | `check/notify`, `check/skipped-version` | `test_quiet_skips.Announce`, `Skips`, `test_rules_state.Skips` | | |
+| rows: what is known about an app, made a row | every check case's rows | `test_rows.Versions`, `SwitchTarget`, `UpdateBlocked`, `Row`, `BuildWhy`, `MiseLadder`, `test_release_hold.Hold` (`build_hold_clause`), `test_quiet_skips.Skips.test_row_quiet` | `update_blocked` unread (jq failing, killed, or on text that is no JSON): Python reads apps.json in process, and the rule takes the parsed entry. | |
+| Omarchy's repo: its database, and what it makes of a row | `check/repo-update`, `check/repo-outage`, `install/repo-*` | `test_repo_db.EntryOk`, `ServerFind`, `DbEntries`, `Load`, `FileUrl`, `test_rows.RepoRow`, `VendorAhead`; the signature: `test_install_helpers.PackageSignature`, `StatusVerdict` | awk failing, printing nothing, or reached through a file past 64 KiB: Python runs no awk. | |
+| status.json: written, read and checked in one place | every check case's `status.json` | `test_status_file.Load`, `Field` (`status_field` as `install.Run.panel_row`), `Write`, `test_rules_state.Status` | `row_unread` of a row from before 0.1.17, by its note: left untested on purpose, a branch only for rows an old checker wrote, which is going. | |
+| Omabump's own row | `check/release-notes-github`, `install/self-*` | `test_own_row.Installed`, `GithubRelease`, `GitManaged`, `Plan`, `SelfGit`, `test_app_table.Names.test_app_id_ok`, `Sources.test_a_self_row_from_the_users_file_is_dropped`, `test_install_helpers.NoPluginUpdate` | | |
+| release notes | `check/release-notes-*` | `test_versions_notes.ReleaseNotes`, `test_feeds_repo.Notes`, `test_rows.Row.test_the_release_notes_link_as_it_is_with_its_version`, `test_app_table.EntryRules.test_a_release_notes_that_is_no_https_link_drops_the_entry`, `test_own_row.GithubRelease.test_the_version_less_a_v_the_tag_as_it_is` | No `feed_tag_save`, no tag file: the file was bash's way out of a subshell; Python hands the tag back in a list. | |
+| the shipped apps.json and pins.json | | `test_shipped_data.AppsJson`, `PinsJson` | | |
+| say: the notifications' language | `check/notify` | `test_say.Say`, `Catalogs`, `Parts` | | |
+| clean_text | | `test_versions_notes.CleanText`, `test_text.Text` | The locale counting characters, not bytes: bash's `LC_ALL`; a Python string is characters. | |
 
 ## Bugs the cases turned up
 

@@ -1,0 +1,273 @@
+"""omabump.apps and the name rules of omabump.text: the app table built from
+apps.json and the user's file, the rules each entry is held to, its
+sources and the routes (tests/run.sh's apps_table, the app table's sources
+and route groups)."""
+
+import unittest
+
+from omabump import apps, feeds, text
+from unit_helpers import Scratch
+
+SHIPPED = [
+    {"pkg": "a", "label": "A", "source": "indicator", "feed": {"type": "command", "command": "echo 6.6.6"},
+     "_userFeed": True},
+    {"pkg": "b", "label": "B", "source": "indicator", "feed": {"type": "aur-rpc"}},
+    {"pkg": "c", "label": "C", "source": "indicator"},
+]
+
+
+class TableCase(Scratch):
+    def setUp(self):
+        super().setUp()
+        self.shipped = self.put("shipped.json", SHIPPED)
+        self.user = self.path("user.json")
+
+    def table(self, user=None):
+        """The table's entries by pkg, with the user's file holding user
+        (None: no file); the lines on stderr in self.lines."""
+        if user is not None:
+            self.put("user.json", user)
+        self.lines = []
+        return apps.apps_table(self.shipped, self.user, self.lines.append)
+
+    def pkgs(self, user=None):
+        return [e["pkg"] for e in self.table(user)]
+
+    def entry(self, table, pkg):
+        return next(e for e in table if e["pkg"] == pkg)
+
+
+class Merge(TableCase):
+    USER = [{"pkg": "a", "label": "A2"},
+            {"pkg": "b", "label": "B2", "feed": {"type": "command", "command": "echo 1.2.3"}},
+            {"pkg": "c", "disabled": True},
+            {"pkg": "d", "label": "D", "source": "indicator", "feed": {"type": "github-release", "repo": "o/d"},
+             "_userFeed": False}]
+
+    def test_shipped_order_user_additions_after_disabled_hidden(self):
+        self.assertEqual(self.pkgs(self.USER), ["a", "b", "d"])
+
+    def test_a_user_entry_overrides_fields(self):
+        t = self.table(self.USER)
+        self.assertEqual([t[0]["label"], t[1]["label"]], ["A2", "B2"])
+
+    def test_user_feed_is_never_taken_from_the_shipped_file(self):
+        self.assertNotIn("_userFeed", self.table(self.USER)[0])
+
+    def test_a_user_feed_marks_the_entry(self):
+        t = self.table(self.USER)
+        self.assertEqual([t[1]["_userFeed"], t[2]["_userFeed"]], [True, True])
+
+    def test_a_command_feed_runs_only_from_the_users_file(self):
+        t = self.table(self.USER)
+        self.assertEqual(feeds.feed_version(self.entry(t, "b"), feeds.Net("x86_64")), "1.2.3")
+        with self.assertRaises(feeds.FeedError) as e:
+            feeds.feed_version(self.entry(t, "a"), feeds.Net("x86_64"))
+        self.assertEqual(str(e.exception), "command feeds are allowed only from ~/.config/omarchy/omabump/apps.json")
+
+    def test_a_user_file_that_is_not_an_array_is_ignored(self):
+        self.assertEqual(self.pkgs({"pkg": "x"}), ["a", "b", "c"])
+        self.assertEqual(self.lines, [f"ignoring {self.user}: not a JSON array"])
+
+    def test_no_user_file(self):
+        self.assertEqual(self.pkgs(), ["a", "b", "c"])
+        self.assertEqual(self.lines, [])
+
+    def test_a_shipped_file_that_cannot_be_read_is_no_table(self):
+        self.put("shipped.json", "not json")
+        self.assertEqual(self.table([{"pkg": "x", "source": "indicator"}]), [])
+
+
+class EntryRules(TableCase):
+    def test_bad_pkg_installed_or_tool_names_are_dropped_and_named(self):
+        got = self.pkgs([
+            {"pkg": "../../victim", "source": "indicator"}, {"pkg": "-x", "source": "indicator"},
+            {"pkg": "e", "source": "indicator", "installed": ["e", "../f"]},
+            {"pkg": "mise:g", "source": "mise", "tool": ["g", "npm:@scope/g"]},
+            {"pkg": "mise:h", "source": "mise", "tool": "npm:../h"},
+            {"pkg": "mise:i", "source": "indicator"}, {"pkg": 7}])
+        self.assertEqual(got, ["a", "b", "c", "mise:g"])
+        self.assertEqual(len([x for x in self.lines if x.startswith("ignoring app")]), 5)
+
+    def test_an_entry_over_app_entry_max_is_dropped_one_under_it_stays(self):
+        got = self.pkgs([{"pkg": "big", "source": "indicator", "icon": "x" * 140000},
+                         {"pkg": "edge", "source": "indicator", "icon": "x" * 60000}])
+        self.assertNotIn("big", got)
+        self.assertIn("edge", got)
+        self.assertEqual(self.lines, ['ignoring app "big": its entry is larger than 65536 bytes'])
+
+    def test_update_blocked_must_be_a_short_string(self):
+        t = self.table([{"pkg": "a", "source": "indicator", "updateBlocked": True},
+                        {"pkg": "b", "source": "indicator", "updateBlocked": "fine"},
+                        {"pkg": "c", "source": "indicator", "updateBlocked": "x" * 200},
+                        {"pkg": "x1", "source": "indicator", "updateBlocked": "x" * 201}])
+        self.assertEqual([(e["pkg"], e.get("updateBlocked", "")) for e in t],
+                         [("b", "fine"), ("c", "x" * 200)])
+
+    def test_a_name_ending_in_a_newline_is_dropped(self):
+        got = self.pkgs([{"pkg": "a\n", "source": "indicator"}, {"pkg": "mise:j", "source": "mise", "tool": "j\n"}])
+        self.assertEqual(got, ["a", "b", "c"])
+
+    def test_an_app_image_is_a_home_path_and_never_on_a_mise_row(self):
+        t = self.table([
+            {"pkg": "a", "appImage": ""},
+            {"pkg": "ai-ok", "source": "repo", "appImage": "~/.local/share/x/X-1_2+3.AppImage"},
+            {"pkg": "ai-none", "source": "indicator", "appImage": None},
+            {"pkg": "ai-empty", "source": "repo", "appImage": ""},
+            {"pkg": "ai-false", "source": "repo", "appImage": False},
+            {"pkg": "mise:ai-empty", "source": "mise", "tool": "ai-empty", "appImage": ""},
+            {"pkg": "ai-up", "source": "repo", "appImage": "~/../x/X.AppImage"},
+            {"pkg": "ai-abs", "source": "repo", "appImage": "/home/u/X.AppImage"},
+            {"pkg": "ai-user", "source": "repo", "appImage": "~root/X.AppImage"},
+            {"pkg": "ai-blank", "source": "repo", "appImage": "~/a b/X.AppImage"},
+            {"pkg": "ai-dot", "source": "repo", "appImage": "~/./X.AppImage"},
+            {"pkg": "ai-num", "source": "vendor-pkg", "appImage": 5},
+            {"pkg": "mise:ai", "source": "mise", "tool": "ai", "appImage": "~/X.AppImage"}])
+        self.assertEqual([e["pkg"] for e in t],
+                         ["a", "b", "c", "ai-ok", "ai-none", "ai-empty", "ai-false", "mise:ai-empty"])
+        # "" (or false) is none: a user's file turns a shipped appImage off with it.
+        self.assertEqual(self.entry(t, "a")["appImage"], "")
+        why = "an appImage or npmPackage that is not a ~/ path Omabump accepts"
+        self.assertEqual(len([x for x in self.lines if x.startswith("ignoring app") and why in x]), 7)
+
+    def test_an_npm_package_is_a_home_path_and_a_self_update_short_text(self):
+        got = self.pkgs([
+            {"pkg": "a", "npmPackage": ""},
+            {"pkg": "np-ok", "source": "repo", "npmPackage": "~/.openclaw/tools/node/lib/node_modules/openclaw",
+             "selfUpdate": "run openclaw update"},
+            {"pkg": "np-null", "source": "indicator", "npmPackage": None},
+            {"pkg": "np-up", "source": "repo", "npmPackage": "~/../x"},
+            {"pkg": "np-abs", "source": "repo", "npmPackage": "/home/u/x"},
+            {"pkg": "np-num", "source": "repo", "npmPackage": 5},
+            {"pkg": "mise:np", "source": "mise", "tool": "np", "npmPackage": "~/x"},
+            {"pkg": "su-most", "source": "repo", "selfUpdate": "a" * 100},
+            {"pkg": "su-long", "source": "repo", "selfUpdate": "a" * 101},
+            {"pkg": "su-num", "source": "repo", "selfUpdate": 5}])
+        self.assertEqual(got, ["a", "b", "c", "np-ok", "np-null", "su-most"])
+        why = ("an appImage or npmPackage that is not a ~/ path Omabump accepts, an updateBlocked or selfUpdate "
+               "too long")
+        self.assertEqual(len([x for x in self.lines if x.startswith("ignoring app") and why in x]), 6)
+        self.assertEqual(len([x for x in self.lines if x.startswith('ignoring app "su-')]), 2)
+
+    def test_a_release_notes_that_is_no_https_link_drops_the_entry(self):
+        got = self.pkgs([
+            {"pkg": "n-ok", "source": "indicator", "releaseNotes": "https://ex.com/{version}"},
+            {"pkg": "n-off", "source": "indicator", "releaseNotes": ""},
+            {"pkg": "n-null", "source": "indicator", "releaseNotes": None},
+            {"pkg": "n-http", "source": "indicator", "releaseNotes": "http://ex.com/"},
+            {"pkg": "n-num", "source": "indicator", "releaseNotes": 5},
+            {"pkg": "n-brace", "source": "indicator", "releaseNotes": "https://ex.com/{ver}"}])
+        self.assertEqual([p for p in got if p.startswith("n-")], ["n-ok", "n-off", "n-null"])
+        self.assertEqual(len([x for x in self.lines if "releaseNotes that is not an https link" in x]), 3)
+
+    def test_a_section_other_than_desktop_or_cli_and_a_mise_row_outside_cli(self):
+        got = self.pkgs([{"pkg": "s-cli", "source": "repo", "section": "cli"},
+                         {"pkg": "s-desk", "source": "repo", "section": "desktop"},
+                         {"pkg": "s-plugin", "source": "repo", "section": "plugin"},
+                         {"pkg": "mise:s", "source": "mise", "tool": "s", "section": "desktop"}])
+        self.assertEqual(got, ["a", "b", "c", "s-cli", "s-desk"])
+
+
+class Sources(TableCase):
+    def test_source_self_unknown_or_none_is_dropped(self):
+        got = self.pkgs([{"pkg": "x1", "source": "self"}, {"pkg": "x2", "source": "shell"}, {"pkg": "x3"},
+                         {"pkg": "x4", "source": "indicator"}])
+        self.assertEqual([p for p in got if p.startswith("x")], ["x4"])
+
+    def test_every_route_but_self_comes_from_apps_json(self):
+        t = self.table([{"pkg": f"r-{r}", "source": r} for r in apps.ROUTES])
+        self.assertEqual([e["source"] for e in t if e["pkg"].startswith("r-")],
+                         ["repo", "vendor-pkg", "indicator", "mise"])
+        self.assertEqual(apps.FILE_SOURCES, ("repo", "vendor-pkg", "indicator", "mise"))
+
+    def test_source_omarchy_dropped_a_build_of_its_own_kept_a_non_boolean_refused(self):
+        t = self.table([{"pkg": "o1", "source": "omarchy"}, {"pkg": "o2", "source": "repo", "build": False},
+                        {"pkg": "o3", "source": "repo", "build": "yes"}, {"pkg": "o4", "source": "repo", "build": True}])
+        self.assertEqual([(e["pkg"], e["source"], e["build"]) for e in t if e["pkg"].startswith("o")],
+                         [("o2", "repo", False), ("o4", "repo", True)])
+        self.assertEqual(len([x for x in self.lines if '"o3"' in x]), 1)
+        self.assertEqual(len([x for x in self.lines if x.startswith('ignoring app "o1": ') and
+                              "a source other than repo, vendor-pkg, mise or indicator," in x]), 1)
+        # The entries it keeps say nothing.
+        self.assertEqual([x for x in self.lines if '"o2"' in x or '"o4"' in x], [])
+
+    def test_build_allowed(self):
+        self.assertTrue(apps.build_allowed({"source": "repo", "build": True}))
+        self.assertFalse(apps.build_allowed({"source": "repo", "build": False}))
+        self.assertFalse(apps.build_allowed({"source": "vendor-pkg", "build": True}))
+        self.assertFalse(apps.build_allowed({"source": "repo"}))
+        self.assertFalse(apps.build_allowed({"source": "repo", "build": "true"}))
+
+    def test_a_self_row_from_the_users_file_is_dropped(self):
+        self.assertNotIn("self:omabump", self.pkgs([{"pkg": "self:omabump", "source": "indicator"}]))
+
+
+class Route(unittest.TestCase):
+    def test_the_facts_of_each_route(self):
+        got = [" ".join([r] + [apps.route_fact(r, f) for f in ("versions", "newest", "installed", "switch", "section",
+                                                                "build")]) for r in apps.ROUTES]
+        self.assertEqual(got, ["repo vercmp repo pacman yes desktop yes",
+                               "vendor-pkg vercmp feed pacman yes desktop no",
+                               "indicator vercmp feed pacman no desktop no",
+                               "mise exact mise mise no cli no",
+                               "self exact feed manifest no plugin no"])
+
+    def test_a_source_no_route_names_has_no_fact(self):
+        self.assertFalse(apps.route("shell", "switch", "yes"))
+        self.assertFalse(apps.route("", "versions", "vercmp"))
+        self.assertFalse(apps.route(None, "versions", "vercmp"))
+        self.assertIsNone(apps.route_fact("shell", "switch"))
+
+    def test_route_section_by_source_desktop_for_none_or_another(self):
+        objs = [{"source": "shell"}, {"source": "repo"}, {"source": "vendor-pkg"}, {"source": "indicator"},
+                {"source": "mise"}, {"source": "self"}, {"source": 1}, {}]
+        self.assertEqual([apps.route_section(o) for o in objs],
+                         ["desktop", "desktop", "desktop", "desktop", "cli", "plugin", "desktop", "desktop"])
+
+    def test_string_versions_on_the_exact_routes(self):
+        self.assertEqual([r for r in apps.ROUTES if apps.string_versions(r)], ["mise", "self"])
+
+
+class Names(unittest.TestCase):
+    def test_pkg_name_ok(self):
+        for ok in ("claude-desktop", "lib32-foo+bar@x_y.z"):
+            self.assertTrue(text.pkg_name_ok(ok), ok)
+        for bad in (".foo", "-foo", "foo/bar", "Foo", "a\n", ""):
+            self.assertFalse(text.pkg_name_ok(bad), bad)
+
+    def test_app_id_ok(self):
+        for ok in ("mise:claude", "self:omabump", "claude-desktop"):
+            self.assertTrue(text.app_id_ok(ok), ok)
+        for bad in ("mise:../x", "self:other", "mise:", 7):
+            self.assertFalse(text.app_id_ok(bad), bad)
+
+    def test_tool_name_ok(self):
+        self.assertTrue(text.tool_name_ok("npm:@anthropic-ai/claude-code"))
+        for bad in ("npm:@a/../b", "-t", "j\n"):
+            self.assertFalse(text.tool_name_ok(bad), bad)
+
+    def test_ref_ok(self):
+        self.assertTrue(text.ref_ok("refs/pull/725/head"))
+        for bad in ("heads/master", "refs/heads/../x", "refs/heads/a b", "--upload-pack=x"):
+            self.assertFalse(text.ref_ok(bad), bad)
+
+    def test_home_path_ok(self):
+        paths = {"~/x": True, "~/.local/share/t3code/T3-Code.AppImage": True, "~/a/b+c_d-e.f": True, "~/.x": True,
+                 "~": False, "~/": False, "~/a/": False, "~//a": False, "~/.": False, "~/..": False,
+                 "~/a/./b": False, "~/a/.": False, "~/a..b": False, "/x": False, "x": False, "~root/x": False,
+                 "~/a b": False, "~/é": False, "~/a\n": False, "~/" + "a" * 198: True, "~/" + "a" * 199: False}
+        self.assertEqual({p: text.home_path_ok(p) for p in paths}, paths)
+
+
+class SelfUpdateText(unittest.TestCase):
+    """What a copy that updates itself says to do."""
+
+    def test_self_update_text(self):
+        self.assertEqual(apps.self_update_text({"pkg": "x", "selfUpdate": "run claw update"}, "X"), "run claw update")
+        self.assertEqual(apps.self_update_text({"pkg": "x"}, "X"), "open X to update")
+        self.assertEqual(apps.self_update_text({"pkg": "x", "selfUpdate": ""}, "X"), "open X to update")
+        self.assertEqual(apps.self_update_text({"pkg": "x", "selfUpdate": None}, "X"), "open X to update")
+
+
+if __name__ == "__main__":
+    unittest.main()
