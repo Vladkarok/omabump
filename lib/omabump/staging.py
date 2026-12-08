@@ -28,6 +28,7 @@ import re
 import secrets
 import stat
 import string
+import unicodedata
 import time
 
 from . import privileged, procs
@@ -42,27 +43,46 @@ _ALNUM = string.ascii_letters + string.digits
 # ftp, games.
 PACKAGE_OWNER_GIDS = ("0", "5", "11", "50")
 
-_ALWAYS = frozenset(" \"#$&'()*;<>?[\\]^`{|}")
+# What printf %q escapes with a backslash wherever it is (bash's sh_backslash_quote).
+_BACKSLASHED = frozenset(" \t\n'\"\\|&;()<>!{}*[?]^$`,")
+_ANSIC = {"\a": "\\a", "\b": "\\b", "\f": "\\f", "\n": "\\n", "\r": "\\r", "\t": "\\t", "\v": "\\v",
+          "\x1b": "\\E", "'": "\\'", "\\": "\\\\"}
+
+
+def _printable(ch):
+    """glibc's iswprint in a UTF-8 locale: everything but control
+    characters, unassigned code points, the line and paragraph separators,
+    and bytes that are no UTF-8 (surrogateescape's)."""
+    if 0xDC80 <= ord(ch) <= 0xDCFF:
+        return False
+    if ch.isascii():
+        return " " <= ch <= "~"
+    return unicodedata.category(ch) not in ("Cc", "Cs", "Cn", "Zl", "Zp")
 
 
 def shell_quote(s):
-    """bash's printf %q, for a path printed for you to paste."""
+    """bash's printf %q in the C.UTF-8 locale omabump-common sets, for a
+    path printed for you to paste: '' when empty; the whole string as one
+    $'...' when any character is not printable; else each shell-special
+    character backslashed (# only first, ~ first or after : or =)."""
     if s == "":
         return "''"
+    if not all(_printable(ch) for ch in s):
+        out = []
+        for ch in s:
+            if ch in _ANSIC:
+                out.append(_ANSIC[ch])
+            elif _printable(ch):
+                out.append(ch)
+            else:
+                out.append("".join(f"\\{b:03o}" for b in ch.encode("utf-8", "surrogateescape")))
+        return "$'" + "".join(out) + "'"
     out = []
     for i, ch in enumerate(s):
-        if ch.isprintable() and ch.isascii() or (ch.isprintable() and not 0xD800 <= ord(ch) <= 0xDFFF):
-            if ch in _ALWAYS or (i == 0 and ch in "=~"):
-                out.append("\\" + ch)
-            else:
-                out.append(ch)
-            continue
-        special = {"\a": "\\a", "\b": "\\b", "\f": "\\f", "\n": "\\n", "\r": "\\r", "\t": "\\t", "\v": "\\v"}
-        if ch in special:
-            out.append(f"$'{special[ch]}'")
+        if ch in _BACKSLASHED or (ch == "#" and i == 0) or (ch == "~" and (i == 0 or s[i - 1] in ":=")):
+            out.append("\\" + ch)
         else:
-            data = ch.encode("utf-8", "surrogateescape")
-            out.append("$'" + "".join(f"\\{b:03o}" for b in data) + "'")
+            out.append(ch)
     return "".join(out)
 
 

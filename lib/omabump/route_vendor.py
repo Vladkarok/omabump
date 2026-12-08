@@ -14,7 +14,7 @@ import binascii
 import os
 import re
 
-from . import staging
+from . import jqlike, staging
 from .feeds import FeedError, feed_version, per_arch
 from .rules import row_newer, switch_target_ok
 from .text import full_version_ok, upstream_part
@@ -79,7 +79,8 @@ def vendor_checksum(app, url, version, feed_body, net):
         except (binascii.Error, ValueError):
             hexd = ""
     elif kind == "@list":
-        algo = c.get("algo") or "sha256"
+        # jq's .algo // "sha256": only null (or no key) and false default.
+        algo = jqlike.raw(c["algo"]) if jqlike.truthy(c.get("algo")) else "sha256"
         if algo not in ("sha256", "sha512"):
             raise ChecksumError(f"checksum algo '{algo}' is not sha256 or sha512")
         sums_url = per_arch(c.get("url"), net.arch).replace("{version}", version)

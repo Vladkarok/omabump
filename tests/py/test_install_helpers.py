@@ -316,18 +316,11 @@ class VendorChecksumList(unittest.TestCase):
         self.assertEqual(self.net.asked, [])
 
     def test_algo_jq_does_not_default(self):
-        """jq's `.checksum.algo // "sha256"` keeps "" and 0, which the bash
-        then refuses; Python's `or` takes them for sha256. Skipped while
-        they differ."""
-        took = []
+        """jq's `.checksum.algo // "sha256"` keeps "" and 0, which are then
+        refused; only null (or no key) and false default."""
         for algo in ("", 0):
-            try:
+            with self.assertRaisesRegex(route_vendor.ChecksumError, "is not sha256 or sha512"):
                 self.checksum("https://example.com/{version}/SHA256SUMS", algo)
-                took.append(algo)
-            except route_vendor.ChecksumError:
-                pass
-        if took:
-            self.skipTest(f"vendor_checksum takes algo {took!r} as sha256; the bash refuses them")
 
     def test_plain_http_list(self):
         with self.assertRaisesRegex(route_vendor.ChecksumError, "no https checksum url for x86_64"):
@@ -856,7 +849,7 @@ class ShellQuote(unittest.TestCase):
               "#x", "'", "it's", "$HOME", "a`b", "a|b&c;d", "(x)", "<>", "a^b", 'x"y', "*?[]", "{}", "a\\b",
               "x%y", "a+b", "a@b:c", "-x", "é", "日本", "\U0001F600", "é", "\x01", "\n", "\x1c", "\x80",
               " ", "͸", "\udcc3", "/t/x y/app 1.pkg.tar.zst")
-    # Known divergences (see the test below): bash's printf %q output.
+    # The forms an earlier shell_quote got wrong (see the test below).
     KNOWN = ("a b\n", "\x01\x02", "x\x7f", "a\tb", "\x1b[31m", "a\udcffb", "=a", "a=~b", "a:~b", "!x", "a,b", "x#",
              " ", "­", "​", "﻿", "　", "")
 
@@ -881,15 +874,12 @@ class ShellQuote(unittest.TestCase):
         rc, out = bash(bash_fn(INSTALLER, "unstage_cmd") + '\nunstage_cmd "$1"', p)
         self.assertEqual(staging.unstage_cmd(p) + "\n", out)
 
-    def test_known_divergences(self):
-        """Python quotes these differently from printf %q (still valid
-        shell): one $'...' for the whole string, \\E, ! and , and ~ after
-        = or :, # only first, = never, and glibc's printable set. Skipped
-        while they differ; strict once shell_quote matches."""
-        differ = [s for s in self.KNOWN if staging.shell_quote(s) != self.bash_q(s)]
-        if differ:
-            self.skipTest(f"shell_quote differs from printf %q for {len(differ)} of {len(self.KNOWN)}: "
-                          + ", ".join(repr(s) for s in differ))
+    def test_whole_string_quoting_and_odd_characters(self):
+        """One $'...' for a string with anything unprintable, \\E, ! and ,
+        escaped, ~ after = or :, # only first, = never, and glibc's
+        printable set (format and private-use characters print)."""
+        for s in self.KNOWN:
+            self.assertEqual(staging.shell_quote(s), self.bash_q(s), repr(s))
 
 
 class Names(unittest.TestCase):
