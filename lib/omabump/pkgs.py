@@ -118,9 +118,10 @@ class Clone:
 
     # the lock -----------------------------------------------------------------
 
-    def take_lock(self):
-        # A lock that cannot be opened reads as busy, as bash's failed
-        # `exec 8>` makes its flock fail.
+    def take_lock(self, wait=0.0):
+        """The clone's lock, waiting up to wait seconds for it. A lock that
+        cannot be opened reads as busy, as bash's failed `exec 8>` makes
+        its flock fail."""
         try:
             os.makedirs(self.env.cache_dir, exist_ok=True)
         except OSError:
@@ -129,11 +130,20 @@ class Clone:
             fd = os.open(self.env.pkgs_lock, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o666)
         except OSError:
             return False
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            os.close(fd)
-            return False
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() < deadline:
+                    time.sleep(0.2)
+                    continue
+                os.close(fd)
+                return False
+            except OSError:
+                os.close(fd)
+                return False
         self._lock_fd = fd
         return True
 
@@ -215,6 +225,18 @@ class Clone:
         err = jqlike.subst(r.etext)
         tail = f": {tail1(err)}" if err else ""
         return 2, "", f"could not read pkgbuilds/{pkg}/{path} at {rev[:12]}{tail}"
+
+    def file_bytes(self, rev, pkg, path):
+        """file, as the bytes git show prints."""
+        rc, why = self.has(rev, pkg, path)
+        if rc:
+            return rc, b"", why
+        r = self.git("show", f"{rev}:pkgbuilds/{pkg}/{path}")
+        if r.rc == 0:
+            return 0, r.out, ""
+        err = jqlike.subst(r.etext)
+        tail = f": {tail1(err)}" if err else ""
+        return 2, b"", f"could not read pkgbuilds/{pkg}/{path} at {rev[:12]}{tail}"
 
     def blocker(self, rev, pkg):
         """(key or "", reason): the key of why the recipe cannot follow its

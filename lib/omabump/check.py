@@ -552,7 +552,7 @@ class Checker:
         elif kind == "repo":
             self.repo_route_base(row)
         elif kind == "self":
-            if self.self_git_managed():
+            if self.env.self_git_managed():
                 row.installable = True
             else:
                 row.note, row.note_parts = "Local checkout, update it with git", part("note.localCheckout")
@@ -589,7 +589,7 @@ class Checker:
         if not row.self_updating and route(source, "newest", "repo"):
             row.vendor_version = row.latest if not row.feed_error else p["vendor"]
             if not self.repo.state:
-                self.repo.load(self.net, self.tmp, self.net.arch)
+                self.repo.load(self.net, self.net.arch)
             found = self.repo.lookup(pkg)
             row.repo_version = found[0] if found else ""
             row.repo_why, row.repo_why_parts, row.repo_failed = "", [], False
@@ -654,11 +654,6 @@ class Checker:
         row.note, row.note_parts = self.repo_missing
         row.installable = not row.note
 
-    def self_git_managed(self):
-        d = os.path.join(self.env.plugins_dir, "io.github.vladkarok.omabump")
-        if os.path.islink(d) or not os.path.isdir(os.path.join(d, ".git")):
-            return False
-        return os.path.realpath(d) == os.path.realpath(self.env.plugin_dir)
 
 
 def checksum_declared(app):

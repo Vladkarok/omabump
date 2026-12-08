@@ -125,6 +125,15 @@ class Env:
         if not self.paths_local_given:
             self.pacman_local_dir = base + "/local"
 
+    def self_git_managed(self):
+        """Omabump's plugin directory is a git clone of its own, as
+        `omarchy plugin add` leaves it, and the one this code runs from; a
+        symlink or a copy without .git is a developer checkout."""
+        d = os.path.join(self.plugins_dir, PLUGIN_ID)
+        if os.path.islink(d) or not os.path.isdir(os.path.join(d, ".git")):
+            return False
+        return os.path.realpath(d) == os.path.realpath(self.plugin_dir)
+
     def pacman_busy(self):
         self.pacman_paths()
         return os.path.exists(self.pacman_lock)
