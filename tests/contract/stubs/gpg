@@ -26,6 +26,9 @@ if [[ -n $sum ]]; then
     "text:$sum") kind=text ;;
   esac
 fi
+# world/gpg-good-outside-staging: every file outside the staging directory
+# verifies, as one swapped for the signed file while it was checked would.
+if [[ -f $W/gpg-good-outside-staging && $file != "$(<"$W/staging")"/* ]]; then kind=good; fi
 fpr=40DFB630FF42BCFFB047046CF0134EE680CAC571
 class=00
 echo '[GNUPG:] NEWSIG'

@@ -112,5 +112,9 @@
         "exists": false
       }
     ]
-  }
+  },
+  "diffInstall": [
+    "^\\$PLUGIN/bin/omabump-install: line [0-9]+: /dev/tty: No such device or address$",
+    "^omabump: no terminal to ask on \\(/dev/tty: No such device or address\\)$"
+  ]
 }

@@ -105,6 +105,7 @@ Every key is optional.
 | `sudo: {"tamper": true, "meanwhile": ["name version"]}` | sudo's `install` adds a byte to the staged copy once written; adds those lines to what pacman has installed, as another pacman would while sudo asked |
 | `pacmanKeep` | pacman `-U` leaves installed the packages the new one conflicts with |
 | `qpStaged` | what `pacman -Qp` prints for a staged copy (a path under `$STAGING`), or `"fail"` |
+| `gpgGoodOutsideStaging` | every file outside `$STAGING` verifies as signed, as a file swapped for the signed one while it was checked would; the staged copy is still checked against its signature |
 | `ownersFail` | paths `pacman -Qqo` fails on with an error, not "No package owns" |
 | `makepkgInstalls` | `{"name": "version"}`: what pacman has installed once makepkg's build is done, as when omarchy update installs it meanwhile |
 

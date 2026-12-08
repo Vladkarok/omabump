@@ -100,8 +100,5 @@
         "exists": true
       }
     ]
-  },
-  "diffInstall": [
-    "^\\$(CACHE/packages|STAGING/run\\.<RUN>)/ct-build-2\\.0\\.0-1-x86_64\\.pkg\\.tar file 0644 \\d+ bytes sha256 [0-9a-f]+$"
-  ]
+  }
 }

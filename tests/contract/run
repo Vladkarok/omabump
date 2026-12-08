@@ -376,6 +376,8 @@ class World:
             self.wfile("sudo-meanwhile", "".join(l + "\n" for l in sudo["meanwhile"]))
         if "makepkgOwner" in w:
             self.wfile("makepkg-owner", w["makepkgOwner"])
+        if w.get("gpgGoodOutsideStaging"):
+            self.wfile("gpg-good-outside-staging", "")
         if "makepkgInstalls" in w:
             self.wfile("makepkg-installs", "".join(f"{n} {v}\n" for n, v in w["makepkgInstalls"].items()))
         if w.get("pacmanKeep"):
@@ -836,7 +838,7 @@ def json_checks(world, name, path, checks, problems):
 
 def file_checks(world, checks, problems):
     for c in checks:
-        path = world.expand(c["path"])
+        path = world.expand(c.get("path") or c["glob"])
         exists = os.path.lexists(path)
         if "exists" in c and exists != c["exists"]:
             problems.append(f"{c['path']} {'is missing' if c['exists'] else 'is there'}")
@@ -864,7 +866,7 @@ def file_checks(world, checks, problems):
             if "lines" in c and text.splitlines() != c["lines"]:
                 problems.append(f"{c['path']} lines are {text.splitlines()!r}, not {c['lines']!r}")
         if "json" in c:
-            json_checks(world, c["path"], path, c["json"], problems)
+            json_checks(world, c.get("path") or c["glob"], path, c["json"], problems)
         if "mode" in c and exists:
             got = oct(os.lstat(path).st_mode & 0o7777)[2:].zfill(4)
             if got != c["mode"].zfill(4):

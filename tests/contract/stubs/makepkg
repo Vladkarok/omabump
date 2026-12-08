@@ -31,6 +31,8 @@ case " $* " in
       for v in "${provides[@]}"; do echo "provides = $v"; done; } >"$d/.PKGINFO"
     [[ -z $install ]] || { cp "$install" "$d/.INSTALL"; files+=(.INSTALL); }
     owner=$(cat "$W/makepkg-owner" 2>/dev/null) || owner=0:0
+    # A fixed date: the same recipe packs the same bytes, run after run.
+    touch -d @1767225600 -- "${files[@]/#/$d/}"
     bsdtar -cf "$file" --uid "${owner%:*}" --gid "${owner#*:}" -C "$d" "${files[@]}" || exit
     [[ ! -f $W/makepkg-installs ]] || cp -- "$W/makepkg-installs" "$W/installed" ;;
   *) echo "makepkg stub: unexpected $*" >&2; exit 99 ;;

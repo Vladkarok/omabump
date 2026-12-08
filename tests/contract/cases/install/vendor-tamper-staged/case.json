@@ -1,0 +1,53 @@
+{
+  "about": "the vendor package's staged copy changed once written: its sha512 is checked again and refuses it, pacman never runs, and the copy stays where the message says",
+  "run": {"cmd": "install", "args": ["ct-vendor"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-vendor",
+        "label": "CT Vendor",
+        "source": "vendor-pkg",
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/ct-vendor/latest.yml"},
+        "vendorPkg": "https://vendor.example/ct-vendor/ct-vendor-{version}-1-x86_64.pkg.tar",
+        "checksum": "feed"
+      }
+    ],
+    "installed": {"ct-vendor": "1.0.0-1"},
+    "packages": {"ct-vendor-2": {"pkginfo": {"pkgname": "ct-vendor", "pkgver": "2.0.0-1"}}},
+    "http": {
+      "https://vendor.example/ct-vendor/latest.yml": {
+        "latestYml": {
+          "package": "ct-vendor-2",
+          "version": "2.0.0",
+          "url": "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar"
+        }
+      },
+      "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar": {"package": "ct-vendor-2"}
+    },
+    "sudo": {"tamper": true}
+  },
+  "expect": {
+    "exit": 1,
+    "stdout": [{"contains": "sha512 matches.\n"}],
+    "stderr": [
+      {"regex": "omabump: sha512 of the staged copy is [0-9a-f]{128}, expected [0-9a-f]{128}; not installing \\(the copy stays in \\$STAGING/run\\.<RUN>/ct-vendor-2\\.0\\.0-1-x86_64\\.pkg\\.tar\\)\\n"}
+    ],
+    "calls": [
+      {
+        "filter": "^sudo ",
+        "equals": [
+          "sudo install -d -o root -g root -m 0755 -- $STAGING",
+          "sudo mkdir -m 0755 -- $STAGING/run.<RUN>",
+          "sudo install -o root -g root -m 0644 /dev/stdin $STAGING/run.<RUN>/ct-vendor-2.0.0-1-x86_64.pkg.tar",
+          "sudo -k"
+        ]
+      },
+      {"filter": "^pacman -U", "count": 0}
+    ],
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-vendor 1.0.0-1"]},
+      {"path": "$STAGING/run.*/ct-vendor-2.0.0-1-x86_64.pkg.tar", "glob": "$STAGING/run.*/ct-vendor-2.0.0-1-x86_64.pkg.tar", "count": 1}
+    ]
+  }
+}

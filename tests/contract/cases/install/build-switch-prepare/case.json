@@ -111,5 +111,8 @@
       }
     ],
     "status": null
-  }
+  },
+  "diffInstall": [
+    "^makepkg --config \\$CACHE/makepkg\\.conf --printsrcinfo$"
+  ]
 }
