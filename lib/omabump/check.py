@@ -7,6 +7,7 @@ import datetime
 import fcntl
 import fnmatch
 import os
+import re
 import shutil
 import signal
 import sys
@@ -55,14 +56,20 @@ def now_iso(epoch=None):
     return t.astimezone().isoformat(timespec="seconds")
 
 
+_ISO = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([+-][0-9]{2}:[0-9]{2}|Z)")
+
+
 def date_epoch(text):
-    """`date -d TEXT +%s` for the times this checker writes; "" for any
-    other text."""
-    try:
-        t = datetime.datetime.fromisoformat(text)
-    except ValueError:
-        return ""
-    return str(int(t.timestamp()))
+    """`date -d TEXT +%s`, "" when date cannot read it: in process for the
+    times this checker writes, by date itself for any other text."""
+    if _ISO.fullmatch(text):
+        try:
+            return str(int(datetime.datetime.fromisoformat(text).timestamp()))
+        except ValueError:
+            pass
+    r = procs.run(["date", "-d", text, "+%s"], capture_err=False)
+    out = jqlike.subst(r.text)
+    return out if r.rc == 0 else ""
 
 
 # --- locks ------------------------------------------------------------------------
@@ -175,7 +182,6 @@ def parse(argv):
     if o.local and (o.wait or o.retry or o.if_due):
         return None
     if o.if_due:
-        import re
         if not re.fullmatch(r"[1-9][0-9]{0,8}", o.interval) or o.wait or o.retry:
             return None
     elif o.interval:
@@ -262,7 +268,6 @@ class Checker:
                 attempt_s, attempt_retry = bash_read(line, 2)
         except OSError:
             pass
-        import re
         if not (re.fullmatch(r"[0-9]{1,12}", attempt_s) and re.fullmatch(r"[01]", attempt_retry)
                 and int(attempt_s) <= now_s):
             attempt_s, attempt_retry = "", "0"
@@ -337,8 +342,14 @@ class Checker:
             pass
         self.previous = previous
         self.notified = notified
-        pk = previous.get("omarchyPkgs")
-        commit = pk.get("commit") if isinstance(pk, dict) else None
+        try:
+            commit = jqlike.index(previous.get("omarchyPkgs"), "commit")
+        except jqlike.JqError as e:
+            # As the bash checker's jq read of it under set -e: the run
+            # ends here, before it writes anything.
+            text = jqlike.subst(jqlike.read_file(env.status_file) or "")
+            err(f"jq: error (at <stdin>:{text.count(chr(10)) + 1}): {e}")
+            raise Exit(5)
         self.pkgs_state = ""
         self.pkgs_commit = jqlike.subst(jqlike.raw(commit if jqlike.truthy(commit) else ""))
         self.pkgs_error = self.pkgs_note = self.mise_note = ""
@@ -541,13 +552,10 @@ class Checker:
                 row.note, row.note_parts = "Local checkout, update it with git", part("note.localCheckout")
         elif kind == "indicator":
             row.note, row.note_parts = "No supported install path", part("note.noInstallPath")
-            feed = app.get("feed")
-            ftype = feed.get("type") if isinstance(feed, dict) else None
-            ftype = jqlike.subst(jqlike.raw(ftype)) if jqlike.truthy(ftype) else ""
             if procs.run(["pacman", "-Qqn", "--", row.installed_name], capture_err=False).rc == 0:
                 row.omarchy_update = True
                 row.note, row.note_parts = "Updates with omarchy update", part("note.omarchyUpdate")
-            elif ftype == "aur-rpc":
+            elif self.feed_type(app) == "aur-rpc":
                 if procs.run(["pacman", "-Qqm", "--", row.installed_name], capture_err=False).rc == 0:
                     row.omarchy_update = True
                     row.note, row.note_parts = "Updates with omarchy update (AUR)", part("note.omarchyUpdateAur")
@@ -623,6 +631,16 @@ class Checker:
 
         self.rows.append(row_json(row))
         self.write_status(0)
+
+    def feed_type(self, app):
+        """`jq -r '.feed.type // ""'` of the entry: a feed that is no
+        object fails the read, and jq says so on stderr."""
+        try:
+            ftype = jqlike.index(app.get("feed"), "type")
+        except jqlike.JqError as e:
+            err(f"jq: error (at <stdin>:1): {e}")
+            return ""
+        return jqlike.subst(jqlike.raw(ftype)) if jqlike.truthy(ftype) else ""
 
     def repo_route_base(self, row):
         if self.repo_missing is None:
