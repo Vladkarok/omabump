@@ -1,0 +1,60 @@
+{
+  "about": "mise outdated --bump failing on its own: a row outdated has no newer version for fails with the reason, one outdated named a newer version for still offers it, and miseError stays empty",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "apps": [
+      {"pkg": "mise:ct-new", "label": "CT New", "source": "mise", "tool": "ct-new"},
+      {"pkg": "mise:ct-same", "label": "CT Same", "source": "mise", "tool": "ct-same"}
+    ],
+    "commands": {
+      "mise": [
+        {
+          "args": "ls --json",
+          "stdoutJson": {
+            "ct-new": [{"version": "1.0.0", "active": true, "installed": true}],
+            "ct-same": [{"version": "2.0.0", "active": true, "installed": true}]
+          }
+        },
+        {"args": "ls --json --backend aqua --backend github --backend ubi", "stdoutJson": {}},
+        {
+          "glob": "ls --json --backend *",
+          "stdoutJson": {
+            "ct-new": [{"version": "1.0.0", "active": true, "installed": true}],
+            "ct-same": [{"version": "2.0.0", "active": true, "installed": true}]
+          }
+        },
+        {
+          "args": "outdated --json -- ct-new ct-same",
+          "stdoutJson": {
+            "ct-new": {"name": "ct-new", "requested": "latest", "current": "1.0.0", "latest": "1.1.0", "bump": "1.1.0"}
+          }
+        },
+        {
+          "args": "outdated --bump --json -- ct-new ct-same",
+          "stderr": "\u001b[31mmise ERROR\u001b[0m failed to resolve the bump\n",
+          "exit": 1
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {"q": ".miseError", "equals": ""},
+      {
+        "row": "mise:ct-new",
+        "fields": {"latest": "1.1.0", "updateAvailable": true, "installable": true, "error": ""}
+      },
+      {
+        "row": "mise:ct-same",
+        "fields": {
+          "installed": "2.0.0",
+          "updateAvailable": false,
+          "stale": true,
+          "error": "mise outdated --bump failed: mise ERROR failed to resolve the bump"
+        }
+      }
+    ],
+    "calls": [{"inOrder": ["mise outdated --json -- ct-new ct-same", "mise outdated --bump --json -- ct-new ct-same"]}]
+  }
+}

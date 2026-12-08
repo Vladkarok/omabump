@@ -1,0 +1,73 @@
+{
+  "about": "a mise that no longer has the ubi backend (invalid value 'ubi' for '--backend'): the backend lists are asked again without it, and the GitHub reserve still knows which tool's versions come from GitHub",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "apps": [
+      {"pkg": "mise:ct-a", "label": "CT A", "source": "mise", "tool": "ct-a"},
+      {"pkg": "mise:ct-b", "label": "CT B", "source": "mise", "tool": "ct-b"}
+    ],
+    "commands": {
+      "mise": [
+        {
+          "args": "ls --json",
+          "stdoutJson": {
+            "ct-a": [{"version": "1.0.0", "active": true, "installed": true}],
+            "ct-b": [{"version": "2.0.0", "active": true, "installed": true}]
+          }
+        },
+        {
+          "args": "ls --json --backend aqua --backend github --backend gitlab --backend forgejo --backend npm --backend http --backend ubi --backend pipx --backend cargo",
+          "stderr": "error: invalid value 'ubi' for '--backend': Matching variant not found\n",
+          "exit": 2
+        },
+        {
+          "args": "ls --json --backend aqua --backend github --backend gitlab --backend forgejo --backend npm --backend http --backend pipx --backend cargo",
+          "stdoutJson": {
+            "ct-a": [{"version": "1.0.0", "active": true, "installed": true}],
+            "ct-b": [{"version": "2.0.0", "active": true, "installed": true}]
+          }
+        },
+        {
+          "args": "ls --json --backend aqua --backend github --backend ubi",
+          "stderr": "error: invalid value 'ubi' for '--backend': Matching variant not found\n",
+          "exit": 2
+        },
+        {
+          "args": "ls --json --backend aqua --backend github",
+          "stdoutJson": {"ct-b": [{"version": "2.0.0", "active": true, "installed": true}]}
+        },
+        {"args": "outdated --json -- ct-a", "stdoutJson": {}},
+        {"args": "outdated --bump --json -- ct-a", "stdoutJson": {}}
+      ]
+    },
+    "http": {
+      "https://api.github.com/rate_limit": {"bodyJson": {"resources": {"core": {"remaining": 19, "limit": 60}}}}
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {"q": ".miseError", "equals": ""},
+      {"row": "mise:ct-a", "fields": {"latest": "1.0.0", "unchecked": false, "error": ""}},
+      {
+        "row": "mise:ct-b",
+        "fields": {
+          "unchecked": false,
+          "error": "GitHub's API has 19 of its 60 calls an hour left here, which Omabump leaves to you, so mise was not asked about ct-b"
+        }
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^mise ls ",
+        "inOrder": [
+          "mise ls --json --backend aqua --backend github --backend gitlab --backend forgejo --backend npm --backend http --backend ubi --backend pipx --backend cargo",
+          "mise ls --json --backend aqua --backend github --backend gitlab --backend forgejo --backend npm --backend http --backend pipx --backend cargo",
+          "mise ls --json --backend aqua --backend github --backend ubi",
+          "mise ls --json --backend aqua --backend github"
+        ]
+      },
+      {"filter": "^mise outdated ", "equals": ["mise outdated --json -- ct-a", "mise outdated --bump --json -- ct-a"]}
+    ]
+  }
+}
