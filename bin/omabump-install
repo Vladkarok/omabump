@@ -389,6 +389,7 @@ install_setup() {
 #                             hooks run, through CURL_HOME
 #   $cache_dir/makepkg.conf   the user's makepkg configuration, sourced in
 #                             makepkg's own order, with DLAGENTS replaced
+#                             and -k given to a sudo in PACMAN_AUTH
 # Both are 0600. sync-upstream also gets its own TMPDIR under the cache.
 write_download_policy() {
   mkdir -p "$cache_dir/curl" "$cache_dir/scratch"
@@ -411,6 +412,15 @@ elif [[ -r $HOME/.makepkg.conf ]]; then
   source "$HOME/.makepkg.conf"
 fi
 unset c
+# makepkg -s asks sudo for build dependencies before the build runs the
+# recipe's code: -k, so that sudo neither uses nor leaves a cached
+# credential that code could reuse. A sudo of yours gets -k too; doas, run0
+# and other values stay as you set them.
+if [[ -z ${PACMAN_AUTH[*]-} ]]; then
+  PACMAN_AUTH=(sudo -k)
+elif [[ ${PACMAN_AUTH[0]##*/} == sudo && " ${PACMAN_AUTH[*]:1} " != *" -k "* && " ${PACMAN_AUTH[*]:1} " != *" --reset-timestamp "* ]]; then
+  PACMAN_AUTH=("${PACMAN_AUTH[0]}" -k "${PACMAN_AUTH[@]:1}")
+fi
 DLAGENTS=('https::/usr/bin/curl -qgb "" --proto =https --proto-redir =https --connect-timeout 15 --max-time 1800 --max-filesize 4G -fLC - --retry 3 --retry-delay 3 -o %o %u'
           'http::/bin/false' 'ftp::/bin/false' 'scp::/bin/false' 'rsync::/bin/false')
 EOF
@@ -467,6 +477,7 @@ on_exit() {
   elif [[ -n $staged_copy ]] && (( staging_running )); then
     left=$staged_copy
   fi
+  sudo_forget
   if [[ -n $left ]]; then
     { mkdir -p "${staged_left%/*}" && printf '%s\n' "$left" >>"$staged_left"; } 2>/dev/null \
       && later=" (the next Update of $label removes it too)"
@@ -489,7 +500,8 @@ on_exit() {
 
 # --wait: a check already running may have read the version from before the
 # install, so this one runs after it rather than not at all.
-refresh_panel() { "$here/omabump-check" --no-notify --wait || true; }
+# Any credential this run cached goes first (sudo_forget).
+refresh_panel() { sudo_forget; "$here/omabump-check" --no-notify --wait || true; }
 
 # Fails, with the reason on stdout, unless the full version $1
 # (epoch:pkgver-pkgrel) is newer than what pacman has installed under the
@@ -556,6 +568,7 @@ panel_reached() {
 already_installed() {
   local msg="$label $1 is already installed; nothing to do."
   prepare_stop "Would say: $msg" "Would run: $here/omabump-check --no-notify --wait (the panel's refresh)"
+  sudo_forget
   echo "$msg"
   # The check reads the omarchy-pkgs clone: under this run's lock it would
   # find the clone busy and give every omarchy row the last result.
@@ -842,6 +855,7 @@ stage_and_install() {
   # instead.
   staged_copy=$staged staging_running=1
   # A directory this run did not make is not its to remove.
+  sudo_used=1
   run_unlocked sudo mkdir -m 0755 -- "$run" || { staged_copy=""; die "could not make the staging directory $run; nothing was staged"; }
   run_unlocked sudo install -o root -g root -m 0644 /dev/stdin "$staged" <&"$src" || rc=$?
   staging_running=0
@@ -906,6 +920,20 @@ unstage() {
   staged_copy=""
 }
 
+# Staging and pacman -U ask sudo for your password once and leave the
+# credential cached for the terminal (sudo_used is set from the first such
+# call). Once the privileged steps are done, before anything else runs
+# (the recipe read again by makepkg, the panel's refresh with its feeds),
+# sudo -k drops it, so none of that can reuse it. Without a command sudo -k
+# never asks. Called after the install, by already_installed and
+# refresh_panel, and by on_exit.
+sudo_used=0
+sudo_forget() {
+  (( sudo_used )) || return 0
+  sudo_used=0
+  run_unlocked sudo -k </dev/null >/dev/null 2>&1 || true
+}
+
 # Makes $staging_dir, root's and 0755, when it is not there; one that is
 # there must be a directory, not a link to one, owned by root and writable
 # by root alone, or the run refuses and nothing is staged. Read with stat,
@@ -920,6 +948,7 @@ staging_parent() {
       echo "Would run: sudo install -d -o root -g root -m 0755 -- $staging_dir"
       return 0
     fi
+    sudo_used=1
     run_unlocked sudo install -d -o root -g root -m 0755 -- "$staging_dir" || die "could not make $staging_dir; nothing was staged"
   fi
   why=$(root_dir_why_not "$staging_dir") && return 0
@@ -998,6 +1027,8 @@ build_and_install() {
   fi
   show_switch "$match"
   stage_and_install "$match" "$want $target_version" sha256 "$sum"
+  # Before makepkg reads the recipe again (clean_build_tree).
+  sudo_forget
   clean_after_install "${files[@]}"
   clean_build_tree
   clean_sources
@@ -1136,7 +1167,7 @@ drop_orphan_link() {
   [[ $(pacman -Qqo -- "$target" 2>/dev/null) == "$pkg" ]] || return 0
   if (( prepare )); then
     echo "Would run: sudo rm -f -- $link (a link to $target that no package owns)"
-  elif run_unlocked sudo rm -f -- "$link"; then
+  elif sudo_used=1 && run_unlocked sudo rm -f -- "$link"; then
     echo "Removed $link, a link to $target that no package owns: pacman would refuse a $pkg package that ships it."
   else
     echo "omabump: could not remove $link, a link to $target that no package owns; pacman refuses a $pkg package that ships it until you remove it with: sudo rm -f -- $link" >&2
@@ -1207,6 +1238,7 @@ install_vendor_pkg() {
   [[ $now_line == "$pkg $ver" ]] || die "pacman -Q says '$now_line', expected '$pkg $ver'"
   echo "Installed $now_line."
   drop_orphan_link
+  sudo_forget
   clean_after_install "$file"
   started=0
   target_version=$ver
@@ -1368,6 +1400,7 @@ repo_install() {
   show_switch "$file"
   pacman_hint="if pacman stopped on a dependency, run omarchy update: it updates the rest of the system with Omarchy's repo"
   stage_and_install "$file" "$line" sha256 "$repo_sha256" "$sig"
+  sudo_forget
   pacman_hint=""
   now_line=$(installed_package "$pkg") || die "pacman -Q $pkg finds nothing after the install"
   [[ $now_line == "$pkg $repo_version" ]] || die "pacman -Q says '$now_line', expected '$pkg $repo_version'"

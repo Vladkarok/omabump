@@ -168,6 +168,8 @@ case "$*" in
   "rm -f -- $STUB_BIN/"*)
     [[ ${dest%/*} == "$STUB_BIN" ]] || refuse "$@"
     exec rm -f -- "$dest" ;;
+  # The cached credential dropped; never asks.
+  -k) exit 0 ;;
   *) refuse "$@" ;;
 esac
 EOF
@@ -322,6 +324,19 @@ isetup='install_setup "$@" >/dev/null 2>&1; '
 says() { if grep -qF -- "$2" <<<"$iout"; then pass "$1"; else fail "$1" "no '$2' in: $iout"; fi; }
 calls() { if grep -qF -- "$2" "$ilog/calls"; then pass "$1"; else fail "$1" "no '$2' in: $(<"$ilog/calls")"; fi; }
 no_call() { if grep -qF -- "$2" "$ilog/calls"; then fail "$1" "'$2' in: $(<"$ilog/calls")"; else pass "$1"; fi; }
+# in_order <name> <line>...: the call log has each line after the one
+# before it; a line ending in " *" stands for any line starting with the
+# rest.
+in_order() {
+  local name=$1 from=0 at p
+  shift
+  for p; do
+    at=$(awk -v from="$from" -v p="$p" 'NR > from && ($0 == p || (p ~ / \*$/ && index($0, substr(p, 1, length(p) - 1)) == 1)) { print NR; exit }' "$ilog/calls")
+    [[ -n $at ]] || { fail "$name" "no '$p' after line $from of: $(<"$ilog/calls")"; return; }
+    from=$at
+  done
+  pass "$name"
+}
 # fresh <installed lines...>: an empty call log and staging directory, no
 # staged copy recorded as left, no pacman running (its lock file), no check
 # run yet (status.json), and pacman's database holding these "<name>
@@ -614,6 +629,8 @@ says "install, n at pacman's prompt: says pacman installed nothing, and why it m
   'pacman did not install testapp 2.0.0-1 (you answered no, or it failed above)'
 says "install, n at pacman's prompt: points to the verified file for a retry" "The verified package stays in $vcached for a retry"
 calls "install, n at pacman's prompt: removes the staged copy, then its directory, with sudo rm" "sudo $(rm_staged "$vstaged")"
+in_order "install, n at pacman's prompt: the cached credential dropped once the copy is gone (on_exit)" \
+  "sudo pacman -U -- $vstaged" "sudo $(rm_staged "$vstaged")" "sudo -k"
 check "install, n at pacman's prompt: no staged copy or run directory left" staging_empty
 check "install, n at pacman's prompt: the verified file stays in the user cache" test -f "$vcached"
 same "install, n at pacman's prompt: nothing installed" 'testapp 1.0.0-1' "$(<"$idb/installed")"
@@ -1124,6 +1141,9 @@ calls "install (vendor), an orphan link: removed with sudo rm" "sudo rm -f -- $i
 says "install (vendor), an orphan link: and says so" "Removed $ibin/testapp, a link to $itarget that no package owns"
 check "install (vendor), an orphan link: gone" test ! -L "$ibin/testapp"
 check "install (vendor), an orphan link: its target stays" test -f "$itarget"
+in_order "install (vendor): sudo -k drops the cached credential after pacman, the cleanup and the link, before the panel's refresh" \
+  "sudo pacman -U -- *" "sudo rm -f -d -- *" "sudo rm -f -- $ibin/testapp" "sudo -k" "omabump-check *"
+same "install (vendor): sudo -k once" 1 "$(grep -cx 'sudo -k' "$ilog/calls")"
 orphan "$itarget"$'\t'testapp "$ibin/testapp"$'\t'testapp
 STUB_PACMAN_U=ok inst testapp
 no_call "install (vendor): a link a package owns stays" "rm -f -- $ibin/testapp"
@@ -1970,6 +1990,29 @@ check "install --build: no keyring left behind" test -z "$(find "$it/cache/omabu
 same "install --build: every makepkg of the run had the recipe's keyring for its GnuPG home, none yours" '' \
   "$(grep -v "^$it/cache/omabump/gnupg\.[A-Za-z0-9]*\$" "$ilog/gnupg.build")"
 check "install --build: and makepkg ran" test -s "$ilog/gnupg.build"
+in_order "install --build: sudo -k drops the cached credential after pacman, before makepkg reads the recipe again and the panel's refresh" \
+  "sudo pacman -U -- *" "sudo -k" "makepkg *" "omabump-check *"
+# makepkg -s asks for build dependencies through PACMAN_AUTH, before the
+# recipe's code runs: the configuration a run writes gives sudo -k, so no
+# credential is cached for that code, whatever your makepkg.conf says;
+# doas, run0 and the rest stay yours.
+pa_user=$ihome/.config/pacman/makepkg.conf
+inst_src 'write_download_policy'
+pacman_auth() {
+  mkdir -p "${pa_user%/*}"
+  printf '%s\n' "$1" >"$pa_user"
+  # shellcheck disable=SC2016 # expanded by the child bash
+  HOME=$ihome XDG_CONFIG_HOME=$ihome/.config bash -c 'source "$1" >/dev/null 2>&1; echo "${PACMAN_AUTH[*]}"' _ "$it/cache/omabump/makepkg.conf"
+}
+same "install --build, makepkg.conf: no PACMAN_AUTH gives sudo -k" 'sudo -k' "$(pacman_auth 'PACMAN_AUTH=()')"
+same "install --build, makepkg.conf: sudo gets -k" 'sudo -k' "$(pacman_auth 'PACMAN_AUTH=(sudo)')"
+same "install --build, makepkg.conf: sudo with options and %c gets -k first" 'sudo -k --preserve-env %c' "$(pacman_auth 'PACMAN_AUTH=(sudo --preserve-env %c)')"
+same "install --build, makepkg.conf: /usr/bin/sudo gets -k" '/usr/bin/sudo -k' "$(pacman_auth 'PACMAN_AUTH=(/usr/bin/sudo)')"
+same "install --build, makepkg.conf: sudo -k stays as it is" 'sudo -k' "$(pacman_auth 'PACMAN_AUTH=(sudo -k)')"
+same "install --build, makepkg.conf: sudo --reset-timestamp stays as it is" 'sudo --reset-timestamp' "$(pacman_auth 'PACMAN_AUTH=(sudo --reset-timestamp)')"
+same "install --build, makepkg.conf: doas stays" 'doas' "$(pacman_auth 'PACMAN_AUTH=(doas)')"
+same "install --build, makepkg.conf: run0 stays" 'run0 --background=' "$(pacman_auth 'PACMAN_AUTH=(run0 --background=)')"
+rm -f "$pa_user"
 # The repo's database cannot be read: Omarchy may have the vendor's
 # release signed already, so Build now refuses, says why, and builds
 # nothing; with --prepare it says it would.
