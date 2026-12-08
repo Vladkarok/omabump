@@ -1,0 +1,88 @@
+{
+  "about": "a releaseNotes template that is not https drops its entry, named on stderr; one whose link with the version filled in breaks the rule (over 512 characters) gives the row no link; an https one beside them links",
+  "run": {
+    "cmd": "check",
+    "args": [
+      "--no-notify"
+    ]
+  },
+  "world": {
+    "settings": {
+      "showCli": false
+    },
+    "apps": [
+      {
+        "pkg": "rn-http",
+        "label": "Rn Http",
+        "source": "indicator",
+        "releaseNotes": "http://ex.com/rn/{version}",
+        "feed": {
+          "type": "command",
+          "command": "echo 2.0"
+        }
+      },
+      {
+        "pkg": "rn-long",
+        "label": "Rn Long",
+        "source": "indicator",
+        "releaseNotes": "https://ex.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{version}",
+        "feed": {
+          "type": "command",
+          "command": "echo 2.0.0.0.0.0.0.0.0.0"
+        }
+      },
+      {
+        "pkg": "rn-https",
+        "label": "Rn Https",
+        "source": "indicator",
+        "releaseNotes": "https://ex.com/rn/{version}",
+        "feed": {
+          "type": "command",
+          "command": "echo 2.0"
+        }
+      }
+    ],
+    "installed": {
+      "rn-http": "1.0-1",
+      "rn-long": "1.0-1",
+      "rn-https": "1.0-1"
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stderr": [
+      {
+        "regex": "^ignoring app \"rn-http\": .*a releaseNotes that is not an https link Omabump accepts$"
+      },
+      {
+        "notContains": "rn-long"
+      }
+    ],
+    "status": [
+      {
+        "row": "rn-http",
+        "absent": true
+      },
+      {
+        "row": "rn-long",
+        "fields": {
+          "latest": "2.0.0.0.0.0.0.0.0.0",
+          "updateAvailable": true,
+          "releaseNotes": "",
+          "releaseNotesVersion": "",
+          "releaseNotesChangelog": false
+        }
+      },
+      {
+        "row": "rn-https",
+        "fields": {
+          "latest": "2.0",
+          "updateAvailable": true,
+          "releaseNotes": "https://ex.com/rn/2.0",
+          "releaseNotesVersion": "2.0",
+          "releaseNotesChangelog": false
+        }
+      }
+    ]
+  }
+}

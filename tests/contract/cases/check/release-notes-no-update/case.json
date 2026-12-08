@@ -1,0 +1,66 @@
+{
+  "about": "a row installed at its newest version has no release notes link, whether from a releaseNotes template, a changelog or a github release",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "rn-tpl",
+        "label": "Rn Tpl",
+        "source": "indicator",
+        "releaseNotes": "https://ex.com/rn/{version}",
+        "feed": {"type": "command", "command": "echo 2.0+1"}
+      },
+      {
+        "pkg": "rn-chg",
+        "label": "Rn Chg",
+        "source": "indicator",
+        "releaseNotes": "https://ex.com/changelog",
+        "feed": {"type": "command", "command": "echo 4.0"}
+      },
+      {"pkg": "rn-gh", "label": "Rn Gh", "source": "indicator", "feed": {"type": "github-release", "repo": "ct-org/rn"}}
+    ],
+    "installed": {"rn-tpl": "2.0+1-1", "rn-chg": "4.0-1", "rn-gh": "2.1-1"},
+    "http": {
+      "https://github.com/ct-org/rn/releases/latest": {
+        "status": 302,
+        "redirect": "https://github.com/ct-org/rn/releases/tag/v2.1"
+      }
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {
+        "row": "rn-tpl",
+        "fields": {
+          "latest": "2.0+1",
+          "updateAvailable": false,
+          "releaseNotes": "",
+          "releaseNotesVersion": "",
+          "releaseNotesChangelog": false
+        }
+      },
+      {
+        "row": "rn-chg",
+        "fields": {
+          "latest": "4.0",
+          "updateAvailable": false,
+          "releaseNotes": "",
+          "releaseNotesVersion": "",
+          "releaseNotesChangelog": false
+        }
+      },
+      {
+        "row": "rn-gh",
+        "fields": {
+          "latest": "2.1",
+          "updateAvailable": false,
+          "releaseNotes": "",
+          "releaseNotesVersion": "",
+          "releaseNotesChangelog": false
+        }
+      }
+    ]
+  }
+}
