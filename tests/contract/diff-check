@@ -114,8 +114,12 @@ def contract(args):
             scratch = tempfile.mkdtemp(prefix="diff.", dir=base)
             scratches.append(scratch)
             world = run.World(case, REPO, scratch, exe)
-            world.build()
-            rc, out, err, timed_out = world.run()
+            try:
+                world.build()
+                rc, out, err, timed_out = world.run()
+            except Exception as e:  # a malformed case is reported, the others still run
+                results.append({"setup": f"{type(e).__name__}: {e}\n"})
+                continue
             with open(os.path.join(world.world, "calls.log"), encoding="utf-8", errors="replace") as f:
                 calls = [world.normalize(line.rstrip("\n")) for line in f]
             calls = [c for c in calls if not SKIP_CALL.match(c)]
