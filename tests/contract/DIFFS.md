@@ -42,15 +42,13 @@ These show up in the call log only, so `diff-check` leaves these calls out when 
 - every file left under the scratch home and root file system.
 
 Before the diff it names three things by order of appearance, since they differ between two runs:
-- commit ids: a fixture commit of the plugin's own clone holds the scratch paths of its `paths.json`;
+- commit ids, full or short (a short one of all digits only when it starts a commit seen or one of the world's clones): a fixture commit of the plugin's own clone holds the scratch paths of its `paths.json`;
 - a temporary keyring's random name;
 - a staging run directory's random name.
 
 A case that differs on purpose lists the diff lines that may differ in its `diffInstall`.
 
-Its last full run was over 215 install cases:
-- 214 of them agree;
-- `install/self-int-merge` agrees in most runs and is the bash flake below.
+Its last full runs were over 216 install cases, and all of them agreed. `install/self-int-merge` differed in two earlier full runs, out of about ten: the bash flake below.
 
 ## On purpose: the same answers, fewer processes
 
@@ -78,7 +76,7 @@ These show up in the call log only. `diff-install` leaves them out when it compa
 ## bash bugs
 
 - **A Ctrl-C during the self route's `git merge` is sometimes lost.**
-  - **What happens:** an INT sent to the installer's process group while `self_git_held merge` runs should set `self_stop` through the `trap 'self_stop=1' HUP INT TERM`, and the run should roll back. In two of about six full contract runs (each time while the machine was busy with other tests), the bash installer went on as if no signal had come: it validated, kept the release and exited 0. Python rolls back every time.
+  - **What happens:** an INT sent to the installer's process group while `self_git_held merge` runs should set `self_stop` through the `trap 'self_stop=1' HUP INT TERM`, and the run should roll back. In two of about ten full contract runs (each time while the machine was busy with other tests), the bash installer went on as if no signal had come: it validated, kept the release and exited 0. Python rolls back every time.
   - **Reproduction:** run alone, or with the self cases only, the case has passed every time so far, under CPU load too. A plain bash with the same trap and a `timeout` child in its own group ran its trap in 30 of 30 runs. The window is therefore somewhere between bash's handling of a signal during `waitchld` and the `(( ! self_stop ))` check after the merge, and has not been pinned down.
   - **Effect:** a Ctrl-C at that moment does not stop the update, and the user is not told so.
   - *Proposal:* check `self_stop` once more after the validation and roll back then too; better, run the merge as a background job and `wait` for it, which a trapped signal interrupts at once, as `run_killable` does.
