@@ -1,0 +1,100 @@
+{
+  "about": "Build now writes its makepkg.conf (yours sourced in makepkg's order, PACMAN_AUTH's sudo given -k, HTTPS-only DLAGENTS) and curl's .curlrc, both 0600; the sync tool runs without UPSTREAM_GITHUB_TOKEN and the release-age bypass, with that .curlrc, its own TMPDIR and the recipe's keyring",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "--prepare",
+      "--build",
+      "ct-build"
+    ],
+    "env": {
+      "UPSTREAM_GITHUB_TOKEN": "ghp_test",
+      "BYPASS_MIN_RELEASE_AGE": "1",
+      "MIN_RELEASE_AGE_SECONDS": "0",
+      "GNUPGHOME": "$HOME/.gnupg"
+    }
+  },
+  "world": {
+    "settings": {
+      "showCli": false,
+      "buildAhead": true
+    },
+    "apps": [
+      {
+        "pkg": "ct-build",
+        "label": "CT Build",
+        "source": "repo",
+        "build": true,
+        "installed": [
+          "ct-build",
+          "ct-build-bin"
+        ]
+      }
+    ],
+    "installed": {
+      "ct-build": "1.0.0-1"
+    },
+    "realGit": true,
+    "gitRepos": {
+      "$CACHE/omarchy-pkgs": {
+        "origin": "https://github.com/omacom/omarchy-pkgs.git",
+        "pin": true,
+        "files": {
+          "bin/sync-upstream": {
+            "text": "#!/bin/bash\n# Moves the recipe to the release 2.0.0.\nsed -i \"s/^pkgver=.*/pkgver=2.0.0/\" \"pkgbuilds/$1/PKGBUILD\"\nfor v in UPSTREAM_GITHUB_TOKEN BYPASS_MIN_RELEASE_AGE MIN_RELEASE_AGE_SECONDS CURL_HOME TMPDIR GNUPGHOME; do\n  echo \"$v=${!v-none}\"\ndone >.git/test-sync-env\n",
+            "mode": "0755"
+          },
+          "pkgbuilds/ct-build/.omarchy/package.json": "{\"upstream\": {\"type\": \"github\"}}\n",
+          "pkgbuilds/ct-build/PKGBUILD": "pkgname=ct-build\npkgver=1.0.0\npkgrel=1\narch=(x86_64)\n"
+        }
+      }
+    },
+    "commands": {
+      "git": [
+        {
+          "glob": "* fetch *",
+          "exit": 128,
+          "stderr": "fatal: no network in a contract case\n"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {
+        "contains": "Recipe builds ct-build 2.0.0-1\n"
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^sudo ",
+        "count": 0
+      },
+      {
+        "filter": "^makepkg ",
+        "hasNot": "* -sfC"
+      }
+    ],
+    "files": [
+      {
+        "path": "$CACHE/makepkg.conf",
+        "mode": "0600",
+        "equals": "# Written by omabump-install on every run; edits are lost.\nfor c in /etc/makepkg.conf /etc/makepkg.conf.d/*.conf; do\n  [[ -r $c ]] && source \"$c\"\ndone\nif [[ -r ${XDG_CONFIG_HOME:-$HOME/.config}/pacman/makepkg.conf ]]; then\n  source \"${XDG_CONFIG_HOME:-$HOME/.config}/pacman/makepkg.conf\"\nelif [[ -r $HOME/.makepkg.conf ]]; then\n  source \"$HOME/.makepkg.conf\"\nfi\nunset c\n# makepkg -s asks sudo for build dependencies before the build runs the\n# recipe's code: -k, so that this sudo ignores a cached credential and\n# caches none of its own for that code to reuse (one you cached before the\n# run stays: -k with a command does not remove it). A sudo of yours gets\n# -k too; doas, run0 and other values stay as you set them, as does\n# makepkg's own choice when there is no sudo. A plain string is one word\n# to makepkg, as an array of one is; -k goes right after sudo unless it is\n# there already (sudo takes it twice).\nif [[ -n ${PACMAN_AUTH-} && $(declare -p PACMAN_AUTH) != \"declare -a\"* ]]; then\n  PACMAN_AUTH=(\"$PACMAN_AUTH\")\nfi\nif [[ -z ${PACMAN_AUTH[*]-} ]]; then\n  if type -p sudo >/dev/null; then PACMAN_AUTH=(sudo -k); fi\nelif [[ ${PACMAN_AUTH[0]##*/} == sudo && ${PACMAN_AUTH[1]-} != -k && ${PACMAN_AUTH[1]-} != --reset-timestamp ]]; then\n  PACMAN_AUTH=(\"${PACMAN_AUTH[0]}\" -k \"${PACMAN_AUTH[@]:1}\")\nfi\nDLAGENTS=('https::/usr/bin/curl -qgb \"\" --proto =https --proto-redir =https --connect-timeout 15 --max-time 1800 --max-filesize 4G -fLC - --retry 3 --retry-delay 3 -o %o %u'\n          'http::/bin/false' 'ftp::/bin/false' 'scp::/bin/false' 'rsync::/bin/false')\n"
+      },
+      {
+        "path": "$CACHE/curl/.curlrc",
+        "mode": "0600",
+        "equals": "proto = \"=https\"\nproto-redir = \"=https\"\nconnect-timeout = 15\nmax-time = 900\nmax-filesize = 4G\n"
+      },
+      {
+        "path": "$CACHE/omarchy-pkgs/.git/test-sync-env",
+        "contains": "UPSTREAM_GITHUB_TOKEN=none\nBYPASS_MIN_RELEASE_AGE=none\nMIN_RELEASE_AGE_SECONDS=none\nCURL_HOME=$CACHE/curl\nTMPDIR=$CACHE/scratch\nGNUPGHOME=$CACHE/gnupg."
+      },
+      {
+        "path": "$CACHE/omarchy-pkgs/pkgbuilds/ct-build/PKGBUILD",
+        "contains": "pkgver=1.0.0\n"
+      }
+    ]
+  }
+}

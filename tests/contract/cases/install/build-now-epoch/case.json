@@ -1,0 +1,91 @@
+{
+  "about": "Build now with an epoch installed: the recipe's 2.0.0-1 is not newer, said as such (not as a recipe behind the panel); nothing built",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "--build",
+      "ct-build"
+    ],
+    "stdin": "y\n"
+  },
+  "world": {
+    "settings": {
+      "showCli": false,
+      "buildAhead": true
+    },
+    "apps": [
+      {
+        "pkg": "ct-build",
+        "label": "CT Build",
+        "source": "repo",
+        "build": true,
+        "installed": [
+          "ct-build",
+          "ct-build-bin"
+        ]
+      }
+    ],
+    "installed": {
+      "ct-build": "1:1.0.0-1"
+    },
+    "realGit": true,
+    "gitRepos": {
+      "$CACHE/omarchy-pkgs": {
+        "origin": "https://github.com/omacom/omarchy-pkgs.git",
+        "pin": true,
+        "files": {
+          "bin/sync-upstream": {
+            "text": "#!/bin/bash\n# Moves the recipe to the release 2.0.0.\nsed -i \"s/^pkgver=.*/pkgver=2.0.0/\" \"pkgbuilds/$1/PKGBUILD\"\n",
+            "mode": "0755"
+          },
+          "pkgbuilds/ct-build/.omarchy/package.json": "{\"upstream\": {\"type\": \"github\"}}\n",
+          "pkgbuilds/ct-build/PKGBUILD": "pkgname=ct-build\npkgver=1.0.0\npkgrel=1\narch=(x86_64)\n"
+        }
+      }
+    },
+    "commands": {
+      "git": [
+        {
+          "glob": "* fetch *",
+          "exit": 128,
+          "stderr": "fatal: no network in a contract case\n"
+        }
+      ]
+    },
+    "status": {
+      "schemaVersion": 1,
+      "apps": [
+        {
+          "pkg": "ct-build",
+          "installed": "1:1.0.0-1",
+          "latest": "2.0.0",
+          "installable": true,
+          "updateAvailable": true
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {
+        "lastLine": "omabump: 2.0.0-1 is not newer than the installed ct-build 1:1.0.0-1; nothing to do"
+      }
+    ],
+    "output": [
+      {
+        "notContains": "not the 2.0.0"
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^makepkg ",
+        "hasNot": "* -sfC"
+      },
+      {
+        "filter": "^sudo ",
+        "count": 0
+      }
+    ]
+  }
+}

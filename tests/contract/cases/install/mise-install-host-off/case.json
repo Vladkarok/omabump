@@ -1,0 +1,123 @@
+{
+  "about": "you turned mise's versions host off (use_versions_host false): mise install runs without it",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "mise:ct-tool"
+    ]
+  },
+  "world": {
+    "apps": [
+      {
+        "pkg": "mise:ct-tool",
+        "label": "CT Tool",
+        "source": "mise",
+        "tool": "ct-tool"
+      }
+    ],
+    "files": {
+      "$ROOT/mise-ls.json": {
+        "json": {
+          "ct-tool": [
+            {
+              "version": "1.0.0",
+              "active": true,
+              "installed": true
+            }
+          ]
+        }
+      }
+    },
+    "commands": {
+      "mise": [
+        {
+          "args": "settings ls --all --json",
+          "stdoutJson": {
+            "disable_backends": [],
+            "disable_tools": [
+              "mine"
+            ],
+            "use_versions_host": false
+          }
+        },
+        {
+          "args": "config ls --json",
+          "stdoutJson": [
+            {
+              "path": "/etc/mise/x.toml",
+              "tools": [
+                "ct-tool",
+                "ct-unused"
+              ]
+            }
+          ]
+        },
+        {
+          "args": "ls --json --backend aqua --backend github --backend ubi",
+          "stdoutJson": {}
+        },
+        {
+          "glob": "ls --json*",
+          "stdoutFrom": "$ROOT/mise-ls.json"
+        },
+        {
+          "args": "outdated --json -- ct-tool",
+          "stdoutJson": {
+            "ct-tool": {
+              "latest": "1.1.0",
+              "requested": "latest",
+              "current": "1.0.0",
+              "bump": "1.1.0"
+            }
+          }
+        },
+        {
+          "args": "outdated --bump --json -- ct-tool",
+          "stdoutJson": {
+            "ct-tool": {
+              "latest": "1.1.0",
+              "requested": "latest",
+              "current": "1.0.0",
+              "bump": "1.1.0"
+            }
+          }
+        },
+        {
+          "glob": "install -- ct-tool@*",
+          "writes": {
+            "$ROOT/mise-ls.json": {
+              "ct-tool": [
+                {
+                  "version": "1.1.0",
+                  "active": true,
+                  "installed": true
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "logEnv": {
+      "mise": [
+        "MISE_DISABLE_TOOLS",
+        "MISE_USE_VERSIONS_HOST",
+        "MISE_USE_VERSIONS_HOST_TRACK"
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {
+        "lastLine": "CT Tool is now 1.1.0."
+      }
+    ],
+    "files": [
+      {
+        "path": "$ROOT/world/env.log",
+        "contains": "\nmise install -- ct-tool@1.1.0 MISE_DISABLE_TOOLS=mine MISE_USE_VERSIONS_HOST=false MISE_USE_VERSIONS_HOST_TRACK=false\n"
+      }
+    ]
+  }
+}

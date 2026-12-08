@@ -1,0 +1,109 @@
+{
+  "about": "the panel showed 1.1.0 and mise no longer reaches it: a failure naming both versions, no mise install, no panel refresh",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "mise:ct-tool"
+    ]
+  },
+  "world": {
+    "apps": [
+      {
+        "pkg": "mise:ct-tool",
+        "label": "CT Tool",
+        "source": "mise",
+        "tool": "ct-tool"
+      }
+    ],
+    "files": {
+      "$ROOT/mise-ls.json": {
+        "json": {
+          "ct-tool": [
+            {
+              "version": "1.0.0",
+              "active": true,
+              "installed": true
+            }
+          ]
+        }
+      }
+    },
+    "commands": {
+      "mise": [
+        {
+          "args": "settings ls --all --json",
+          "stdoutJson": {
+            "disable_backends": [],
+            "disable_tools": [
+              "mine"
+            ],
+            "use_versions_host": true
+          }
+        },
+        {
+          "args": "config ls --json",
+          "stdoutJson": [
+            {
+              "path": "/etc/mise/x.toml",
+              "tools": [
+                "ct-tool",
+                "ct-unused"
+              ]
+            }
+          ]
+        },
+        {
+          "args": "ls --json --backend aqua --backend github --backend ubi",
+          "stdoutJson": {}
+        },
+        {
+          "glob": "ls --json*",
+          "stdoutFrom": "$ROOT/mise-ls.json"
+        },
+        {
+          "args": "outdated --json -- ct-tool",
+          "stdoutJson": {}
+        },
+        {
+          "args": "outdated --bump --json -- ct-tool",
+          "stdoutJson": {}
+        },
+        {
+          "glob": "install -- ct-tool@*"
+        }
+      ]
+    },
+    "status": {
+      "schemaVersion": 1,
+      "apps": [
+        {
+          "pkg": "mise:ct-tool",
+          "installed": "1.0.0",
+          "latest": "1.1.0",
+          "installable": true,
+          "updateAvailable": true
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {
+        "lastLine": "omabump: mise keeps CT Tool at 1.0.0, not the 1.1.0 mise showed at the last check; Update cannot install it yet."
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^mise (install|up) ",
+        "count": 0
+      }
+    ],
+    "status": [
+      {
+        "q": ".checkedAt",
+        "equals": null
+      }
+    ]
+  }
+}

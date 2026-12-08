@@ -1,0 +1,115 @@
+{
+  "about": "--prepare --build over ct-build-bin: the conflict read from the recipe, the recipe's install= script (named only as $pkgname.install) and the old package's install script shown, the staged copy's check and removal named; no build, no sudo, the clone back at the pin",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "--prepare",
+      "--build",
+      "ct-build"
+    ]
+  },
+  "world": {
+    "settings": {
+      "showCli": false,
+      "buildAhead": true
+    },
+    "apps": [
+      {
+        "pkg": "ct-build",
+        "label": "CT Build",
+        "source": "repo",
+        "build": true,
+        "installed": [
+          "ct-build",
+          "ct-build-bin"
+        ]
+      }
+    ],
+    "installed": {
+      "ct-build-bin": "1.5.0-1"
+    },
+    "realGit": true,
+    "gitRepos": {
+      "$CACHE/omarchy-pkgs": {
+        "origin": "https://github.com/omacom/omarchy-pkgs.git",
+        "pin": true,
+        "files": {
+          "bin/sync-upstream": {
+            "text": "#!/bin/bash\n# Moves the recipe to the release 2.0.0.\nsed -i \"s/^pkgver=.*/pkgver=2.0.0/\" \"pkgbuilds/$1/PKGBUILD\"\n",
+            "mode": "0755"
+          },
+          "pkgbuilds/ct-build/.omarchy/package.json": "{\"upstream\": {\"type\": \"github\"}}\n",
+          "pkgbuilds/ct-build/PKGBUILD": "pkgname=ct-build\npkgver=1.0.0\npkgrel=1\narch=(x86_64)\ninstall=$pkgname.install\nconflicts=(ct-build-bin)\nprovides=(ct-build)\nsource=(\"ct-build-$pkgver.tar.gz::https://example.invalid/ct-build-$pkgver.tar.gz\")\n",
+          "pkgbuilds/ct-build/ct-build.install": "post_install() { echo \"ct-build recipe hook\"; }\n"
+        }
+      }
+    },
+    "commands": {
+      "git": [
+        {
+          "glob": "* fetch *",
+          "exit": 128,
+          "stderr": "fatal: no network in a contract case\n"
+        }
+      ]
+    },
+    "qi": {
+      "ct-build-bin": "Name            : ct-build-bin\nVersion         : 1.5.0-1\nProvides        : None\nConflicts With  : None\n"
+    },
+    "files": {
+      "$PKGDB/local/ct-build-bin-1.5.0-1": {
+        "dir": true
+      },
+      "$PKGDB/local/ct-build-bin-1.5.0-1/install": "pre_remove() { echo \"ct-build-bin remove hook\"; }\n"
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {
+        "contains": "Recipe builds ct-build 2.0.0-1\n"
+      },
+      {
+        "contains": "pacman will ask to remove ct-build-bin for ct-build (declared conflict); answer y to switch.\n"
+      },
+      {
+        "contains": "--- ct-build install script (ct-build.install in the recipe), run as root:\npost_install() { echo \"ct-build recipe hook\"; }\n---\n"
+      },
+      {
+        "contains": "--- ct-build-bin's install script, its remove hooks run as root:\npre_remove() { echo \"ct-build-bin remove hook\"; }\n---\n"
+      },
+      {
+        "contains": "Would check: sha256sum of $STAGING/run.XXXXXXXXXX/ct-build-2.0.0-1-x86_64.pkg.tar is the one taken of $CACHE/packages/ct-build-2.0.0-1-x86_64.pkg.tar right after the build\n"
+      },
+      {
+        "contains": "Would run: sudo rm -f -d -- $STAGING/run.XXXXXXXXXX/ct-build-2.0.0-1-x86_64.pkg.tar $STAGING/run.XXXXXXXXXX (the copy, then its directory, whether pacman installed it or not)\n"
+      },
+      {
+        "lastLine": "Prepared: stopping before makepkg builds."
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^sudo ",
+        "count": 0
+      },
+      {
+        "filter": "^makepkg ",
+        "hasNot": "* -sfC"
+      }
+    ],
+    "files": [
+      {
+        "path": "$ROOT/world/installed",
+        "lines": [
+          "ct-build-bin 1.5.0-1"
+        ]
+      },
+      {
+        "path": "$CACHE/omarchy-pkgs/pkgbuilds/ct-build/PKGBUILD",
+        "contains": "pkgver=1.0.0\n"
+      }
+    ],
+    "status": null
+  }
+}

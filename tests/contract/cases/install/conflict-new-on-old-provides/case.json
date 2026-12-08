@@ -1,0 +1,78 @@
+{
+  "about": "--switch where the new package conflicts with something the old one provides (oldapi): the switch goes ahead",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "--switch",
+      "ct-repo"
+    ],
+    "stdin": "y\n"
+  },
+  "world": {
+    "settings": {
+      "showCli": false
+    },
+    "apps": [
+      {
+        "pkg": "ct-repo",
+        "label": "CT Repo",
+        "source": "repo",
+        "installed": [
+          "ct-repo",
+          "ct-repo-bin"
+        ]
+      }
+    ],
+    "installed": {
+      "ct-repo-bin": "1.2-1"
+    },
+    "qi": {
+      "ct-repo-bin": "Name            : ct-repo-bin\nVersion         : 1.2-1\nProvides        : oldapi=1\nConflicts With  : None\n"
+    },
+    "packages": {
+      "ct-repo-1.2": {
+        "pkginfo": {
+          "pkgname": "ct-repo",
+          "pkgver": "1.2-1",
+          "conflict": [
+            "oldapi"
+          ]
+        }
+      }
+    },
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [
+        {
+          "name": "ct-repo",
+          "version": "1.2-1",
+          "package": "ct-repo-1.2"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "stdout": [
+      {
+        "contains": "pacman will ask to remove ct-repo-bin for ct-repo (declared conflict); answer y to switch.\n"
+      }
+    ],
+    "output": [
+      {
+        "notContains": "declares a conflict with the other"
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^sudo ",
+        "has": "sudo pacman -U -- $STAGING/run.<RUN>/ct-repo-1.2-1-x86_64.pkg.tar.zst"
+      }
+    ],
+    "files": [
+      {
+        "path": "$STAGING",
+        "entries": []
+      }
+    ]
+  }
+}

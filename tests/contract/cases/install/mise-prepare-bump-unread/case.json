@@ -1,0 +1,106 @@
+{
+  "about": "--prepare on a mise row mise outdated finds an update for: the --bump table is not read (an odd entry there does no harm), mise install named, not run",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "--prepare",
+      "mise:ct-tool"
+    ]
+  },
+  "world": {
+    "apps": [
+      {
+        "pkg": "mise:ct-tool",
+        "label": "CT Tool",
+        "source": "mise",
+        "tool": "ct-tool"
+      }
+    ],
+    "files": {
+      "$ROOT/mise-ls.json": {
+        "json": {
+          "ct-tool": [
+            {
+              "version": "1.0.0",
+              "active": true,
+              "installed": true
+            }
+          ]
+        }
+      }
+    },
+    "commands": {
+      "mise": [
+        {
+          "args": "settings ls --all --json",
+          "stdoutJson": {
+            "disable_backends": [],
+            "disable_tools": [
+              "mine"
+            ],
+            "use_versions_host": true
+          }
+        },
+        {
+          "args": "config ls --json",
+          "stdoutJson": [
+            {
+              "path": "/etc/mise/x.toml",
+              "tools": [
+                "ct-tool",
+                "ct-unused"
+              ]
+            }
+          ]
+        },
+        {
+          "args": "ls --json --backend aqua --backend github --backend ubi",
+          "stdoutJson": {}
+        },
+        {
+          "glob": "ls --json*",
+          "stdoutFrom": "$ROOT/mise-ls.json"
+        },
+        {
+          "args": "outdated --json -- ct-tool",
+          "stdoutJson": {
+            "ct-tool": {
+              "latest": "1.1.0",
+              "requested": "latest",
+              "current": "1.0.0",
+              "bump": "1.1.0"
+            }
+          }
+        },
+        {
+          "args": "outdated --bump --json -- ct-tool",
+          "stdoutJson": {
+            "ct-tool": 5
+          }
+        },
+        {
+          "glob": "install -- ct-tool@*"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {
+        "contains": "Would run: mise install -- ct-tool@1.1.0 (in $HOME)"
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^mise (install|up) ",
+        "count": 0
+      },
+      {
+        "filter": "^sudo ",
+        "count": 0
+      }
+    ],
+    "status": null
+  }
+}

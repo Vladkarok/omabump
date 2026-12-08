@@ -1,0 +1,85 @@
+{
+  "about": "--switch --build: refused, nothing synced or built (Build now replaces a package under another name itself)",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "--switch",
+      "--build",
+      "ct-build"
+    ],
+    "stdin": "y\n"
+  },
+  "world": {
+    "settings": {
+      "showCli": false,
+      "buildAhead": true
+    },
+    "apps": [
+      {
+        "pkg": "ct-build",
+        "label": "CT Build",
+        "source": "repo",
+        "build": true,
+        "installed": [
+          "ct-build",
+          "ct-build-bin"
+        ]
+      }
+    ],
+    "installed": {
+      "ct-build-bin": "2.0.0-1"
+    },
+    "realGit": true,
+    "gitRepos": {
+      "$CACHE/omarchy-pkgs": {
+        "origin": "https://github.com/omacom/omarchy-pkgs.git",
+        "pin": true,
+        "files": {
+          "bin/sync-upstream": {
+            "text": "#!/bin/bash\n# Moves the recipe to the release 2.0.0.\nsed -i \"s/^pkgver=.*/pkgver=2.0.0/\" \"pkgbuilds/$1/PKGBUILD\"\nfor v in UPSTREAM_GITHUB_TOKEN BYPASS_MIN_RELEASE_AGE MIN_RELEASE_AGE_SECONDS CURL_HOME TMPDIR GNUPGHOME; do\n  echo \"$v=${!v-none}\"\ndone >.git/test-sync-env\n",
+            "mode": "0755"
+          },
+          "pkgbuilds/ct-build/.omarchy/package.json": "{\"upstream\": {\"type\": \"github\"}}\n",
+          "pkgbuilds/ct-build/PKGBUILD": "pkgname=ct-build\npkgver=1.0.0\npkgrel=1\narch=(x86_64)\ninstall=$pkgname.install\nconflicts=(ct-build-bin)\nprovides=(ct-build)\nsource=(\"ct-build-$pkgver.tar.gz::https://example.invalid/ct-build-$pkgver.tar.gz\")\n",
+          "pkgbuilds/ct-build/ct-build.install": "post_install() { echo \"ct-build recipe hook\"; }\n"
+        }
+      }
+    },
+    "commands": {
+      "git": [
+        {
+          "glob": "* fetch *",
+          "exit": 128,
+          "stderr": "fatal: no network in a contract case\n"
+        }
+      ]
+    },
+    "qi": {
+      "ct-build-bin": "Name            : ct-build-bin\nVersion         : 2.0.0-1\nProvides        : None\nConflicts With  : None\n"
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {
+        "lastLine": "omabump: --switch and --build do not go together: Build now replaces a package installed under another name itself, as Update does"
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^makepkg ",
+        "count": 0
+      },
+      {
+        "filter": "^sudo ",
+        "count": 0
+      }
+    ],
+    "files": [
+      {
+        "path": "$CACHE/omarchy-pkgs/.git/test-sync-env",
+        "exists": false
+      }
+    ]
+  }
+}
