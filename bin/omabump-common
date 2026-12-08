@@ -90,11 +90,12 @@ user_pins=${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/omabump/pins.json
 #
 # The places outside your home the scripts act on or read: where Update
 # stages a package for pacman (staging_dir, which must be owned by
-# staging_owner, root), pacman's lock file (pacman_lock; the checker
-# reads DBPath from pacman-conf instead, unless paths.json names one),
-# where drop_orphan_link looks (bin_dir), where a switch reads the old
-# package's install script (pacman_local_dir), and the database and keyring
+# staging_owner, root), pacman's lock file (pacman_lock), where
+# drop_orphan_link looks (bin_dir), where a switch reads the old package's
+# install script (pacman_local_dir), and the database and keyring
 # directories when pacman-conf names none (pacman_db_path, pacman_gpg_dir).
+# pacman_lock and pacman_local_dir are the ones in pacman-conf's DBPath
+# (pacman_paths) unless paths.json names them.
 # These are the paths. paths_load replaces them with a paths.json in the
 # plugin directory, which the shipped plugin does not have: the contract
 # tests (tests/contract) write one into their copy of the plugin, so that a
@@ -105,16 +106,24 @@ user_pins=${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/omabump/pins.json
 staging_dir=/var/cache/omabump staging_owner=0 pacman_lock=/var/lib/pacman/db.lck bin_dir=/usr/bin
 pacman_local_dir=/var/lib/pacman/local pacman_db_path=/var/lib/pacman/ pacman_gpg_dir=/etc/pacman.d/gnupg
 paths_file=$plugin_dir/paths.json
-# 1 once paths_load set pacman_lock from the file: the checker then looks
-# there, not where pacman-conf's DBPath says.
-paths_lock_given=0
+# 1 once paths_load set pacman_lock or pacman_local_dir from the file:
+# pacman_paths then leaves that one as the file says, not where
+# pacman-conf's DBPath puts it.
+paths_lock_given=0 paths_local_given=0
 paths_max_bytes=65536
+
+# A plain absolute path: it starts with /, has no empty, . or .. component
+# (a trailing slash aside) and no control character, and is at most 4096
+# characters long.
+root_path_ok() {
+  [[ $1 == /?* && ${#1} -le 4096 && $1 != *//* && $1 != *[[:cntrl:]]* ]] \
+    && [[ /${1%/}/ != */./* && /${1%/}/ != */../* ]]
+}
 
 # Reads paths_file when there is one, strictly: a regular file, not a link,
 # of at most paths_max_bytes, holding one JSON object whose keys are all
-# known; each path a string that is absolute and plain (no empty, . or ..
-# component, no control character, at most 4096 characters; pacman's lock
-# file with no trailing slash), stagingOwner a
+# known; each path a string that is absolute and plain (root_path_ok;
+# pacman's lock file with no trailing slash), stagingOwner a
 # whole number from 0 to 4294967294. Sets the variables above from it, or
 # fails, setting nothing, with why on stderr: a run refuses to go on with
 # root paths it cannot read. No file is no change.
@@ -143,8 +152,7 @@ paths_load() {
   else
     while IFS=$'\t' read -r key value; do
       [[ -n $key ]] || continue
-      if [[ $key != stagingOwner ]] && { [[ $value != /?* || ${#value} -gt 4096 || $value == *//* ]] \
-          || [[ /${value%/}/ == */./* || /${value%/}/ == */../* ]] || [[ $key == pacmanLock && $value == */ ]]; }; then
+      if [[ $key != stagingOwner ]] && { ! root_path_ok "$value" || [[ $key == pacmanLock && $value == */ ]]; }; then
         why="$key is not a plain absolute path"
         break
       fi
@@ -162,11 +170,31 @@ paths_load() {
       stagingOwner) staging_owner=$value ;;
       pacmanLock) pacman_lock=$value paths_lock_given=1 ;;
       binDir) bin_dir=${value%/} ;;
-      pacmanLocalDir) pacman_local_dir=${value%/} ;;
+      pacmanLocalDir) pacman_local_dir=${value%/} paths_local_given=1 ;;
       pacmanDbPath) pacman_db_path=$value ;;
       pacmanGpgDir) pacman_gpg_dir=$value ;;
     esac
   done
+}
+
+# Sets pacman_lock and pacman_local_dir to db.lck and local/ in the DBPath
+# pacman-conf names, where pacman itself takes its lock and keeps what is
+# installed, unless paths.json named them (paths_lock_given,
+# paths_local_given). The lock file decides whether a pacman is running,
+# before anything is staged for sudo pacman -U or a recorded copy goes with
+# sudo rm, so the answer is held to the rule paths.json's paths are held to
+# (root_path_ok): one that breaks it, or none, is pacman_db_path. Asks
+# pacman-conf once a run, the first time it is called.
+pacman_paths_read=0
+pacman_paths() {
+  local db=""
+  (( ! pacman_paths_read )) || return 0
+  pacman_paths_read=1
+  (( ! paths_lock_given || ! paths_local_given )) || return 0
+  IFS= read -r db < <(run_unlocked timeout 10 pacman-conf DBPath 2>/dev/null </dev/null) || true
+  root_path_ok "$db" || db=$pacman_db_path
+  (( paths_lock_given )) || pacman_lock=${db%/}/db.lck
+  (( paths_local_given )) || pacman_local_dir=${db%/}/local
 }
 
 # --- text in the user's language -------------------------------------------------

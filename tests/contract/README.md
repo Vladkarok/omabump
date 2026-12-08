@@ -25,7 +25,7 @@ The stubs read their answers from `<scratch>/world`, which the runner builds fro
 | Stub | Answers from |
 |---|---|
 | `pacman` | `-Q`, `-Qi`, `-Qqn`, `-Qqm` and `-Qqo` from `installed`, `native`, `foreign`, `qi` and `owners`. `-Qp` and `-Qip` read the package's `.PKGINFO`. `-U` prints pacman's prompt and reads one line of stdin (`y`, `yes` or an empty line installs; anything else, or EOF, answers no). `pacmanU` overrides the answer. Installing updates the installed packages and drops the ones the package conflicts with. |
-| `pacman-conf` | `DBPath` and `GPGDir` in the scratch `sys`, and `--repo omarchy Server` from `repo.server`. |
+| `pacman-conf` | `DBPath` (`dbPath`) and `GPGDir` in the scratch `sys`, and `--repo omarchy Server` from `repo.server`. |
 | `sudo` | Logs, then runs only the installer's own commands, on paths in the scratch directory: `install -d`, `mkdir` of a run directory, `install … /dev/stdin`, `pacman -U` (through the pacman stub), `rm -f [-d]`, and `-k`, `-n`. Anything else exits 97. `install -o root` does not chown; the copy is yours. |
 | `curl` | `http`, by exact URL: body, status, redirect or exit code. `-f` turns a status of 400 or more into exit 22. An unknown URL gets exit 7 (no network). |
 | `gpg` | `--verify`: the signature file's text decides (see `signature` below). |
@@ -90,7 +90,8 @@ Every key is optional.
 | `gitRepos` | `{"path": {"origin", "files", "pin": true}}`: a real git repository with one commit; `pin` makes it your `pins.json`'s omarchy-pkgs commit. Needs `realGit` to be read by the run. |
 | `realGit` | the host's git instead of the rule-driven stub |
 | `locks` | files the runner holds an flock on while the command runs (another check, another Update) |
-| `pacmanBusy` | pacman's lock file is there |
+| `pacmanBusy` | pacman's lock file (`$PKGDB/db.lck`) is there |
+| `dbPath` | what `pacman-conf DBPath` prints (`$PKGDB/` by default) |
 | `paths` | keys that override the runner's `paths.json`; `pathsJson`: the file's raw text, or `null` for none |
 | `absent` | stubs or host tools left out of `PATH` (`["sudo"]`) |
 | `arch`, `pacmanU`, `makepkgOwner`, `sudo: {"n": "fail", "install": "fail"}` | the machine's architecture; pacman's answer (`yes`, `no`, `hookfail`); the owner makepkg packs with; sudo `-n` or `install` failing |

@@ -379,15 +379,10 @@ local_refresh() {
 # read the database half way through one: a package being replaced reads as
 # uninstalled, its row would go, and the next run would bring it back as
 # new and ask for a check it does not need. pacman_lock is where it looks:
-# the lock file in pacman-conf's DBPath, or the one a paths.json names.
-(( paths_lock_given )) || pacman_lock=""
+# the lock file in pacman-conf's DBPath, or the one a paths.json names
+# (pacman_paths).
 pacman_busy() {
-  local db=""
-  if [[ -z $pacman_lock ]]; then
-    read -r db < <(pacman-conf DBPath 2>/dev/null </dev/null) || true
-    db=${db:-$pacman_db_path}
-    pacman_lock=${db%/}/db.lck
-  fi
+  pacman_paths
   [[ -e $pacman_lock ]]
 }
 

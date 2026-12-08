@@ -32,7 +32,8 @@
 #   curl      serves files from a local directory, by the URL's last part
 #             (an epoch's %3A read as ":")
 #   pacman-conf  $STUB_REPO_SERVER as the [omarchy] repo's Server, or no
-#             such repo when that is unset; GPGDir as $STUB_DB/gnupg/
+#             such repo when that is unset; GPGDir as $STUB_DB/gnupg/; DBPath
+#             as $STUB_DBPATH, else $STUB_DB/ (the lock file the tests set)
 #   gpg       --verify -- <sig> <file>, batch, in pacman's
 #             GPGDir: when <sig> holds "signed:" and the file's sha256, a
 #             good signature by a trusted key (TRUST_FULLY); "untrusted:"
@@ -189,6 +190,7 @@ cat >"$istubs/pacman-conf" <<'EOF'
 #!/bin/bash
 echo "pacman-conf $*" >>"$STUB_LOG/calls"
 [[ $* != GPGDir ]] || { echo "$STUB_DB/gnupg/"; exit 0; }
+[[ $* != DBPath ]] || { echo "${STUB_DBPATH:-$STUB_DB/}"; exit 0; }
 [[ $* == "--repo omarchy Server" ]] || { echo "pacman-conf stub: unexpected $*" >&2; exit 99; }
 [[ ${STUB_REPO_SERVER:-} != broken ]] || { echo "error: config file /etc/pacman.d/private could not be read: Permission denied" >&2; exit 1; }
 [[ -n ${STUB_REPO_SERVER:-} ]] || { echo "error: repo 'omarchy' not configured" >&2; exit 1; }
@@ -604,10 +606,12 @@ no_call "install --prepare (vendor): never calls sudo" 'sudo '
 same "install --prepare (vendor): the download is for the real run, not a stopped one" '' "$(grep -F 'the build and download files stay' <<<"$iout")"
 
 # Run as a command, the installer stages in /var/cache/omabump and reads
-# pacman's own lock file whatever the environment says.
+# pacman's own lock file, in the DBPath pacman-conf names, whatever the
+# environment says.
 fresh 'testapp 1.0.0-1'
 : >"$idb/db.lck"
-iout=$("${inst_env[@]}" OMABUMP_TEST_STAGING_DIR="$istaging" staging_dir="$istaging" staging_owner="$(id -u)" pacman_lock="$idb/db.lck" \
+mkdir -p "$it/confdb" && : >"$it/confdb/db.lck"
+iout=$("${inst_env[@]}" STUB_DBPATH="$it/confdb/" OMABUMP_TEST_STAGING_DIR="$istaging" staging_dir="$istaging" staging_owner="$(id -u)" pacman_lock="$idb/db.lck" \
   timeout 120 "$iplugin/bin/omabump-install" --prepare testapp </dev/null 2>&1)
 same "install --prepare, run as a command: succeeds" 0 "$?"
 # This machine's own /var/cache/omabump is read then: a run either stages
@@ -615,7 +619,9 @@ same "install --prepare, run as a command: succeeds" 0 "$?"
 check "install, run as a command: no environment variable moves the staging directory" \
   grep -qE "^(Would run: sudo pacman -U -- /var/cache/omabump/run\.X{10}/$vpkg \(|Would refuse: /var/cache/omabump, where packages are staged)" <<<"$iout"
 refuse "install, run as a command: nor pacman's lock file" grep -qF "$idb/db.lck" <<<"$iout"
-rm -f "$idb/db.lck"
+says "install, run as a command: pacman's lock file is the one in pacman-conf's DBPath" \
+  "Would refuse while pacman's lock file $it/confdb/db.lck is there"
+rm -rf "$idb/db.lck" "$it/confdb"
 
 # A paths.json in the plugin directory moves them: the contract tests'
 # seam (tests/contract). A run as a command then stages where it says, and

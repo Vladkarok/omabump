@@ -210,6 +210,45 @@ rmdir "$scratch/plugin-paths.json"
 same "paths_load: refuses a file over 64 KiB, unread" "1|omabump: P: larger than 65536 bytes; not running" \
   "$( paths_file=$scratch/plugin-paths.json; out=$(paths_load 2>&1); echo "$?|${out//$paths_file/P}")"
 rm -f "$scratch/plugin-paths.json"
+
+# pacman_paths: pacman's lock file and local database from pacman-conf's
+# DBPath (the stub prints $T_DBPATH; "fail" exits 1 with nothing), held to
+# paths.json's rule, the default's otherwise, and paths.json's own
+# pacmanLock and pacmanLocalDir first.
+mkdir -p "$scratch/dbpathbin"
+cat >"$scratch/dbpathbin/pacman-conf" <<'EOF'
+#!/bin/bash
+echo "$*" >>"$T_DBPATH_LOG"
+[[ $* == DBPath ]] || exit 99
+[[ $T_DBPATH != fail ]] || exit 1
+printf '%s\n' "$T_DBPATH"
+EOF
+chmod +x "$scratch/dbpathbin/pacman-conf"
+paths_twice() { pacman_paths; pacman_paths; }
+# lock_of <DBPath answer> [<paths.json text>]: "<lock>|<local dir>|<asks>"
+# after pacman_paths, called twice.
+lock_of() (
+  paths_file=$scratch/plugin-paths.json
+  rm -f "$paths_file" "$scratch/dbpath.log"
+  [[ -z ${2-} ]] || printf '%s' "$2" >"$paths_file"
+  paths_load 2>/dev/null
+  T_DBPATH=$1 T_DBPATH_LOG=$scratch/dbpath.log PATH=$scratch/dbpathbin:$PATH paths_twice
+  echo "$pacman_lock|$pacman_local_dir|$(cat "$scratch/dbpath.log" 2>/dev/null | wc -l)"
+)
+same "pacman_paths: db.lck and local/ in pacman-conf's DBPath, asked once" '/t/db/db.lck|/t/db/local|1' "$(lock_of /t/db/)"
+same "pacman_paths: a DBPath without its trailing slash" '/t/db/db.lck|/t/db/local|1' "$(lock_of /t/db)"
+for bad in fail '' 't/db/' '/t/../etc/' '/t//db/' '/t/./db/' ' /t/db/' $'/t/d\tb/' '/'; do
+  same "pacman_paths: DBPath $(printf %q "$bad"): the default's" '/var/lib/pacman/db.lck|/var/lib/pacman/local|1' "$(lock_of "$bad")"
+done
+same "pacman_paths: a refused DBPath: paths.json's pacmanDbPath" '/t/def/db.lck|/t/def/local|1' \
+  "$(lock_of 't/db/' '{"pacmanDbPath": "/t/def/"}')"
+same "pacman_paths: paths.json's pacmanLock wins, the local dir from DBPath" '/t/l/db.lck|/t/db/local|1' \
+  "$(lock_of /t/db/ '{"pacmanLock": "/t/l/db.lck"}')"
+same "pacman_paths: paths.json's pacmanLocalDir wins, the lock from DBPath" '/t/db/db.lck|/t/loc|1' \
+  "$(lock_of /t/db/ '{"pacmanLocalDir": "/t/loc/"}')"
+same "pacman_paths: both in paths.json: pacman-conf is not asked" '/t/l/db.lck|/t/loc|0' \
+  "$(lock_of /t/db/ '{"pacmanLock": "/t/l/db.lck", "pacmanLocalDir": "/t/loc"}')"
+rm -f "$scratch/plugin-paths.json" "$scratch/dbpath.log"
 check "paths_load: the installer reads paths.json" grep -qx '  paths_load || exit 1' "$root/bin/omabump-install"
 check "paths_load: the checker reads paths.json" grep -qx 'paths_load || exit 1' "$root/bin/omabump-check"
 

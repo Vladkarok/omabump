@@ -69,8 +69,9 @@ source "$here/omabump-common"
 
 # pacman -U reads the package from a root-owned copy in a directory of the
 # run's own under staging_dir, which must be owned by staging_owner, root
-# (stage_and_install), a running pacman holds pacman_lock, and bin_dir is
-# where drop_orphan_link looks. omabump-common sets them, whatever the
+# (stage_and_install), a running pacman holds pacman_lock (in pacman-conf's
+# DBPath: pacman_paths, called where it is needed), and bin_dir is where
+# drop_orphan_link looks. omabump-common sets them, whatever the
 # environment says, and a run reads the plugin's paths.json, when it has
 # one, before anything else (paths_load, in install_setup): no environment
 # variable moves them. Only the tests, which source this file (see the
@@ -291,6 +292,7 @@ staged_copy_unsafe() {
 clear_staged_left() {
   local p bad lines=() keep=()
   [[ -f $staged_left ]] || return 0
+  pacman_paths
   mapfile -t lines <"$staged_left"
   # A command is offered only for a $staging_dir root alone can change.
   root_dir_why_not "$staging_dir" >/dev/null || lines=()
@@ -701,6 +703,7 @@ show_switch() {
   else
     echo "$pkg's recipe has no install script."
   fi
+  pacman_paths
   old=$pacman_local_dir/$installed_name-$installed/install
   if [[ -f $old ]]; then
     echo "--- $installed_name's install script, its remove hooks run as root:"
@@ -825,6 +828,7 @@ guard_again() {
 }
 stage_and_install() {
   local file=$1 expect=$2 algo=${3:-} want=${4:-} sig=${5:-} run staged got line now rc=0 locked
+  pacman_paths
   locked="pacman's lock file $pacman_lock is there: a pacman is running, or one ended without removing it"
   pkg_file_ok "${file##*/}"
   if (( prepare )); then
@@ -1597,7 +1601,8 @@ omabump_install() {
 
 # tests/install.sh sources this file, which runs nothing, with stub
 # commands first on PATH, then sets staging_dir, staging_owner, pacman_lock
-# and bin_dir to its own directories and uid and calls omabump_install, install_setup or single
+# and bin_dir to its own directories and uid (its pacman-conf names the
+# same DBPath) and calls omabump_install, install_setup or single
 # functions; tests/contract runs it as a command, from a copy of the plugin
 # with a paths.json. Run as a command, the run starts here; the exit means nothing
 # after this line is read, whatever the file holds by then.
