@@ -1,0 +1,19 @@
+{
+  "about": "--local with no status.json of a finished check: exit 81, nothing written",
+  "run": {"cmd": "check", "args": ["--local"]},
+  "world": {
+    "settings": {"showCli": false},
+    "installed": {"ct-repo": "1.0-1"},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}]
+  },
+  "expect": {
+    "exit": 81,
+    "stderr": [
+      {
+        "equals": "omabump-check: no status.json of a finished check to start from; a full check is needed\n"
+      }
+    ],
+    "status": null,
+    "calls": [{"filter": "^(curl|mise|gpg|sudo|notify-send) |^git (?!config )", "count": 0}]
+  }
+}

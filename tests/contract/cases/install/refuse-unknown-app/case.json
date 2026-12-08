@@ -1,0 +1,13 @@
+{
+  "about": "a pkg the app table does not have: refused",
+  "run": {"cmd": "install", "args": ["ct-nowhere"]},
+  "world": {"settings": {"showCli": false}},
+  "expect": {
+    "exit": 1,
+    "stderr": [{"lastLine": "omabump: ct-nowhere is not in the app table"}],
+    "calls": [
+      {"filter": "^sudo ", "count": 0},
+      {"filter": "^(?!uname -m$|git config |pacman -Q -- )", "count": 0}
+    ]
+  }
+}

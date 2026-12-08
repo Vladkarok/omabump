@@ -1,0 +1,42 @@
+{
+  "about": "n at pacman's prompt: nothing installed, the staged copy and its directory removed, sudo -k, the verified file kept for a retry",
+  "run": {"cmd": "install", "args": ["ct-repo"], "stdin": "n\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "installed": {"ct-repo": "1.0-1"},
+    "packages": {"ct-repo-1.2": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "1.2-1"}}},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-repo", "version": "1.2-1", "package": "ct-repo-1.2"}]
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stdout": [{"contains": ":: Proceed with installation? [Y/n] no"}],
+    "stderr": [
+      {
+        "contains": "omabump: pacman did not install ct-repo 1.2-1 (you answered no, or it failed above). The verified package stays in $CACHE/packages/ct-repo-1.2-1-x86_64.pkg.tar.zst for a retry"
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^sudo ",
+        "equals": [
+          "sudo install -d -o root -g root -m 0755 -- $STAGING",
+          "sudo mkdir -m 0755 -- $STAGING/run.<RUN>",
+          "sudo install -o root -g root -m 0644 /dev/stdin $STAGING/run.<RUN>/ct-repo-1.2-1-x86_64.pkg.tar.zst",
+          "sudo pacman -U -- $STAGING/run.<RUN>/ct-repo-1.2-1-x86_64.pkg.tar.zst",
+          "sudo rm -f -d -- $STAGING/run.<RUN>/ct-repo-1.2-1-x86_64.pkg.tar.zst $STAGING/run.<RUN>",
+          "sudo -k"
+        ]
+      }
+    ],
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-repo 1.0-1"]},
+      {"path": "$STAGING", "entries": []},
+      {"path": "$CACHE/packages/ct-repo-1.2-1-x86_64.pkg.tar.zst", "exists": true}
+    ],
+    "status": null
+  }
+}

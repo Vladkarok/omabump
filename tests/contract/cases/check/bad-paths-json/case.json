@@ -1,0 +1,16 @@
+{
+  "about": "a paths.json in the plugin directory that is not one the scripts accept (a relative path): the check refuses to run, exit 1, and writes nothing",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {"pathsJson": "{\"stagingDir\": \"var/cache/omabump\", \"stagingOwner\": 0}"},
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {
+        "equals": "omabump: $PLUGIN/paths.json: stagingDir is not a plain absolute path; not running\n"
+      }
+    ],
+    "status": null,
+    "calls": [{"filter": "^(?!uname -m$|git config )", "count": 0}],
+    "files": [{"path": "$STATE", "exists": false}]
+  }
+}

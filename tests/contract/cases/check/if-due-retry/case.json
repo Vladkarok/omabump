@@ -1,0 +1,22 @@
+{
+  "about": "--if-due after a failed check: the retry is due 5 minutes after it started, not an interval later, and is marked as the retry",
+  "run": {"cmd": "check", "args": ["--no-notify", "--if-due", "--interval", "3600"]},
+  "world": {
+    "settings": {"showCli": false},
+    "status": {
+      "schemaVersion": 1,
+      "checkedAt": "$NOW-390",
+      "startedAt": "$NOW-400",
+      "checking": false,
+      "runError": "The check stopped early (exit 1)",
+      "retry": false,
+      "omarchyPkgs": {"commit": "", "following": false, "error": "", "note": ""},
+      "apps": []
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [{"equals": "due\n"}],
+    "status": [{"q": ".retry", "equals": true}, {"q": ".runError", "equals": ""}]
+  }
+}

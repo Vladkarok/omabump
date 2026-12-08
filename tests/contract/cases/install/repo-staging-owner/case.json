@@ -1,0 +1,29 @@
+{
+  "about": "a staging directory not owned by stagingOwner: refused before anything is staged",
+  "run": {"cmd": "install", "args": ["ct-repo"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "installed": {"ct-repo": "1.0-1"},
+    "packages": {"ct-repo-1.2": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "1.2-1"}}},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-repo", "version": "1.2-1", "package": "ct-repo-1.2"}]
+    },
+    "paths": {"stagingOwner": 4242},
+    "files": {"$STAGING": {"dir": true, "mode": "0755"}}
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {
+        "regex": "^omabump: \\$STAGING, where packages are staged for pacman, is owned by uid [0-9]+, not by root; nothing was staged\\."
+      }
+    ],
+    "calls": [{"filter": "^sudo ", "count": 0}],
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-repo 1.0-1"]},
+      {"path": "$STAGING", "entries": []}
+    ]
+  }
+}

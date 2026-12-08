@@ -1,0 +1,115 @@
+# Contract tests
+
+Black-box cases for `bin/omabump-check` and `bin/omabump-install`. Each case runs one of them as a command, in a scratch home, with stubs on `PATH` for every outside program. It then checks only what can be seen from outside: the exit code, stdout and stderr, `status.json`, the stubs' call log, and the files left behind. Nothing in a case names a bash function or variable, so the same cases can test another implementation of the two commands:
+
+    python3 -I tests/contract/run                      # every case, against this checkout
+    python3 -I tests/contract/run install/repo-        # the cases whose id contains it (or matches it as a glob)
+    python3 -I tests/contract/run --impl ../rewrite    # against another plugin tree
+    python3 -I tests/contract/run -v --keep check/notify
+
+The output is TAP, and the exit status is 1 when any case fails. `-v` prints the output and the call log of each case that fails. `--keep` keeps each case's scratch directory (`.tests/contract.*` in the checkout), with the run's `out`, `err` and `rc` in it. `--list` lists the cases. `bash tests/run.sh contract` runs the suite as one part of the test run, one test per case.
+
+The runner needs Python 3 (standard library only), `jq` and `bsdtar` on the host, and `git` for a case with `realGit`. It never needs root, sudo or the network. It never touches `/var`, `/usr` or your home: root's paths come from a `paths.json` it writes into its copy of the plugin (see [docs/sudo-surface.md](../../docs/sudo-surface.md)).
+
+## What a run sees
+
+The runner copies the plugin tree (without `.git`, `tests` and `docs`) to `<scratch>/home/.config/omarchy/plugins/io.github.vladkarok.omabump`. It writes a `paths.json` there that points every root path into `<scratch>/sys`. It then runs `bin/<command>` with:
+
+- `HOME=<scratch>/home`, the XDG directories under it, `TMPDIR` in the scratch directory, `LANG=C.UTF-8` and `TZ=UTC`;
+- `PATH=<scratch>/stubs:<scratch>/hostbin`. `stubs` holds the stubs. `hostbin` holds links to the plain tools listed in `HOST_TOOLS` in `run` (bash, coreutils, grep, sed, awk, jq, bsdtar, flock, timeout, python3 and a few more). No other program of the host can be found, so a run cannot reach the real pacman, sudo, git or mise. `vercmp` is the host's when it has one, else a port of alpm's (`stubs/vercmp.py`);
+- stdin from `run.stdin`, or `/dev/null`;
+- a session of its own (no controlling terminal) and a time limit (`run.timeout`, 120 s by default). The process group is killed when the limit is reached.
+
+The stubs read their answers from `<scratch>/world`, which the runner builds from the case. Each call appends one line to `world/calls.log`: the program's name and its arguments, joined by spaces.
+
+| Stub | Answers from |
+|---|---|
+| `pacman` | `-Q`, `-Qi`, `-Qqn`, `-Qqm` and `-Qqo` from `installed`, `native`, `foreign`, `qi` and `owners`. `-Qp` and `-Qip` read the package's `.PKGINFO`. `-U` prints pacman's prompt and reads one line of stdin (`y`, `yes` or an empty line installs; anything else, or EOF, answers no). `pacmanU` overrides the answer. Installing updates the installed packages and drops the ones the package conflicts with. |
+| `pacman-conf` | `DBPath` and `GPGDir` in the scratch `sys`, and `--repo omarchy Server` from `repo.server`. |
+| `sudo` | Logs, then runs only the installer's own commands, on paths in the scratch directory: `install -d`, `mkdir` of a run directory, `install … /dev/stdin`, `pacman -U` (through the pacman stub), `rm -f [-d]`, and `-k`, `-n`. Anything else exits 97. `install -o root` does not chown; the copy is yours. |
+| `curl` | `http`, by exact URL: body, status, redirect or exit code. `-f` turns a status of 400 or more into exit 22. An unknown URL gets exit 7 (no network). |
+| `gpg` | `--verify`: the signature file's text decides (see `signature` below). |
+| `makepkg` | Reads `./PKGBUILD`. `--packagelist` and `--printsrcinfo` answer from it, and `-sfC` packs a package of its `.PKGINFO` (owned by root, or by `makepkgOwner`). |
+| `uname` | `-m` prints `arch` (x86_64). |
+| `git`, `mise`, `gpgconf`, `7z`, `notify-send`, `omarchy`, `omarchy-shell`, `omarchy-plugin-validate` | `commands` rules, then defaults (git: `config` fails; mise: no tools, empty settings; the rest succeed silently). With no matching rule a stub exits 99 and says so. With `realGit`, `git` is the host's git behind a logging stub. |
+
+## A case
+
+A case is a directory under `cases/check` or `cases/install` that holds `case.json`. Its id is its path under `cases`, e.g. `install/repo-installs`.
+
+```json
+{
+  "about": "one line: what the case shows",
+  "run": {"cmd": "install", "args": ["ct-repo"], "stdin": "y\n"},
+  "world": { ... },
+  "expect": { ... }
+}
+```
+
+`run.cmd` is `check` or `install`. `args`, `stdin`, `env` and `timeout` are optional. Answer pacman's prompt through `stdin`. The self route's `[y/N]` reads `/dev/tty`, which a case does not have, so that question always reads as no.
+
+### Placeholders
+
+Strings in `world` and `run`, and paths in `expect.files`, may use these placeholders. Output, the call log and values read from `status.json` have the real paths turned back into them, longest first, before they are compared.
+
+| Placeholder | Is |
+|---|---|
+| `$ROOT` | the case's scratch directory |
+| `$HOME`, `$CONFIG` | `$ROOT/home`, `$HOME/.config` |
+| `$PLUGIN` | the plugin copy |
+| `$STATE` | the plugin's state directory, where `status.json` is |
+| `$CACHE` | `$HOME/.cache/omabump` |
+| `$SYS` | `$ROOT/sys`, the scratch root file system |
+| `$STAGING`, `$PKGDB`, `$BIN` | `stagingDir`, pacman's DBPath (`pacmanLock` is `$PKGDB/db.lck`), `binDir` |
+| `$UID` | the uid the runner runs as, also `stagingOwner` |
+| `$NOW`, `$NOW-<secs>` | a timestamp, now or that many seconds ago, as `date -Iseconds` writes it in UTC |
+| `$SELFVER` | the version in the tested plugin's `manifest.json` |
+
+In output and the call log, a staging run directory's random name reads `run.<RUN>`. The literal `run.XXXXXXXXXX` of a `--prepare` line stays as it is. In expected values (`status`, a file's `json`), only `$NOW`, `$SELFVER` and `$UID` are filled in, because the values read back already have their paths turned into placeholders.
+
+### world
+
+Every key is optional.
+
+| Key | Meaning |
+|---|---|
+| `settings` | the plugin's entry in `shell.json` (`showCli`, `buildAhead`, `notify`, `mutedApps`, `skippedVersions`, ...) |
+| `apps` | your `apps.json`, merged over the shipped one by `pkg` |
+| `pins` | your `pins.json` |
+| `language` | the Omarchy language file's text |
+| `status`, `notified` | a `status.json` and `notified.json` from an earlier run |
+| `installed` | `{"name": "version"}`: what pacman has installed |
+| `native`, `foreign` | the names `pacman -Qqn` and `-Qqm` list |
+| `qi` | `{"name": "text"}`: what `pacman -Qi` prints (it is made up from `installed` when not given) |
+| `owners` | `{"path": "package"}` for `pacman -Qqo`, any other path is owned by no package |
+| `packages` | package fixtures by id: `{"pkginfo": {"pkgname", "pkgver", "conflict": [], "provides": [], "depend": []}, "install": ".INSTALL text", "files": {}, "owner": "uid:gid"}` |
+| `repo` | Omarchy's repo: `server` (or `"broken"`: pacman-conf cannot read pacman.conf; leave it out for no repo), `db: false` (the database is not served), and `packages`: `{"name", "version", "package": fixture id, "sha256", "file", "sig": "signed"/"untrusted"/"text"/"bad"/null, "serve": false}`. The database, each package and its `.sig` are served by curl. |
+| `http` | `{"url": spec}`. A spec is one of `body`, `bodyJson`, `bodyFile` (in the case directory), `package` (a fixture id), `signature: {"of": fixture id, "trust": ...}`, or `latestYml: {"package", "version", "url"}` (a `latest.yml` with that package's sha512). It may also carry `status`, `redirect` and `exit`. |
+| `commands` | rules for the rule-driven stubs: `{"git": [rule, ...]}`. A rule matches the arguments joined by spaces, exactly (`args`) or as a bash glob (`glob`); for git, `-c x=y` pairs are left out before matching. It answers with `stdout`, `stdoutJson`, `stdoutFrom` (a file), `stderr` and `exit`, after copying files with `writes` / `appends` (`{"dest": text or JSON}`). The first rule that matches wins. |
+| `files` | `{"path": spec}`: a string, `{"text", "mode"}`, `{"dir": true, "mode"}`, `{"symlink": target}`, `{"package": id}`, `{"json": value}`. Any of these can add `mtimeDaysAgo`. Paths must be in `$ROOT`. Files are made in order, so list a parent directory before what goes in it. |
+| `gitRepos` | `{"path": {"origin", "files", "pin": true}}`: a real git repository with one commit; `pin` makes it your `pins.json`'s omarchy-pkgs commit. Needs `realGit` to be read by the run. |
+| `realGit` | the host's git instead of the rule-driven stub |
+| `locks` | files the runner holds an flock on while the command runs (another check, another Update) |
+| `pacmanBusy` | pacman's lock file is there |
+| `paths` | keys that override the runner's `paths.json`; `pathsJson`: the file's raw text, or `null` for none |
+| `absent` | stubs or host tools left out of `PATH` (`["sudo"]`) |
+| `arch`, `pacmanU`, `makepkgOwner`, `sudo: {"n": "fail", "install": "fail"}` | the machine's architecture; pacman's answer (`yes`, `no`, `hookfail`); the owner makepkg packs with; sudo `-n` or `install` failing |
+
+### expect
+
+Every key is optional. Each one adds checks; the case fails, with each reason, when any of them fails.
+
+| Key | Checks |
+|---|---|
+| `exit` | the exit code, or one of a list |
+| `stdout`, `stderr`, `output` (both) | a list of `{"contains"}`, `{"notContains"}`, `{"regex"}` / `{"notRegex"}` (Python, multiline), `{"equals"}` or `{"lastLine"}`; a plain string is `contains` |
+| `status` | `null`: no `status.json`. Otherwise a list of `{"q": jq filter, "equals" / "all" / "contains"}` (`all` is the list of every value the filter gives), or `{"row": pkg, "fields": {...}}` / `{"row": pkg, "absent": true}` |
+| `calls` | a list of checks on the call log, each on the lines matching `filter` (a regex) when given: `equals` (the whole list), `inOrder` (patterns that appear in this order), `has`, `hasNot`, `count`. A pattern is exact but for `*`, which stands for any text, or `{"re": regex}` |
+| `files` | a list of `{"path"}` with `exists`, `entries` (the directory's names), `glob` and `count`, `contains`, `equals`, `lines`, `json` (checks as in `status`) and `mode` (`"0755"`). `$ROOT/world/installed` is pacman's installed list after the run. |
+
+## Writing one
+
+1. Copy the case closest to what you want, and change `about` first: it says what the case shows, in one line.
+2. Run it with `-v --keep`, and read what the command printed and called (`out`, `err`, `world/calls.log`, `home/.local/state/.../status.json` in the kept directory).
+3. Assert what the contract is, not what happens to be printed: the user-facing lines that matter, the sudo calls in their order, the rows' fields the panel reads, and what is left on disk. Leave out what a rewrite could change without anyone noticing (incidental `pacman -Q` reads, curl's exact options).
+4. Base expectations on the behaviour the existing tests and docs describe. A case that pins down a bug is a bug report, not a contract: report it instead.

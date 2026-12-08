@@ -1,0 +1,52 @@
+#!/bin/bash
+# curl from the case's world: the URL (the last argument) is looked up in
+# world/http/<sha256 of the URL>/, whose files are status (default 200),
+# redirect (for %{redirect_url}), exit (curl's own failure: nothing served)
+# and body. A URL the world does not have fails as an unreachable host
+# (exit 7). -f fails a status of 400 or more with 22, serving nothing; -o
+# writes the body to a file (none to /dev/null); -w prints its format after
+# the body, with %{http_code}, %{redirect_url} and \n filled in. Redirects
+# are not followed.
+# shellcheck source=_lib.sh
+source "$(dirname "$0")/_lib.sh"
+log curl "$@"
+out="" fmt="" fail=0 url=""
+while (( $# )); do
+  case $1 in
+    -o|--output) out=$2; shift ;;
+    -w|--write-out) fmt=$2; shift ;;
+    -H|--header|--proto|--proto-redir|--connect-timeout|--max-time|--max-filesize|--retry|--retry-delay|-C|-b|-A|-u|-x|-d|--data) shift ;;
+    --fail) fail=1 ;;
+    --*) ;;
+    -*) [[ $1 != *f* ]] || fail=1 ;;
+    *) url=$1 ;;
+  esac
+  shift
+done
+d=$W/http/$(printf '%s' "$url" | sha256sum | cut -d' ' -f1)
+if [[ ! -d $d ]]; then
+  echo "curl: (7) Failed to connect to ${url#*://}: Connection refused" >&2
+  exit 7
+fi
+if [[ -f $d/exit ]]; then
+  echo "curl: ($(<"$d/exit")) failed" >&2
+  exit "$(<"$d/exit")"
+fi
+status=200 redirect=""
+[[ ! -f $d/status ]] || status=$(<"$d/status")
+[[ ! -f $d/redirect ]] || redirect=$(<"$d/redirect")
+if (( fail && status >= 400 )); then
+  echo "curl: (22) The requested URL returned error: $status" >&2
+  exit 22
+fi
+if [[ -n $out ]]; then
+  [[ $out == /dev/null ]] || cat -- "$d/body" >"$out" 2>/dev/null || : >"$out"
+else
+  [[ ! -f $d/body ]] || cat -- "$d/body"
+fi
+if [[ -n $fmt ]]; then
+  fmt=${fmt//'%{http_code}'/$status}
+  fmt=${fmt//'%{redirect_url}'/$redirect}
+  printf '%b' "$fmt"
+fi
+exit 0

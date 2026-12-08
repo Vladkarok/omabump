@@ -1,0 +1,34 @@
+{
+  "about": "an app installed as its self-updating AppImage: refused, the AppImage never run",
+  "run": {"cmd": "install", "args": ["ct-self"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-self",
+        "label": "CT Self",
+        "source": "repo",
+        "appImage": "~/.local/share/ct-self/Self.AppImage"
+      }
+    ],
+    "files": {
+      "$HOME/.local/share/ct-self/Self.AppImage": {
+        "text": "#!/bin/sh\n: >\"$HOME/ran\"\n",
+        "mode": "0755"
+      }
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {
+        "lastLine": "omabump: CT Self updates itself: open CT Self to update (it is installed as ~/.local/share/ct-self/Self.AppImage, which Omabump does not replace)"
+      }
+    ],
+    "calls": [
+      {"filter": "^sudo ", "count": 0},
+      {"filter": "^(curl|pacman-conf|makepkg|mise) |^pacman -U", "count": 0}
+    ],
+    "files": [{"path": "$HOME/ran", "exists": false}]
+  }
+}

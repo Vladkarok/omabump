@@ -1,0 +1,40 @@
+{
+  "about": "a github-release feed with no releaseNotes: the link is the release page of the exact tag github.com named",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-ahead",
+        "label": "CT Ahead",
+        "source": "repo",
+        "feed": {"type": "github-release", "repo": "ct-org/ct-ahead"}
+      }
+    ],
+    "installed": {"ct-ahead": "1.0-1"},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-ahead", "version": "1.3-1"}]
+    },
+    "http": {
+      "https://github.com/ct-org/ct-ahead/releases/latest": {
+        "status": 302,
+        "redirect": "https://github.com/ct-org/ct-ahead/releases/tag/v1.3"
+      }
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {
+        "row": "ct-ahead",
+        "fields": {
+          "releaseNotes": "https://github.com/ct-org/ct-ahead/releases/tag/v1.3",
+          "releaseNotesVersion": "1.3",
+          "installable": true,
+          "repoVersion": "1.3-1"
+        }
+      }
+    ]
+  }
+}

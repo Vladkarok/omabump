@@ -1,0 +1,29 @@
+{
+  "about": "--build while buildAhead is off: refused, saying how to turn it on",
+  "run": {"cmd": "install", "args": ["--build", "ct-ahead"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-ahead",
+        "label": "CT Ahead",
+        "source": "repo",
+        "build": true,
+        "feed": {"type": "github-release", "repo": "ct-org/ct-ahead"}
+      }
+    ],
+    "installed": {"ct-ahead": "1.0-1"}
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {
+        "lastLine": "omabump: Build now is off. It builds CT Ahead on this machine from Omarchy's own recipe, before Omarchy's repo has the release: it takes minutes, runs Omarchy's build recipe as you, and the package is not signed by Omarchy. Turn it on with: omarchy bar set io.github.vladkarok.omabump buildAhead true --json (or in the Omabump panel's settings)"
+      }
+    ],
+    "calls": [
+      {"filter": "^sudo ", "count": 0},
+      {"filter": "^(?!uname -m$|git config |pacman -Q -- )", "count": 0}
+    ]
+  }
+}

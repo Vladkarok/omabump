@@ -1,0 +1,66 @@
+{
+  "about": "a repo row whose package Omarchy's repo has newer: Update, with the vendor's feed at the repo's version",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-repo",
+        "label": "CT Repo",
+        "source": "repo",
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/ct-repo/latest.yml"}
+      }
+    ],
+    "installed": {"ct-repo": "1.0-1"},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-repo", "version": "1.2-1"}]
+    },
+    "http": {"https://vendor.example/ct-repo/latest.yml": {"body": "version: 1.2\n"}}
+  },
+  "expect": {
+    "exit": 0,
+    "stderr": [{"equals": ""}],
+    "status": [
+      {"q": ".schemaVersion", "equals": 1},
+      {"q": ".runError", "equals": ""},
+      {"q": ".checking", "equals": false},
+      {
+        "row": "ct-repo",
+        "fields": {
+          "installed": "1.0-1",
+          "latest": "1.2",
+          "versionFrom": "feed",
+          "updateAvailable": true,
+          "installable": true,
+          "repoVersion": "1.2-1",
+          "vendorVersion": "1.2",
+          "ahead": false,
+          "held": false,
+          "error": "",
+          "note": "",
+          "section": "desktop"
+        }
+      },
+      {
+        "row": "self:omabump",
+        "fields": {
+          "source": "self",
+          "installed": "$SELFVER",
+          "note": "Local checkout, update it with git"
+        }
+      }
+    ],
+    "calls": [
+      {"filter": "omarchy\\.db$", "count": 1},
+      {
+        "inOrder": [
+          "pacman-conf --repo omarchy Server",
+          "curl * -fsSL https://pkgs.example/stable/x86_64/omarchy.db"
+        ]
+      },
+      {"has": "curl * -fsSL https://vendor.example/ct-repo/latest.yml"},
+      {"filter": "^(sudo|notify-send) ", "count": 0}
+    ]
+  }
+}

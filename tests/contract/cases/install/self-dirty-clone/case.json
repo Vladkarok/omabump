@@ -1,0 +1,55 @@
+{
+  "about": "Omabump's own Update on a clone with local changes: refused before any fetch, nothing changed",
+  "run": {"cmd": "install", "args": ["self:omabump"]},
+  "world": {
+    "settings": {"showCli": false},
+    "files": {"$PLUGIN/.git": {"dir": true}},
+    "http": {
+      "https://github.com/vladkarok/omabump/releases/latest": {
+        "status": 302,
+        "redirect": "https://github.com/vladkarok/omabump/releases/tag/v99.0.0"
+      }
+    },
+    "commands": {
+      "git": [
+        {
+          "glob": "-C $PLUGIN remote get-url origin",
+          "stdout": "https://github.com/vladkarok/omabump.git\n"
+        },
+        {
+          "glob": "-C $PLUGIN status --porcelain --untracked-files=normal",
+          "stdout": " M Main.qml\n"
+        },
+        {"glob": "-C $PLUGIN fetch -q --no-tags origin -- refs/tags/v99.0.0"},
+        {
+          "glob": "-C $PLUGIN rev-parse --verify -q FETCH_HEAD^{commit}",
+          "stdout": "abcdef0123456789abcdef0123456789abcdef01\n"
+        },
+        {
+          "glob": "-C $PLUGIN merge-base --is-ancestor HEAD abcdef0123456789abcdef0123456789abcdef01"
+        },
+        {"glob": "-C $PLUGIN rev-parse --short HEAD", "stdout": "1234567\n"},
+        {
+          "glob": "-C $PLUGIN rev-parse HEAD",
+          "stdout": "1234567890123456789012345678901234567890\n"
+        },
+        {"glob": "-C $PLUGIN --no-pager log *", "stdout": "abcdef0 feat: the next release\n"},
+        {"glob": "-C $PLUGIN --no-pager diff *", "stdout": " Main.qml | 2 +-\n"}
+      ]
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stdout": [{"lastLine": "Newest release: 99.0.0"}],
+    "stderr": [
+      {
+        "equals": "the plugin clone $PLUGIN has local changes\nomabump: not updating to v99.0.0. omarchy plugin update io.github.vladkarok.omabump still works; it installs the repository's HEAD\n"
+      }
+    ],
+    "calls": [
+      {"filter": "^git (?!config )", "hasNot": "* fetch *"},
+      {"filter": "^git (?!config )", "hasNot": "* merge *"},
+      {"filter": "^(omarchy-plugin-validate|omarchy-shell) ", "count": 0}
+    ]
+  }
+}

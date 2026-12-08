@@ -1,0 +1,65 @@
+{
+  "about": "--prepare on a vendor row: downloads and checks, prints the staging it would do, never calls sudo",
+  "run": {"cmd": "install", "args": ["--prepare", "ct-vendor"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-vendor",
+        "label": "CT Vendor",
+        "source": "vendor-pkg",
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/ct-vendor/latest.yml"},
+        "vendorPkg": "https://vendor.example/ct-vendor/ct-vendor-{version}-1-x86_64.pkg.tar",
+        "checksum": "feed"
+      }
+    ],
+    "installed": {"ct-vendor": "1.0.0-1"},
+    "packages": {
+      "ct-vendor-2": {
+        "pkginfo": {"pkgname": "ct-vendor", "pkgver": "2.0.0-1"},
+        "install": "post_install() { echo hello; }\n"
+      },
+      "ct-vendor-other": {
+        "pkginfo": {"pkgname": "ct-vendor", "pkgver": "2.0.0-1"},
+        "files": {"x": "other\n"}
+      }
+    },
+    "http": {
+      "https://vendor.example/ct-vendor/latest.yml": {
+        "latestYml": {
+          "package": "ct-vendor-2",
+          "version": "2.0.0",
+          "url": "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar"
+        }
+      },
+      "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar": {
+        "package": "ct-vendor-2"
+      }
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {"contains": "sha512 matches.\n"},
+      {
+        "contains": "Would run: sudo install -o root -g root -m 0644 /dev/stdin $STAGING/run.XXXXXXXXXX/ct-vendor-2.0.0-1-x86_64.pkg.tar <$CACHE/packages/ct-vendor-2.0.0-1-x86_64.pkg.tar\n"
+      },
+      {
+        "contains": "Would check: every file in $STAGING/run.XXXXXXXXXX/ct-vendor-2.0.0-1-x86_64.pkg.tar is owned by root, in group root, tty, ftp or games\n"
+      },
+      {"lastLine": "Prepared: stopping before sudo."}
+    ],
+    "calls": [
+      {"filter": "^sudo ", "count": 0},
+      {
+        "has": "curl * -o $CACHE/packages/ct-vendor-2.0.0-1-x86_64.pkg.tar.part https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar"
+      }
+    ],
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-vendor 1.0.0-1"]},
+      {"path": "$CACHE/packages/ct-vendor-2.0.0-1-x86_64.pkg.tar", "exists": true},
+      {"path": "$STAGING", "exists": false}
+    ],
+    "status": null
+  }
+}

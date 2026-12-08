@@ -1,0 +1,47 @@
+#!/bin/bash
+# gpg --verify -- <sig> <file> from the signature file's text, as the
+# runner writes it: "signed:<sha256 of the file>" is a good binary
+# signature (class 00) by a key the keyring trusts fully;
+# "untrusted:<sha256>" a good one by a key it does not trust (exit 0, as
+# gpg does); "text:<sha256>" a good one of class 01 by a trusted key;
+# anything else a bad one (exit 1). --import and --list-keys (a build's
+# keyring) succeed with nothing; any other call fails loudly with 99.
+# shellcheck source=_lib.sh
+source "$(dirname "$0")/_lib.sh"
+log gpg "$@"
+case " $* " in
+  *" --verify -- "*) ;;
+  *" --import "*) exit 0 ;;
+  *" --list-keys "*) exit 0 ;;
+  *) echo "gpg stub: unexpected $*" >&2; exit 99 ;;
+esac
+sig=${*: -2:1} file=${*: -1}
+sum="" kind=bad text=""
+[[ -f $file ]] && sum=$(sha256sum <"$file" | cut -d' ' -f1)
+[[ -f $sig ]] && text=$(<"$sig")
+if [[ -n $sum ]]; then
+  case $text in
+    "signed:$sum") kind=good ;;
+    "untrusted:$sum") kind=untrusted ;;
+    "text:$sum") kind=text ;;
+  esac
+fi
+fpr=40DFB630FF42BCFFB047046CF0134EE680CAC571
+class=00
+echo '[GNUPG:] NEWSIG'
+if [[ $kind == bad ]]; then
+  echo '[GNUPG:] BADSIG F0134EE680CAC571 Omarchy <pkgs@omarchy.org>'
+  echo 'gpg: BAD signature from "Omarchy <pkgs@omarchy.org>" [full]' >&2
+  exit 1
+fi
+[[ $kind != text ]] || class=01
+echo '[GNUPG:] GOODSIG F0134EE680CAC571 Omarchy <pkgs@omarchy.org>'
+echo "[GNUPG:] VALIDSIG $fpr 2026-09-07 1788804152 0 4 0 22 10 $class $fpr"
+if [[ $kind == untrusted ]]; then
+  echo 'gpg: Good signature from "Omarchy <pkgs@omarchy.org>" [unknown]' >&2
+  echo 'gpg: WARNING: This key is not certified with a trusted signature!' >&2
+  echo '[GNUPG:] TRUST_UNDEFINED 0 pgp'
+else
+  echo 'gpg: Good signature from "Omarchy <pkgs@omarchy.org>" [full]' >&2
+  echo '[GNUPG:] TRUST_FULLY 0 pgp'
+fi

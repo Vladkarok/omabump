@@ -1,0 +1,36 @@
+{
+  "about": "an indicator row whose package a repo has: the newer version shows, no Update, and the note says omarchy update updates it",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-ind",
+        "label": "CT Indicator",
+        "source": "indicator",
+        "feed": {"type": "json", "url": "https://vendor.example/ct-ind.json", "path": ".version"}
+      }
+    ],
+    "installed": {"ct-ind": "1.0-1"},
+    "native": ["ct-ind"],
+    "http": {"https://vendor.example/ct-ind.json": {"bodyJson": {"version": "1.5"}}}
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {
+        "row": "ct-ind",
+        "fields": {
+          "source": "indicator",
+          "installed": "1.0-1",
+          "latest": "1.5",
+          "updateAvailable": true,
+          "installable": false,
+          "omarchyUpdate": true,
+          "note": "Updates with omarchy update"
+        }
+      }
+    ],
+    "calls": [{"has": "curl * -fsSL https://vendor.example/ct-ind.json"}]
+  }
+}

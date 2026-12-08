@@ -1,0 +1,31 @@
+{
+  "about": "a staging directory that is a symlink: refused before anything is staged",
+  "run": {"cmd": "install", "args": ["ct-repo"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "installed": {"ct-repo": "1.0-1"},
+    "packages": {"ct-repo-1.2": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "1.2-1"}}},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-repo", "version": "1.2-1", "package": "ct-repo-1.2"}]
+    },
+    "files": {
+      "$SYS/elsewhere": {"dir": true, "mode": "0755"},
+      "$STAGING": {"symlink": "$SYS/elsewhere"}
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {
+        "contains": "omabump: $STAGING, where packages are staged for pacman, is a symbolic link, not a directory; nothing was staged."
+      }
+    ],
+    "calls": [{"filter": "^sudo ", "count": 0}],
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-repo 1.0-1"]},
+      {"path": "$SYS/elsewhere", "entries": []}
+    ]
+  }
+}

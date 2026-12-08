@@ -1,0 +1,42 @@
+{
+  "about": "releaseNotes without {version} is a changelog page of every release; a current row has no link",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-vendor",
+        "label": "CT Vendor",
+        "source": "vendor-pkg",
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/ct-vendor/latest.yml"},
+        "vendorPkg": "https://vendor.example/ct-vendor/ct-vendor-{version}-1-x86_64.pkg.tar",
+        "checksum": "feed",
+        "releaseNotes": "https://vendor.example/CHANGELOG.md"
+      },
+      {
+        "pkg": "ct-current",
+        "label": "CT Current",
+        "source": "vendor-pkg",
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/ct-current/latest.yml"},
+        "vendorPkg": "https://vendor.example/ct-current/ct-current-{version}-1-x86_64.pkg.tar",
+        "checksum": "feed",
+        "releaseNotes": "https://vendor.example/CHANGELOG.md"
+      }
+    ],
+    "installed": {"ct-vendor": "1.0-1", "ct-current": "3.0-1"},
+    "http": {
+      "https://vendor.example/ct-vendor/latest.yml": {"body": "version: 2.0\n"},
+      "https://vendor.example/ct-current/latest.yml": {"body": "version: 3.0\n"}
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {"row": "ct-vendor", "fields": {"releaseNotesChangelog": true}},
+      {
+        "row": "ct-current",
+        "fields": {"releaseNotes": "", "releaseNotesVersion": "", "updateAvailable": false}
+      }
+    ]
+  }
+}

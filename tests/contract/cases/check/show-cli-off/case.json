@@ -1,0 +1,34 @@
+{
+  "about": "showCli false in shell.json: the CLI section (a cli repo row, mise rows) is left out, and mise never runs",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {"pkg": "ct-cli", "label": "CT CLI", "source": "repo", "section": "cli"},
+      {"pkg": "ct-desk", "label": "CT Desk", "source": "repo"},
+      {"pkg": "mise:ct-tool", "label": "CT Tool", "source": "mise", "tool": "ct-tool"}
+    ],
+    "installed": {"ct-cli": "1.0-1", "ct-desk": "1.0-1"},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-cli", "version": "1.1-1"}, {"name": "ct-desk", "version": "1.1-1"}]
+    },
+    "commands": {
+      "mise": [
+        {
+          "args": "ls --json",
+          "stdoutJson": {"ct-tool": [{"version": "1.0.0", "active": true, "installed": true}]}
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {"row": "ct-cli", "absent": true},
+      {"row": "mise:ct-tool", "absent": true},
+      {"row": "ct-desk", "fields": {"latest": "1.1-1", "installable": true}}
+    ],
+    "calls": [{"filter": "^mise ", "count": 0}]
+  }
+}

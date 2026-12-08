@@ -1,0 +1,29 @@
+{
+  "about": "an entry whose updateBlocked is set: refused, saying why, no sudo",
+  "run": {"cmd": "install", "args": ["ct-blocked"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-blocked",
+        "label": "CT Blocked",
+        "source": "repo",
+        "updateBlocked": "a known problem in its install script, see x#1"
+      }
+    ],
+    "installed": {"ct-blocked": "1.0-1"}
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {
+        "lastLine": "omabump: Update of CT Blocked is off in Omabump: a known problem in its install script, see x#1"
+      }
+    ],
+    "calls": [
+      {"filter": "^sudo ", "count": 0},
+      {"filter": "^(?!uname -m$|git config |pacman -Q -- )", "count": 0}
+    ],
+    "files": [{"path": "$ROOT/world/installed", "lines": ["ct-blocked 1.0-1"]}]
+  }
+}

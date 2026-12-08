@@ -1,0 +1,34 @@
+#!/bin/bash
+# makepkg on the recipe in the current directory, read by sourcing its
+# PKGBUILD (a fixture of the case): --packagelist names the file a build
+# makes, --printsrcinfo prints the recipe's fields, and -sfC "builds" a
+# plain tar of a .PKGINFO (and .INSTALL when the recipe has an install=),
+# owned by root as under fakeroot, or by the "<uid>:<gid>" in
+# world/makepkg-owner. Any other call fails loudly with 99.
+# shellcheck source=_lib.sh
+source "$(dirname "$0")/_lib.sh"
+log makepkg "$@"
+pkgname="" pkgver="" pkgrel="" install="" conflicts=() provides=() source=()
+# shellcheck disable=SC1091 # the case's recipe
+source ./PKGBUILD
+full=$pkgver-$pkgrel file=$PKGDEST/$pkgname-$pkgver-$pkgrel-$(uname -m)$PKGEXT
+case " $* " in
+  *" --packagelist "*) echo "$file" ;;
+  *" --printsrcinfo "*)
+    printf 'pkgbase = %s\n\tpkgver = %s\n\tpkgrel = %s\n' "$pkgname" "$pkgver" "$pkgrel"
+    [[ -z $install ]] || printf '\tinstall = %s\n' "$install"
+    for v in "${conflicts[@]}"; do printf '\tconflicts = %s\n' "$v"; done
+    for v in "${provides[@]}"; do printf '\tprovides = %s\n' "$v"; done
+    for v in "${source[@]}"; do printf '\tsource = %s\n' "$v"; done
+    printf '\npkgname = %s\n' "$pkgname" ;;
+  *" -sfC "*)
+    d=$BUILDDIR/$pkgname/pkg files=(.PKGINFO)
+    mkdir -p "$d" "$PKGDEST"
+    { echo "pkgname = $pkgname"; echo "pkgver = $full"
+      for v in "${conflicts[@]}"; do echo "conflict = $v"; done
+      for v in "${provides[@]}"; do echo "provides = $v"; done; } >"$d/.PKGINFO"
+    [[ -z $install ]] || { cp "$install" "$d/.INSTALL"; files+=(.INSTALL); }
+    owner=$(cat "$W/makepkg-owner" 2>/dev/null) || owner=0:0
+    bsdtar -cf "$file" --uid "${owner%:*}" --gid "${owner#*:}" -C "$d" "${files[@]}" ;;
+  *) echo "makepkg stub: unexpected $*" >&2; exit 99 ;;
+esac

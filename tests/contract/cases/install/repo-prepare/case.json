@@ -1,0 +1,45 @@
+{
+  "about": "--prepare: reads the database, prints each Would run and Would check, downloads nothing, never calls sudo",
+  "run": {"cmd": "install", "args": ["--prepare", "ct-repo"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "installed": {"ct-repo": "1.0-1"},
+    "packages": {"ct-repo-1.2": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "1.2-1"}}},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-repo", "version": "1.2-1", "package": "ct-repo-1.2"}]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {
+        "contains": "Would download: https://pkgs.example/stable/x86_64/ct-repo-1.2-1-x86_64.pkg.tar.zst to $CACHE/packages/ct-repo-1.2-1-x86_64.pkg.tar.zst, and its signature https://pkgs.example/stable/x86_64/ct-repo-1.2-1-x86_64.pkg.tar.zst.sig to $CACHE/packages/ct-repo-1.2-1-x86_64.pkg.tar.zst.sig\n"
+      },
+      {
+        "contains": "Would check: gpg --verify $CACHE/packages/ct-repo-1.2-1-x86_64.pkg.tar.zst.sig $STAGING/run.XXXXXXXXXX/ct-repo-1.2-1-x86_64.pkg.tar.zst (pacman's keyring) finds a good signature by a key pacman trusts\n"
+      },
+      {"contains": "Would run: sudo install -d -o root -g root -m 0755 -- $STAGING\n"},
+      {
+        "contains": "Would run: sudo mkdir -m 0755 -- $STAGING/run.XXXXXXXXXX (this run's own directory, the X's random)\n"
+      },
+      {
+        "contains": "Would run: sudo pacman -U -- $STAGING/run.XXXXXXXXXX/ct-repo-1.2-1-x86_64.pkg.tar.zst (pacman asks before it installs)\n"
+      },
+      {"lastLine": "Prepared: stopping before the download."}
+    ],
+    "stderr": [{"equals": ""}],
+    "calls": [
+      {"filter": "^sudo ", "count": 0},
+      {"filter": "^gpg ", "count": 0},
+      {"filter": "\\.pkg\\.tar", "count": 0}
+    ],
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-repo 1.0-1"]},
+      {"path": "$CACHE/packages/ct-repo-1.2-1-x86_64.pkg.tar.zst", "exists": false},
+      {"path": "$STAGING", "exists": false}
+    ],
+    "status": null
+  }
+}

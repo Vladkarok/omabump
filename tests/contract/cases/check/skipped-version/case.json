@@ -1,0 +1,30 @@
+{
+  "about": "a version the settings skip: the row still shows the update, marked skipped, and nothing is announced",
+  "run": {"cmd": "check"},
+  "world": {
+    "settings": {"showCli": false, "skippedVersions": {"ct-repo": "1.2-1"}},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "installed": {"ct-repo": "1.0-1"},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-repo", "version": "1.2-1"}]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {
+        "row": "ct-repo",
+        "fields": {
+          "latest": "1.2-1",
+          "updateAvailable": true,
+          "installable": true,
+          "skipped": true,
+          "skipEnded": ""
+        }
+      }
+    ],
+    "calls": [{"filter": "^notify-send ", "count": 0}],
+    "files": [{"path": "$STATE/notified.json", "json": [{"q": ".\"ct-repo\"", "equals": "1.2-1"}]}]
+  }
+}

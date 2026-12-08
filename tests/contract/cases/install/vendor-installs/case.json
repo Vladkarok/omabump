@@ -1,0 +1,79 @@
+{
+  "about": "Update on a vendor-pkg row: the feed's package, its sha512 checked, an orphan /usr/bin link removed, staged and installed",
+  "run": {"cmd": "install", "args": ["ct-vendor"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-vendor",
+        "label": "CT Vendor",
+        "source": "vendor-pkg",
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/ct-vendor/latest.yml"},
+        "vendorPkg": "https://vendor.example/ct-vendor/ct-vendor-{version}-1-x86_64.pkg.tar",
+        "checksum": "feed"
+      }
+    ],
+    "installed": {"ct-vendor": "1.0.0-1"},
+    "packages": {
+      "ct-vendor-2": {
+        "pkginfo": {"pkgname": "ct-vendor", "pkgver": "2.0.0-1"},
+        "install": "post_install() { echo hello; }\n"
+      },
+      "ct-vendor-other": {
+        "pkginfo": {"pkgname": "ct-vendor", "pkgver": "2.0.0-1"},
+        "files": {"x": "other\n"}
+      }
+    },
+    "http": {
+      "https://vendor.example/ct-vendor/latest.yml": {
+        "latestYml": {
+          "package": "ct-vendor-2",
+          "version": "2.0.0",
+          "url": "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar"
+        }
+      },
+      "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar": {
+        "package": "ct-vendor-2"
+      }
+    },
+    "files": {
+      "$SYS/opt/ct-vendor/ct-vendor": {"text": "#!/bin/sh\n", "mode": "0755"},
+      "$BIN/ct-vendor": {"symlink": "$SYS/opt/ct-vendor/ct-vendor"}
+    },
+    "owners": {"$SYS/opt/ct-vendor/ct-vendor": "ct-vendor"}
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {"contains": "Feed: 2.0.0\n"},
+      {"contains": "sha512 matches.\n"},
+      {"contains": "Staged copy checked: $STAGING/run.<RUN>/ct-vendor-2.0.0-1-x86_64.pkg.tar\n"},
+      {
+        "contains": "Removed $BIN/ct-vendor, a link to $SYS/opt/ct-vendor/ct-vendor that no package owns: pacman would refuse a ct-vendor package that ships it.\n"
+      },
+      {"lastLine": "Restart CT Vendor to use 2.0.0-1."}
+    ],
+    "calls": [
+      {
+        "filter": "^sudo ",
+        "equals": [
+          "sudo install -d -o root -g root -m 0755 -- $STAGING",
+          "sudo mkdir -m 0755 -- $STAGING/run.<RUN>",
+          "sudo install -o root -g root -m 0644 /dev/stdin $STAGING/run.<RUN>/ct-vendor-2.0.0-1-x86_64.pkg.tar",
+          "sudo pacman -U -- $STAGING/run.<RUN>/ct-vendor-2.0.0-1-x86_64.pkg.tar",
+          "sudo rm -f -d -- $STAGING/run.<RUN>/ct-vendor-2.0.0-1-x86_64.pkg.tar $STAGING/run.<RUN>",
+          "sudo rm -f -- $BIN/ct-vendor",
+          "sudo -k"
+        ]
+      },
+      {"filter": "^gpg ", "count": 0}
+    ],
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-vendor 2.0.0-1"]},
+      {"path": "$STAGING", "entries": []},
+      {"path": "$BIN/ct-vendor", "exists": false},
+      {"path": "$SYS/opt/ct-vendor/ct-vendor", "exists": true},
+      {"path": "$CACHE/packages/ct-vendor-2.0.0-1-x86_64.pkg.tar", "exists": false}
+    ]
+  }
+}

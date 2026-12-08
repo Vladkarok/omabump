@@ -1,0 +1,33 @@
+{
+  "about": "a row with the feed's newer version links that version's notes: releaseNotes with {version} filled in, percent-encoded",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-vendor",
+        "label": "CT Vendor",
+        "source": "vendor-pkg",
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/ct-vendor/latest.yml"},
+        "vendorPkg": "https://vendor.example/ct-vendor/ct-vendor-{version}-1-x86_64.pkg.tar",
+        "checksum": "feed",
+        "releaseNotes": "https://vendor.example/notes/{version}"
+      }
+    ],
+    "installed": {"ct-vendor": "1.2-1"},
+    "http": {"https://vendor.example/ct-vendor/latest.yml": {"body": "version: 1.2+3\n"}}
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {
+        "row": "ct-vendor",
+        "fields": {
+          "releaseNotes": "https://vendor.example/notes/1.2%2B3",
+          "releaseNotesVersion": "1.2+3",
+          "releaseNotesChangelog": false
+        }
+      }
+    ]
+  }
+}

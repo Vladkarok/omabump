@@ -1,0 +1,47 @@
+{
+  "about": "--local while pacman's lock file (DBPath/db.lck) is there: exit 82, nothing written",
+  "run": {"cmd": "check", "args": ["--local"]},
+  "world": {
+    "settings": {"showCli": false},
+    "pacmanBusy": true,
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "installed": {"ct-repo": "1.2-1"},
+    "status": {
+      "schemaVersion": 1,
+      "checkedAt": "$NOW-600",
+      "startedAt": "$NOW-610",
+      "checking": false,
+      "runError": "",
+      "omarchyPkgs": {"commit": "", "following": false, "error": "", "note": ""},
+      "apps": [
+        {
+          "pkg": "ct-repo",
+          "label": "CT Repo",
+          "source": "repo",
+          "installedName": "ct-repo",
+          "installed": "1.0-1",
+          "latest": "1.2-1",
+          "versionFrom": "repo",
+          "repoVersion": "1.2-1",
+          "updateAvailable": true,
+          "installable": true,
+          "error": "",
+          "note": ""
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 82,
+    "stderr": [
+      {
+        "equals": "omabump-check: pacman is running ($PKGDB/db.lck); nothing changed, a later try reads the installed versions\n"
+      }
+    ],
+    "status": [
+      {"row": "ct-repo", "fields": {"installed": "1.0-1", "updateAvailable": true}},
+      {"q": "has(\"inventoryAt\")", "equals": false}
+    ],
+    "calls": [{"filter": "^(curl|mise|gpg|sudo|notify-send) |^git (?!config )", "count": 0}]
+  }
+}

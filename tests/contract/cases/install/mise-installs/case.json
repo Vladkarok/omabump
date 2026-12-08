@@ -1,0 +1,78 @@
+{
+  "about": "Update on a mise row: mise install of the version mise outdated found, then the tool is at it",
+  "run": {"cmd": "install", "args": ["mise:ct-tool"]},
+  "world": {
+    "apps": [{"pkg": "mise:ct-tool", "label": "CT Tool", "source": "mise", "tool": "ct-tool"}],
+    "files": {
+      "$ROOT/mise-ls.json": {
+        "json": {"ct-tool": [{"version": "1.0.0", "active": true, "installed": true}]}
+      }
+    },
+    "commands": {
+      "mise": [
+        {
+          "args": "settings ls --all --json",
+          "stdoutJson": {
+            "disable_backends": [],
+            "disable_tools": ["mine"],
+            "use_versions_host": true
+          }
+        },
+        {"args": "ls --json --backend aqua --backend github --backend ubi", "stdoutJson": {}},
+        {"glob": "ls --json*", "stdoutFrom": "$ROOT/mise-ls.json"},
+        {
+          "args": "outdated --json -- ct-tool",
+          "stdoutJson": {
+            "ct-tool": {
+              "name": "ct-tool",
+              "requested": "latest",
+              "current": "1.0.0",
+              "latest": "1.1.0",
+              "bump": "1.1.0"
+            }
+          }
+        },
+        {
+          "args": "outdated --bump --json -- ct-tool",
+          "stdoutJson": {
+            "ct-tool": {
+              "name": "ct-tool",
+              "requested": "latest",
+              "current": "1.0.0",
+              "latest": "1.1.0",
+              "bump": "1.1.0"
+            }
+          }
+        },
+        {
+          "args": "install -- ct-tool@1.1.0",
+          "writes": {
+            "$ROOT/mise-ls.json": {
+              "ct-tool": [{"version": "1.1.0", "active": true, "installed": true}]
+            }
+          }
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {"contains": "mise install -- ct-tool@1.1.0\n"},
+      {"lastLine": "CT Tool is now 1.1.0."}
+    ],
+    "calls": [
+      {
+        "inOrder": [
+          "mise outdated --json -- ct-tool",
+          "mise install -- ct-tool@1.1.0",
+          "mise ls --json"
+        ]
+      },
+      {"filter": "^mise ", "hasNot": "mise up*"},
+      {"filter": "^mise install", "count": 1},
+      {"filter": "^sudo ", "count": 0}
+    ],
+    "status": [{"row": "mise:ct-tool", "fields": {"installed": "1.1.0"}}]
+  }
+}

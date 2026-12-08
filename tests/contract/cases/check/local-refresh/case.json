@@ -1,0 +1,79 @@
+{
+  "about": "--local after something else installed the repo's version: the row clears from the installed version alone, no network, checkedAt kept",
+  "run": {"cmd": "check", "args": ["--local"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "installed": {"ct-repo": "1.2-1"},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-repo", "version": "1.2-1"}]
+    },
+    "status": {
+      "schemaVersion": 1,
+      "checkedAt": "$NOW-600",
+      "startedAt": "$NOW-610",
+      "checking": false,
+      "runError": "",
+      "omarchyPkgs": {"commit": "", "following": false, "error": "", "note": ""},
+      "apps": [
+        {
+          "pkg": "ct-repo",
+          "label": "CT Repo",
+          "source": "repo",
+          "installedName": "ct-repo",
+          "installed": "1.0-1",
+          "latest": "1.2-1",
+          "versionFrom": "repo",
+          "repoVersion": "1.2-1",
+          "repoFailed": false,
+          "vendorVersion": "",
+          "updateAvailable": true,
+          "installable": true,
+          "ahead": false,
+          "held": false,
+          "holdClause": "",
+          "error": "",
+          "note": "",
+          "noteParts": [],
+          "section": "desktop",
+          "switchRoute": true
+        },
+        {
+          "pkg": "self:omabump",
+          "label": "Omabump",
+          "source": "self",
+          "installedName": "omabump",
+          "installed": "$SELFVER",
+          "latest": "",
+          "versionFrom": "",
+          "updateAvailable": false,
+          "installable": false,
+          "error": "",
+          "note": "Local checkout, update it with git",
+          "noteParts": [{"key": "note.localCheckout", "args": []}],
+          "section": "plugin",
+          "switchRoute": false
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stderr": [{"equals": ""}],
+    "status": [
+      {"q": ".checkedAt", "equals": "$NOW-600"},
+      {"q": ".startedAt", "equals": "$NOW-610"},
+      {"q": ".inventoryAt | type", "equals": "string"},
+      {
+        "row": "ct-repo",
+        "fields": {"installed": "1.2-1", "updateAvailable": false, "installable": false}
+      },
+      {"row": "self:omabump", "fields": {"installed": "$SELFVER"}}
+    ],
+    "calls": [
+      {"filter": "^(curl|mise|gpg|sudo|notify-send) |^git (?!config )", "count": 0},
+      {"filter": "omarchy\\.db", "count": 0}
+    ]
+  }
+}
