@@ -21,7 +21,7 @@ Fixed
 
 Removed
 
-- The bash checker (`bin/omabump-check-bash`), the fallback of 0.4.0, and the bash installer with `bin/omabump-common` and `bin/omabump-prompt`.
+- The bash checker (`bin/omabump-check-bash`), the fallback of 0.4.0, and the bash installer with `bin/omabump-common` and `bin/omabump-prompt`. A panel of 0.1.13 or earlier still loaded runs `bin/omabump-prompt` for Ask agent and Copy prompt: restart the shell after the update, as it says.
 - The panel's reading of `status.json` rows a checker of 0.1.17 or earlier wrote, without `switchRoute`: until the next check rewrites the file, such a row offers no Switch.
 
 ## 0.4.0 (2026-12-08)

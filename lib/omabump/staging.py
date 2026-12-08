@@ -49,14 +49,20 @@ _ANSIC = {"\a": "\\a", "\b": "\\b", "\f": "\\f", "\n": "\\n", "\r": "\\r", "\t":
           "\x1b": "\\E", "'": "\\'", "\\": "\\\\"}
 
 
+# Letters and symbols that show as blank: the Hangul fillers and the blank
+# braille pattern.
+_BLANK = frozenset("\u115f\u1160\u3164\uffa0\u2800")
+
+
 def _shown(ch):
     """Whether a character shows as itself: printable ASCII, or a letter,
-    mark, number, punctuation or symbol. Spaces other than the blank,
-    format and control characters, private-use and unassigned code points,
-    and bytes that are no UTF-8 (surrogateescape's) do not."""
+    mark, number, punctuation or symbol that is not blank. Spaces other
+    than the blank, format and control characters, private-use and
+    unassigned code points, and bytes that are no UTF-8 (surrogateescape's)
+    do not."""
     if ch.isascii():
         return " " <= ch <= "~"
-    return unicodedata.category(ch)[0] in "LMNPS"
+    return unicodedata.category(ch)[0] in "LMNPS" and ch not in _BLANK
 
 
 def shell_quote(s):

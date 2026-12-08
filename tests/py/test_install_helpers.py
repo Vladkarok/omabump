@@ -832,6 +832,8 @@ class ShellQuote(unittest.TestCase):
         # space, a byte order mark, an ideographic space, private use.
         "\xa0": "$'\\302\\240'", "\xad": "$'\\302\\255'", "\u200b": "$'\\342\\200\\213'",
         "\ufeff": "$'\\357\\273\\277'", "\u3000": "$'\\343\\200\\200'", "\ue000": "$'\\356\\200\\200'",
+        # Letters and symbols that show as blank: a Hangul filler, blank braille.
+        "a\u3164": "$'a\\343\\205\\244'", "\u2800": "$'\\342\\240\\200'",
     }
 
     def test_quoted(self):
