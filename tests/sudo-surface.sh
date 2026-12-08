@@ -156,3 +156,66 @@ for key in "${ss_keys[@]}"; do
   IFS=$'\t' read -r file func cmd <<<"$key"
   fail "sudo surface: docs/sudo-surface.md lists $file $func: $cmd" "no such call in bin/, or more rows than calls: update or drop the row"
 done
+
+# --- tests/verify-review: each reviewer its own files, both runs both --------------
+
+# A repository of its own holding the script, its prompt, the extractor and
+# one bin/ file with a sudo call, so that the script's .tests/ is in the
+# scratch directory; codex and agy are stubs on PATH. STUB_CODEX=refuse
+# makes codex answer as OpenAI's filter does.
+vr=$scratch/verify-review
+mkdir -p "$vr/repo/tests" "$vr/repo/bin" "$vr/bin"
+cp "$root/tests/verify-review" "$root/tests/verify-review.prompt" "$root/tests/sudo-surface.py" "$vr/repo/tests/"
+printf '#!/bin/bash\nf() { sudo rm -f -- "$1"; }\n' >"$vr/repo/bin/omabump-install"
+git -C "$vr/repo" -c init.defaultBranch=main init -q
+git -C "$vr/repo" add -A
+git -C "$vr/repo" -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -q --no-verify -m fixture </dev/null
+vr_sha=$(git -C "$vr/repo" rev-parse HEAD)
+vr_out=$vr/repo/.tests/verify-review/${vr_sha:0:12}
+cat >"$vr/bin/codex" <<'EOF'
+#!/bin/bash
+echo "codex ran" >>"$VR_CALLS"
+if [[ ${STUB_CODEX:-} == refuse ]]; then echo "This request was flagged for possible cybersecurity risk."; exit 1; fi
+while (( $# )); do [[ $1 == -o ]] && { echo "codex findings" >"$2"; shift; }; shift; done
+echo "codex log"
+EOF
+cat >"$vr/bin/agy" <<'EOF'
+#!/bin/bash
+echo "agy ran" >>"$VR_CALLS"
+echo "neon findings"
+echo "neon log" >&2
+EOF
+chmod +x "$vr/bin/codex" "$vr/bin/agy"
+# vr_run [<reviewer>]: a run, its stdout in vr_stdout, stderr in vr_stderr,
+# the stubs it ran in vr_ran.
+vr_run() {
+  rm -rf "$vr/repo/.tests" "$vr/calls"
+  vr_stdout=$(PATH="$vr/bin:$PATH" VR_CALLS="$vr/calls" VERIFY_REVIEWER=${1:-} timeout 60 "$vr/repo/tests/verify-review" 2>"$vr/err" </dev/null)
+  vr_rc=$?
+  vr_stderr=$(<"$vr/err")
+  vr_ran=$(paste -sd' ' "$vr/calls" 2>/dev/null)
+}
+vr_files() { (cd "$vr/repo/.tests/verify-review" && shopt -s nullglob && printf '%s\n' *.md *.log | sort | paste -sd' '); }
+
+vr_run
+same "verify-review: Codex alone by default, its findings and log in files of its own" \
+  "0|codex ran|${vr_sha:0:12}.codex.log ${vr_sha:0:12}.codex.md" "$vr_rc|$vr_ran|$(vr_files)"
+same "verify-review: prints Codex's findings" $'# Codex\n\ncodex findings' "$vr_stdout"
+STUB_CODEX=refuse vr_run
+same "verify-review: Codex refused by the filter: Neon reviews instead" "0|codex ran agy ran" "$vr_rc|$vr_ran"
+same "verify-review: and Codex's log stays beside Neon's own" "flagged|neon log|neon findings" \
+  "$(grep -o flagged "$vr_out.codex.log")|$(cat "$vr_out.neon.log")|$(cat "$vr_out.neon.md")"
+check "verify-review: the stand-in is said" grep -qF 'asking Neon instead' <<<"$vr_stderr"
+vr_run both
+same "verify-review: both runs both, each to its own files" \
+  "0|codex ran agy ran|${vr_sha:0:12}.codex.log ${vr_sha:0:12}.codex.md ${vr_sha:0:12}.neon.log ${vr_sha:0:12}.neon.md" \
+  "$vr_rc|$vr_ran|$(vr_files)"
+same "verify-review: both prints both findings" $'# Codex\n\ncodex findings\n\n# Neon\n\nneon findings' "$vr_stdout"
+STUB_CODEX=refuse vr_run both
+same "verify-review: both, Codex refused: Neon still reviews, and the run fails" "1|codex ran agy ran|# Neon" \
+  "$vr_rc|$vr_ran|$(head -n1 <<<"$vr_stdout")"
+check "verify-review: both, Codex refused: says so" grep -qF "OpenAI's filter refused Codex's review" <<<"$vr_stderr"
+vr_run neon
+same "verify-review: neon runs Neon alone" "0|agy ran" "$vr_rc|$vr_ran"
+vr_run other
+same "verify-review: another reviewer is a usage error, nothing run" "1|" "$vr_rc|$vr_ran"

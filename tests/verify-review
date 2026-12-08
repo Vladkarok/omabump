@@ -8,16 +8,20 @@
 #
 # The commit's tree is exported (git archive) into a repository of its own
 # under .tests/, so what is reviewed is exactly what will be filed, whatever
-# the working tree holds. The findings go to standard output and to
-# .tests/verify-review/<commit>.md, Codex's log beside them. It takes
-# several minutes; VERIFY_REVIEW_TIMEOUT (seconds, default 1800) ends it.
-# VERIFY_REVIEWER picks Codex (default; Neon when OpenAI's filter refuses),
-# neon, or both. Codex's calls go to your ChatGPT plan.
+# the working tree holds. Each reviewer's findings go to standard output and
+# to .tests/verify-review/<commit>.<reviewer>.md, its log beside them in
+# <commit>.<reviewer>.log (reviewer codex or neon). It takes several
+# minutes; VERIFY_REVIEW_TIMEOUT (seconds, default 1800) ends each review.
+# VERIFY_REVIEWER picks codex (the default; Neon reviews instead when
+# OpenAI's filter refuses), neon, or both (each reviews, and the run fails
+# when either does not). Codex's calls go to your ChatGPT plan.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 die() { echo "verify-review: $*" >&2; exit 1; }
 (( $# <= 1 )) || die "usage: tests/verify-review [<commit>]"
+reviewer=${VERIFY_REVIEWER:-codex}
+case $reviewer in codex|neon|both) ;; *) die "VERIFY_REVIEWER is codex, neon or both" ;; esac
 sha=$(git -C "$root" rev-parse --verify --quiet "${1:-HEAD}^{commit}") || die "no commit '${1:-HEAD}'"
 
 out_dir=$root/.tests/verify-review
@@ -42,45 +46,64 @@ prompt=$(<"$root/tests/verify-review.prompt")
 prompt=${prompt//@COMMIT@/$sha}
 prompt=${prompt//@FILES@/$(printf -- '- %s\n' "${files[@]}")}
 
-out=$out_dir/${sha:0:12}.md log=$out_dir/${sha:0:12}.log
 limit=${VERIFY_REVIEW_TIMEOUT:-1800}
+# Each reviewer's findings and log: one never overwrites the other's.
+codex_out=$out_dir/${sha:0:12}.codex.md codex_log=$out_dir/${sha:0:12}.codex.log
+neon_out=$out_dir/${sha:0:12}.neon.md neon_log=$out_dir/${sha:0:12}.neon.log
+rm -f "$codex_out" "$codex_log" "$neon_out" "$neon_log"
 
-# Codex (Sol), read-only, in the exported tree.
+# Codex (Sol), read-only, in the exported tree. Fails with 2 when OpenAI's
+# filter refused the review, which is no finding either way.
 review_codex() {
-  echo "verify-review: ${sha:0:12} with Codex, ${files[*]}; log in $log" >&2
+  echo "verify-review: ${sha:0:12} with Codex, ${files[*]}; log in $codex_log" >&2
   timeout -k 30 "$limit" \
     codex exec -s read-only -m gpt-6.2-sol -C "$tree" --skip-git-repo-check --ephemeral --color never \
-    -o "$out" "$prompt" </dev/null >"$log" 2>&1
+    -o "$codex_out" "$prompt" </dev/null >"$codex_log" 2>&1 && return 0
+  grep -q 'flagged for possible cybersecurity risk' "$codex_log" && return 2
+  return 1
 }
 # Gemini 4 Neon through Antigravity's agy, in plan mode, which reads files
 # but runs no commands; it is told where the tree is.
 review_neon() {
-  echo "verify-review: ${sha:0:12} with Neon, ${files[*]}; log in $log" >&2
+  command -v agy >/dev/null || { echo "verify-review: agy is not installed" >&2; return 1; }
+  echo "verify-review: ${sha:0:12} with Neon, ${files[*]}; log in $neon_log" >&2
   (cd "$tree" && timeout -k 30 "$limit" \
     agy --model gemini-4-neon-xhigh --mode plan --add-dir "$tree" --print-timeout "${limit}s" \
     -p "The tree is at $tree. You cannot run commands: read the files.
 
-$prompt" </dev/null >"$out" 2>"$log")
+$prompt" </dev/null >"$neon_out" 2>"$neon_log")
+}
+# Prints the findings $1 under a heading naming reviewer $2; fails when
+# there are none.
+show() {
+  [[ -s $1 ]] || { echo "verify-review: $2 wrote no findings; see its log" >&2; return 1; }
+  printf '# %s\n\n' "$2"
+  cat "$1"
+  echo
 }
 
-# VERIFY_REVIEWER: codex (the default), neon, or both. OpenAI's filter
-# sometimes refuses a security review outright, which is no finding either
-# way: the default then asks Neon instead.
-case ${VERIFY_REVIEWER:-codex} in
-  codex|both)
-    if ! review_codex; then
-      grep -q 'flagged for possible cybersecurity risk' "$log" || die "codex failed; see $log"
-      echo "verify-review: OpenAI's filter refused the review; asking Neon instead" >&2
-      command -v agy >/dev/null || die "agy is not installed, so nothing reviewed ${sha:0:12}"
-      review_neon || die "Neon failed too; see $log"
-    elif [[ ${VERIFY_REVIEWER:-} == both ]]; then
-      [[ -s $out ]] || die "codex wrote no findings; see $log"
-      cat "$out"; echo
-      out=$out_dir/${sha:0:12}.neon.md log=$out_dir/${sha:0:12}.neon.log
-      review_neon || die "Neon failed; see $log"
-    fi ;;
-  neon) command -v agy >/dev/null || die "agy is not installed"; review_neon || die "Neon failed; see $log" ;;
-  *) die "VERIFY_REVIEWER is codex, neon or both" ;;
-esac
-[[ -s $out ]] || die "the review wrote no findings; see $log"
-cat "$out"
+failed=0 instead=0
+if [[ $reviewer != neon ]]; then
+  rc=0
+  review_codex || rc=$?
+  if (( rc == 0 )); then
+    show "$codex_out" Codex || failed=1
+  elif (( rc == 2 )); then
+    echo "verify-review: OpenAI's filter refused Codex's review; see $codex_log" >&2
+    if [[ $reviewer == codex ]]; then instead=1; else failed=1; fi
+  else
+    echo "verify-review: codex failed; see $codex_log" >&2
+    failed=1
+  fi
+fi
+# Neon reviews when asked for, and instead of a Codex the filter refused.
+if [[ $reviewer != codex ]] || (( instead )); then
+  (( ! instead )) || echo "verify-review: asking Neon instead" >&2
+  if review_neon; then
+    show "$neon_out" Neon || failed=1
+  else
+    echo "verify-review: Neon failed; see $neon_log" >&2
+    failed=1
+  fi
+fi
+(( ! failed )) || die "not every review of ${sha:0:12} finished; the findings above are all there are"

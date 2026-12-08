@@ -8,6 +8,7 @@ Fixed
 - While `/var/cache/omabump` was not root's alone, a recorded staged copy whose file name Omabump does not stage was dropped from the record without a word. It is now named, quoted, with why no command is offered.
 - Update read pacman's lock file and the old package's install script at fixed paths under `/var/lib/pacman`, while the check asked `pacman-conf DBPath`. Both now take `db.lck` and `local/` in the DBPath pacman-conf names, when it is a plain absolute path, else `/var/lib/pacman/`.
 - 0.3.9 said that `sudo -k` with a command (the cleanup of a stopped run's copy, and makepkg's `-s` for build dependencies) leaves no cached credential for the code that runs next. It caches none of its own, but it does not remove one you cached in that terminal before the run; the comments and docs now say so.
+- `tests/verify-review`: Neon standing in for a refused Codex overwrote Codex's log, and `VERIFY_REVIEWER=both` ran only Neon when the filter refused Codex. Each reviewer now has its own findings and log file, and `both` runs both and fails when either did not review.
 - A vendor package refused for its file name (a URL with `%2B` in it) left the feed's scratch copy, `~/.cache/omabump/.feed.XXXXXX`, behind.
 
 ## 0.3.9 (2026-12-08)
