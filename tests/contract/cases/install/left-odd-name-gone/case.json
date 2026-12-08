@@ -1,0 +1,57 @@
+{
+  "about": "a recorded copy of a name a shell reads, gone, its run directory left: named all the same, with the quoted command",
+  "run": {"cmd": "install", "args": ["ct-vendor"], "stdin": "n\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-vendor",
+        "label": "CT Vendor",
+        "source": "vendor-pkg",
+        "installed": ["ct-vendor", "ct-vendor-bin"],
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/ct-vendor/latest.yml"},
+        "vendorPkg": "https://vendor.example/ct-vendor/ct-vendor-{version}-1-x86_64.pkg.tar",
+        "checksum": "feed",
+        "configDir": "~/.config/CTVendor"
+      }
+    ],
+    "installed": {"ct-vendor": "1.0.0-1"},
+    "packages": {
+      "ct-vendor-2": {
+        "pkginfo": {"pkgname": "ct-vendor", "pkgver": "2.0.0-1", "conflict": ["ct-vendor-bin"]},
+        "install": "post_install() { echo hello; }\n"
+      }
+    },
+    "http": {
+      "https://vendor.example/ct-vendor/latest.yml": {
+        "latestYml": {
+          "package": "ct-vendor-2",
+          "version": "2.0.0",
+          "url": "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar"
+        }
+      },
+      "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar": {"package": "ct-vendor-2"}
+    },
+    "files": {
+      "$STAGING": {"dir": true, "mode": "0755"},
+      "$STAGING/run.Semi000002": {"dir": true, "mode": "0755"},
+      "$CACHE/staged-left/ct-vendor": "$STAGING/run.Semi000002/y;id.pkg.tar\n"
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {"contains": "remove it with: sudo rm -f -d -- $STAGING/run.<RUN>/y\\;id.pkg.tar $STAGING/run.<RUN>\n"}
+    ],
+    "calls": [
+      {
+        "filter": "^sudo (-[kn] )?rm ",
+        "equals": ["sudo rm -f -d -- $STAGING/run.<RUN>/ct-vendor-2.0.0-1-x86_64.pkg.tar $STAGING/run.<RUN>"]
+      }
+    ],
+    "files": [
+      {"path": "$STAGING/run.Semi000002", "exists": true},
+      {"path": "$CACHE/staged-left/ct-vendor", "exists": false}
+    ]
+  }
+}

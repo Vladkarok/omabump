@@ -1,0 +1,57 @@
+{
+  "about": "--prepare, the feed behind the panel: says it would refuse, naming both versions, a success",
+  "run": {"cmd": "install", "args": ["--prepare", "ct-vendor"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-vendor",
+        "label": "CT Vendor",
+        "source": "vendor-pkg",
+        "installed": ["ct-vendor", "ct-vendor-bin"],
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/ct-vendor/latest.yml"},
+        "vendorPkg": "https://vendor.example/ct-vendor/ct-vendor-{version}-1-x86_64.pkg.tar",
+        "checksum": "feed",
+        "configDir": "~/.config/CTVendor"
+      }
+    ],
+    "installed": {"ct-vendor": "2.0.0-1"},
+    "packages": {
+      "ct-vendor-2": {
+        "pkginfo": {"pkgname": "ct-vendor", "pkgver": "2.0.0-1", "conflict": ["ct-vendor-bin"]},
+        "install": "post_install() { echo hello; }\n"
+      }
+    },
+    "http": {
+      "https://vendor.example/ct-vendor/latest.yml": {
+        "latestYml": {
+          "package": "ct-vendor-2",
+          "version": "2.0.0",
+          "url": "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar"
+        }
+      },
+      "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar": {"package": "ct-vendor-2"}
+    },
+    "status": {
+      "schemaVersion": 1,
+      "apps": [
+        {
+          "pkg": "ct-vendor",
+          "installed": "2.0.0-1",
+          "latest": "2.1.0",
+          "installable": true,
+          "updateAvailable": true
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {
+        "contains": "Would refuse: the vendor's feed gives 2.0.0 now, not the 2.1.0 it gave at the last check; Update cannot install it yet.\n"
+      }
+    ],
+    "calls": [{"filter": "^sudo ", "count": 0}]
+  }
+}

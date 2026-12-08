@@ -1,0 +1,68 @@
+{
+  "about": "nothing newer to install: a recorded copy is removed all the same, before the feed is read, and its record goes",
+  "run": {"cmd": "install", "args": ["ct-vendor"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-vendor",
+        "label": "CT Vendor",
+        "source": "vendor-pkg",
+        "installed": ["ct-vendor", "ct-vendor-bin"],
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/ct-vendor/latest.yml"},
+        "vendorPkg": "https://vendor.example/ct-vendor/ct-vendor-{version}-1-x86_64.pkg.tar",
+        "checksum": "feed",
+        "configDir": "~/.config/CTVendor"
+      }
+    ],
+    "installed": {"ct-vendor": "2.0.0-1"},
+    "packages": {
+      "ct-vendor-2": {
+        "pkginfo": {"pkgname": "ct-vendor", "pkgver": "2.0.0-1", "conflict": ["ct-vendor-bin"]},
+        "install": "post_install() { echo hello; }\n"
+      }
+    },
+    "http": {
+      "https://vendor.example/ct-vendor/latest.yml": {
+        "latestYml": {
+          "package": "ct-vendor-2",
+          "version": "2.0.0",
+          "url": "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar"
+        }
+      },
+      "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar": {"package": "ct-vendor-2"}
+    },
+    "files": {
+      "$STAGING": {"dir": true, "mode": "0755"},
+      "$STAGING/run.Left000001": {"dir": true, "mode": "0755"},
+      "$STAGING/run.Left000001/ct-vendor-2.0.0-1-x86_64.pkg.tar": "",
+      "$CACHE/staged-left/ct-vendor": "$STAGING/run.Left000001/ct-vendor-2.0.0-1-x86_64.pkg.tar\n"
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {"contains": "CT Vendor 2.0.0-1 is already installed; nothing to do.\n"},
+      {
+        "regex": "\\ARemoved the staged copy a stopped run left: \\$STAGING/run\\.<RUN>/ct-vendor-2\\.0\\.0-1-x86_64\\.pkg\\.tar\\nCT Vendor: installed 2\\.0\\.0-1 "
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^(sudo|curl) ",
+        "inOrder": [
+          "sudo -k rm -f -d -- $STAGING/run.<RUN>/ct-vendor-2.0.0-1-x86_64.pkg.tar $STAGING/run.<RUN>",
+          "curl * https://vendor.example/ct-vendor/latest.yml"
+        ]
+      },
+      {
+        "filter": "^sudo ",
+        "equals": [
+          "sudo -k rm -f -d -- $STAGING/run.<RUN>/ct-vendor-2.0.0-1-x86_64.pkg.tar $STAGING/run.<RUN>"
+        ]
+      },
+      {"filter": "^curl .*\\.pkg\\.tar", "count": 0}
+    ],
+    "files": [{"path": "$STAGING", "entries": []}, {"path": "$CACHE/staged-left/ct-vendor", "exists": false}]
+  }
+}

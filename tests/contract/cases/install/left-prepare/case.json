@@ -1,0 +1,61 @@
+{
+  "about": "--prepare with a copy recorded, pacman gone: names the sudo rm it would run, once, runs no sudo, and the record stays",
+  "run": {"cmd": "install", "args": ["--prepare", "ct-vendor"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-vendor",
+        "label": "CT Vendor",
+        "source": "vendor-pkg",
+        "installed": ["ct-vendor", "ct-vendor-bin"],
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/ct-vendor/latest.yml"},
+        "vendorPkg": "https://vendor.example/ct-vendor/ct-vendor-{version}-1-x86_64.pkg.tar",
+        "checksum": "feed",
+        "configDir": "~/.config/CTVendor"
+      }
+    ],
+    "installed": {"ct-vendor": "1.0.0-1"},
+    "packages": {
+      "ct-vendor-2": {
+        "pkginfo": {"pkgname": "ct-vendor", "pkgver": "2.0.0-1", "conflict": ["ct-vendor-bin"]},
+        "install": "post_install() { echo hello; }\n"
+      }
+    },
+    "http": {
+      "https://vendor.example/ct-vendor/latest.yml": {
+        "latestYml": {
+          "package": "ct-vendor-2",
+          "version": "2.0.0",
+          "url": "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar"
+        }
+      },
+      "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar": {"package": "ct-vendor-2"}
+    },
+    "files": {
+      "$STAGING": {"dir": true, "mode": "0755"},
+      "$STAGING/run.Left000001": {"dir": true, "mode": "0755"},
+      "$STAGING/run.Left000001/ct-vendor-2.0.0-1-x86_64.pkg.tar": "",
+      "$CACHE/staged-left/ct-vendor": "$STAGING/run.Left000001/ct-vendor-2.0.0-1-x86_64.pkg.tar\n"
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {
+        "contains": "Would run: sudo rm -f -d -- $STAGING/run.<RUN>/ct-vendor-2.0.0-1-x86_64.pkg.tar $STAGING/run.<RUN> (the staged copy a stopped run left, then its directory)\n"
+      },
+      {
+        "notRegex": "\\(the staged copy a stopped run left, then its directory\\)[\\s\\S]*\\(the staged copy a stopped run left, then its directory\\)"
+      }
+    ],
+    "calls": [{"filter": "^sudo ", "count": 0}],
+    "files": [
+      {"path": "$STAGING/run.Left000001/ct-vendor-2.0.0-1-x86_64.pkg.tar", "exists": true},
+      {
+        "path": "$CACHE/staged-left/ct-vendor",
+        "lines": ["$STAGING/run.<RUN>/ct-vendor-2.0.0-1-x86_64.pkg.tar"]
+      }
+    ]
+  }
+}

@@ -53,6 +53,7 @@
       },
       {"lastLine": "Restart CT Vendor to use 2.0.0-1."}
     ],
+    "stderr": [{"notContains": "the build and download files stay"}],
     "calls": [
       {
         "filter": "^sudo ",

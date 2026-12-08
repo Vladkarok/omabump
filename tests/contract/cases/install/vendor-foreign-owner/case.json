@@ -38,12 +38,16 @@
     "stderr": [
       {
         "contains": "omabump: ct-vendor 2.0.0-1 has files that pacman would install with an owner other than root:\n  1001:1001 .PKGINFO\n"
+      },
+      {
+        "contains": "On this machine those IDs can belong to another account, which could then replace the files. Not installing (omarchy-pkgs refuses such packages too); the download stays in $CACHE/packages/ct-vendor-2.0.0-1-x86_64.pkg.tar\n"
       }
     ],
     "calls": [{"filter": "^sudo ", "count": 0}],
     "files": [
       {"path": "$ROOT/world/installed", "lines": ["ct-vendor 1.0.0-1"]},
-      {"path": "$CACHE/packages/ct-vendor-2.0.0-1-x86_64.pkg.tar", "exists": true}
+      {"path": "$CACHE/packages/ct-vendor-2.0.0-1-x86_64.pkg.tar", "exists": true},
+      {"path": "$STAGING", "exists": false}
     ]
   }
 }

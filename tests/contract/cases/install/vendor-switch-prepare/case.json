@@ -1,0 +1,48 @@
+{
+  "about": "--prepare --switch from the -bin package at the same version: the declared conflict, the install script and the settings directory shown",
+  "run": {"cmd": "install", "args": ["--prepare", "--switch", "ct-vendor"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-vendor",
+        "label": "CT Vendor",
+        "source": "vendor-pkg",
+        "installed": ["ct-vendor", "ct-vendor-bin"],
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/ct-vendor/latest.yml"},
+        "vendorPkg": "https://vendor.example/ct-vendor/ct-vendor-{version}-1-x86_64.pkg.tar",
+        "checksum": "feed",
+        "configDir": "~/.config/CTVendor"
+      }
+    ],
+    "installed": {"ct-vendor-bin": "2.0.0-1"},
+    "packages": {
+      "ct-vendor-2": {
+        "pkginfo": {"pkgname": "ct-vendor", "pkgver": "2.0.0-1", "conflict": ["ct-vendor-bin"]},
+        "install": "post_install() { echo hello; }\n"
+      }
+    },
+    "http": {
+      "https://vendor.example/ct-vendor/latest.yml": {
+        "latestYml": {
+          "package": "ct-vendor-2",
+          "version": "2.0.0",
+          "url": "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar"
+        }
+      },
+      "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar": {"package": "ct-vendor-2"}
+    },
+    "qi": {
+      "ct-vendor-bin": "Name            : ct-vendor-bin\nVersion         : 2.0.0-1\nProvides        : None\nConflicts With  : None\n"
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {"contains": "pacman will ask to remove ct-vendor-bin for ct-vendor (declared conflict)"},
+      {"contains": "--- ct-vendor install script (.INSTALL), run as root:\n"},
+      {"contains": "CT Vendor keeps its settings in ~/.config/CTVendor."}
+    ],
+    "calls": [{"filter": "^sudo ", "count": 0}]
+  }
+}
