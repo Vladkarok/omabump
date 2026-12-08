@@ -1145,8 +1145,10 @@ test("tooltipText: the bar icon's tooltip and IPC status", () => {
 // --- the catalogs ------------------------------------------------------------------
 
 // Where keys are used: Model.js picks most of them, the QML the labels,
-// and the scripts the notes they write parts for and the notifications.
-const keySources = ["Model.js", "Main.qml", "Panel.qml", "Translator.qml", "Strings.qml", "bin/omabump-common", "bin/omabump-check"]
+// and the scripts the notes they write parts for and the notifications:
+// the bash checker's and the Python one's (lib/omabump), which ships.
+const keySources = ["Model.js", "Main.qml", "Panel.qml", "Translator.qml", "Strings.qml", "bin/omabump-common", "bin/omabump-check-bash",
+  ...fs.readdirSync(path.join(root, "lib/omabump")).filter(f => f.endsWith(".py")).sort().map(f => `lib/omabump/${f}`)]
   .map(f => [f, fs.readFileSync(path.join(root, f), "utf8")])
 const english = catalog("en")
 const namespaces = [...new Set(Object.keys(english).map(k => k.split(".")[0]))]
@@ -1193,7 +1195,7 @@ test("catalogs: every key in en.json is used", () => {
 })
 
 test("catalogs: no English string of the catalog is spelled out in Model.js or the QML", () => {
-  const code = keySources.filter(([file]) => !file.startsWith("bin/")).map(([, text]) => text).join("\n")
+  const code = keySources.filter(([file]) => !file.startsWith("bin/") && !file.startsWith("lib/")).map(([, text]) => text).join("\n")
   const spelled = []
   for (const [key, v] of Object.entries(english))
     for (const form of forms(v))

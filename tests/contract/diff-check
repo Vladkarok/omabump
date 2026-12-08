@@ -1,7 +1,8 @@
 #!/usr/bin/env -S python3 -I
-"""Runs bin/omabump-check and bin/omabump-check-py on the same world and
-diffs what each left: the exit code, status.json without its times, the
-other state files, stdout, stderr and the stubs' call log.
+"""Runs bin/omabump-check-bash and bin/omabump-check (the Python checker)
+on the same world and diffs what each left: the exit code, status.json
+without its times, the other state files, stdout, stderr and the stubs'
+call log.
 
     tests/contract/diff-check [-v] [<filter>...]     every check case (or those matching)
     tests/contract/diff-check --live [--runs N]      this machine, read only
@@ -35,7 +36,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 PLUGIN_ID = "io.github.vladkarok.omabump"
-CHECKERS = ("omabump-check", "omabump-check-py")
+CHECKERS = ("omabump-check-bash", "omabump-check")
 TIMES = ("checkedAt", "startedAt", "inventoryAt")
 # Calls that differ on purpose: one pacman -Q for every installed package
 # (bash asks per name), uname -m once, git config only when git runs.

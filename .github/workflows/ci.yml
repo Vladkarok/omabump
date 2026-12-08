@@ -14,14 +14,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: bash -n
-        run: for f in bin/omabump-common bin/omabump-check bin/omabump-install tests/verify-review .github/scripts/pin-watch .github/scripts/apps-watch .github/scripts/live-canary tests/*.sh tests/e2e/lab tests/e2e/guest/world tests/e2e/guest/desk tests/e2e/weekly; do bash -n "$f"; done
+        run: for f in bin/omabump-common bin/omabump-check bin/omabump-check-bash bin/omabump-install tests/verify-review .github/scripts/pin-watch .github/scripts/apps-watch .github/scripts/live-canary tests/*.sh tests/e2e/lab tests/e2e/guest/world tests/e2e/guest/desk tests/e2e/weekly; do bash -n "$f"; done
       # The catalogs are objects; tests/model.test.mjs checks the rest of them.
       - name: JSON
         run: |
           for f in manifest.json apps.json pins.json tests/e2e/shots/*.json; do jq . "$f" >/dev/null; done
           for f in i18n/*.json; do jq -e 'type == "object"' "$f" >/dev/null; done
       - name: shellcheck
-        run: docker run --rm -v "$PWD":/mnt koalaman/shellcheck:v0.11.0 bin/omabump-common bin/omabump-check bin/omabump-install bin/omabump-prompt tests/run.sh tests/model.sh tests/qml.sh tests/check.sh tests/install.sh tests/sudo-surface.sh tests/verify-review tests/pin-watch.sh tests/apps-watch.sh tests/live-canary.sh tests/contract.sh tests/contract/stubs/_lib.sh tests/contract/stubs/rules tests/contract/stubs/realgit tests/contract/stubs/pacman tests/contract/stubs/pacman-conf tests/contract/stubs/sudo tests/contract/stubs/curl tests/contract/stubs/gpg tests/contract/stubs/makepkg tests/contract/stubs/uname .github/scripts/pin-watch .github/scripts/apps-watch .github/scripts/live-canary tests/e2e/lab tests/e2e/guest/world tests/e2e/guest/desk tests/e2e/weekly
+        run: docker run --rm -v "$PWD":/mnt koalaman/shellcheck:v0.11.0 bin/omabump-common bin/omabump-check bin/omabump-check-bash bin/omabump-install bin/omabump-prompt tests/run.sh tests/model.sh tests/qml.sh tests/check.sh tests/install.sh tests/sudo-surface.sh tests/verify-review tests/pin-watch.sh tests/apps-watch.sh tests/live-canary.sh tests/contract.sh tests/py.sh tests/contract/stubs/_lib.sh tests/contract/stubs/rules tests/contract/stubs/realgit tests/contract/stubs/pacman tests/contract/stubs/pacman-conf tests/contract/stubs/sudo tests/contract/stubs/curl tests/contract/stubs/gpg tests/contract/stubs/makepkg tests/contract/stubs/uname .github/scripts/pin-watch .github/scripts/apps-watch .github/scripts/live-canary tests/e2e/lab tests/e2e/guest/world tests/e2e/guest/desk tests/e2e/weekly
 
   test:
     # The suite compares versions with vercmp, which comes with pacman, and
