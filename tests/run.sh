@@ -1370,6 +1370,9 @@ for class in 01 02; do
     "1||the signature is of class $class, not a signature over the file's bytes (class 00)" \
     "$(sig_of "${gpg_good/ 10 00 / 10 $class }"$'\n[GNUPG:] TRUST_FULLY 0 pgp' | cut -d'|' -f1-3)"
 done
+same "package_signature_ok: a VALIDSIG with no class field: refused, and says so" \
+  "1||gpg's VALIDSIG line names no signature class, so nothing shows the signature covers the file" \
+  "$(sig_of $'[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG F0 Omarchy\n[GNUPG:] VALIDSIG 40DF 2026\n[GNUPG:] TRUST_FULLY 0 pgp' | cut -d'|' -f1-3)"
 same "package_signature_ok: a trusted class 02 signature beside an untrusted class 00 one: refused" \
   "1||the signature is good, but its key is not one pacman's keyring trusts" \
   "$(sig_of "$gpg_other"$'\n[GNUPG:] TRUST_UNDEFINED 0 pgp\n'"${gpg_good/ 10 00 / 10 02 }"$'\n[GNUPG:] TRUST_FULLY 0 pgp' | cut -d'|' -f1-3)"

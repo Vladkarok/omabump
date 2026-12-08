@@ -1947,12 +1947,12 @@ package_signature_ok() {
   err=$(mktemp "${run_tmp:-$cache_dir}/.gpg.XXXXXX")
   out=$(run_unlocked timeout -k 5 60 gpg --homedir "$dir" --batch --no-tty --no-permission-warning --status-fd 1 \
     --verify -- "$sig" "$file" 2>"$err" </dev/null) || rc=$?
-  # One line: bad, none, class <class>, untrusted, or good with the good
+  # One line: bad, none, untrusted, class <class>, noclass, or good with the good
   # signature's fingerprint and user ID, tab-separated.
   verdict=$(awk '
     function done_sig() {
       if (good && valid && class == "00" && trusted && !found) { found = 1; ffpr = fpr; fuid = uid }
-      if (good && valid) { seen = 1; if (class != "00") other = class; else if (!trusted) untrusted = 1 }
+      if (good && valid) { seen = 1; if (class == "") noclass = 1; else if (class != "00") other = class; else if (!trusted) untrusted = 1 }
       good = valid = trusted = 0; class = fpr = uid = ""
     }
     $1 != "[GNUPG:]" { next }
@@ -1966,8 +1966,9 @@ package_signature_ok() {
       if (bad) print "bad"
       else if (found) printf "good\t%s\t%s\n", ffpr, fuid
       else if (!seen) print "none"
-      else if (other != "" && !untrusted) print "class " other
-      else print "untrusted"
+      else if (untrusted) print "untrusted"
+      else if (other != "") print "class " other
+      else print "noclass"
     }' <<<"$out")
   if (( rc )); then
     sig_error="gpg exited $rc: it is not a good signature from a key in pacman's keyring"
@@ -1979,6 +1980,8 @@ package_signature_ok() {
     sig_error="the signature is of class ${verdict#class }, not a signature over the file's bytes (class 00)"
   elif [[ $verdict == untrusted ]]; then
     sig_error="the signature is good, but its key is not one pacman's keyring trusts"
+  elif [[ $verdict == noclass ]]; then
+    sig_error="gpg's VALIDSIG line names no signature class, so nothing shows the signature covers the file"
   fi
   if [[ -n $sig_error ]]; then
     term_safe <"$err" >&2

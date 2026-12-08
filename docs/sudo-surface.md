@@ -49,7 +49,7 @@ Out of scope: code already running as you. It does not need Omabump: it can put 
 
 Gemini 4 Neon's review gave 3 findings. Fixed: makepkg `-s` asks sudo with `-k`, so its build dependencies leave no cached credential for the recipe's code; the credential that staging and `pacman -U` cached is dropped with `sudo -k` as soon as they and the orphan link are done; `package_signature_ok` accepts a signature only when one signature's own status lines show a good binary signature (class `00`) by a fully or ultimately trusted key, and refuses on any bad, expired, revoked or unverifiable one. Kept, with the reason:
 
-- A credential cached before Omabump's run, by a `sudo` you ran in that terminal shortly before, stays: it is yours, and sudo's own timeout ends it. Anything running as you in that terminal could use it without Omabump, before the run as well as during it.
+- A credential cached before Omabump's run, by a `sudo` you ran in that terminal shortly before, is not dropped when the run starts: it is yours until sudo's own timeout, or until Omabump's own sudo calls are done (`sudo_forget` then drops it with the rest). Anything running as you in that terminal could use it without Omabump.
 - Code running as you that waits for your next `sudo`, Omabump's or any other: it is code already running as you (out of scope, above).
 
 ## Before filing a Verify

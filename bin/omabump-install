@@ -415,8 +415,9 @@ unset c
 # makepkg -s asks sudo for build dependencies before the build runs the
 # recipe's code: -k, so that sudo neither uses nor leaves a cached
 # credential that code could reuse. A sudo of yours gets -k too; doas, run0
-# and other values stay as you set them.
-if [[ -z ${PACMAN_AUTH[*]-} ]]; then
+# and other values stay as you set them, as does makepkg's own choice when
+# there is no sudo.
+if [[ -z ${PACMAN_AUTH[*]-} ]] && type -p sudo >/dev/null; then
   PACMAN_AUTH=(sudo -k)
 elif [[ ${PACMAN_AUTH[0]##*/} == sudo && " ${PACMAN_AUTH[*]:1} " != *" -k "* && " ${PACMAN_AUTH[*]:1} " != *" --reset-timestamp "* ]]; then
   PACMAN_AUTH=("${PACMAN_AUTH[0]}" -k "${PACMAN_AUTH[@]:1}")
@@ -878,7 +879,8 @@ stage_and_install() {
   # this is what it does in the moment between.
   guard_again "${expect#* }" "removed $staged, not installing" "$staged"
   # pacman asks "Proceed with installation?": that prompt is where you can
-  # still stop. sudo need not ask for a password, makepkg -s may have used it.
+  # still stop. sudo need not ask for a password: staging just used it, or
+  # a credential you cached in this terminal before the run.
   # A run that ends meanwhile leaves the copy to pacman (on_exit).
   pacman_running=1
   run_unlocked sudo pacman -U -- "$staged" || rc=$?
@@ -999,7 +1001,8 @@ build_and_install() {
   if replaces_other; then require_conflict "$PWD"; fi
 
   started=1
-  # -s installs missing build dependencies with sudo pacman -S --asdeps;
+  # -s installs missing build dependencies with sudo -k pacman -S --asdeps
+  # (-k from write_download_policy: nothing cached for the build's code);
   # without --noconfirm pacman asks for those too. Signed sources are
   # verified against the recipe's own keys alone (build_keyring).
   mkpkg -sfC
