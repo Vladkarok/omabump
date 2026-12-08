@@ -1,0 +1,325 @@
+"""Omabump's own row: its version from manifest.json, its newest release
+from GitHub (feeds.Net.latest_tag through a github-release feed), and
+its Update (env.self_git_managed, route_self.plan, origin_ok and
+self_git). tests/run.sh's Omabump's own row group."""
+
+import json
+import os
+import shutil
+import signal
+import types
+import unittest
+from unittest import mock
+
+from omabump import apps, env as envmod, feeds, installed, pkgs, procs, route_self
+from unit_helpers import ROOT, Scratch, ServedNet, git_env, quiet_stderr, tgit
+
+REPO = "vladkarok/omabump"
+WEB = f"https://github.com/{REPO}/releases/latest"
+API = f"https://api.github.com/repos/{REPO}/releases/latest"
+RATE = "https://api.github.com/rate_limit"
+
+
+def rate(left):
+    return '{"resources": {"core": {"limit": 60, "remaining": %s, "used": 0}}}\n200' % left
+
+
+class Installed(unittest.TestCase):
+    def test_the_self_row_reads_manifest_json(self):
+        with open(os.path.join(ROOT, "manifest.json")) as f:
+            version = json.load(f)["version"]
+        i = installed.Installed(types.SimpleNamespace(plugin_dir=ROOT, home="/nonexistent"), {})
+        self.assertEqual(i.of(apps.SELF_APP), ("omabump", version))
+
+    def test_a_manifest_without_a_version_is_not_installed(self):
+        for text in ('{"name": "x"}', '{"version": "1 0"}', "not json"):
+            with mock.patch.object(installed.jqlike, "read_file", return_value=text):
+                i = installed.Installed(types.SimpleNamespace(plugin_dir="/nonexistent", home="/nonexistent"), {})
+                self.assertIsNone(i.of(apps.SELF_APP), text)
+
+
+class GithubRelease(unittest.TestCase):
+    """The self row's feed, github-release, on github.com's redirect and,
+    when github.com fails, on the API within what it has left."""
+
+    def net(self, web=None, api=None, rate_doc=rate(47), api_left=None):
+        served = {}
+        for url, v in ((WEB, web), (API, api), (RATE, rate_doc)):
+            if v is not None:
+                served[url] = v
+        return ServedNet(served, api_left=api_left)
+
+    def version(self, net, tag_out=None):
+        return feeds.feed_version(apps.SELF_APP, net, tag_out)
+
+    def error(self, net):
+        with self.assertRaises(feeds.FeedError) as e:
+            self.version(net)
+        return str(e.exception)
+
+    def test_the_newest_version_from_the_release_redirect(self):
+        net = self.net(f"302 https://github.com/{REPO}/releases/tag/v0.2.0")
+        self.assertEqual(self.version(net), "0.2.0")
+        self.assertEqual(len(net.calls), 1)
+
+    def test_no_release_and_the_api_is_not_asked(self):
+        for web in ("404 ", f"302 https://github.com/{REPO}/releases"):
+            net = self.net(web, '{"tag_name": "v0.3.0"}\n200')
+            self.assertEqual(self.error(net), f"github.com/{REPO} has no latest release", web)
+            self.assertEqual(len(net.calls), 1)
+
+    def test_github_com_failing_the_apis_tag(self):
+        for web in ("504 ", "500 ", "403 ", "429 ", None):
+            net = self.net(web, '{"tag_name": "v0.3.0"}\n200')
+            self.assertEqual(self.version(net), "0.3.0", web)
+            # The API's answer is read whatever its status: no -f.
+            self.assertEqual(net.calls[-1], f"-sS -H Accept: application/vnd.github+json -w \n%{{http_code}} {API}")
+
+    def test_the_api_reserve(self):
+        net = self.net("504 ", '{"tag_name": "v0.3.0"}\n200', rate(feeds.GITHUB_API_RESERVE))
+        self.assertEqual(self.version(net), "0.3.0")
+        n = feeds.GITHUB_API_RESERVE - 1
+        net = self.net("504 ", '{"tag_name": "v0.3.0"}\n200', rate(n))
+        self.assertEqual(self.error(net), f"github.com answered 504 for {REPO}'s latest release; api.github.com has "
+                                          f"{n} of its 60 calls an hour left here, which Omabump leaves to you")
+        self.assertEqual(net.calls[-1].split()[-1], RATE)
+
+    def test_no_count_from_rate_limit_the_api_is_not_asked(self):
+        for doc in ('{"resources": {"core": {"limit": 60}}}\n200', '{"resources": {"core": {"limit": 60, '
+                    '"remaining": "47"}}}\n200', '{"resources": {"core": {"limit": 60, "remaining": -1}}}\n200',
+                    '{"resources": null}\n200', "[]\n200", "not json\n200",
+                    '{"resources": {"core": {"limit": 60, "remaining": 47}}}\n403', None):
+            net = self.net("504 ", '{"tag_name": "v0.3.0"}\n200', doc)
+            self.assertEqual(self.error(net), f"github.com answered 504 for {REPO}'s latest release, and "
+                                              "api.github.com did not say how many calls it has left, so Omabump did "
+                                              "not ask it", doc)
+            self.assertEqual(net.calls[-1].split()[-1], RATE)
+
+    def test_any_other_answer_from_github_com_is_an_error_without_the_api(self):
+        for web in (f"301 https://github.com/other/omabump/releases/latest", "200 ", "400 "):
+            net = self.net(web, '{"tag_name": "v0.3.0"}\n200')
+            code = web.split(" ")[0]
+            self.assertEqual(self.error(net), f"github.com answered {code} for {REPO}'s latest release")
+            self.assertEqual(len(net.calls), 1)
+
+    def test_both_failing_the_error_names_both_answers(self):
+        net = self.net("504 ", '{"message": "API rate limit exceeded"}\n403')
+        self.assertEqual(self.error(net),
+                         f"github.com answered 504 and api.github.com answered 403 for {REPO}'s latest release")
+
+    def test_the_apis_404_is_no_release(self):
+        self.assertEqual(self.error(self.net("504 ", '{"message": "Not Found"}\n404')),
+                         f"github.com/{REPO} has no latest release")
+
+    def test_no_tag_from_the_api(self):
+        for doc in ('{"name": "v0.3.0"}', '{"tag_name": 3}', '["v0.3.0"]', "not json", ""):
+            self.assertEqual(self.error(self.net("504 ", doc + "\n200")),
+                             f"github.com answered 504 and api.github.com named no tag for {REPO}'s latest release", doc)
+
+    def test_a_tag_on_two_lines_is_no_version(self):
+        self.assertEqual(self.error(self.net("504 ", '{"tag_name": "v0.3.0\\nv0.4.0"}\n200')),
+                         "feed returned an odd version '0.3.0 v0.4.0'")
+
+    def test_no_answer_from_the_api_either(self):
+        self.assertEqual(self.error(self.net("504 ")), f"github.com answered 504 and api.github.com could not be "
+                                                       f"reached (curl exit 22) for {REPO}'s latest release")
+
+    def test_one_check_reads_rate_limit_once_and_counts_each_fallback(self):
+        net = self.net("504 ", '{"tag_name": "v0.3.0"}\n200')
+        self.assertEqual([self.version(net), self.version(net)], ["0.3.0", "0.3.0"])
+        self.assertEqual(len([c for c in net.calls if c.endswith("rate_limit")]), 1)
+        self.assertEqual(net._api_left, "45 60")
+
+    def test_with_20_left_one_fallback_then_the_reserve(self):
+        net = self.net("504 ", '{"tag_name": "v0.3.0"}\n200', rate(20))
+        self.assertEqual(self.version(net), "0.3.0")
+        self.assertEqual(self.error(net), f"github.com answered 504 for {REPO}'s latest release; api.github.com has 19 "
+                                          "of its 60 calls an hour left here, which Omabump leaves to you")
+
+    def test_no_answer_from_rate_limit_is_kept_too_asked_once(self):
+        net = self.net("504 ", '{"tag_name": "v0.3.0"}\n200', None)
+        self.error(net)
+        self.error(net)
+        self.assertEqual(len([c for c in net.calls if c.endswith("rate_limit")]), 1)
+
+    def test_the_version_less_a_v_the_tag_as_it_is(self):
+        for tag in ("v0.4.0", "0.4.0"):
+            out = []
+            self.assertEqual(self.version(self.net(f"302 https://github.com/{REPO}/releases/tag/{tag}"), out), "0.4.0")
+            self.assertEqual(out, [tag])
+
+
+class GitManaged(Scratch):
+    """self_git_managed: Omabump's plugin directory is a git clone of its
+    own, and the one this code runs from."""
+
+    def env(self, plugin_dir):
+        e = envmod.Env(plugin_dir=plugin_dir)
+        e.plugins_dir = self.path("plugins")
+        return e
+
+    def test_the_forms_of_the_plugin_directory(self):
+        os.makedirs(self.path("plugins"))
+        d = self.path("plugins", envmod.PLUGIN_ID)
+        os.symlink(ROOT, d)
+        self.assertFalse(self.env(d).self_git_managed(), "a symlinked checkout is local")
+        os.unlink(d)
+        os.mkdir(d)
+        self.assertFalse(self.env(d).self_git_managed(), "a copy without .git is local")
+        os.mkdir(os.path.join(d, ".git"))
+        self.assertTrue(self.env(d).self_git_managed(), "a git clone omarchy plugin add made")
+        self.assertFalse(self.env(ROOT).self_git_managed(), "only when it is the copy running")
+
+
+@unittest.skipIf(shutil.which("git") is None, "git is not installed")
+class Plan(Scratch):
+    """route_self.plan and origin_ok on a clone of a local bare repository.
+    Production git allows only https; here file:// too, nothing else
+    changes."""
+
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.dict(os.environ, git_env(self.dir), clear=True)
+        p.start()
+        self.addCleanup(p.stop)
+        for target, value in ((route_self, "GIT_SAFE"), (route_self, "_GIT_ENV")):
+            q = mock.patch.object(target, value, dict(route_self._GIT_ENV, GIT_ALLOW_PROTOCOL="https:file")
+                                  if value == "_GIT_ENV" else pkgs.GIT_SAFE + ["-c", "protocol.file.allow=always"])
+            q.start()
+            self.addCleanup(q.stop)
+        bare, work, self.clone = self.path("self.git"), self.path("self-work"), self.path("self-clone")
+        tgit("init", "-q", "--bare", bare)
+        tgit("clone", "-q", bare, work)
+        for c in ("one", "two", "three"):
+            with open(os.path.join(work, c), "w") as f:
+                f.write(c + "\n")
+            tgit("-C", work, "add", c)
+            tgit("-C", work, "commit", "-q", "-m", f"feat: {c}")
+            if c == "one":
+                tgit("-C", work, "tag", "v0.1.0")
+            elif c == "two":
+                tgit("-C", work, "tag", "-a", "-m", "0.2.0", "v0.2.0")
+        tgit("-C", work, "push", "-q", "origin", "main", "v0.1.0", "v0.2.0")
+        tgit("clone", "-q", bare, self.clone)
+        tgit("-C", self.clone, "reset", "-q", "--hard", "v0.1.0")
+        self.work = work
+        self.errs = []
+        self.run = types.SimpleNamespace(env=types.SimpleNamespace(plugin_dir=self.clone), err=self.errs.append)
+
+    def plan(self, version):
+        with quiet_stderr():
+            return route_self.plan(self.run, version)
+
+    def test_the_target_is_the_tagged_commit_and_nothing_moved(self):
+        target = self.plan("0.2.0")
+        self.assertEqual(target, tgit("-C", self.work, "rev-parse", "v0.2.0^{commit}"))
+        self.assertEqual(tgit("-C", self.clone, "log", "--format=%s", f"HEAD..{target}"), "feat: two")
+        with open(os.path.join(self.clone, ".git", "FETCH_HEAD")) as f:
+            self.assertEqual(len([x for x in f.read().split("\n") if x]), 1, "only the tag was fetched")
+        self.assertEqual(tgit("-C", self.clone, "rev-parse", "HEAD"), tgit("-C", self.work, "rev-parse", "v0.1.0"))
+        self.assertEqual(self.errs, [])
+
+    def test_local_changes_refuse(self):
+        with open(os.path.join(self.clone, "one"), "w") as f:
+            f.write("dirty\n")
+        self.assertIsNone(self.plan("0.2.0"))
+        self.assertIn("local changes", self.errs[-1])
+
+    def test_an_untracked_file_refuses_though_git_status_hides_it(self):
+        tgit("-C", self.clone, "config", "status.showUntrackedFiles", "no")
+        with open(os.path.join(self.clone, "mine"), "w") as f:
+            f.write("mine\n")
+        self.assertIsNone(self.plan("0.2.0"))
+        self.assertIn("local changes", self.errs[-1])
+
+    def test_a_tag_that_does_not_exist(self):
+        self.assertIsNone(self.plan("0.9.0"))
+        self.assertEqual(self.errs[-1], "could not fetch the tag v0.9.0")
+
+    def test_a_tag_behind_the_installed_commit_is_not_a_fast_forward(self):
+        tgit("-C", self.clone, "reset", "-q", "--hard", "main")
+        tgit("-C", self.clone, "merge", "-q", "--ff-only", "origin/main")
+        self.assertIsNone(self.plan("0.2.0"))
+        self.assertIn("not a fast-forward", self.errs[-1])
+
+    def test_an_odd_version_never_reaches_git(self):
+        with mock.patch.object(route_self, "self_git") as git:
+            self.assertIsNone(self.plan("0.2.0:refs/heads/x"))
+        git.assert_not_called()
+        self.assertEqual(self.errs[-1], "'0.2.0:refs/heads/x' is not a release version")
+
+    def test_origin_ok(self):
+        for url in ("https://github.com/vladkarok/omabump", "https://GitHub.com/VladKarok/Omabump.git"):
+            tgit("-C", self.clone, "remote", "set-url", "origin", url)
+            self.assertTrue(route_self.origin_ok(self.run), url)
+        for url in ("https://github.com/evil/omabump", "git@github.com:vladkarok/omabump.git",
+                    "https://github.com/vladkarok/omabump.git.evil", self.path("self.git")):
+            tgit("-C", self.clone, "remote", "set-url", "origin", url)
+            self.assertFalse(route_self.origin_ok(self.run), url)
+
+    def test_an_insteadof_that_redirects_the_canonical_url(self):
+        tgit("-C", self.clone, "remote", "set-url", "origin", "https://github.com/vladkarok/omabump")
+        tgit("-C", self.clone, "config", "url.https://example.com/.insteadOf", "https://github.com/")
+        self.assertFalse(route_self.origin_ok(self.run))
+
+    def test_no_origin(self):
+        tgit("-C", self.clone, "remote", "remove", "origin")
+        self.assertFalse(route_self.origin_ok(self.run))
+
+
+class SelfGit(unittest.TestCase):
+    def test_hardened_like_the_clones_git_https_only_bounded_no_replace_refs(self):
+        run = types.SimpleNamespace(env=types.SimpleNamespace(plugin_dir="/p"))
+        with mock.patch.object(route_self.procs, "run") as r:
+            route_self.self_git(run, "status")
+        argv, kw = r.call_args[0][0], r.call_args[1]
+        self.assertEqual(argv, ["git", *pkgs.GIT_SAFE, "-C", "/p", "status"])
+        self.assertIn("protocol.allow=never", argv)
+        self.assertIn("protocol.https.allow=always", argv)
+        self.assertEqual((kw["timeout"], kw["kill_after"]), (120, 10))
+        for k, v in (("GIT_NO_REPLACE_OBJECTS", "1"), ("GIT_ALLOW_PROTOCOL", "https"), ("GIT_TERMINAL_PROMPT", "0")):
+            self.assertEqual(kw["env"][k], v)
+
+
+class Rollback(unittest.TestCase):
+    """self_undo with a signal sent by the installer to itself between the
+    reset and git clean, no command running: the bash test's own kill,
+    which no contract case can time (their stop fires as git clean's stub
+    starts, install/self-int-clean and self-hup-clean)."""
+
+    def setUp(self):
+        saved = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+        self.addCleanup(lambda: [signal.signal(s, h) for s, h in saved.items()])
+
+    def undo(self, sig):
+        calls, said = [], []
+
+        def held(run, *args):
+            calls.append(args[0])
+            if args[0] == "reset":
+                os.kill(os.getpid(), sig)
+            return 0
+
+        class Died(Exception):
+            pass
+
+        def die(msg):
+            said.append(msg)
+            raise Died
+        run = types.SimpleNamespace(env=types.SimpleNamespace(plugin_dir="/p"), self_before="a" * 40, die=die)
+        procs.stop_on_signals()
+        with mock.patch.object(route_self, "_held_git", held), self.assertRaises(Died):
+            route_self.self_undo(run, "the new version failed validation")
+        return calls, said
+
+    def test_a_signal_between_the_reset_and_git_clean_waits_for_both(self):
+        for sig in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+            with self.subTest(sig=sig.name):
+                calls, said = self.undo(sig)
+                self.assertEqual(calls, ["reset", "clean"])
+                self.assertEqual(said, ["the new version failed validation; rolled back to aaaaaaaaaaaa, "
+                                        "the old version is still installed"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,108 @@
+{
+  "about": "a pins.json whose omarchyPkgs is not an object: a pin error on the row that reads a recipe and in omarchyPkgs, never a stopped check, and no git fetch",
+  "run": {
+    "cmd": "check",
+    "args": [
+      "--no-notify"
+    ]
+  },
+  "world": {
+    "settings": {
+      "showCli": false,
+      "buildAhead": true
+    },
+    "pins": {
+      "omarchyPkgs": "x"
+    },
+    "apps": [
+      {
+        "pkg": "ct-ahead",
+        "label": "CT Ahead",
+        "source": "repo",
+        "build": true,
+        "feed": {
+          "type": "github-release",
+          "repo": "ct-org/ct-ahead"
+        }
+      }
+    ],
+    "installed": {
+      "ct-ahead": "1.0-1"
+    },
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [
+        {
+          "name": "ct-ahead",
+          "version": "1.0-1"
+        }
+      ]
+    },
+    "http": {
+      "https://github.com/ct-org/ct-ahead/releases/latest": {
+        "status": 302,
+        "redirect": "https://github.com/ct-org/ct-ahead/releases/tag/v2.0"
+      }
+    },
+    "files": {
+      "$CACHE/omarchy-pkgs/.git": {
+        "dir": true
+      }
+    },
+    "commands": {
+      "git": [
+        {
+          "glob": "-C $CACHE/omarchy-pkgs remote get-url origin",
+          "stdout": "https://github.com/omacom/omarchy-pkgs.git\n"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {
+        "q": ".runError",
+        "equals": ""
+      },
+      {
+        "q": ".omarchyPkgs.error",
+        "equals": "Could not fetch omarchy-pkgs: omarchyPkgs in pins.json is not an object"
+      },
+      {
+        "q": ".omarchyPkgs.following",
+        "equals": false
+      },
+      {
+        "row": "ct-ahead",
+        "fields": {
+          "latest": "2.0",
+          "ahead": true,
+          "held": true,
+          "installable": false,
+          "buildable": false,
+          "buildNoteFrom": "recipe",
+          "buildNote": "Could not fetch omarchy-pkgs: omarchyPkgs in pins.json is not an object",
+          "buildNoteParts": [
+            {
+              "key": "build.pkgsFetchFailed",
+              "args": [
+                "omarchyPkgs in pins.json is not an object"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^git ",
+        "hasNot": "* fetch *"
+      },
+      {
+        "filter": "^git ",
+        "hasNot": "* init *"
+      }
+    ]
+  }
+}

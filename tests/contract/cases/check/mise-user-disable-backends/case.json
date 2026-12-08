@@ -1,0 +1,46 @@
+{
+  "about": "your own MISE_DISABLE_BACKENDS in the environment: its backends join asdf, vfox and mise's disable_backends setting, once each, blanks dropped and a name that is no backend left out",
+  "run": {
+    "cmd": "check",
+    "args": ["--no-notify"],
+    "env": {"MISE_DISABLE_BACKENDS": "ct-env, ct-set,asdf,../x"}
+  },
+  "world": {
+    "apps": [{"pkg": "mise:ct-tool", "label": "CT Tool", "source": "mise", "tool": "ct-tool"}],
+    "logEnv": {"mise": ["MISE_DISABLE_BACKENDS"]},
+    "commands": {
+      "mise": [
+        {"args": "settings ls --all --json", "stdoutJson": {"disable_backends": ["ct-set", "ct-own"]}},
+        {
+          "args": "ls --json",
+          "stdoutJson": {"ct-tool": [{"version": "1.0.0", "active": true, "installed": true}]}
+        },
+        {"args": "ls --json --backend aqua --backend github --backend ubi", "stdoutJson": {}},
+        {
+          "glob": "ls --json --backend *",
+          "stdoutJson": {"ct-tool": [{"version": "1.0.0", "active": true, "installed": true}]}
+        },
+        {"args": "outdated --json -- ct-tool", "stdoutJson": {}},
+        {"args": "outdated --bump --json -- ct-tool", "stdoutJson": {}}
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [{"row": "mise:ct-tool", "fields": {"latest": "1.0.0", "error": ""}}],
+    "files": [
+      {
+        "path": "$ROOT/world/env.log",
+        "contains": "mise ls --json MISE_DISABLE_BACKENDS=asdf,vfox,ct-env,ct-set,ct-own\n"
+      },
+      {
+        "path": "$ROOT/world/env.log",
+        "contains": "mise outdated --json -- ct-tool MISE_DISABLE_BACKENDS=asdf,vfox,ct-env,ct-set,ct-own\n"
+      },
+      {
+        "path": "$ROOT/world/env.log",
+        "contains": "mise outdated --bump --json -- ct-tool MISE_DISABLE_BACKENDS=asdf,vfox,ct-env,ct-set,ct-own\n"
+      }
+    ]
+  }
+}

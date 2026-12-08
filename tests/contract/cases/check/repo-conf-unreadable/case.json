@@ -1,0 +1,39 @@
+{
+  "about": "a pacman.conf pacman-conf cannot read is not \"no [omarchy] repo\": with buildAhead on, the vendor's release shows with why, the row neither ahead nor buildable, no database fetched and no recipe read",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "settings": {"showCli": false, "buildAhead": true},
+    "apps": [
+      {
+        "pkg": "ct-ahead",
+        "label": "CT Ahead",
+        "source": "repo",
+        "build": true,
+        "feed": {"type": "command", "command": "echo 2.0"}
+      }
+    ],
+    "installed": {"ct-ahead": "1.0-1"},
+    "repo": {"server": "broken"}
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {"q": ".runError", "equals": ""},
+      {
+        "row": "ct-ahead",
+        "fields": {
+          "latest": "2.0",
+          "updateAvailable": true,
+          "installable": false,
+          "ahead": false,
+          "buildable": false,
+          "buildNote": "",
+          "repoFailed": true,
+          "repoVersion": "",
+          "error": "pacman-conf could not read pacman.conf: error: config file /etc/pacman.d/private could not be read: Permission denied"
+        }
+      }
+    ],
+    "calls": [{"filter": "omarchy\\.db", "count": 0}, {"filter": "^git (?!config )", "count": 0}]
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "about": "mise ls --backend failing (not over a backend mise lacks): no tool is asked about, each mise row is skipped and unchecked, and its note says why, with its part",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "apps": [{"pkg": "mise:ct-tool", "label": "CT Tool", "source": "mise", "tool": "aqua:ct-org/ct-tool"}],
+    "commands": {
+      "mise": [
+        {
+          "args": "ls --json",
+          "stdoutJson": {"aqua:ct-org/ct-tool": [{"version": "1.0", "active": true, "installed": true}]}
+        },
+        {"glob": "ls --json --backend *", "stderr": "mise ERROR the config is broken\n", "exit": 1}
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {
+        "row": "mise:ct-tool",
+        "fields": {
+          "installed": "1.0",
+          "installable": false,
+          "unchecked": true,
+          "error": "",
+          "note": "Update check skipped: mise ls --backend failed",
+          "noteParts": [{"key": "note.checkSkippedBackendList", "args": []}]
+        }
+      }
+    ],
+    "calls": [{"filter": "^mise ", "hasNot": "mise outdated*"}]
+  }
+}

@@ -1,7 +1,7 @@
 """pacman's version comparison, alpm_pkg_vercmp, in process.
 
-The bash checker runs `vercmp` for every comparison (about 130 processes a
-check). This is libalpm's algorithm (lib/libalpm/version.c: parseEVR and
+A check compares about 130 versions; running `vercmp` for each would be as
+many processes. This is libalpm's algorithm (lib/libalpm/version.c: parseEVR and
 rpmvercmp) on the strings' bytes, with C's isdigit, isalpha and isalnum:
 ASCII only, so a byte of a multibyte character is a separator, as in C.
 tests/py/test_vercmp.py holds it to the real vercmp over many pairs.
@@ -118,5 +118,5 @@ def vercmp(a, b):
 
 
 def newer(a, b):
-    """True when a is newer than b (omabump-common's newer)."""
+    """True when a is newer than b."""
     return vercmp(a, b) > 0

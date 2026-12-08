@@ -264,8 +264,8 @@ class Checker:
             if os.path.getsize(env.attempt_file) > 0:
                 with open(env.attempt_file, "rb") as f:
                     line = f.read().decode("utf-8", "surrogateescape")
-                from .text import bash_read
-                attempt_s, attempt_retry = bash_read(line, 2)
+                from .text import read_fields
+                attempt_s, attempt_retry = read_fields(line, 2)
         except OSError:
             pass
         if not (re.fullmatch(r"[0-9]{1,12}", attempt_s) and re.fullmatch(r"[01]", attempt_retry)
@@ -342,14 +342,10 @@ class Checker:
             pass
         self.previous = previous
         self.notified = notified
-        try:
-            commit = jqlike.index(previous.get("omarchyPkgs"), "commit")
-        except jqlike.JqError as e:
-            # As the bash checker's jq read of it under set -e: the run
-            # ends here, before it writes anything.
-            text = jqlike.subst(jqlike.read_file(env.status_file) or "")
-            err(f"jq: error (at <stdin>:{text.count(chr(10)) + 1}): {e}")
-            raise Exit(5)
+        # The last check's pin commit, when its omarchyPkgs is an object:
+        # a file that holds anything else there starts from no commit.
+        pkgs = previous.get("omarchyPkgs")
+        commit = pkgs.get("commit") if isinstance(pkgs, dict) else None
         self.pkgs_state = ""
         self.pkgs_commit = jqlike.subst(jqlike.raw(commit if jqlike.truthy(commit) else ""))
         self.pkgs_error = self.pkgs_note = self.mise_note = ""
@@ -639,13 +635,9 @@ class Checker:
         self.write_status(0)
 
     def feed_type(self, app):
-        """`jq -r '.feed.type // ""'` of the entry: a feed that is no
-        object fails the read, and jq says so on stderr."""
-        try:
-            ftype = jqlike.index(app.get("feed"), "type")
-        except jqlike.JqError as e:
-            err(f"jq: error (at <stdin>:1): {e}")
-            return ""
+        """The entry's feed type, "" for none or a feed that is no object."""
+        feed = app.get("feed")
+        ftype = feed.get("type") if isinstance(feed, dict) else None
         return jqlike.subst(jqlike.raw(ftype)) if jqlike.truthy(ftype) else ""
 
     def repo_route_base(self, row):

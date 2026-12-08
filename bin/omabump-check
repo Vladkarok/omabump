@@ -1,41 +1,27 @@
 #!/bin/bash
 # The checker: compare each installed agent app with the newest version it
 # could be updated to and record the result for the bar panel. It runs in
-# Python, lib/omabump (lib/omabump/check.py says what it does), with the
-# flags, exit codes, files and lines on stdout and stderr that
-# bin/omabump-check-bash has.
+# Python, lib/omabump (lib/omabump/check.py says what it does).
 #
 #   omabump-check [--no-notify] [--no-cli] [--wait] [--retry]
 #   omabump-check --if-due --interval SEC [--no-notify] [--no-cli]
 #   omabump-check --local [--no-cli]
 #
-# This launcher only picks which checker runs, and execs it, so that the
-# checker gets the caller's signals itself (the shell's `timeout` sends TERM
-# to this pid). The Python checker, when python3 on PATH is 3.11 or newer.
-# Otherwise bin/omabump-check-bash, with the same arguments, after one line
-# on stderr saying why: the shell logs a check's stderr, a terminal shows it,
-# and nothing reads it as an answer. The bash checker stays for one release
-# as that fallback and as the reference tests/contract/diff-check compares
-# the Python one against.
+# This launcher only finds python3 and execs it, so that the checker gets
+# the caller's signals itself (the shell's `timeout` sends TERM to this
+# pid). Without python3, or with one older than 3.11, it says so in one
+# line on stderr, which the shell logs, and exits 69 (sysexits'
+# EX_UNAVAILABLE): it writes nothing, and the panel shows "Check failed
+# (exit 69), see the shell log".
 set -euo pipefail
 here=$(dirname "$(readlink -f "$0")")
-
-why=""
-if ! command -v python3 >/dev/null 2>&1; then
-  why="no python3 on PATH"
-elif ! version=$(python3 -I -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null </dev/null) \
-    || [[ ! $version =~ ^([0-9]+)\.([0-9]+)$ ]]; then
-  why="python3 does not say its version"
-elif (( BASH_REMATCH[1] < 3 || (BASH_REMATCH[1] == 3 && BASH_REMATCH[2] < 11) )); then
-  why="python3 is $version, older than 3.11"
-fi
-
-if [[ -z $why ]]; then
-  # As `python3 -I -m omabump`, with lib/ on the path, which -I keeps off.
-  exec python3 -I -c 'import sys
+command -v python3 >/dev/null 2>&1 || { echo "omabump-check: no python3 on PATH; Omabump needs Python 3.11 or newer" >&2; exit 69; }
+# As `python3 -I -m omabump.check`, with lib/ on the path, which -I keeps
+# off. The version test is written so that any python3 can run it.
+exec python3 -I -c 'import sys
+if sys.version_info < (3, 11):
+    sys.stderr.write("omabump-check: python3 is %d.%d; Omabump needs Python 3.11 or newer\n" % sys.version_info[:2])
+    sys.exit(69)
 sys.path.insert(0, sys.argv.pop(1))
 from omabump.check import main
 sys.exit(main(sys.argv[1:]))' "${here%/*}/lib" "$@"
-fi
-echo "omabump-check: $why; the bash checker runs instead" >&2
-exec "$here/omabump-check-bash" "$@"

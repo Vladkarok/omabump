@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+Changed
+
+- Update and Build now run in Python too (`lib/omabump/`), as the check does since 0.4.0, with the same terminal prompts, sudo calls in the same order, messages and exit codes. Omabump now needs `python3` 3.11 or newer: without it, `bin/omabump-check` says so in one line on stderr, which the shell logs, and exits 69, and the panel shows the check as failed; `bin/omabump-install` says so and exits 1. Updating Omabump itself from 0.4.0 works as before: 0.4.0's installer fast-forwards to this release, validates it and rolls back on a failure or a Ctrl-C.
+- Update no longer needs `jq`.
+- A path printed for you to paste (the command that removes a staged copy left behind, for example) is quoted whole as `$'...'` when it holds a character that does not show as itself, such as a no-break space or a zero-width character, which bash's `printf %q` left as they were.
+- `.github/scripts/live-canary` runs its mise, feed and package-owner checks through `lib/omabump`.
+
+Fixed
+
+- A `status.json` whose `omarchyPkgs` was not an object stopped every check with a jq error (exit 5), so the rows never refreshed until the file was removed. The check now starts from no pin commit.
+- A `status.json` holding more than one JSON document counted as a check; it now counts as none.
+- An `apps.json` entry whose `feed` is not an object showed jq's errors as its row's error, and an indicator entry printed one on stderr. The row now says the feed is not an object.
+- `kill <pid>` of a running check (TERM to its pid alone) ended it only once the command it waited for ended, up to 120 seconds for mise. It now ends at once, exit 143.
+- A Ctrl-C during Omabump's own fast-forward was sometimes lost, and the update kept the release. It now rolls back every time.
+- Build now could remove another run's PGP keyring when the two drew the same name. A name taken now refuses the run and removes nothing.
+- With no terminal for the `[y/N]` of Omabump's own Update, the run printed bash's own error with a line number; it now says `omabump: no terminal to ask on (...)`. `omabump-install` with options and no package now prints the usage line and exits 2, as for an unknown option, instead of bash's error and exit 1.
+
+Removed
+
+- The bash checker (`bin/omabump-check-bash`), the fallback of 0.4.0, and the bash installer with `bin/omabump-common` and `bin/omabump-prompt`. A panel of 0.1.13 or earlier still loaded runs `bin/omabump-prompt` for Ask agent and Copy prompt: restart the shell after the update, as it says.
+- The panel's reading of `status.json` rows a checker of 0.1.17 or earlier wrote, without `switchRoute`: until the next check rewrites the file, such a row offers no Switch.
+
 ## 0.4.0 (2026-12-08)
 
 Changed

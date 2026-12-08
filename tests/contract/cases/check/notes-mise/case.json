@@ -1,0 +1,57 @@
+{
+  "about": "mise's notes with their parts: a newer release your mise settings hold back (the release shown, no update offered), and a tool on no backend Omabump queries (skipped, unchecked)",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "apps": [
+      {"pkg": "mise:ct-held", "label": "CT Held", "source": "mise", "tool": "ct-held"},
+      {"pkg": "mise:ct-plain", "label": "CT Plain", "source": "mise", "tool": "ct-plain"}
+    ],
+    "commands": {
+      "mise": [
+        {
+          "args": "ls --json",
+          "stdoutJson": {
+            "ct-held": [{"version": "1.0", "active": true, "installed": true}],
+            "ct-plain": [{"version": "1.0", "active": true, "installed": true}]
+          }
+        },
+        {"args": "ls --json --backend aqua --backend github --backend ubi", "stdoutJson": {}},
+        {
+          "glob": "ls --json --backend *",
+          "stdoutJson": {"ct-held": [{"version": "1.0", "active": true, "installed": true}]}
+        },
+        {"args": "outdated --json -- ct-held", "stdoutJson": {}},
+        {
+          "args": "outdated --bump --json -- ct-held",
+          "stdoutJson": {"ct-held": {"name": "ct-held", "requested": "latest", "current": "1.0", "latest": "2.0", "bump": "2.0"}}
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {
+        "row": "mise:ct-held",
+        "fields": {
+          "latest": "2.0",
+          "installable": false,
+          "updateAvailable": false,
+          "error": "",
+          "note": "Held back by your mise settings, 2.0 exists",
+          "noteParts": [{"key": "note.miseHeld", "args": ["2.0"]}]
+        }
+      },
+      {
+        "row": "mise:ct-plain",
+        "fields": {
+          "installable": false,
+          "unchecked": true,
+          "versionFrom": "",
+          "note": "Update check skipped: not on a backend Omabump queries",
+          "noteParts": [{"key": "note.checkSkippedNoBackend", "args": []}]
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,302 @@
+#!/usr/bin/env -S python3 -I
+"""Omabump's own Update from the last release with the bash installer to
+this tree, whose installer is Python: the step every user of that release
+takes once.
+
+    tests/contract/self-switch [-v] [--keep]
+
+The world is a contract case's (tests/contract/run builds it), with the
+plugin clone at the release tag LAST_BASH and, one commit after it, this
+checkout's tree as the release v99.0.0. The run is that release's own
+bin/omabump-install self:omabump, in bash. Each scenario is a TAP line:
+
+  merge-validated   y at the prompt: the merge, the validation, the
+                    rescan and this tree's checker refreshing the panel;
+                    the bash files gone, the clone at the new release
+  new-installer     then, in the same world, this tree's installer (the
+                    Python one) runs the same Update: already installed
+  validate-fails    the new tree failing omarchy-plugin-validate: rolled
+                    back to the old commit, its bash files back
+  term-validating   TERM to the installer while the validation runs:
+                    rolled back once it ends
+  int-merge         INT to the whole process group during the merge, as
+                    Ctrl-C sends it: rolled back once the merge ends
+
+Why the old installer survives its own replacement: git checkout and
+merge write each changed file anew (unlink, then create), so the bash
+running bin/omabump-install keeps reading the old file through the
+descriptor it holds, and bin/omabump-common, sourced at the start, is
+already read whole. After the merge, install_self calls only functions
+already defined, the validator, omarchy-shell and the new
+bin/omabump-check, then exits; the rollback (self_undo) is in memory too.
+
+The tag must be in the checkout (CI fetches the whole history). Without
+it the scenarios fail under CI (GITHUB_ACTIONS set) and are skipped
+elsewhere, as in a shallow clone.
+"""
+
+import argparse
+import copy
+import importlib.machinery
+import importlib.util
+import io
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+# The last release whose installer is bash: after it every release has
+# the Python one, so this tag stays the one to update from.
+LAST_BASH = "v0.4.0"
+NEW_TAG = "v99.0.0"
+ORIGIN = "https://github.com/vladkarok/omabump"
+
+_loader = importlib.machinery.SourceFileLoader("contract_run", os.path.join(HERE, "run"))
+_spec = importlib.util.spec_from_loader("contract_run", _loader)
+contract = importlib.util.module_from_spec(_spec)
+_loader.exec_module(contract)
+
+FETCH_RULE = {
+    "glob": f"-C $PLUGIN fetch -q --no-tags origin -- refs/tags/{NEW_TAG}",
+    "realArgs": ["-C", "$PLUGIN", "fetch", "-q", "--no-tags", ".", "--", f"refs/tags/{NEW_TAG}"],
+}
+ROLLED_BACK = [
+    {"path": "$PLUGIN/bin/omabump-common", "exists": True},
+    {"path": "$PLUGIN/bin/omabump-check-bash", "exists": True},
+    {"path": "$PLUGIN/lib/omabump/install.py", "exists": False},
+    {"path": "$PLUGIN/bin/omabump-install", "contains": 'source "$here/omabump-common"'},
+]
+ROLLBACK_CALLS = [{"re": r"^git .*-C \$PLUGIN reset -q --hard [0-9a-f]{40}$"},
+                  {"re": r"^git .*-C \$PLUGIN clean -qfd$"}]
+
+
+def world_spec(commands=None, stop=None):
+    w = {
+        "settings": {"showCli": False},
+        "realGit": True,
+        "gitRepos": {"$PLUGIN": {"origin": ORIGIN}},
+        "http": {f"{ORIGIN}/releases/latest": {"status": 302, "redirect": f"{ORIGIN}/releases/tag/{NEW_TAG}"}},
+        "commands": dict({"git": [FETCH_RULE]}, **(commands or {})),
+    }
+    if stop:
+        w["stop"] = stop
+    return w
+
+
+def rollback(why):
+    return {
+        "exit": 1,
+        "stdout": [{"contains": " feat: the Python release\n"}, {"notContains": "Omabump is now"}],
+        "stderr": [{"regex": r"\AUpdate Omabump to 99\.0\.0\? \[y/N\] omabump: " + re.escape(why)
+                    + r"; rolled back to [0-9a-f]{12}, the old version is still installed\n\Z"}],
+        "files": ROLLED_BACK,
+    }
+
+
+SCENARIOS = [
+    ("merge-validated", "y at the prompt: merged, validated, rescanned, the new checker refreshes the panel", {
+        "run": {"cmd": "install", "args": ["self:omabump"], "tty": "y\n"},
+        "world": world_spec(),
+        "expect": {
+            "exit": 0,
+            "stdout": [{"contains": " feat: the Python release\n"},
+                       {"lastLine": "Omabump is now 99.0.0. Restart the shell to load its new panel: omarchy restart shell"}],
+            "stderr": [{"contains": "Update Omabump to 99.0.0? [y/N] "}, {"notContains": "Traceback"},
+                       {"notContains": "omabump-common"}],
+            "calls": [{"inOrder": ["git * merge -q --ff-only *", "omarchy-plugin-validate $PLUGIN",
+                                   "omarchy-shell shell rescanPlugins"]},
+                      {"hasNot": "git * reset *"}, {"hasNot": "git * clean *"}],
+            # Written by the new tree's checker: the old one is gone.
+            "status": [{"row": "self:omabump", "fields": {"installed": "99.0.0", "updateAvailable": False}}],
+            "files": [
+                {"path": "$PLUGIN/bin/omabump-common", "exists": False},
+                {"path": "$PLUGIN/bin/omabump-check-bash", "exists": False},
+                {"path": "$PLUGIN/bin/omabump-prompt", "exists": False},
+                {"path": "$PLUGIN/lib/omabump/install.py", "exists": True},
+                {"path": "$PLUGIN/bin/omabump-install", "contains": "from omabump.install import main"},
+            ],
+        },
+    }),
+    ("validate-fails", "the new tree failing omarchy-plugin-validate: rolled back, the bash files back", {
+        "run": {"cmd": "install", "args": ["self:omabump"], "tty": "y\n"},
+        "world": world_spec({"omarchy-plugin-validate": [{"glob": "*", "exit": 1}]}),
+        "expect": dict(rollback("the new version failed validation"), calls=[
+            {"inOrder": ["git * merge -q --ff-only *", "omarchy-plugin-validate $PLUGIN"] + ROLLBACK_CALLS},
+            {"filter": "^omarchy-shell ", "count": 0}]),
+    }),
+    ("term-validating", "TERM while the validation runs: rolled back once it ends", {
+        "run": {"cmd": "install", "args": ["self:omabump"], "tty": "y\n"},
+        "world": world_spec(stop=[{"at": "omarchy-plugin-validate *", "signal": "TERM", "wait": 1, "then": "run"}]),
+        "expect": dict(rollback("the update stopped part way"), calls=[
+            {"inOrder": ["git * merge -q --ff-only *", "omarchy-plugin-validate $PLUGIN"] + ROLLBACK_CALLS},
+            {"filter": "^omarchy-shell ", "count": 0}]),
+    }),
+    ("int-merge", "INT to the process group during the merge: rolled back once the merge ends", {
+        "run": {"cmd": "install", "args": ["self:omabump"], "tty": "y\n"},
+        "world": world_spec(stop=[{"at": "git * merge *", "signal": "INT", "wait": 1, "then": "run", "group": True}]),
+        "expect": dict(rollback("the update stopped part way"), calls=[
+            {"inOrder": ["git * merge -q --ff-only *"] + ROLLBACK_CALLS},
+            {"filter": "^omarchy-plugin-validate ", "count": 0},
+            {"filter": "^omarchy-shell ", "count": 0}]),
+    }),
+]
+
+# Run after merge-validated, in its world: this tree's installer.
+NEW_INSTALLER = {
+    "run": {"cmd": "install", "args": ["self:omabump"]},
+    "expect": {
+        "exit": 0,
+        "stdout": [{"regex": r"^Omabump 99\.0\.0 is already installed; nothing to do\.$"}],
+        "calls": [{"filter": "^git ", "hasNot": "* fetch *"}],
+        "status": [{"row": "self:omabump", "fields": {"installed": "99.0.0", "updateAvailable": False}}],
+    },
+}
+
+
+class Scenario:
+    """A contract case made here rather than read from a case.json."""
+
+    def __init__(self, cid, spec):
+        self.id = cid
+        self.dir = HERE
+        self.spec = spec
+
+
+def git(*args, cwd=REPO, binary=False):
+    env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
+               GIT_AUTHOR_DATE="2026-01-01T00:00:00Z", GIT_COMMITTER_DATE="2026-01-01T00:00:00Z")
+    # safe.directory: CI's container runs as root on a checkout its runner
+    # user owns, and the global config that allows it is hidden here.
+    r = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "safe.directory=*",
+                        "-C", cwd] + list(args),
+                       env=env, stdin=subprocess.DEVNULL, capture_output=True, check=True)
+    return r.stdout if binary else r.stdout.decode()
+
+
+def old_tree(dest):
+    """The release LAST_BASH's files, as git archive gives them."""
+    data = git("archive", "--format=tar", LAST_BASH, binary=True)
+    with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+        if hasattr(tarfile, "tar_filter"):
+            tar.extractall(dest, filter="tar")
+        else:
+            tar.extractall(dest)
+
+
+def commit_new_release(world):
+    """This checkout's tree, as the run would copy it, committed on top of
+    the old release as NEW_TAG (manifest.json saying 99.0.0); then the
+    clone back at the old release."""
+    plugin = world.plugin
+    for name in os.listdir(plugin):
+        if name in (".git", "paths.json"):
+            continue
+        p = os.path.join(plugin, name)
+        if os.path.isdir(p) and not os.path.islink(p):
+            shutil.rmtree(p)
+        else:
+            os.remove(p)
+    shutil.copytree(REPO, plugin, dirs_exist_ok=True, symlinks=True, ignore=shutil.ignore_patterns(
+        ".git", ".tests", ".claude", "tests", "docs", "paths.json", "__pycache__"))
+    manifest = os.path.join(plugin, "manifest.json")
+    with open(manifest, encoding="utf-8") as f:
+        text = f.read()
+    with open(manifest, "w", encoding="utf-8") as f:
+        f.write(re.sub(r'("version"\s*:\s*")[^"]*(")', r"\g<1>99.0.0\2", text, count=1))
+    git("add", "-A", cwd=plugin)
+    git("commit", "-q", "-m", "feat: the Python release", cwd=plugin)
+    git("tag", NEW_TAG, cwd=plugin)
+    git("reset", "-q", "--hard", "HEAD~1", cwd=plugin)
+
+
+def run_one(world, args):
+    rc, out, err, timed_out = world.run()
+    problems, out, err, calls = contract.judge(world, rc, out, err, timed_out)
+    if problems and args.verbose:
+        for name, text in (("stdout", out), ("stderr", err), ("calls", "\n".join(calls))):
+            problems.append(f"--- {name}:")
+            problems.extend(text.rstrip("\n").split("\n")[-60:])
+    return problems
+
+
+def report(n, cid, about, problems):
+    if problems:
+        print(f"not ok {n} - self-switch/{cid} - {about}")
+        for p in problems:
+            for line in str(p).split("\n"):
+                print(f"#   {line}")
+        return 1
+    print(f"ok {n} - self-switch/{cid} - {about}")
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--keep", action="store_true", help="keep each scenario's scratch directory, and say where")
+    ap.add_argument("-v", "--verbose", action="store_true", help="print output and calls of failing scenarios")
+    args = ap.parse_args()
+    total = len(SCENARIOS) + 1
+    print(f"1..{total}")
+    try:
+        git("rev-parse", "-q", "--verify", f"refs/tags/{LAST_BASH}^{{commit}}")
+    except (subprocess.CalledProcessError, OSError):
+        why = f"no tag {LAST_BASH} in this checkout (a shallow clone fetches none)"
+        if os.environ.get("GITHUB_ACTIONS"):
+            for n in range(1, total + 1):
+                print(f"not ok {n} - self-switch: {why}")
+            return 1
+        for n in range(1, total + 1):
+            print(f"ok {n} - self-switch # SKIP {why}")
+        return 0
+    base = os.path.join(REPO, ".tests")
+    os.makedirs(base, exist_ok=True)
+    old = tempfile.mkdtemp(prefix="self-switch.old.", dir=base)
+    failed = n = 0
+    try:
+        old_tree(old)
+        for cid, about, spec in SCENARIOS:
+            n += 1
+            scratch = tempfile.mkdtemp(prefix="self-switch.", dir=base)
+            world = contract.World(Scenario(f"self-switch/{cid}", copy.deepcopy(spec)), scratch, plugin_src=old)
+            try:
+                world.build()
+                commit_new_release(world)
+                problems = run_one(world, args)
+            except Exception as e:  # one scenario failing to build fails alone
+                problems = [f"setup: {type(e).__name__}: {e}"]
+            failed += report(n, cid, about, problems)
+            if cid == "merge-validated":
+                n += 1
+                if problems:
+                    failed += report(n, "new-installer", "this tree's installer after the switch",
+                                     ["merge-validated failed, so it did not run"])
+                else:
+                    # A fresh call log: the run before is judged already.
+                    open(os.path.join(world.world, "calls.log"), "w").close()
+                    world.case.spec.update(copy.deepcopy(NEW_INSTALLER))
+                    try:
+                        problems = run_one(world, args)
+                    except Exception as e:
+                        problems = [f"setup: {type(e).__name__}: {e}"]
+                    failed += report(n, "new-installer", "this tree's installer after the switch: already installed",
+                                     problems)
+            if args.keep:
+                print(f"#   kept {scratch}")
+            else:
+                shutil.rmtree(scratch, ignore_errors=True)
+    finally:
+        shutil.rmtree(old, ignore_errors=True)
+        try:
+            os.rmdir(base)
+        except OSError:
+            pass
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

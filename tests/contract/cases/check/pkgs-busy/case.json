@@ -1,0 +1,37 @@
+{
+  "about": "the omarchy-pkgs clone busy with an update (its lock held): omarchyPkgs' note says so, with its part, the ahead row stays buildable for Build now to read the recipe when asked, and git is never run on the clone",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "settings": {"showCli": false, "buildAhead": true},
+    "pins": {"omarchyPkgs": {"commit": "1111111111111111111111111111111111111111"}},
+    "apps": [
+      {
+        "pkg": "ct-ahead",
+        "label": "CT Ahead",
+        "source": "repo",
+        "build": true,
+        "feed": {"type": "command", "command": "echo 2.0"}
+      }
+    ],
+    "installed": {"ct-ahead": "1.0-1"},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-ahead", "version": "1.0-1"}]
+    },
+    "files": {"$HOME/.cache": {"dir": true}, "$CACHE": {"dir": true}},
+    "locks": ["$CACHE/omarchy-pkgs.lock"]
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {"q": ".omarchyPkgs.error", "equals": ""},
+      {
+        "q": ".omarchyPkgs.note",
+        "equals": "The omarchy-pkgs clone is busy with an update; Build now reads its recipe when asked"
+      },
+      {"q": ".omarchyPkgs.noteParts", "equals": [{"key": "note.pkgsBusy", "args": []}]},
+      {"row": "ct-ahead", "fields": {"ahead": true, "buildable": true, "buildNote": ""}}
+    ],
+    "calls": [{"filter": "^git (?!config )", "count": 0}]
+  }
+}

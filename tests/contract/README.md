@@ -1,14 +1,11 @@
 # Contract tests
 
-Black-box cases for `bin/omabump-check` (the checker, in Python) and `bin/omabump-install`. Each case runs one of them as a command, in a scratch home, with stubs on `PATH` for every outside program. It then checks only what can be seen from outside: the exit code, stdout and stderr, `status.json`, the stubs' call log, and the files left behind. Nothing in a case names a bash function or variable, so the same cases can test another implementation of the two commands:
+Black-box cases for `bin/omabump-check` and `bin/omabump-install`, the checker and the installer (both in Python, `lib/omabump`). Each case runs one of them as a command, in a scratch home, with stubs on `PATH` for every outside program. It then checks only what can be seen from outside: the exit code, stdout and stderr, `status.json`, the stubs' call log, and the files left behind. Nothing in a case names a function or variable of the code it runs:
 
     python3 -I tests/contract/run                      # every case, against this checkout
     python3 -I tests/contract/run install/repo-        # the cases whose id contains it (or matches it as a glob)
-    python3 -I tests/contract/run --impl ../rewrite    # against another plugin tree
     python3 -I tests/contract/run -v --keep check/notify
-    python3 -I tests/contract/run --check-cmd omabump-check-bash check/   # the check cases against the bash checker
-    python3 -I tests/contract/run --install-cmd omabump-install-py install/  # the install cases against the Python installer
-    python3 -I tests/contract/diff-install [-v] [<filter>...]   # both installers on each install case, diffed
+    python3 -I tests/contract/self-switch [-v] [--keep]   # Omabump's own Update from the last bash release to this tree
 
 The output is TAP, and the exit status is 1 when any case fails. `-v` prints the output and the call log of each case that fails. `--keep` keeps each case's scratch directory (`.tests/contract.*` in the checkout), with the run's `out`, `err` and `rc` in it. `--list` lists the cases. `bash tests/run.sh contract` runs the suite as one part of the test run, one test per case.
 
@@ -49,9 +46,9 @@ A case is a directory under `cases/check` or `cases/install` that holds `case.js
 }
 ```
 
-`run.cmd` is `check` or `install`. `args`, `stdin`, `env` and `timeout` are optional. `--check-cmd` names the program under the plugin's `bin/` that a `check` case runs (`omabump-check` by default; `bash tests/run.sh contract` runs the check cases a second time with `omabump-check-bash`, the bash checker kept as the fallback). `run.signal`, `{"name": "TERM", "group": true}`, sends that signal once a rule's `hang` is reached: to the command alone, or with `group` to its whole process group, as the shell's `timeout` or a terminal's Ctrl-C does. `--install-cmd` does the same for an `install` case (`omabump-install`, the bash installer, by default; `omabump-install-py` is the Python one). Answer pacman's prompt through `stdin`. The self route's `[y/N]` reads `/dev/tty`: a case without `run.tty` has no terminal, so that question reads as no. With `run.tty` (`"y\n"`), the run gets a terminal of its own (a pty, as its controlling terminal, echo off) with that text typed at it; `expect.tty` checks what the run wrote to it. A run killed by a signal has the exit code a shell gives it, 128 plus the signal's number.
+`run.cmd` is `check` or `install`. `args`, `stdin`, `env` and `timeout` are optional. `run.signal`, `{"name": "TERM", "group": true}`, sends that signal once a rule's `hang` is reached: to the command alone, or with `group` to its whole process group, as the shell's `timeout` or a terminal's Ctrl-C does. Answer pacman's prompt through `stdin`. The self route's `[y/N]` reads `/dev/tty`: a case without `run.tty` has no terminal, so that question reads as no. With `run.tty` (`"y\n"`), the run gets a terminal of its own (a pty, as its controlling terminal, echo off) with that text typed at it; `expect.tty` checks what the run wrote to it. A run killed by a signal has the exit code a shell gives it, 128 plus the signal's number.
 
-`diff-install` runs the bash and the Python installer on each install case and diffs what they did: the exit code, stdout, stderr, the call log (without the reads that differ on purpose, see [DIFFS.md](DIFFS.md)), and every file left under the scratch home and root file system. Commit ids (a short one of all digits only when it starts a full id seen or a commit of the world's git clones) and a temporary keyring's random name are named by order of appearance before the diff. A case that differs on purpose lists, in `diffInstall`, regexes for the diff lines that may differ.
+`self-switch` builds a case's world itself: the plugin clone at the last release whose installer is bash (`LAST_BASH`), and this checkout's tree committed after it as v99.0.0. It runs that release's own `bin/omabump-install self:omabump` and checks that the switch to the Python tree completes, rolls back when the validation fails or the run is stopped, and leaves an installer that runs. Its docstring says why the old bash survives being replaced as it runs. It needs the tag in the checkout: without it the scenarios are skipped, and fail under CI.
 
 ### Placeholders
 

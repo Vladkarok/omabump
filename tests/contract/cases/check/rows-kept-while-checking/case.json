@@ -1,0 +1,110 @@
+{
+  "about": "while a check runs, status.json shows the last run's rows as they were (no note rewritten, unchecked as it was), flagged checking, and inventoryAt stays the last one's; the finished check drops the rows of apps no longer installed",
+  "run": {
+    "cmd": "check",
+    "args": [
+      "--no-notify"
+    ]
+  },
+  "world": {
+    "settings": {
+      "showCli": false
+    },
+    "apps": [
+      {
+        "pkg": "ct-probe",
+        "label": "CT Probe",
+        "source": "indicator",
+        "feed": {
+          "type": "command",
+          "command": "cp -- '$STATE/status.json' '$ROOT/mid.json'; echo 1.0"
+        }
+      },
+      {
+        "pkg": "ct-old-bin",
+        "label": "CT Old",
+        "source": "vendor-pkg",
+        "vendorPkg": "https://vendor.example/ct-old-{version}.pkg.tar.zst",
+        "checksum": "feed",
+        "feed": {
+          "type": "command",
+          "command": "echo 2.0"
+        }
+      }
+    ],
+    "installed": {
+      "ct-probe": "1.0-1"
+    },
+    "status": {
+      "schemaVersion": 1,
+      "checkedAt": "2026-01-01T00:10:00+00:00",
+      "startedAt": "2026-01-01T00:09:00+00:00",
+      "inventoryAt": "2026-01-01T00:09:00+00:00",
+      "checking": false,
+      "runError": "",
+      "omarchyPkgs": {
+        "commit": "",
+        "following": false,
+        "error": "",
+        "note": ""
+      },
+      "apps": [
+        {
+          "pkg": "ct-old-bin",
+          "source": "vendor-pkg",
+          "note": "Installed as a, switch to b",
+          "unchecked": false
+        },
+        {
+          "pkg": "mise:ct-tool",
+          "source": "mise",
+          "note": "Update check skipped: asdf backend",
+          "unchecked": true
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "files": [
+      {
+        "path": "$ROOT/mid.json",
+        "json": [
+          {
+            "q": ".checking",
+            "equals": true
+          },
+          {
+            "q": ".inventoryAt",
+            "equals": "2026-01-01T00:09:00+00:00"
+          },
+          {
+            "q": "[.apps[] | select(.pkg != \"ct-probe\") | \"\\(.pkg)=\\(.note)/\\(.unchecked)/\\(.checking)\"] | sort | join(\" \")",
+            "equals": "ct-old-bin=Installed as a, switch to b/false/true mise:ct-tool=Update check skipped: asdf backend/true/true"
+          }
+        ]
+      }
+    ],
+    "status": [
+      {
+        "q": ".checking",
+        "equals": false
+      },
+      {
+        "q": ".inventoryAt != \"2026-01-01T00:09:00+00:00\"",
+        "equals": true
+      },
+      {
+        "row": "ct-old-bin",
+        "absent": true
+      },
+      {
+        "row": "ct-probe",
+        "fields": {
+          "latest": "1.0",
+          "error": ""
+        }
+      }
+    ]
+  }
+}

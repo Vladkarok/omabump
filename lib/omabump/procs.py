@@ -1,15 +1,13 @@
 """Running the outside programs: curl, pacman, mise, git, bsdtar, 7z.
 
-The bash checker runs a command under `timeout -k K N` through run_killable
-when it may hang (mise, git, 7z, bsdtar, pacman-conf, a command feed): the
-command gets a process group of its own, TERM after N seconds and KILL K
-seconds later, and exit 124 (137 when KILL was needed). A TERM, INT or HUP
-to the check stops that group too. run() here does the same without the
-timeout and env processes: `group=True` is a command bash runs under
-timeout, the rest (curl, pacman, notify-send) run as bash runs them
-directly, in the check's own group.
+run() bounds a command that may hang (mise, git, 7z, bsdtar, pacman-conf, a
+command feed) as `timeout -k K N` would: with `group=True` the command gets
+a process group of its own, TERM after N seconds and KILL K seconds later,
+and exit 124 (137 when KILL was needed), and a TERM, INT or HUP to the run
+stops that group too. The rest (curl, pacman, notify-send) run in the
+run's own group.
 
-Every child runs with LC_ALL set, as omabump-common exports it, stdin from
+Every child runs with LC_ALL set (base_env), stdin from
 /dev/null unless given, and none of the check's lock files (Python opens
 them close-on-exec).
 
@@ -33,7 +31,7 @@ _running = set()
 
 
 def _lc_all():
-    """omabump-common's choice: C.UTF-8 when the system has it (`locale -a`,
+    """The locale children run in: C.UTF-8 when the system has it (`locale -a`,
     which counts locale-archive and glibc's built-in one too), else C."""
     import locale
     old = locale.setlocale(locale.LC_CTYPE)

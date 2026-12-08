@@ -5,13 +5,15 @@ reach root. Find those so we can fix them first.
 
 The tree is commit @COMMIT@, exported read-only into the current directory.
 Review these files whole, every line, not a diff; they are the ones that run
-something as root (sudo, or makepkg -s, which runs sudo pacman):
+something as root (sudo, or makepkg -s, which runs sudo pacman): every
+command run as root is a function of lib/omabump/privileged.py, and the
+others call those functions:
 
 @FILES@
 
-They source bin/omabump-common: read the helpers they call there (run_unlocked,
-the download, digest, signature and pacman checks, term_safe and the rest)
-wherever a value they produce reaches a privileged call. docs/sudo-surface.md
+They import the rest of lib/omabump: read the functions they call there
+(procs, the download, digest, signature and pacman checks, term_safe and
+the rest) wherever a value they produce reaches a privileged call. docs/sudo-surface.md
 lists each privileged call with the guard the authors claim for it, and
 docs/internals.md ("Security model", the staged copy steps) describes the
 design. Treat both as claims to check against the code, not as facts.

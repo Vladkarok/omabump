@@ -1,0 +1,17 @@
+{
+  "about": "an indicator entry whose feed is not an object, its package in no repo: the row says so as its error, and nothing jq-like reaches stderr (the bash checker printed jq's 'Cannot index string' there)",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-ind", "label": "CT Indicator", "source": "indicator", "feed": "https://vendor.example/ct-ind.json"}],
+    "installed": {"ct-ind": "1.0-1"}
+  },
+  "expect": {
+    "exit": 0,
+    "stderr": [{"notContains": "jq"}, {"notContains": "Cannot index"}],
+    "status": [
+      {"row": "ct-ind", "fields": {"installed": "1.0-1", "omarchyUpdate": false, "error": "the feed in apps.json is not an object"}}
+    ],
+    "calls": [{"hasNot": "curl * https://vendor.example/*"}]
+  }
+}

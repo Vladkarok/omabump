@@ -1,0 +1,56 @@
+{
+  "about": "an epoch in the repo's version: Update to the repo's full version, announced and recorded by it; a feed's 1.2 with the repo at 1:1.2-1 is announced after 1:1.1-1 was, though vercmp ranks 1.2 below it",
+  "run": {"cmd": "check"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {"pkg": "ct-ep1", "label": "CT Ep1", "source": "repo", "feed": {"type": "command", "command": "echo 1.0"}},
+      {"pkg": "ct-ep2", "label": "CT Ep2", "source": "repo", "feed": {"type": "command", "command": "echo 1.2"}}
+    ],
+    "installed": {"ct-ep1": "1:1.0-1", "ct-ep2": "1:1.0-1"},
+    "notified": {"ct-ep2": "1:1.1-1"},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-ep1", "version": "1:1.1-1"}, {"name": "ct-ep2", "version": "1:1.2-1"}]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {
+        "row": "ct-ep1",
+        "fields": {
+          "latest": "1:1.1-1",
+          "versionFrom": "repo",
+          "repoVersion": "1:1.1-1",
+          "updateAvailable": true,
+          "installable": true,
+          "error": ""
+        }
+      },
+      {
+        "row": "ct-ep2",
+        "fields": {
+          "latest": "1.2",
+          "versionFrom": "feed",
+          "repoVersion": "1:1.2-1",
+          "updateAvailable": true,
+          "installable": true,
+          "error": ""
+        }
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^notify-send ",
+        "equals": [
+          "notify-send -a Omabump -- CT Ep1 1:1.1-1 available Installed: 1:1.0-1. Open the Omabump panel to update.",
+          "notify-send -a Omabump -- CT Ep2 1.2 available Installed: 1:1.0-1. Open the Omabump panel to update."
+        ]
+      }
+    ],
+    "files": [
+      {"path": "$STATE/notified.json", "json": [{"q": ".", "equals": {"ct-ep1": "1:1.1-1", "ct-ep2": "1:1.2-1"}}]}
+    ]
+  }
+}

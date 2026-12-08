@@ -1,0 +1,111 @@
+{
+  "about": "a pins.json whose ref is no refs/ name: a pin error on the row that reads a recipe and in omarchyPkgs, never a stopped check, and no git fetch",
+  "run": {
+    "cmd": "check",
+    "args": [
+      "--no-notify"
+    ]
+  },
+  "world": {
+    "settings": {
+      "showCli": false,
+      "buildAhead": true
+    },
+    "pins": {
+      "omarchyPkgs": {
+        "commit": "1111111111111111111111111111111111111111",
+        "ref": "heads/master"
+      }
+    },
+    "apps": [
+      {
+        "pkg": "ct-ahead",
+        "label": "CT Ahead",
+        "source": "repo",
+        "build": true,
+        "feed": {
+          "type": "github-release",
+          "repo": "ct-org/ct-ahead"
+        }
+      }
+    ],
+    "installed": {
+      "ct-ahead": "1.0-1"
+    },
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [
+        {
+          "name": "ct-ahead",
+          "version": "1.0-1"
+        }
+      ]
+    },
+    "http": {
+      "https://github.com/ct-org/ct-ahead/releases/latest": {
+        "status": 302,
+        "redirect": "https://github.com/ct-org/ct-ahead/releases/tag/v2.0"
+      }
+    },
+    "files": {
+      "$CACHE/omarchy-pkgs/.git": {
+        "dir": true
+      }
+    },
+    "commands": {
+      "git": [
+        {
+          "glob": "-C $CACHE/omarchy-pkgs remote get-url origin",
+          "stdout": "https://github.com/omacom/omarchy-pkgs.git\n"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {
+        "q": ".runError",
+        "equals": ""
+      },
+      {
+        "q": ".omarchyPkgs.error",
+        "equals": "Could not fetch omarchy-pkgs: the omarchy-pkgs pin ref 'heads/master' is not a refs/ name"
+      },
+      {
+        "q": ".omarchyPkgs.following",
+        "equals": false
+      },
+      {
+        "row": "ct-ahead",
+        "fields": {
+          "latest": "2.0",
+          "ahead": true,
+          "held": true,
+          "installable": false,
+          "buildable": false,
+          "buildNoteFrom": "recipe",
+          "buildNote": "Could not fetch omarchy-pkgs: the omarchy-pkgs pin ref 'heads/master' is not a refs/ name",
+          "buildNoteParts": [
+            {
+              "key": "build.pkgsFetchFailed",
+              "args": [
+                "the omarchy-pkgs pin ref 'heads/master' is not a refs/ name"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^git ",
+        "hasNot": "* fetch *"
+      },
+      {
+        "filter": "^git ",
+        "hasNot": "* init *"
+      }
+    ]
+  }
+}

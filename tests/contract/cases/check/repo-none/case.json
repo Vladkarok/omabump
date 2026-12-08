@@ -1,0 +1,33 @@
+{
+  "about": "no [omarchy] repo in pacman.conf: the feed's update shows without Update, the note says why, nothing failed and no database is fetched",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {"pkg": "ct-repo", "label": "CT Repo", "source": "repo", "feed": {"type": "command", "command": "echo 2.0"}}
+    ],
+    "installed": {"ct-repo": "1.0-1"}
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {"q": ".runError", "equals": ""},
+      {
+        "row": "ct-repo",
+        "fields": {
+          "latest": "2.0",
+          "versionFrom": "feed",
+          "updateAvailable": true,
+          "installable": false,
+          "held": false,
+          "error": "",
+          "note": "No [omarchy] repo in pacman.conf",
+          "noteParts": [{"key": "note.noRepo", "args": ["omarchy"]}],
+          "repoVersion": "",
+          "repoFailed": false
+        }
+      }
+    ],
+    "calls": [{"has": "pacman-conf --repo omarchy Server"}, {"filter": "omarchy\\.db", "count": 0}]
+  }
+}

@@ -1,6 +1,5 @@
-"""status.json and the other state files (the status.json section of
-omabump-common): status_load, status_row, row_order, check_failed,
-run_recent, the two writers, and save_json."""
+"""status.json and the other state files: status_load, status_row,
+row_order, check_failed, run_recent, the two writers, and save_json."""
 
 import os
 import re
@@ -114,9 +113,7 @@ def row_order(rows, order):
 
 
 def row_unread(r):
-    if "unread" in r:
-        return r.get("unread") is True
-    return r.get("unchecked") is True and r.get("note") == "Not checked yet"
+    return r.get("unread") is True
 
 
 def status_apps(doc, mise):

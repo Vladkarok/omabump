@@ -1,0 +1,34 @@
+{
+  "about": "a repo row on a machine without sudo: the repo's update shows without Update, and the note says what is missing and how to install it, with those as its parts",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "settings": {"showCli": false},
+    "absent": ["sudo"],
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "installed": {"ct-repo": "1.0-1"},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-repo", "version": "1.2-1"}]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {
+        "row": "ct-repo",
+        "fields": {
+          "latest": "1.2-1",
+          "repoVersion": "1.2-1",
+          "updateAvailable": true,
+          "installable": false,
+          "error": "",
+          "note": "Missing: sudo; sudo pacman -S --needed base-devel",
+          "noteParts": [
+            {"key": "note.missing", "args": ["sudo"]},
+            {"key": "note.installWith", "args": ["base-devel"]}
+          ]
+        }
+      }
+    ]
+  }
+}

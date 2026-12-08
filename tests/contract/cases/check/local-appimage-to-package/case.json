@@ -1,0 +1,72 @@
+{
+  "about": "--local after the package was installed over the self-updating AppImage: the row is the package's now, unchecked with no route meanwhile, its updateBlocked mark back, and a check is asked for (exit 80)",
+  "run": {"cmd": "check", "args": ["--local"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "t3code-bin", "updateBlocked": "a known problem"}],
+    "files": {"$HOME/.local/share/t3code/T3-Code.AppImage": "not really an AppImage"},
+    "installed": {"t3code-bin": "0.1.1-1"},
+    "commands": {
+      "7z": [
+        {
+          "glob": "e -so -r- -x!*/* -- */T3-Code.AppImage *.desktop",
+          "stdout": "[Desktop Entry]\nName=T3 Code\nX-AppImage-Version=0.1.0\n"
+        }
+      ]
+    },
+    "status": {
+      "schemaVersion": 1,
+      "checkedAt": "$NOW-3600",
+      "startedAt": "$NOW-3600",
+      "inventoryAt": "$NOW-3600",
+      "checking": false,
+      "runError": "",
+      "omarchyPkgs": {"commit": "", "following": false, "error": "", "note": ""},
+      "apps": [
+        {
+          "pkg": "t3code-bin",
+          "label": "T3 Code",
+          "source": "repo",
+          "installedName": "~/.local/share/t3code/T3-Code.AppImage",
+          "installed": "0.1.0",
+          "latest": "0.1.1",
+          "versionFrom": "feed",
+          "updateAvailable": true,
+          "installable": false,
+          "switchable": false,
+          "selfUpdating": true,
+          "blocked": false,
+          "unchecked": false,
+          "unread": false,
+          "error": "",
+          "note": "Updates itself: open T3 Code to update",
+          "noteParts": [{"key": "note.updatesItselfOpen", "args": ["T3 Code"]}]
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 80,
+    "stderr": [{"contains": "omabump-check: t3code-bin is installed as t3code-bin now; a full check is needed"}],
+    "status": [
+      {"q": ".checkedAt", "equals": "$NOW-3600"},
+      {
+        "row": "t3code-bin",
+        "fields": {
+          "installedName": "t3code-bin",
+          "installed": "0.1.1-1",
+          "selfUpdating": false,
+          "installable": false,
+          "switchable": false,
+          "updateAvailable": false,
+          "unchecked": true,
+          "unread": true,
+          "blocked": true,
+          "note": "Not checked yet",
+          "noteParts": [{"key": "note.notChecked", "args": []}]
+        }
+      }
+    ],
+    "calls": [{"filter": "^(curl|mise|7z) |^git (?!config )", "count": 0}]
+  }
+}

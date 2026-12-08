@@ -1,0 +1,65 @@
+{
+  "about": "an AppImage whose version starts with a letter (continuous) is compared with nothing: no update, unchecked, and the note says why, with its parts",
+  "run": {
+    "cmd": "check",
+    "args": [
+      "--no-notify"
+    ]
+  },
+  "world": {
+    "settings": {
+      "showCli": false
+    },
+    "files": {
+      "$HOME/.local/share/t3code/T3-Code.AppImage": "not really an AppImage"
+    },
+    "commands": {
+      "7z": [
+        {
+          "glob": "e -so -r- -x!*/* -- */T3-Code.AppImage *.desktop",
+          "stdout": "[Desktop Entry]\nName=T3 Code\nX-AppImage-Version=continuous\n"
+        }
+      ]
+    },
+    "http": {
+      "https://github.com/pingdotgg/t3code/releases/latest": {
+        "status": 302,
+        "redirect": "https://github.com/pingdotgg/t3code/releases/tag/v0.2.0"
+      }
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {
+        "row": "t3code-bin",
+        "fields": {
+          "installed": "continuous",
+          "latest": "0.2.0",
+          "updateAvailable": false,
+          "unchecked": true,
+          "selfUpdating": true,
+          "installable": false,
+          "note": "Not a release number, not compared with the feed's; Updates itself: open T3 Code to update",
+          "noteParts": [
+            {
+              "key": "note.notRelease",
+              "args": []
+            },
+            {
+              "key": "note.updatesItselfOpen",
+              "args": [
+                "T3 Code"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "calls": [
+      {
+        "has": "7z e -so -r- -x!*/* -- $HOME/.local/share/t3code/T3-Code.AppImage *.desktop"
+      }
+    ]
+  }
+}

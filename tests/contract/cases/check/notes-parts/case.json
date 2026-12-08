@@ -1,0 +1,103 @@
+{
+  "about": "the notes no other case meets, each with its parts (key and args) beside the English: no https vendor package for this machine, no checksum, indicators with no install path (from the AUR or not) or updated by omarchy update (from a repo or the AUR), and a repo whose Server is not https",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {"pkg": "n-nopkg", "label": "N", "source": "vendor-pkg", "feed": {"type": "command", "command": "echo 2.0"}},
+      {
+        "pkg": "n-nosum",
+        "label": "N",
+        "source": "vendor-pkg",
+        "vendorPkg": "https://vendor.example/n-{version}.pkg.tar.zst",
+        "feed": {"type": "command", "command": "echo 2.0"}
+      },
+      {"pkg": "n-ind", "label": "N", "source": "indicator", "feed": {"type": "command", "command": "echo 2.0"}},
+      {"pkg": "n-native", "label": "N", "source": "indicator", "feed": {"type": "command", "command": "echo 2.0"}},
+      {"pkg": "n-aur", "label": "N", "source": "indicator", "feed": {"type": "aur-rpc"}},
+      {"pkg": "n-aurm", "label": "N", "source": "indicator", "feed": {"type": "aur-rpc"}},
+      {"pkg": "n-repo", "label": "N", "source": "repo", "feed": {"type": "command", "command": "echo 2.0"}}
+    ],
+    "installed": {
+      "n-nopkg": "1.0-1",
+      "n-nosum": "1.0-1",
+      "n-ind": "1.0-1",
+      "n-native": "1.0-1",
+      "n-aur": "1.0-1",
+      "n-aurm": "1.0-1",
+      "n-repo": "1.0-1"
+    },
+    "native": ["n-native"],
+    "foreign": ["n-aurm"],
+    "repo": {"server": "http://pkgs.example/stable/x86_64"},
+    "http": {
+      "https://aur.archlinux.org/rpc/v5/info?arg%5B%5D=n-aur": {"bodyJson": {"results": [{"Version": "2.0-1"}]}},
+      "https://aur.archlinux.org/rpc/v5/info?arg%5B%5D=n-aurm": {"bodyJson": {"results": [{"Version": "2.0-1"}]}}
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {
+        "row": "n-nopkg",
+        "fields": {
+          "note": "No https vendor package for x86_64",
+          "noteParts": [{"key": "note.noVendorPkg", "args": ["x86_64"]}],
+          "installable": false
+        }
+      },
+      {
+        "row": "n-nosum",
+        "fields": {
+          "note": "No published checksum for the vendor package",
+          "noteParts": [{"key": "note.noChecksum", "args": []}],
+          "installable": false
+        }
+      },
+      {
+        "row": "n-ind",
+        "fields": {
+          "note": "No supported install path",
+          "noteParts": [{"key": "note.noInstallPath", "args": []}],
+          "omarchyUpdate": false
+        }
+      },
+      {
+        "row": "n-native",
+        "fields": {
+          "note": "Updates with omarchy update",
+          "noteParts": [{"key": "note.omarchyUpdate", "args": []}],
+          "omarchyUpdate": true,
+          "installable": false
+        }
+      },
+      {
+        "row": "n-aur",
+        "fields": {
+          "latest": "2.0",
+          "note": "No supported install path, version from AUR",
+          "noteParts": [{"key": "note.noInstallPathAur", "args": []}],
+          "omarchyUpdate": false
+        }
+      },
+      {
+        "row": "n-aurm",
+        "fields": {
+          "note": "Updates with omarchy update (AUR)",
+          "noteParts": [{"key": "note.omarchyUpdateAur", "args": []}],
+          "omarchyUpdate": true
+        }
+      },
+      {
+        "row": "n-repo",
+        "fields": {
+          "note": "No https Server for [omarchy] in pacman.conf",
+          "noteParts": [{"key": "note.noHttpsServer", "args": ["omarchy"]}],
+          "installable": false,
+          "error": ""
+        }
+      }
+    ],
+    "calls": [{"filter": "omarchy\\.db", "count": 0}]
+  }
+}

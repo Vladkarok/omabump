@@ -43,36 +43,42 @@ _ALNUM = string.ascii_letters + string.digits
 # ftp, games.
 PACKAGE_OWNER_GIDS = ("0", "5", "11", "50")
 
-# What printf %q escapes with a backslash wherever it is (bash's sh_backslash_quote).
+# The characters a shell reads, each backslashed in a word.
 _BACKSLASHED = frozenset(" \t\n'\"\\|&;()<>!{}*[?]^$`,")
 _ANSIC = {"\a": "\\a", "\b": "\\b", "\f": "\\f", "\n": "\\n", "\r": "\\r", "\t": "\\t", "\v": "\\v",
           "\x1b": "\\E", "'": "\\'", "\\": "\\\\"}
 
 
-def _printable(ch):
-    """glibc's iswprint in a UTF-8 locale: everything but control
-    characters, unassigned code points, the line and paragraph separators,
-    and bytes that are no UTF-8 (surrogateescape's)."""
-    if 0xDC80 <= ord(ch) <= 0xDCFF:
-        return False
+# Letters and symbols that show as blank: the Hangul fillers and the blank
+# braille pattern.
+_BLANK = frozenset("\u115f\u1160\u3164\uffa0\u2800")
+
+
+def _shown(ch):
+    """Whether a character shows as itself: printable ASCII, or a letter,
+    mark, number, punctuation or symbol that is not blank. Spaces other
+    than the blank, format and control characters, private-use and
+    unassigned code points, and bytes that are no UTF-8 (surrogateescape's)
+    do not."""
     if ch.isascii():
         return " " <= ch <= "~"
-    return unicodedata.category(ch) not in ("Cc", "Cs", "Cn", "Zl", "Zp")
+    return unicodedata.category(ch)[0] in "LMNPS" and ch not in _BLANK
 
 
 def shell_quote(s):
-    """bash's printf %q in the C.UTF-8 locale omabump-common sets, for a
-    path printed for you to paste: '' when empty; the whole string as one
-    $'...' when any character is not printable; else each shell-special
-    character backslashed (# only first, ~ first or after : or =)."""
+    """A path quoted for you to paste into a shell, in the form bash's
+    printf %q writes: '' when empty; the whole string as one $'...' when
+    any character does not show as itself (so nothing invisible or
+    terminal-driving is printed); else each character a shell reads
+    backslashed (# only first, ~ first or after : or =)."""
     if s == "":
         return "''"
-    if not all(_printable(ch) for ch in s):
+    if not all(_shown(ch) for ch in s):
         out = []
         for ch in s:
             if ch in _ANSIC:
                 out.append(_ANSIC[ch])
-            elif _printable(ch):
+            elif _shown(ch):
                 out.append(ch)
             else:
                 out.append("".join(f"\\{b:03o}" for b in ch.encode("utf-8", "surrogateescape")))

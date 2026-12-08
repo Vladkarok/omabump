@@ -10,9 +10,10 @@
 #
 #   live-canary mise     mise from Arch's repos; crush (the shipped mise:crush
 #                        entry, aqua backend) installed at an old version under
-#                        a "latest" request; then mise_load, mise_active and
-#                        mise_row from bin/omabump-common must read it with no
-#                        error, on an allowed backend, with a newer version
+#                        a "latest" request; then the checker's mise code
+#                        (lib/omabump/mise.py, through live_canary_probe.py)
+#                        must read it with no error, on an allowed backend,
+#                        with a newer version
 #   live-canary feeds    feed_version for every apps.json entry with a feed,
 #                        and Omabump's own; a feed that fails is asked again
 #                        once, after a pause
@@ -138,7 +139,7 @@ as_user() {
 }
 
 check_mise() {
-  local log app key have v
+  local log
   echo "mise: $(timeout 60 mise --version </dev/null)"
   # Omarchy's own config asks for its agents at "latest"; the old release
   # installed under it is the version mise ls reports as active.
@@ -153,72 +154,17 @@ check_mise() {
   rm -f "$log"
   echo "Installed $mise_tool@$mise_old under a \"latest\" request."
 
-  # shellcheck source=../../bin/omabump-common
-  source "$plugin_dir/bin/omabump-common"
-  run_tmp=$(mktemp -d)
-  load_table
-  app=$(app_json "$mise_app") || { fail mise "apps.json has no $mise_app entry"; return; }
-  mise_load 1
-  echo "mise_safe_json: $mise_safe_json"
-  echo "asked mise outdated about: ${mise_query[*]:-(nothing)}"
-  for v in mise_inventory_error mise_backend_error mise_error mise_bump_error; do
-    [[ -z ${!v} ]] || fail mise "$v: ${!v}"
-  done
-  # mise_backend_error does not say what mise said: the same listing again,
-  # through the plugin's mise_run, for its stderr.
-  if [[ -n $mise_backend_error ]]; then
-    local args=() b
-    for b in "${mise_safe_backends[@]}"; do args+=(--backend "$b"); done
-    echo "mise ls --json ${args[*]} says:"
-    mise_offline=1 mise_run ls --json "${args[@]}" 2>&1 >/dev/null | head -n 5 || true
-  fi
-  [[ -z ${mise_held[$mise_tool]:-} ]] || fail mise "held back: ${mise_held[$mise_tool]}"
-  [[ -z ${mise_fetch_failed[$mise_tool]:-} ]] || fail mise "mise could not fetch the versions of $mise_tool: ${mise_fetch_failed[$mise_tool]}"
-  mise_key_safe "$mise_tool" || fail mise "$mise_tool is not in mise_safe_json, so its row would say \"Update check skipped\""
-  if ! read -r key have < <(mise_active "$app"); then
-    fail mise "mise_active finds no active tool for $mise_app in mise ls: $mise_ls_json"
-    return
-  fi
-  echo "mise_active: $key $have"
-  [[ $have == "$mise_old" ]] || fail mise "mise ls reports $key at $have, not the $mise_old installed"
-  mise_row "$key" "$have"
-  echo "mise_row: state $mise_state, latest ${latest:-(none)}, installable $installable${note:+, note: $note}${feed_error:+, error: $feed_error}"
-  if [[ $mise_state != update ]]; then
-    fail mise "the row's state is $mise_state, not update"
-  elif ! newer "$latest" "$have"; then
-    fail mise "the row's newest version, $latest, is not newer than $have"
-  fi
+  # The checker's own code reads it, as a check would.
+  python3 -I "$plugin_dir/.github/scripts/live_canary_probe.py" "$plugin_dir" mise "$mise_app" "$mise_tool" "$mise_old" \
+    </dev/null || failed=1
 }
 
 check_feeds() {
-  local apps=() app pkg v err n=0
-  # shellcheck source=../../bin/omabump-common
-  source "$plugin_dir/bin/omabump-common"
-  run_tmp=$(mktemp -d)
-  err=$run_tmp/err
-  load_table
-  mapfile -t apps < <(jq -c '.[] | select(.feed | type == "object")' <<<"$app_table")
-  apps+=("$self_app")
-  for app in "${apps[@]}"; do
-    pkg=$(jq -r .pkg <<<"$app")
-    n=$((n + 1))
-    if v=$(feed_version "$app" 2>"$err"); then
-      echo "ok $pkg $v"
-      continue
-    fi
-    echo "retry $pkg in ${feed_pause}s: $(head -c 300 "$err")"
-    sleep "$feed_pause"
-    if v=$(feed_version "$app" 2>"$err"); then
-      echo "ok $pkg $v (second try)"
-    else
-      fail "feed:$pkg" "$(jq -c .feed <<<"$app"): $(head -c 300 "$err")"
-    fi
-  done
-  echo "$n feeds read."
+  python3 -I "$plugin_dir/.github/scripts/live_canary_probe.py" "$plugin_dir" feeds "$feed_pause" </dev/null || failed=1
 }
 
 check_build() {
-  local stub=$HOME/canary-bin rc=0 first second run file line owners want head user_pins=$HOME/.config/omarchy/omabump/pins.json
+  local stub=$HOME/canary-bin rc=0 first second run file line want head user_pins=$HOME/.config/omarchy/omabump/pins.json
   mkdir -p "$stub" "${user_pins%/*}"
   # A candidate goes in the user's pins.json, which the plugin merges over
   # its own: the same run, at another commit.
@@ -272,10 +218,9 @@ EOF
   line=$(pacman -Qp -- "$file") || { fail build "pacman cannot read $file"; return; }
   echo "Built: $line ($(du -h "$file" | cut -f1))"
   [[ ${line%% *} == "$build_pkg" ]] || fail build "$file is $line, not $build_pkg"
-  # The owner check stage_and_install makes on the staged copy, on the file
-  # itself; the installer's own function, sourced (it runs nothing then).
-  owners=$(bash -c 'source "$1/bin/omabump-install" && foreign_owners "$2"' _ "$plugin_dir" "$file" 2>&1) \
-    || fail build "files of $file pacman would install with another owner than root: $owners"
+  # The owner check the installer makes on the staged copy, on the file
+  # itself.
+  python3 -I "$plugin_dir/.github/scripts/live_canary_probe.py" "$plugin_dir" owners "$file" </dev/null || failed=1
 }
 
 # --- the report ----------------------------------------------------------------
@@ -574,9 +519,9 @@ case $cmd in
     fi
     if (( EUID == 0 )); then
       case $cmd in
-        mise) as_user mise mise jq ;;
-        # vercmp comes with pacman, regex feeds need python.
-        feeds) as_user feeds jq python curl ;;
+        mise) as_user mise mise python ;;
+        # The probes run in Python (live_canary_probe.py), feeds fetch with curl.
+        feeds) as_user feeds python curl ;;
         build) as_user build base-devel git jq python curl libarchive ;;
       esac
     fi

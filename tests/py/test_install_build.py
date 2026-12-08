@@ -207,13 +207,6 @@ class PacmanAuth(unittest.TestCase):
                            env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
         return r.stdout.rstrip("\n")
 
-    def test_the_same_text_as_the_bash_installer_writes(self):
-        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        with open(os.path.join(root, "bin", "omabump-install"), encoding="utf-8") as f:
-            text = f.read()
-        start = text.index("cat >\"$cache_dir/makepkg.conf\" <<'EOF'\n") + len("cat >\"$cache_dir/makepkg.conf\" <<'EOF'\n")
-        self.assertEqual(route_build.MAKEPKG_CONF, text[start:text.index("\nEOF\n", start) + 1])
-
     def test_none_gives_sudo_k(self):
         self.assertEqual(self.auth("PACMAN_AUTH=()"), "sudo -k")
         self.assertEqual(self.auth("unset PACMAN_AUTH"), "sudo -k")
@@ -279,7 +272,6 @@ class HungUpTerminal(unittest.TestCase):
 
 
 class Usage(unittest.TestCase):
-    # bash's ${1:?usage} exits 1 with the shell's own error (DIFFS.md).
     def test_no_package_after_the_options(self):
         import contextlib
         from omabump.install import USAGE, Stop

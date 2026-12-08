@@ -1,4 +1,4 @@
-"""What is installed of an app (installed_app in omabump-common): a mise
+"""What is installed of an app (Installed): a mise
 tool's active version, Omabump's own manifest, an npm package or AppImage
 that updates itself, or a pacman package."""
 
@@ -10,7 +10,7 @@ import stat
 from . import jqlike, procs
 from .apps import route
 from .mise import active
-from .text import bash_read, home_path_ok, skip_version_ok, version_ok
+from .text import read_fields, home_path_ok, skip_version_ok, version_ok
 
 APPIMAGE_MAX_BYTES = 2 * 1024 * 1024 * 1024
 NPM_PACKAGE_MAX_BYTES = 1024 * 1024
@@ -101,7 +101,7 @@ class Installed:
     def pacman_line(self, name):
         if self._pacman is None:
             # A listing taken while pacman is busy can miss a package being
-            # replaced; ask per name then, as bash does, row by row.
+            # replaced; ask per name then, row by row.
             busy = self.env.pacman_busy()
             r = procs.run(["pacman", "-Q"])
             if r.rc == 0 and not busy and not self.env.pacman_busy():
@@ -198,5 +198,5 @@ class Installed:
                 line = self.appimage(app)
             if line is None:
                 return None
-        _, name, version = bash_read(f"{jqlike.tostring(source)} {line}", 3)
+        _, name, version = read_fields(f"{jqlike.tostring(source)} {line}", 3)
         return name, version

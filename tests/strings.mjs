@@ -39,7 +39,7 @@ export function category(code, count) { return plural.category(code, count) }
 // counts reach, and "other", which Omarchy requires of every entry.
 export function categories(code) { return [...plural.categories(code)] }
 
-// A moment as bin/omabump-common's English fields write it (date
+// A moment as the checker's English fields write it (strftime
 // '+%b %-d %H:%M', in C.UTF-8, local time), whatever the language: the
 // panel writes it by its catalog's format.dateTime instead (Translator.qml).
 const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]

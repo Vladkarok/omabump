@@ -1,0 +1,364 @@
+{
+  "about": "Build now's notes from the recipe at the pin, buildAhead on, each row ahead: no upstream watch (no package.json, or sync false), an upstream.sh (buildable), no recipe, a tree or a blob the blob-less clone cannot read, and a release-age hold; nothing fetched or run",
+  "run": {
+    "cmd": "check",
+    "args": [
+      "--no-notify"
+    ]
+  },
+  "world": {
+    "settings": {
+      "showCli": false,
+      "buildAhead": true
+    },
+    "pins": {
+      "omarchyPkgs": {
+        "commit": "1111111111111111111111111111111111111111"
+      }
+    },
+    "apps": [
+      {
+        "pkg": "ct-nowatch",
+        "label": "CT-NOWATCH",
+        "source": "repo",
+        "build": true,
+        "feed": {
+          "type": "command",
+          "command": "echo 2.0"
+        }
+      },
+      {
+        "pkg": "ct-sh",
+        "label": "CT-SH",
+        "source": "repo",
+        "build": true,
+        "feed": {
+          "type": "command",
+          "command": "echo 2.0"
+        }
+      },
+      {
+        "pkg": "ct-nosync",
+        "label": "CT-NOSYNC",
+        "source": "repo",
+        "build": true,
+        "feed": {
+          "type": "command",
+          "command": "echo 2.0"
+        }
+      },
+      {
+        "pkg": "ct-norecipe",
+        "label": "CT-NORECIPE",
+        "source": "repo",
+        "build": true,
+        "feed": {
+          "type": "command",
+          "command": "echo 2.0"
+        }
+      },
+      {
+        "pkg": "ct-notree",
+        "label": "CT-NOTREE",
+        "source": "repo",
+        "build": true,
+        "feed": {
+          "type": "command",
+          "command": "echo 2.0"
+        }
+      },
+      {
+        "pkg": "ct-blob",
+        "label": "CT-BLOB",
+        "source": "repo",
+        "build": true,
+        "feed": {
+          "type": "command",
+          "command": "echo 2.0"
+        }
+      },
+      {
+        "pkg": "ct-hold",
+        "label": "CT-HOLD",
+        "source": "repo",
+        "build": true,
+        "feed": {
+          "type": "command",
+          "command": "echo 2.0"
+        }
+      }
+    ],
+    "installed": {
+      "ct-nowatch": "1.0-1",
+      "ct-sh": "1.0-1",
+      "ct-nosync": "1.0-1",
+      "ct-norecipe": "1.0-1",
+      "ct-notree": "1.0-1",
+      "ct-blob": "1.0-1",
+      "ct-hold": "1.0-1"
+    },
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [
+        {
+          "name": "ct-nowatch",
+          "version": "1.0-1"
+        },
+        {
+          "name": "ct-sh",
+          "version": "1.0-1"
+        },
+        {
+          "name": "ct-nosync",
+          "version": "1.0-1"
+        },
+        {
+          "name": "ct-norecipe",
+          "version": "1.0-1"
+        },
+        {
+          "name": "ct-notree",
+          "version": "1.0-1"
+        },
+        {
+          "name": "ct-blob",
+          "version": "1.0-1"
+        },
+        {
+          "name": "ct-hold",
+          "version": "1.0-1"
+        }
+      ]
+    },
+    "files": {
+      "$CACHE/omarchy-pkgs/.git": {
+        "dir": true
+      }
+    },
+    "commands": {
+      "git": [
+        {
+          "glob": "-C $CACHE/omarchy-pkgs remote get-url origin",
+          "stdout": "https://github.com/omacom/omarchy-pkgs.git\n"
+        },
+        {
+          "glob": "-C $CACHE/omarchy-pkgs cat-file -e 1111111111111111111111111111111111111111^{commit}"
+        },
+        {
+          "glob": "-C $CACHE/omarchy-pkgs ls-tree 1111111111111111111111111111111111111111 -- pkgbuilds/ct-notree/PKGBUILD",
+          "stderr": "fatal: not a tree object\n",
+          "exit": 128
+        },
+        {
+          "glob": "-C $CACHE/omarchy-pkgs ls-tree 1111111111111111111111111111111111111111 -- pkgbuilds/ct-nowatch/PKGBUILD",
+          "stdout": "100644 blob 2222222222222222222222222222222222222222\tpkgbuilds/ct-nowatch/PKGBUILD\n"
+        },
+        {
+          "glob": "-C $CACHE/omarchy-pkgs ls-tree 1111111111111111111111111111111111111111 -- pkgbuilds/ct-sh/PKGBUILD",
+          "stdout": "100644 blob 2222222222222222222222222222222222222222\tpkgbuilds/ct-sh/PKGBUILD\n"
+        },
+        {
+          "glob": "-C $CACHE/omarchy-pkgs ls-tree 1111111111111111111111111111111111111111 -- pkgbuilds/ct-sh/.omarchy/upstream.sh",
+          "stdout": "100644 blob 2222222222222222222222222222222222222222\tpkgbuilds/ct-sh/.omarchy/upstream.sh\n"
+        },
+        {
+          "glob": "-C $CACHE/omarchy-pkgs ls-tree 1111111111111111111111111111111111111111 -- pkgbuilds/ct-nosync/PKGBUILD",
+          "stdout": "100644 blob 2222222222222222222222222222222222222222\tpkgbuilds/ct-nosync/PKGBUILD\n"
+        },
+        {
+          "glob": "-C $CACHE/omarchy-pkgs ls-tree 1111111111111111111111111111111111111111 -- pkgbuilds/ct-nosync/.omarchy/package.json",
+          "stdout": "100644 blob 2222222222222222222222222222222222222222\tpkgbuilds/ct-nosync/.omarchy/package.json\n"
+        },
+        {
+          "glob": "-C $CACHE/omarchy-pkgs show 1111111111111111111111111111111111111111:pkgbuilds/ct-nosync/.omarchy/package.json",
+          "stdout": "{\"sync\": false}\n"
+        },
+        {
+          "glob": "-C $CACHE/omarchy-pkgs ls-tree 1111111111111111111111111111111111111111 -- pkgbuilds/ct-blob/PKGBUILD",
+          "stdout": "100644 blob 2222222222222222222222222222222222222222\tpkgbuilds/ct-blob/PKGBUILD\n"
+        },
+        {
+          "glob": "-C $CACHE/omarchy-pkgs ls-tree 1111111111111111111111111111111111111111 -- pkgbuilds/ct-blob/.omarchy/package.json",
+          "stdout": "100644 blob 3333333333333333333333333333333333333333\tpkgbuilds/ct-blob/.omarchy/package.json\n"
+        },
+        {
+          "glob": "-C $CACHE/omarchy-pkgs show 1111111111111111111111111111111111111111:pkgbuilds/ct-blob/.omarchy/package.json",
+          "stderr": "fatal: could not fetch 3333333333333333333333333333333333333333 from promisor remote\n",
+          "exit": 128
+        },
+        {
+          "glob": "-C $CACHE/omarchy-pkgs ls-tree 1111111111111111111111111111111111111111 -- pkgbuilds/ct-hold/PKGBUILD",
+          "stdout": "100644 blob 2222222222222222222222222222222222222222\tpkgbuilds/ct-hold/PKGBUILD\n"
+        },
+        {
+          "glob": "-C $CACHE/omarchy-pkgs ls-tree 1111111111111111111111111111111111111111 -- pkgbuilds/ct-hold/.omarchy/package.json",
+          "stdout": "100644 blob 2222222222222222222222222222222222222222\tpkgbuilds/ct-hold/.omarchy/package.json\n"
+        },
+        {
+          "glob": "-C $CACHE/omarchy-pkgs show 1111111111111111111111111111111111111111:pkgbuilds/ct-hold/.omarchy/package.json",
+          "stdout": "{\"min_release_age\": \"24h\", \"upstream\": {\"type\": \"github\"}}\n"
+        },
+        {
+          "glob": "-C $CACHE/omarchy-pkgs ls-tree *",
+          "stdout": ""
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {
+        "q": ".omarchyPkgs.commit",
+        "equals": "1111111111111111111111111111111111111111"
+      },
+      {
+        "q": ".omarchyPkgs.error",
+        "equals": ""
+      },
+      {
+        "row": "ct-nowatch",
+        "fields": {
+          "ahead": true,
+          "buildable": false,
+          "buildNoteFrom": "recipe",
+          "buildNote": "Repo recipe has no upstream watch yet",
+          "buildNoteParts": [
+            {
+              "key": "build.noWatch",
+              "args": []
+            }
+          ]
+        }
+      },
+      {
+        "row": "ct-sh",
+        "fields": {
+          "ahead": true,
+          "buildable": true,
+          "buildNote": "",
+          "buildNoteParts": []
+        }
+      },
+      {
+        "row": "ct-nosync",
+        "fields": {
+          "ahead": true,
+          "buildable": false,
+          "buildNoteFrom": "recipe",
+          "buildNote": "Repo recipe has no upstream watch yet (sync: false)",
+          "buildNoteParts": [
+            {
+              "key": "build.noWatchSync",
+              "args": []
+            }
+          ]
+        }
+      },
+      {
+        "row": "ct-norecipe",
+        "fields": {
+          "ahead": true,
+          "buildable": false,
+          "buildNoteFrom": "recipe",
+          "buildNote": "No ct-norecipe recipe in omarchy-pkgs",
+          "buildNoteParts": [
+            {
+              "key": "build.noRecipe",
+              "args": [
+                "ct-norecipe"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "row": "ct-notree",
+        "fields": {
+          "ahead": true,
+          "buildable": false,
+          "buildNoteFrom": "recipe",
+          "buildNote": "Could not read Omarchy's ct-notree recipe: could not read the omarchy-pkgs tree at 111111111111",
+          "buildNoteParts": [
+            {
+              "key": "build.recipeUnreadable",
+              "args": [
+                "ct-notree",
+                "could not read the omarchy-pkgs tree at 111111111111"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "row": "ct-blob",
+        "fields": {
+          "ahead": true,
+          "buildable": false,
+          "buildNoteFrom": "recipe",
+          "buildNote": "Could not read Omarchy's ct-blob recipe: could not read pkgbuilds/ct-blob/.omarchy/package.json at 111111111111: fatal: could not fetch 3333333333333333333333333333333333333333 from promisor remote",
+          "buildNoteParts": [
+            {
+              "key": "build.recipeUnreadable",
+              "args": [
+                "ct-blob",
+                "could not read pkgbuilds/ct-blob/.omarchy/package.json at 111111111111: fatal: could not fetch 3333333333333333333333333333333333333333 from promisor remote"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "row": "ct-hold",
+        "fields": {
+          "ahead": true,
+          "buildable": false,
+          "buildNoteFrom": "recipe"
+        }
+      },
+      {
+        "q": ".apps[] | select(.pkg == \"ct-hold\") | .buildNote | test(\"^omarchy-pkgs holds new releases for 24 h, Build now from [A-Z][a-z]{2} [0-9]{1,2} [0-9]{2}:[0-9]{2}$\")",
+        "equals": true
+      },
+      {
+        "q": ".apps[] | select(.pkg == \"ct-hold\") | .buildNoteParts | map(.key)",
+        "equals": [
+          "build.hold"
+        ]
+      },
+      {
+        "q": ".apps[] | select(.pkg == \"ct-hold\") | .buildNoteParts[0].args[0]",
+        "equals": "24"
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^git ",
+        "hasNot": "* show *:pkgbuilds/ct-nowatch/*"
+      },
+      {
+        "filter": "^git ",
+        "hasNot": "* show *:pkgbuilds/ct-sh/*"
+      },
+      {
+        "filter": "^git ",
+        "hasNot": "* fetch *"
+      },
+      {
+        "filter": "^(makepkg|sudo) ",
+        "count": 0
+      }
+    ],
+    "files": [
+      {
+        "path": "$STATE/seen.json",
+        "json": [
+          {
+            "q": ".\"ct-hold\".version",
+            "equals": "2.0"
+          }
+        ]
+      }
+    ]
+  }
+}

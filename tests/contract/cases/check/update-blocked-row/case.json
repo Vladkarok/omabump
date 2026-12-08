@@ -1,0 +1,45 @@
+{
+  "about": "a row whose Update apps.json turned off (updateBlocked): the update still shows, Update and Switch are off, blocked is true and the note says why; a row without it says blocked false",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-blocked-bin",
+        "label": "CT Blocked",
+        "source": "vendor-pkg",
+        "installed": ["ct-blocked-bin", "ct-blocked-old"],
+        "vendorPkg": "https://vendor.example/ct-blocked-{version}.pkg.tar.zst",
+        "checksum": "feed",
+        "updateBlocked": "a known problem, see x#1",
+        "feed": {"type": "command", "command": "echo 2.0"}
+      },
+      {
+        "pkg": "ct-open-bin",
+        "label": "CT Open",
+        "source": "vendor-pkg",
+        "vendorPkg": "https://vendor.example/ct-open-{version}.pkg.tar.zst",
+        "checksum": "feed",
+        "feed": {"type": "command", "command": "echo 2.0"}
+      }
+    ],
+    "installed": {"ct-blocked-old": "1.0-1", "ct-open-bin": "1.0-1"}
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {
+        "row": "ct-blocked-bin",
+        "fields": {
+          "updateAvailable": true,
+          "installable": false,
+          "switchable": false,
+          "blocked": true,
+          "note": "Update off: a known problem, see x#1",
+          "noteParts": [{"key": "note.updateOff", "args": ["a known problem, see x#1"]}]
+        }
+      },
+      {"row": "ct-open-bin", "fields": {"updateAvailable": true, "installable": true, "blocked": false, "note": ""}}
+    ]
+  }
+}

@@ -1,5 +1,5 @@
-"""The rules that turn what a route read into a row (the rows section of
-omabump-common): row_derive, repo_derive, self_row, row_quiet and the
+"""The rules that turn what a route read into a row: row_derive,
+repo_derive, self_row, row_quiet and the
 skip rules, announce_action, and row_json, the one place a whole row is
 built."""
 
@@ -11,7 +11,7 @@ from .vercmp import newer
 
 
 class Row:
-    """One row's facts, the bash checker's row variables."""
+    """One row's facts, as the route read them and the rules derive them."""
 
     def __init__(self, pkg, source, app, label):
         self.pkg, self.source, self.app, self.label = pkg, source, app, label
@@ -126,14 +126,14 @@ def build_why(row, may_build, blocked, missing_line, recipe_why, missing_parts, 
             part("note.updateOff", blocked)
     elif missing_line:
         row.build_from, row.build_reason = "tools", missing_line
-        row.build_reason_parts = _bash_parts(missing_parts)
+        row.build_reason_parts = _parts_or_none(missing_parts)
     elif recipe_why:
         row.build_from, row.build_reason = "recipe", recipe_why
-        row.build_reason_parts = _bash_parts(recipe_why_parts)
+        row.build_reason_parts = _parts_or_none(recipe_why_parts)
 
 
-def _bash_parts(p):
-    """${x:-null} of a parts value: "" stands for unset."""
+def _parts_or_none(p):
+    """A parts value, None for "" (no parts)."""
     return None if p == "" else p
 
 
@@ -183,7 +183,7 @@ def repo_derive(row, repo_error):
         row.note_parts = parts_cat(part("note.notInRepo"), row.note_parts)
     if not repo_version and row.repo_why:
         row.note = (f"{row.note}; " if row.note else "") + row.repo_why
-        row.note_parts = parts_cat(row.note_parts, _bash_parts(row.repo_why_parts))
+        row.note_parts = parts_cat(row.note_parts, _parts_or_none(row.repo_why_parts))
     if row.repo_failed and (row.update or row.feed_error or not vendor_version):
         row.route_error = repo_error
 
@@ -237,7 +237,7 @@ def skip_ended(settings, prow):
 
 
 def _text(v):
-    """`.x // "" | tostring` as bash reads it back from one line."""
+    """`.x // "" | tostring` of a field: "" for null, false or none."""
     v = v if jqlike.truthy(v) else ""
     return jqlike.tostring(v)
 

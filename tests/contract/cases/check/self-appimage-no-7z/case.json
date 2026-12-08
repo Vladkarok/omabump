@@ -34,7 +34,11 @@
           "updateAvailable": false,
           "unchecked": true,
           "selfUpdating": true,
-          "note": "Version unknown: install 7zip to read it (sudo pacman -S --needed 7zip); Updates itself: open T3 Code to update"
+          "note": "Version unknown: install 7zip to read it (sudo pacman -S --needed 7zip); Updates itself: open T3 Code to update",
+          "noteParts": [
+            {"key": "note.versionUnknownNo7z", "args": []},
+            {"key": "note.updatesItselfOpen", "args": ["T3 Code"]}
+          ]
         }
       }
     ]

@@ -1,0 +1,39 @@
+{
+  "about": "an app installed both as its package and as its self-updating AppImage: the package wins, its row is the package's, and 7z is never asked",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "settings": {"showCli": false},
+    "files": {"$HOME/.local/share/t3code/T3-Code.AppImage": "not really an AppImage"},
+    "installed": {"t3code-bin": "0.1.0-1"},
+    "commands": {
+      "7z": [
+        {
+          "glob": "e -so -r- -x!*/* -- */T3-Code.AppImage *.desktop",
+          "stdout": "[Desktop Entry]\nName=T3 Code\nX-AppImage-Version=0.1.1\n"
+        }
+      ]
+    },
+    "http": {
+      "https://github.com/pingdotgg/t3code/releases/latest": {
+        "status": 302,
+        "redirect": "https://github.com/pingdotgg/t3code/releases/tag/v0.2.0"
+      }
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {
+        "row": "t3code-bin",
+        "fields": {
+          "installedName": "t3code-bin",
+          "installed": "0.1.0-1",
+          "selfUpdating": false,
+          "latest": "0.2.0",
+          "updateAvailable": true
+        }
+      }
+    ],
+    "calls": [{"filter": "^7z ", "count": 0}]
+  }
+}

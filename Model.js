@@ -128,7 +128,7 @@ function setting(settings, name, fallback) {
 
 // `omarchy bar set <id> notify false` without --json stores the string
 // "false", so "true" and "false" in any case count as the booleans, as
-// load_quiet in bin/omabump-common reads them. Anything else is the fallback.
+// load_quiet in lib/omabump/settings.py reads them. Anything else is the fallback.
 function boolSetting(settings, name, fallback) {
   var value = setting(settings, name, fallback)
   if (typeof value === "string") value = value.trim().toLowerCase()
@@ -150,7 +150,7 @@ function refreshIntervalSec(settings) {
 // --- mute and skip settings ----------------------------------------------------
 
 // A version as mise or a feed prints it, or a full pacman version with its
-// epoch (a repo row's 1:2.0-1): skip_version_ok in bin/omabump-common,
+// epoch (a repo row's 1:2.0-1): skip_version_ok in lib/omabump/text.py,
 // which load_quiet applies to every skip it reads. skippedVersions drops
 // one it refuses and skipToggled refuses to store one: the panel would
 // show that skip while the checker never applies it.
@@ -225,7 +225,7 @@ function skippedVersion(skipped, app) {
 }
 
 // Whether a skip of version still applies to the row. The checker decides
-// (row_skipped in bin/omabump-common, by vercmp or by string) and writes
+// (row_skipped in lib/omabump/rules.py, by vercmp or by string) and writes
 // the answer as the row's skipped; the panel compares no versions. Until a
 // check has read a new skip, the row's newest version being the skipped
 // one stands in for that answer: K stores exactly that, so a skip shows at
@@ -249,7 +249,7 @@ function isQuiet(muted, skipped, app) { return isMuted(muted, app) || isSkipped(
 
 // Whether the settings keep the skip of version for pkg: until the last
 // check or local refresh read that very skip and found it over (the row's
-// skipEnded, from skip_over in bin/omabump-common), so a skip no run has
+// skipEnded, from skip_over in lib/omabump/rules.py), so a skip no run has
 // read yet stays whatever its version. Kept too while the last check
 // cannot tell: a row it did not list (hidden by Show CLI tools, not
 // installed now) and one that failed, is stale, is being checked, was not
@@ -436,7 +436,7 @@ function parseStatus(text, showCli) {
   var parsed = JSON.parse(String(text))
   var file = parsed && typeof parsed === "object" ? parsed : {}
   // A check that ran before Show CLI tools was turned off still lists them.
-  // The rows status_apps in bin/omabump-common lists, but for an array
+  // The rows status_apps in lib/omabump/state.py lists, but for an array
   // row, which no checker writes (tests/model.sh).
   var apps = (Array.isArray(file.apps) ? file.apps : []).filter(function(app) {
     return !!app && typeof app === "object" && (showCli || rowSection(app) !== "cli")
@@ -604,7 +604,7 @@ function showCliRun(settingsReady, timerTicked, running) {
 // fetch, which a check makes only for a row the vendor is ahead on, with
 // no such row left unmuted) signals nothing, like their own failures. f holds checkError,
 // runError, pkgsError and miseError. With errorCount, the rule the checker
-// retries a failed check by (check_failed in bin/omabump-common), save
+// retries a failed check by (check_failed in lib/omabump/state.py), save
 // this shell's own checkError: tests/model.sh sets the two side by side.
 function failureText(f, apps, muted) {
   if (f.checkError !== "") return f.checkError
@@ -663,7 +663,7 @@ function localWantsCheck(outcome, checkRunning) {
 }
 
 // The slack every bar allows a run that started at about the same time
-// (due_slack_sec and run_recent in bin/omabump-common, which decide when a
+// (DUE_SLACK_SEC and run_recent in lib/omabump/state.py, which decide when a
 // check is due).
 var dueSlackSec = 30
 
@@ -686,7 +686,7 @@ function selfUpdating(app) { return !!app && app.selfUpdating === true }
 function updatable(app) { return !!app && app.updateAvailable === true && app.installable === true && !selfUpdating(app) }
 
 // The vendor has a release Omarchy's repo does not have yet (the checker's
-// ahead, from repo_derive in bin/omabump-common).
+// ahead, from repo_derive in lib/omabump/rules.py).
 function ahead(app) { return !!app && app.ahead === true && !selfUpdating(app) }
 
 // Ahead, with no Update meanwhile: the warning level (aheadCount).
@@ -730,16 +730,8 @@ function latestTone(app, quiet) {
 
 // Whether the row's route installs a package by the row's pkg, and so can
 // replace one installed under another name: the checker's switchRoute
-// (route_table in bin/omabump-common). A row a checker of 0.1.17 or
-// earlier wrote has no such field; the routes of then that could are
-// omarchy and vendor-pkg (and repo, as route_table has it now, which no
-// such row names). A shim for such a status.json, which the next check
-// replaces: it can go once no 0.1.17 is expected to be upgraded from.
-function switchRoute(app) {
-  if (!app) return false
-  if (typeof app.switchRoute === "boolean") return app.switchRoute
-  return app.source === "omarchy" || app.source === "repo" || app.source === "vendor-pkg"
-}
+// (the route table's switch fact, lib/omabump/apps.py).
+function switchRoute(app) { return !!app && app.switchRoute === true }
 
 // Installed under another package name at a version the canonical package
 // matches (the checker's switchable): Switch replaces it.
@@ -772,7 +764,7 @@ function primaryAction(app) {
 }
 
 // The rule for a release notes link the panel opens: notes_url_ok's in
-// bin/omabump-common (jq_name_rules), by the same expressions. https, a
+// lib/omabump/text.py, by the same expressions. https, a
 // host name of dotted labels whose last is no number, an optional port
 // from 1 to 65535, then a URL's plain characters only: no blank, control character, quote,
 // backslash, < or >, no user part, and no % but an escape of two hex
@@ -791,7 +783,7 @@ function notesPortOk(port) { return !port || Number(port[1]) >= 1 && Number(port
 // row's button), or "": the checker's releaseNotes while it is for the
 // version the row offers (releaseNotesVersion, its latest) and that one
 // is newer than the installed one (release_notes_url in
-// bin/omabump-common).
+// lib/omabump/feeds.py).
 function notesUrl(app) {
   if (!app || app.updateAvailable !== true) return ""
   var version = String(app.releaseNotesVersion || "")
@@ -1153,10 +1145,10 @@ function selfRowShown(app) {
   return !!app && rowSection(app) === "plugin" && (app.updateAvailable === true || String(app.error || "") !== "")
 }
 
-// The row's section: "desktop", "cli" (a CLI tool, of pacman or mise) or "plugin" (Omabump
-// itself), the checker's section (route_table in bin/omabump-common). A
-// row a checker of 0.1.17 or earlier wrote has no such field, and its
-// source says it.
+// The row's section: "desktop", "cli" (a CLI tool, of pacman or mise) or
+// "plugin" (Omabump itself). As route_section in lib/omabump/apps.py reads
+// it, which decides the rows a check counts: the one the row names, else
+// its source's, else desktop.
 var rowSections = ["desktop", "cli", "plugin"]
 function rowSection(app) {
   if (!app) return "desktop"
