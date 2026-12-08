@@ -1,0 +1,12 @@
+{
+  "about": "--if-due without --interval is a usage error: exit 2 with the usage, nothing checked or written",
+  "run": {"cmd": "check", "args": ["--no-notify", "--if-due"]},
+  "world": {},
+  "expect": {
+    "exit": 2,
+    "stdout": [{"equals": ""}],
+    "stderr": [{"regex": "^usage: omabump-check "}],
+    "status": null,
+    "calls": [{"filter": "^(curl|pacman|pacman-conf|mise) |^git (?!config )", "count": 0}]
+  }
+}

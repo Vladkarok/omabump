@@ -1,0 +1,26 @@
+{
+  "about": "--if-due with the last check's start ahead of the clock (the clock was set back): it counts for nothing, a check runs, no retry",
+  "run": {"cmd": "check", "args": ["--no-notify", "--if-due", "--interval", "3600"]},
+  "world": {
+    "settings": {"showCli": false},
+    "status": {
+      "schemaVersion": 1,
+      "checkedAt": "2099-01-01T00:00:10+00:00",
+      "startedAt": "2099-01-01T00:00:00+00:00",
+      "checking": false,
+      "runError": "",
+      "retry": false,
+      "omarchyPkgs": {"commit": "", "following": false, "error": "", "note": ""},
+      "apps": []
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [{"equals": "due\n"}],
+    "status": [
+      {"q": ".checking", "equals": false},
+      {"q": ".retry", "equals": false},
+      {"q": ".startedAt | startswith(\"2099-\")", "equals": false}
+    ]
+  }
+}
