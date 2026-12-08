@@ -1,0 +1,82 @@
+This is a defensive code review of Omabump, our own open-source Omarchy shell
+plugin, before we file it for the marketplace's [Verify] review. Its reviewer
+looks for one thing: a way for something an unprivileged party controls to
+reach root. Find those so we can fix them first.
+
+The tree is commit @COMMIT@, exported read-only into the current directory.
+Review these files whole, every line, not a diff; they are the ones that run
+something as root (sudo, or makepkg -s, which runs sudo pacman):
+
+@FILES@
+
+They source bin/omabump-common: read the helpers they call there (run_unlocked,
+the download, digest, signature and pacman checks, term_safe and the rest)
+wherever a value they produce reaches a privileged call. docs/sudo-surface.md
+lists each privileged call with the guard the authors claim for it, and
+docs/internals.md ("Security model", the staged copy steps) describes the
+design. Treat both as claims to check against the code, not as facts.
+
+Threat model: read the "Threat model" section of docs/sudo-surface.md and
+apply it. In short, the untrusted party is another local account (cannot become root
+or write the user's files, but can write anywhere others may, make links
+there, and race the run), or the network and remote content until a check
+binds it; values Omabump keeps in files the user can write must be checked
+against what is on disk before they reach a privileged call. Code already
+running as the invoking user (fake binaries on PATH, LD_PRELOAD, a sourced
+makepkg.conf, rewritten cache files) is out of scope, because it can replace
+sudo itself; report such a path only when it costs one line to block.
+
+docs/sudo-surface.md also lists decisions on earlier findings. Do not report
+one of those again unless the code it describes changed or you have an
+argument the decision does not answer; then say which decision and why.
+
+Look in particular for:
+- TOCTOU: a check (digest, signature, stat, owner, -f/-L tests, pacman -Qp)
+  on one object, then a privileged use of a path that could name a different
+  object by then;
+- symlinks and hard links followed by root, at the path or in any of its
+  parent directories; /proc/self/fd tricks; FIFOs and devices;
+- directories that someone other than root can write, anywhere on the path a
+  privileged command touches, including parents and created-if-missing
+  directories;
+- values read from user-writable files, the environment or command output
+  that become arguments, paths or options of a privileged command (option
+  injection too: a value starting with '-', a missing '--');
+- cleanup paths: removal after success, after failure, from traps (EXIT, INT,
+  TERM, HUP) and from records a stopped run left for the next run;
+- interrupted runs: a signal, a closed terminal or a crash at each step, a
+  sudo still asking for a password after the script ended, a pacman left at
+  its prompt, and what the next run then trusts;
+- sudo credential caching: a privileged call that can run without the user
+  having just been asked, triggered by something an untrusted party controls.
+
+Two real findings from earlier reviews, both fixed, show the kind of thing
+that counts:
+1. (0.3.6) Update staged the verified package by its basename in the shared
+   /var/cache/omabump, under a lock in the user's own cache only. Another
+   account updating the same package could replace or remove the root-owned
+   copy between its checks and `sudo pacman -U`. Fix: a root-made run
+   directory per run, in a /var/cache/omabump that must be root's and
+   writable by root alone.
+2. (0.3.7) The next Update ran `sudo rm` on a path read from a user-writable
+   record file of copies a stopped run left, before checking on disk that the
+   directories on that path were root's and closed to others. Fix: stat the
+   staging directory and the run directory (no link followed) and run no sudo
+   unless both are root-owned directories nobody else can write.
+
+Output. For each finding:
+- file:line (of the privileged call, and of the place the bad value or the
+  race enters);
+- the concrete scenario: who does what, in what order, and what root ends up
+  doing;
+- the fix, specific to this code;
+- severity: root-level (arbitrary root action), limited (root removes or
+  writes something it should not, within bounds you state), or hardening (no
+  scenario you can describe end to end).
+
+Rules: no style notes, no naming or comment remarks, no refactors for their
+own sake, no findings outside privileged paths unless they feed one. Do not
+report a guard as missing without reading the code that would provide it.
+If you find nothing on a call, say so in one line per call, so it is clear
+every call in docs/sudo-surface.md was reviewed. End with a one-line count of
+findings by severity.

@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+Fixed
+
+- Update now checks that the staging name `mktemp` gave has the run directory's form before root makes it, and limits recorded staged copies to package file names. The `sudo rm` commands it prints for you to paste are quoted.
+- A package file name with characters Omabump does not stage (a vendor URL with `%2B` in it) is refused before the download, and in `--prepare`, rather than after it.
+- Removing a stopped run's leftover copy ran `sudo` in a way that cached your credential for the recipe code and downloads that follow in the same run; it now runs `sudo -k`, which neither uses nor caches one. A copy 0.3.6 left is named with a command only while `/var/cache/omabump` is root's alone.
+- An orphan link in `/usr/bin` was removed when `pacman -Qqo` failed for any reason; now only when pacman says no package owns it.
+- The sudo credential that staging and `pacman -U` cached stayed live for the rest of the run: Build now's `makepkg --printsrcinfo` on the recipe and the panel's refresh with its feeds could use it. Update now drops it with `sudo -k` as soon as the install and the orphan link are done, and when a run stops after staging. Build now's `makepkg -s` asks sudo for build dependencies with `-k` too (Omabump's makepkg configuration adds it to a `sudo` in `PACMAN_AUTH`, or sets `sudo -k` when you set none), so the recipe's code that runs next finds no cached credential.
+- The repo route's signature check read gpg's status lines as a whole: a good signature, a valid one and a trusted key counted even when they came from different signatures, and a signature of any class was accepted. It now needs one signature that is good, over the package's own bytes (class 00, not a text or standalone signature) and by a fully or ultimately trusted key, refuses on any bad, expired, revoked or unverifiable signature beside it, and runs gpg in batch mode with `--` before the files.
+
+Added
+
+- `docs/sudo-surface.md` lists every privileged call with its guard, and the threat model. `bash tests/run.sh sudo-surface` fails on a call the list does not have, and `tests/verify-review` runs a Codex review of those paths before a Verify.
+
 ## 0.3.8 (2026-12-07)
 
 Fixed

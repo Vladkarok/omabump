@@ -9,12 +9,12 @@
 #   tests/run.sh --list        the parts
 #
 # unit is this file's tests of bin/omabump-common; model is Model.js under
-# node (tests/model.sh); qml, check, install, pin-watch, apps-watch and
-# live-canary are tests/<part>.sh.
+# node (tests/model.sh); qml, check, install, sudo-surface, pin-watch,
+# apps-watch and live-canary are tests/<part>.sh.
 set -uo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-parts=(unit model qml check install pin-watch apps-watch live-canary)
+parts=(unit model qml check install sudo-surface pin-watch apps-watch live-canary)
 
 # Each part runs in a bash of its own, from the setup below and nothing an
 # earlier part left, so one part can run alone. The counts file carries the
@@ -143,6 +143,7 @@ case $part in
   qml) source "$root/tests/qml.sh"; finish ;;
   check) source "$root/tests/check.sh"; finish ;;
   install) source "$root/tests/install.sh"; finish ;;
+  sudo-surface) source "$root/tests/sudo-surface.sh"; finish ;;
   pin-watch) source "$root/tests/pin-watch.sh"; finish ;;
   apps-watch) source "$root/tests/apps-watch.sh"; finish ;;
   live-canary) source "$root/tests/live-canary.sh"; finish ;;
@@ -1336,8 +1337,8 @@ sig_of() {
   echo "$rc|$sig_signer|$sig_error|$(cat "$scratch/gpg-args" 2>/dev/null)"
 }
 gpg_good=$'[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG F0134EE680CAC571 Omarchy <pkgs@omarchy.org>\n[GNUPG:] VALIDSIG 40DFB630FF42BCFFB047046CF0134EE680CAC571 2026-09-07 1788804152 0 4 0 22 10 00 40DFB630FF42BCFFB047046CF0134EE680CAC571'
-gpg_args="--homedir /k/ --no-permission-warning --status-fd 1 --verify $scratch/sig.sig $scratch/sig.pkg"
-same "package_signature_ok: a good signature by a fully trusted key, gpg run as pacman-key runs it, in GPGDir" \
+gpg_args="--homedir /k/ --batch --no-tty --no-permission-warning --status-fd 1 --verify -- $scratch/sig.sig $scratch/sig.pkg"
+same "package_signature_ok: a good signature by a fully trusted key, gpg run in batch in GPGDir, -- before the files" \
   "0|Omarchy <pkgs@omarchy.org>, key 40DFB630FF42BCFFB047046CF0134EE680CAC571||$gpg_args" "$(sig_of "$gpg_good"$'\n[GNUPG:] TRUST_FULLY 0 pgp')"
 same "package_signature_ok: an ultimately trusted key" 0 "$(sig_of "$gpg_good"$'\n[GNUPG:] TRUST_ULTIMATE 0 pgp' | cut -d'|' -f1)"
 same "package_signature_ok: a good signature by a key the keyring does not trust, gpg exiting 0: refused" \
@@ -1348,7 +1349,7 @@ same "package_signature_ok: trust words that are no status line do not count" \
 same "package_signature_ok: a bad signature" "1||gpg exited 1: it is not a good signature from a key in pacman's keyring" \
   "$(sig_of $'[GNUPG:] BADSIG F0134EE680CAC571 Omarchy\n[GNUPG:] TRUST_FULLY 0 pgp' 1 | cut -d'|' -f1-3)"
 same "package_signature_ok: an expired or revoked key, or an expired signature, gpg exiting 0: refused" \
-  "1||gpg found a signature that has expired, or is by an expired or revoked key|1||gpg found a signature that has expired, or is by an expired or revoked key" \
+  "1||gpg found a signature that is bad, has expired, or is by an expired or revoked key|1||gpg found a signature that is bad, has expired, or is by an expired or revoked key" \
   "$(sig_of "${gpg_good/GOODSIG/REVKEYSIG}"$'\n[GNUPG:] TRUST_FULLY 0 pgp' | cut -d'|' -f1-3)|$(
      sig_of "$gpg_good"$'\n[GNUPG:] EXPSIG F0134EE680CAC571 Omarchy\n[GNUPG:] TRUST_FULLY 0 pgp' | cut -d'|' -f1-3)"
 same "package_signature_ok: the primary key's fingerprint, VALIDSIG's last field" '0|Omarchy <pkgs@omarchy.org>, key 1111' \
@@ -1360,7 +1361,48 @@ same "package_signature_ok: no GPGDir from pacman-conf: pacman's own default" '0
 same "package_signature_ok: a GPGDir that is no absolute path: refused, gpg not run" \
   "1||pacman-conf names GPGDir 'k/', not an absolute path|" "$(sig_of "$gpg_good"$'\n[GNUPG:] TRUST_FULLY 0 pgp' 0 k/)"
 same "package_signature_ok: the signer's words are terminal-safe" '0|Om^[[2Jarchy, key 40DF' \
-  "$(sig_of $'[GNUPG:] GOODSIG F0 Om\e[2Jarchy\n[GNUPG:] VALIDSIG 40DF 2026\n[GNUPG:] TRUST_FULLY 0 pgp' | cut -d'|' -f1,2)"
+  "$(sig_of $'[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG F0 Om\e[2Jarchy\n[GNUPG:] VALIDSIG 40DF 2026 1 0 4 0 22 10 00\n[GNUPG:] TRUST_FULLY 0 pgp' | cut -d'|' -f1,2)"
+# Per signature: each runs from its NEWSIG to the next, and one of them
+# must hold the good signature, of class 00, and the trust.
+gpg_other=$'[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG 1234567812345678 Other <o@example.org>\n[GNUPG:] VALIDSIG 1111111111111111111111111111111111111111 2026-09-07 1788804152 0 4 0 22 10 00 1111111111111111111111111111111111111111'
+for class in 01 02; do
+  same "package_signature_ok: a trusted signature of class $class, not over the file's bytes: refused" \
+    "1||the signature is of class $class, not a signature over the file's bytes (class 00)" \
+    "$(sig_of "${gpg_good/ 10 00 / 10 $class }"$'\n[GNUPG:] TRUST_FULLY 0 pgp' | cut -d'|' -f1-3)"
+done
+same "package_signature_ok: a VALIDSIG with no class field: refused, and says so" \
+  "1||gpg's VALIDSIG line names no signature class, so nothing shows the signature covers the file" \
+  "$(sig_of $'[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG F0 Omarchy\n[GNUPG:] VALIDSIG 40DF 2026\n[GNUPG:] TRUST_FULLY 0 pgp' | cut -d'|' -f1-3)"
+same "package_signature_ok: a trusted class 02 signature beside an untrusted class 00 one: refused" \
+  "1||the signature is good, but its key is not one pacman's keyring trusts" \
+  "$(sig_of "$gpg_other"$'\n[GNUPG:] TRUST_UNDEFINED 0 pgp\n'"${gpg_good/ 10 00 / 10 02 }"$'\n[GNUPG:] TRUST_FULLY 0 pgp' | cut -d'|' -f1-3)"
+same "package_signature_ok: the trust in another signature's lines than the GOODSIG: refused" \
+  "1||the signature is good, but its key is not one pacman's keyring trusts" \
+  "$(sig_of "$gpg_good"$'\n[GNUPG:] TRUST_UNDEFINED 0 pgp\n[GNUPG:] NEWSIG\n[GNUPG:] TRUST_FULLY 0 pgp' | cut -d'|' -f1-3)"
+same "package_signature_ok: a BADSIG beside a good, trusted signature, gpg exiting 0: refused" \
+  "1||gpg found a signature that is bad, has expired, or is by an expired or revoked key" \
+  "$(sig_of "$gpg_good"$'\n[GNUPG:] TRUST_FULLY 0 pgp\n[GNUPG:] NEWSIG\n[GNUPG:] BADSIG 1234567812345678 Other' | cut -d'|' -f1-3)"
+same "package_signature_ok: an ERRSIG beside a good, trusted signature: refused" "1" \
+  "$(sig_of "$gpg_good"$'\n[GNUPG:] TRUST_FULLY 0 pgp\n[GNUPG:] NEWSIG\n[GNUPG:] ERRSIG 1234567812345678 22 10 00 1788804152 9 -' | cut -d'|' -f1)"
+same "package_signature_ok: an untrusted signature, then a trusted one: the trusted one's signer" \
+  '0|Omarchy <pkgs@omarchy.org>, key 40DFB630FF42BCFFB047046CF0134EE680CAC571|' \
+  "$(sig_of "$gpg_other"$'\n[GNUPG:] TRUST_UNDEFINED 0 pgp\n'"$gpg_good"$'\n[GNUPG:] TRUST_FULLY 0 pgp' | cut -d'|' -f1-3)"
+# awk failing, or printing nothing, leaves no verdict: refused, never taken
+# for a pass.
+mkdir -p "$scratch/awkfail"
+printf '#!/bin/sh\nexit 2\n' >"$scratch/awkfail/awk"
+chmod +x "$scratch/awkfail/awk"
+same "package_signature_ok: awk failing on gpg's status lines: refused" \
+  "1||Omabump could not read gpg's verification status" \
+  "$(PATH=$scratch/awkfail:$PATH sig_of "$gpg_good"$'\n[GNUPG:] TRUST_FULLY 0 pgp' | cut -d'|' -f1-3)"
+printf '#!/bin/sh\ncat >/dev/null\n' >"$scratch/awkfail/awk"
+same "package_signature_ok: awk printing nothing: refused" \
+  "1||Omabump could not read gpg's verification status" \
+  "$(PATH=$scratch/awkfail:$PATH sig_of "$gpg_good"$'\n[GNUPG:] TRUST_FULLY 0 pgp' | cut -d'|' -f1-3)"
+big=$(printf '%s\n' "$gpg_other" "[GNUPG:] TRUST_UNDEFINED 0 pgp"); big=$(for _ in $(seq 300); do printf '%s\n' "$big"; done)
+same "package_signature_ok: status lines past 64 KiB still read: the trusted signature after them passes" \
+  '0|Omarchy <pkgs@omarchy.org>, key 40DFB630FF42BCFFB047046CF0134EE680CAC571|' \
+  "$(sig_of "$big"$'\n'"$gpg_good"$'\n[GNUPG:] TRUST_FULLY 0 pgp' | cut -d'|' -f1-3)"
 printf -- '-----BEGIN PGP SIGNATURE-----\n' >"$scratch/sig.sig"
 same "package_signature_ok: an armored signature: refused, as pacman-key refuses one, gpg not run" \
   "1||the signature is armored; pacman takes only a binary one|" "$(sig_of "$gpg_good"$'\n[GNUPG:] TRUST_FULLY 0 pgp')"

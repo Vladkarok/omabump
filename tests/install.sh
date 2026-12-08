@@ -33,7 +33,7 @@
 #             (an epoch's %3A read as ":")
 #   pacman-conf  $STUB_REPO_SERVER as the [omarchy] repo's Server, or no
 #             such repo when that is unset; GPGDir as $STUB_DB/gnupg/
-#   gpg       --verify <sig> <file> as pacman-key runs it, in pacman's
+#   gpg       --verify -- <sig> <file>, batch, in pacman's
 #             GPGDir: when <sig> holds "signed:" and the file's sha256, a
 #             good signature by a trusted key (TRUST_FULLY); "untrusted:"
 #             and the sha256, a good one by a key the keyring does not
@@ -81,7 +81,8 @@ field() { sed -n "s/^$1 = //p" <<<"$2"; }
 case $1 in
   -Q) awk -v n="$last" '$1 == n { print; found = 1; exit } END { exit !found }' "$STUB_DB/installed" ;;
   -Qi) cat "$STUB_DB/qi/$last" 2>/dev/null ;;
-  -Qqo) awk -F'\t' -v p="$last" '$1 == p { print $2; found = 1 } END { exit !found }' "$STUB_DB/files" \
+  -Qqo) [[ $last != "${STUB_QO_FAIL:-}" ]] || { echo "error: could not open file /var/lib/pacman/local/ALPM_DB_VERSION" >&2; exit 1; }
+    awk -F'\t' -v p="$last" '$1 == p { print $2; found = 1 } END { exit !found }' "$STUB_DB/files" \
     || { echo "error: No package owns $last" >&2; exit 1; } ;;
   -Qp) [[ -z ${STUB_QP_FAIL:-} || $last != "$STUB_STAGING"/* ]] || { echo "error: cannot read $last" >&2; exit 1; }
     [[ -z ${STUB_QP_STAGED:-} || $last != "$STUB_STAGING"/* ]] || { echo "$STUB_QP_STAGED"; exit 0; }
@@ -156,6 +157,10 @@ case "$*" in
     is_run "$dest" && [[ ${*: -2:1} == "$dest"/* && ${*: -2:1} != "$dest"/*/* ]] || refuse "$@"
     [[ -z ${STUB_SUDO_RM:-} ]] || signal_installer "$STUB_SUDO_RM"
     exec rm -f -d -- "${@: -2}" ;;
+  # -k: the recorded copy of a stopped run, which caches no credential.
+  "-k rm -f -d -- $dest/"*" $dest")
+    is_run "$dest" && [[ ${*: -2:1} == "$dest"/* && ${*: -2:1} != "$dest"/*/* ]] || refuse "$@"
+    exec rm -f -d -- "${@: -2}" ;;
   "-n rm -f -d -- $dest/"*" $dest")
     is_run "$dest" && [[ ${*: -2:1} == "$dest"/* && ${*: -2:1} != "$dest"/*/* ]] || refuse "$@"
     [[ ${STUB_SUDO_N:-} != fail ]] || { echo "sudo: a password is required" >&2; exit 1; }
@@ -163,6 +168,8 @@ case "$*" in
   "rm -f -- $STUB_BIN/"*)
     [[ ${dest%/*} == "$STUB_BIN" ]] || refuse "$@"
     exec rm -f -- "$dest" ;;
+  # The cached credential dropped; never asks.
+  -k) exit 0 ;;
   *) refuse "$@" ;;
 esac
 EOF
@@ -190,9 +197,9 @@ EOF
 cat >"$istubs/gpg" <<'EOF'
 #!/bin/bash
 echo "gpg $*" >>"$STUB_LOG/calls"
-[[ $# == 8 && "${*:1:6}" == "--homedir $STUB_DB/gnupg/ --no-permission-warning --status-fd 1 --verify" ]] \
+[[ $# == 11 && "${*:1:9}" == "--homedir $STUB_DB/gnupg/ --batch --no-tty --no-permission-warning --status-fd 1 --verify --" ]] \
   || { echo "gpg stub: unexpected $*" >&2; exit 99; }
-sig=$7 file=$8 sum="" kind=bad
+sig=${10} file=${11} sum="" kind=bad
 [[ -f $file ]] && sum=$(sha256sum <"$file" | cut -d' ' -f1)
 [[ -f $sig && -n $sum && $(<"$sig") == "signed:$sum" ]] && kind=good
 [[ -f $sig && -n $sum && $(<"$sig") == "untrusted:$sum" ]] && kind=untrusted
@@ -317,6 +324,19 @@ isetup='install_setup "$@" >/dev/null 2>&1; '
 says() { if grep -qF -- "$2" <<<"$iout"; then pass "$1"; else fail "$1" "no '$2' in: $iout"; fi; }
 calls() { if grep -qF -- "$2" "$ilog/calls"; then pass "$1"; else fail "$1" "no '$2' in: $(<"$ilog/calls")"; fi; }
 no_call() { if grep -qF -- "$2" "$ilog/calls"; then fail "$1" "'$2' in: $(<"$ilog/calls")"; else pass "$1"; fi; }
+# in_order <name> <line>...: the call log has each line after the one
+# before it; a line ending in " *" stands for any line starting with the
+# rest.
+in_order() {
+  local name=$1 from=0 at p
+  shift
+  for p; do
+    at=$(awk -v from="$from" -v p="$p" 'NR > from && ($0 == p || (p ~ / \*$/ && index($0, substr(p, 1, length(p) - 1)) == 1)) { print NR; exit }' "$ilog/calls")
+    [[ -n $at ]] || { fail "$name" "no '$p' after line $from of: $(<"$ilog/calls")"; return; }
+    from=$at
+  done
+  pass "$name"
+}
 # fresh <installed lines...>: an empty call log and staging directory, no
 # staged copy recorded as left, no pacman running (its lock file), no check
 # run yet (status.json), and pacman's database holding these "<name>
@@ -333,6 +353,9 @@ staging_empty() { [[ -z $(find "$istaging" -mindepth 1 2>/dev/null | head -n1) ]
 # rm_staged <copy>: the sudo rm that removes a staged copy, then its run
 # directory.
 rm_staged() { echo "rm -f -d -- $1 ${1%/*}"; }
+# rm_left <copy>: the sudo arguments that remove a copy a stopped run
+# recorded, without using or caching a credential.
+rm_left() { echo "-k rm -f -d -- $1 ${1%/*}"; }
 # left_copy <run dir name> <file>: a copy a stopped run left, in the test
 # staging directory (0755, as a real one is), printed.
 left_copy() {
@@ -606,6 +629,8 @@ says "install, n at pacman's prompt: says pacman installed nothing, and why it m
   'pacman did not install testapp 2.0.0-1 (you answered no, or it failed above)'
 says "install, n at pacman's prompt: points to the verified file for a retry" "The verified package stays in $vcached for a retry"
 calls "install, n at pacman's prompt: removes the staged copy, then its directory, with sudo rm" "sudo $(rm_staged "$vstaged")"
+in_order "install, n at pacman's prompt: the cached credential dropped once the copy is gone (on_exit)" \
+  "sudo pacman -U -- $vstaged" "sudo $(rm_staged "$vstaged")" "sudo -k"
 check "install, n at pacman's prompt: no staged copy or run directory left" staging_empty
 check "install, n at pacman's prompt: the verified file stays in the user cache" test -f "$vcached"
 same "install, n at pacman's prompt: nothing installed" 'testapp 1.0.0-1' "$(<"$idb/installed")"
@@ -623,6 +648,33 @@ for loc in uk_UA.UTF-8 ru_RU.UTF-8; do
   check "install in $loc, where stat says $(LC_ALL=$loc stat -c %F /): the staging directory passes, the copy is staged" \
     grep -q '^sudo install -o root -g root -m 0644 /dev/stdin ' "$ilog/calls"
 done
+
+# A package file name with characters root does not stage (a vendor URL
+# with %2B or a query): refused before the download, in --prepare too.
+iapps=$ihome/.config/omarchy/omabump/apps.json
+cp "$iapps" "$it/apps.json.was"
+sed -i 's#testapp-{version}-1-x86_64.pkg.tar#testapp-{version}%2B1-x86_64.pkg.tar#' "$iapps"
+for mode in --prepare ""; do
+  fresh 'testapp 1.0.0-1'
+  STUB_PACMAN_U=no inst $mode testapp
+  says "install $mode, a vendor file name with %: refused" "the package file name testapp-2.0.0%2B1-x86_64.pkg.tar holds characters Omabump does not stage"
+  no_call "install $mode, a vendor file name with %: not downloaded" '%2B1-x86_64.pkg.tar'
+  no_call "install $mode, a vendor file name with %: no sudo" 'sudo '
+done
+cp "$it/apps.json.was" "$iapps"
+
+# mktemp is whatever PATH finds; a name it gives outside the staging
+# directory, or of another form, never reaches sudo.
+fresh 'testapp 1.0.0-1'
+# shellcheck disable=SC2016 # expanded by the stub
+printf '#!/bin/bash\n[[ $1 == -u ]] || exec %q "$@"\necho %q\n' "$(command -v mktemp)" "$it/elsewhere/run.Evil000001" >"$istubs/mktemp"
+chmod +x "$istubs/mktemp"
+STUB_PACMAN_U=no inst testapp
+rm -f "$istubs/mktemp"
+same "install, mktemp names a directory outside the staging directory: a failure" 1 "$irc"
+says "install, mktemp names a directory outside the staging directory: says so" "is not $istaging/run.<10 letters or digits>/<package file>; nothing was staged"
+no_call "install, mktemp names a directory outside the staging directory: no sudo mkdir" 'sudo mkdir'
+no_call "install, mktemp names a directory outside the staging directory: nothing of it reaches sudo" 'Evil000001'
 
 # Every run stages in a directory of its own: a second one, the staging
 # directory there already, makes a new one and only creates that.
@@ -722,7 +774,7 @@ says "install, TERM while sudo asks: the message names the directory and the cop
   "omabump: sudo was still making the staging directory ${vstaged%/*} or copying the package to $vstaged, so they may appear there; once sudo has ended, remove them with: sudo $(rm_staged "$vstaged") (the next Update of Test App removes it too)"
 : >"$ilog/calls"
 STUB_PACMAN_U=no inst testapp
-calls "install, after a run stopped while sudo asked: the directory it left is removed" "sudo $(rm_staged "$vstaged")"
+calls "install, after a run stopped while sudo asked: the directory it left is removed" "sudo $(rm_left "$vstaged")"
 says "install, after a run stopped while sudo asked: and says so" "Removed the staged copy a stopped run left: $vstaged"
 check "install, after a run stopped while sudo asked: nothing left" staging_empty
 check "install, after a run stopped while sudo asked: nor recorded" test ! -e "$ileft/testapp"
@@ -795,7 +847,7 @@ no_call "install --prepare: without sudo" 'sudo rm'
 check "install --prepare: the record stays" test -f "$ileft/testapp"
 : >"$ilog/calls"
 STUB_PACMAN_U=no inst testapp
-same "install, after a stopped run: its copy is removed first, then its directory" "sudo $(rm_staged "$vstaged")" "$(grep -m1 '^sudo ' "$ilog/calls")"
+same "install, after a stopped run: its copy is removed first, then its directory" "sudo $(rm_left "$vstaged")" "$(grep -m1 '^sudo ' "$ilog/calls")"
 says "install, after a stopped run: and says so" "Removed the staged copy a stopped run left: $vstaged"
 check "install, after a stopped run: the record goes" test ! -e "$ileft/testapp"
 check "install, after a stopped run: no staged copy or run directory left, its own or the stopped run's" staging_empty
@@ -854,7 +906,23 @@ inst_env=("${inst_env[@]:0:${#inst_env[@]}-1}")
 says "install, the staging directory not root's: the recorded copy named, not removed" "omabump: not removing $vstaged"
 same "install, the staging directory not root's: the record stays for the Update after it is fixed" "$vstaged" "$(cat "$ileft/testapp" 2>&1)"
 STUB_PACMAN_U=no inst testapp
-same "install, once the staging directory is fine: the recorded copy goes first" "sudo $(rm_staged "$vstaged")" "$(grep -m1 '^sudo ' "$ilog/calls")"
+same "install, once the staging directory is fine: the recorded copy goes first" "sudo $(rm_left "$vstaged")" "$(grep -m1 '^sudo ' "$ilog/calls")"
+
+# A copy 0.3.6 recorded directly in the staging directory: named with a
+# command only while that directory is root's alone.
+fresh 'testapp 1.0.0-1'
+mkdir -p "$ileft" "$istaging"
+: >"$istaging/old.pkg.tar"
+printf '%s\n' "$istaging/old.pkg.tar" >"$ileft/testapp"
+inst_env+=(STUB_STAGING_OWNER=$(( $(id -u) + 1 )))
+STUB_PACMAN_U=no inst testapp
+inst_env=("${inst_env[@]:0:${#inst_env[@]}-1}")
+no_call_out "install, a 0.3.6 copy, the staging directory not root's: no command offered for it" "sudo rm -f -- $istaging/old.pkg.tar"
+mkdir -p "$ileft"
+printf '%s\n' "$istaging/old.pkg.tar" >"$ileft/testapp"
+STUB_PACMAN_U=no inst testapp
+says "install, a 0.3.6 copy, the staging directory fine: named with its command" "remove it with: sudo rm -f -- $istaging/old.pkg.tar"
+rm -f "$istaging/old.pkg.tar"
 
 # Before anything else the route does: an Update that finds nothing newer
 # to install, so stages nothing, removes the copy all the same, before it
@@ -865,7 +933,7 @@ vstaged=$(left_copy run.Left000001 "$vpkg")
 printf '%s\n' "$vstaged" >"$ileft/testapp"
 inst testapp
 says "install, nothing newer: says so" 'Test App 2.0.0-1 is already installed; nothing to do.'
-same "install, nothing newer: a recorded copy is removed before the feed is read" "sudo $(rm_staged "$vstaged")" \
+same "install, nothing newer: a recorded copy is removed before the feed is read" "sudo $(rm_left "$vstaged")" \
   "$(grep -m1 -e '^sudo ' -e '^curl ' "$ilog/calls")"
 check "install, nothing newer: the copy and its directory are gone" staging_empty
 check "install, nothing newer: and so is the record" test ! -e "$ileft/testapp"
@@ -957,7 +1025,7 @@ vstaged=$(left_copy run.Left000001 "$vpkg")
 printf '%s\n' "$vstaged" >"$ileft/testapp"
 inst --switch testapp
 says "install, a refused --switch: says why" 'Test App is not installed under another name; nothing to switch'
-calls "install, a refused --switch: a recorded copy is removed all the same" "sudo $(rm_staged "$vstaged")"
+calls "install, a refused --switch: a recorded copy is removed all the same" "sudo $(rm_left "$vstaged")"
 check "install, a refused --switch: the copy and its directory are gone" staging_empty
 check "install, a refused --switch: and so is the record" test ! -e "$ileft/testapp"
 inst --prepare --switch testapp
@@ -976,21 +1044,24 @@ mkdir -p "$ileft" "$it/run.Else000001"
 left_copy run.Nest000001/sub x.pkg.tar >/dev/null
 left_copy run.short x.pkg.tar >/dev/null
 left_copy run.Dots000001 .x.pkg.tar >/dev/null
+left_copy run.Semi000001 'x;id.pkg.tar' >/dev/null
 : >"$istaging/oldstyle.pkg.tar"
 printf '%s\n' "$it/victim" "$istaging/../victim" "$istaging/.." "$istaging/run.Dots000001/../../victim" \
   "$istaging/run.Dots000001/.." "$istaging/run.Dots000001/.x.pkg.tar" "$istaging/run.Nest000001/sub/x.pkg.tar" \
   "$istaging/run.short/x.pkg.tar" "$it/run.Else000001/x.pkg.tar" "$istaging/oldstyle.pkg.tar" "$istaging/run.Nest000001/" \
-  >"$ileft/testapp"
+  "$istaging/run.Semi000001/x;id.pkg.tar" >"$ileft/testapp"
 STUB_PACMAN_U=no inst testapp
 vstaged=$(staged_in_run "$vpkg")
 same "install, a record of paths that are no run's copy: only the run's own copy reaches sudo rm" "$(rm_staged "$vstaged")" \
-  "$(sed -n 's/^sudo \(rm .*\)/\1/p' "$ilog/calls")"
+  "$(sed -n 's/^sudo \(-k \)\{0,1\}\(rm .*\)/\2/p' "$ilog/calls")"
 no_call "install, a record naming files outside the staging directory: never passed to sudo" 'victim'
 for f in "$it/victim" "$it/run.Else000001/x.pkg.tar" "$istaging/run.Nest000001/sub/x.pkg.tar" "$istaging/run.short/x.pkg.tar" \
-  "$istaging/run.Dots000001/.x.pkg.tar" "$istaging/oldstyle.pkg.tar"; do
+  "$istaging/run.Dots000001/.x.pkg.tar" "$istaging/oldstyle.pkg.tar" "$istaging/run.Semi000001/x;id.pkg.tar"; do
   check "install, a record of paths that are no run's copy: ${f#"$it/"} stays" test -e "$f"
 done
 check "install, a record of paths that are no run's copy: the record goes" test ! -e "$ileft/testapp"
+check "install, a recorded copy whose name a shell reads: named with a quoted command, not removed" \
+  grep -qF "remove it with: sudo rm -f -d -- $(printf %q "$istaging/run.Semi000001/x;id.pkg.tar") $istaging/run.Semi000001" <<<"$iout"
 says "install, a copy 0.3.6 recorded in the staging directory itself: named, with the command that removes it" \
   "omabump: an older Omabump left a staged copy in $istaging/oldstyle.pkg.tar, which this one does not remove; remove it with: sudo rm -f -- $istaging/oldstyle.pkg.tar"
 same "install, a record of paths that are no run's copy: no other line is named as an older copy" 1 "$(grep -c 'an older Omabump left' <<<"$iout")"
@@ -1070,6 +1141,9 @@ calls "install (vendor), an orphan link: removed with sudo rm" "sudo rm -f -- $i
 says "install (vendor), an orphan link: and says so" "Removed $ibin/testapp, a link to $itarget that no package owns"
 check "install (vendor), an orphan link: gone" test ! -L "$ibin/testapp"
 check "install (vendor), an orphan link: its target stays" test -f "$itarget"
+in_order "install (vendor): sudo -k drops the cached credential after pacman, the cleanup and the link, before the panel's refresh" \
+  "sudo pacman -U -- *" "sudo rm -f -d -- *" "sudo rm -f -- $ibin/testapp" "sudo -k" "omabump-check *"
+same "install (vendor): sudo -k once" 1 "$(grep -cx 'sudo -k' "$ilog/calls")"
 orphan "$itarget"$'\t'testapp "$ibin/testapp"$'\t'testapp
 STUB_PACMAN_U=ok inst testapp
 no_call "install (vendor): a link a package owns stays" "rm -f -- $ibin/testapp"
@@ -1077,6 +1151,10 @@ orphan "$itarget"$'\t'other
 STUB_PACMAN_U=ok inst testapp
 no_call "install (vendor): a link to another package's file stays" "rm -f -- $ibin/testapp"
 check "install (vendor): the links that stay are there" test -L "$ibin/testapp"
+orphan "$itarget"$'\t'testapp
+STUB_QO_FAIL=$ibin/testapp STUB_PACMAN_U=ok inst testapp
+no_call "install (vendor): a link pacman -Qqo fails on for another reason than no owner stays" "rm -f -- $ibin/testapp"
+check "install (vendor): and is there" test -L "$ibin/testapp"
 rm -rf "${ibin:?}/testapp" "$it/opt"
 : >"$idb/files"
 
@@ -1635,9 +1713,9 @@ same "install (repo): a success" 0 "$irc"
 says "install (repo): the sha256 is checked" 'sha256 matches.'
 says "install (repo): the signature is verified, and its signer named" \
   'Signature: good, by Omarchy <pkgs@omarchy.org>, key 40DFB630FF42BCFFB047046CF0134EE680CAC571'
-calls "install (repo): by gpg in pacman's keyring, as pacman-key runs it, on the downloaded file" \
-  "gpg --homedir $idb/gnupg/ --no-permission-warning --status-fd 1 --verify $rp_cache/$rpf.sig $rp_cache/$rpf"
-calls "install (repo): and on the staged copy" "gpg --homedir $idb/gnupg/ --no-permission-warning --status-fd 1 --verify $rp_cache/$rpf.sig $rstaged"
+calls "install (repo): by gpg in pacman's keyring, batch, on the downloaded file" \
+  "gpg --homedir $idb/gnupg/ --batch --no-tty --no-permission-warning --status-fd 1 --verify -- $rp_cache/$rpf.sig $rp_cache/$rpf"
+calls "install (repo): and on the staged copy" "gpg --homedir $idb/gnupg/ --batch --no-tty --no-permission-warning --status-fd 1 --verify -- $rp_cache/$rpf.sig $rstaged"
 same "install (repo): the staged copy's signature is checked before pacman -U" 'gpg|pacman -U' \
   "$(grep -E "^(sudo pacman -U|gpg .*$istaging/)" "$ilog/calls" | sed 's/^gpg .*/gpg/; s/^sudo //; s/ --.*//' | paste -sd'|')"
 says "install (repo): the staged copy is checked" "Staged copy checked: $rstaged"
@@ -1912,6 +1990,37 @@ check "install --build: no keyring left behind" test -z "$(find "$it/cache/omabu
 same "install --build: every makepkg of the run had the recipe's keyring for its GnuPG home, none yours" '' \
   "$(grep -v "^$it/cache/omabump/gnupg\.[A-Za-z0-9]*\$" "$ilog/gnupg.build")"
 check "install --build: and makepkg ran" test -s "$ilog/gnupg.build"
+in_order "install --build: sudo -k drops the cached credential after pacman, before makepkg reads the recipe again and the panel's refresh" \
+  "sudo pacman -U -- *" "sudo -k" "makepkg *" "omabump-check *"
+# makepkg -s asks for build dependencies through PACMAN_AUTH, before the
+# recipe's code runs: the configuration a run writes gives sudo -k, so no
+# credential is cached for that code, whatever your makepkg.conf says;
+# doas, run0 and the rest stay yours.
+pa_user=$ihome/.config/pacman/makepkg.conf
+inst_src 'write_download_policy'
+# The configuration is read with PATH $2: by default a directory with a
+# sudo in it (CI's runner has none of its own), else as given.
+mkdir -p "$it/pa-sudo" "$it/pa-nosudo"
+printf '#!/bin/sh\nexit 0\n' >"$it/pa-sudo/sudo"
+chmod +x "$it/pa-sudo/sudo"
+pacman_auth() {
+  mkdir -p "${pa_user%/*}"
+  printf '%s\n' "$1" >"$pa_user"
+  # shellcheck disable=SC2016 # expanded by the child bash
+  HOME=$ihome XDG_CONFIG_HOME=$ihome/.config bash -c 'PATH=$2; source "$1" >/dev/null 2>&1; echo "${PACMAN_AUTH[*]}"' _ \
+    "$it/cache/omabump/makepkg.conf" "${2:-$it/pa-sudo}"
+}
+same "install --build, makepkg.conf: no PACMAN_AUTH gives sudo -k" 'sudo -k' "$(pacman_auth 'PACMAN_AUTH=()')"
+same "install --build, makepkg.conf: no PACMAN_AUTH and no sudo: left empty, makepkg's own choice" '' \
+  "$(pacman_auth 'PACMAN_AUTH=()' "$it/pa-nosudo")"
+same "install --build, makepkg.conf: sudo gets -k" 'sudo -k' "$(pacman_auth 'PACMAN_AUTH=(sudo)')"
+same "install --build, makepkg.conf: sudo with options and %c gets -k first" 'sudo -k --preserve-env %c' "$(pacman_auth 'PACMAN_AUTH=(sudo --preserve-env %c)')"
+same "install --build, makepkg.conf: /usr/bin/sudo gets -k" '/usr/bin/sudo -k' "$(pacman_auth 'PACMAN_AUTH=(/usr/bin/sudo)')"
+same "install --build, makepkg.conf: sudo -k stays as it is" 'sudo -k' "$(pacman_auth 'PACMAN_AUTH=(sudo -k)')"
+same "install --build, makepkg.conf: sudo --reset-timestamp stays as it is" 'sudo --reset-timestamp' "$(pacman_auth 'PACMAN_AUTH=(sudo --reset-timestamp)')"
+same "install --build, makepkg.conf: doas stays" 'doas' "$(pacman_auth 'PACMAN_AUTH=(doas)')"
+same "install --build, makepkg.conf: run0 stays" 'run0 --background=' "$(pacman_auth 'PACMAN_AUTH=(run0 --background=)')"
+rm -f "$pa_user"
 # The repo's database cannot be read: Omarchy may have the vendor's
 # release signed already, so Build now refuses, says why, and builds
 # nothing; with --prepare it says it would.
