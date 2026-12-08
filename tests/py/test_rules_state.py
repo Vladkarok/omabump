@@ -1,0 +1,91 @@
+"""omabump.rules and omabump.state: the row rules and status.json."""
+
+import json
+import os
+import tempfile
+import unittest
+
+from omabump import rules, state
+from omabump.settings import Settings
+
+
+def repo_row(installed, repo_version, vendor_version, repo_failed=False, installable=True):
+    r = rules.Row("ct", "repo", {"pkg": "ct"}, "CT")
+    r.installed_name, r.installed = "ct", installed
+    r.repo_version, r.vendor_version, r.repo_failed = repo_version, vendor_version, repo_failed
+    r.installable = installable
+    rules.repo_derive(r, "the repo failed")
+    return r
+
+
+class Repo(unittest.TestCase):
+    def test_repo_newer(self):
+        r = repo_row("1.0-1", "1.1-1", "1.1")
+        self.assertEqual((r.update, r.installable, r.latest, r.from_), (True, True, "1.1", "feed"))
+
+    def test_only_pkgrel_moved(self):
+        r = repo_row("1.1-1", "1.1-2", "1.1")
+        self.assertEqual((r.latest, r.from_), ("1.1-2", "repo"))
+
+    def test_vendor_ahead_holds(self):
+        r = repo_row("1.0-1", "1.0-1", "1.2")
+        self.assertEqual((r.ahead, r.held, r.update, r.installable, r.note), (True, True, True, False,
+                                                                               "Not in Omarchy's repo yet"))
+
+    def test_repo_failed_is_never_ahead(self):
+        r = repo_row("1.0-1", "", "1.2", repo_failed=True)
+        self.assertEqual((r.ahead, r.update, r.route_error), (False, True, "the repo failed"))
+
+
+class Skips(unittest.TestCase):
+    def test_skipped_and_over(self):
+        s = Settings()
+        s.skipped = {"ct": "1.2"}
+        r = rules.Row("ct", "repo", {}, "")
+        rules.row_quiet(r, s, True, "1.2", "1.0-1")
+        self.assertEqual((r.skipped, r.skip_end, r.quiet), (True, "", True))
+        rules.row_quiet(r, s, True, "1.3", "1.0-1")
+        self.assertEqual((r.skipped, r.skip_end), (False, "1.2"))
+
+    def test_announce_action(self):
+        self.assertEqual(rules.announce_action("repo", True, "", False, "1.1", ""), "send")
+        self.assertEqual(rules.announce_action("repo", True, "", True, "1.1", ""), "record")
+        self.assertEqual(rules.announce_action("repo", True, "", False, "1.1", "1.1"), "")
+        self.assertEqual(rules.announce_action("mise", True, "", False, "1.0", "1.1"), "send")
+        self.assertEqual(rules.announce_action("repo", True, "oops", False, "1.1", ""), "")
+
+
+class Status(unittest.TestCase):
+    def test_row_order(self):
+        rows = [{"pkg": "self:omabump", "source": "self"}, {"pkg": "m", "source": "mise"},
+                {"pkg": "b", "source": "repo"}, {"pkg": "a", "source": "repo"}, {"pkg": "z", "source": "repo"}]
+        got = [r["pkg"] for r in state.row_order(rows, ["a", "m", "b"])]
+        self.assertEqual(got, ["a", "b", "z", "m", "self:omabump"])
+
+    def test_check_failed(self):
+        doc = {"runError": "", "miseError": "x", "apps": [{"pkg": "m", "source": "mise", "error": ""}]}
+        self.assertTrue(state.check_failed(doc, [], 1))
+        self.assertFalse(state.check_failed(doc, ["m"], 1))
+        self.assertFalse(state.check_failed(doc, [], 0))
+
+    def test_run_recent(self):
+        self.assertTrue(state.run_recent(1000, 990, 60))
+        self.assertFalse(state.run_recent(1000, 960, 60))
+        self.assertFalse(state.run_recent(1000, 1001, 60))
+        self.assertFalse(state.run_recent("x", 990, 60))
+
+    def test_write_and_load(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "status.json")
+            prev = {"apps": [{"pkg": "old", "source": "repo"}], "inventoryAt": "t0"}
+            state.write_check(path, d, [{"pkg": "new", "source": "repo"}], final=0, at="t1", started="t2", retry=0,
+                              run_error="", commit="", pkgs_error="", pkgs_note="", mise_error="", previous=prev,
+                              order=["old", "new"], pkgs_note_parts=[], following=False)
+            doc = state.status_load(path)
+            self.assertEqual([(a["pkg"], a.get("checking")) for a in doc["apps"]], [("old", True), ("new", None)])
+            self.assertEqual((doc["checking"], doc["inventoryAt"]), (True, "t0"))
+            self.assertIsNone(state.status_load(path, finished=True))
+            self.assertEqual(sorted(os.listdir(d)), ["status.json"])
+            with open(path, "w") as f:
+                json.dump({"schemaVersion": 2, "apps": []}, f)
+            self.assertIsNone(state.status_load(path))
