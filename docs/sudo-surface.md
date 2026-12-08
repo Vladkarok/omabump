@@ -52,6 +52,10 @@ Gemini 4 Neon's review gave 3 findings. Fixed: makepkg `-s` asks sudo with `-k`,
 - A credential cached before Omabump's run, by a `sudo` you ran in that terminal shortly before, is not dropped when the run starts: it is yours until sudo's own timeout, or until Omabump's own sudo calls are done (`sudo_forget` then drops it with the rest). Anything running as you in that terminal could use it without Omabump.
 - Code running as you that waits for your next `sudo`, Omabump's or any other: it is code already running as you (out of scope, above).
 
+## Decisions on the review of f14e004 (2026-12-08)
+
+Gemini 4 Neon's review gave 1 finding, fixed: `package_signature_ok` passed when awk returned no verdict, since only named bad verdicts refused. gpg's status lines went to awk as a here-string, which past 64 KiB needs a scratch file in `/tmp` that another account can fill. They now go through a pipe, and anything but a good verdict refuses.
+
 ## Before filing a Verify
 
 1. Run `bash tests/run.sh sudo-surface`. A failure names the call; fix the code or the row.
