@@ -2,7 +2,7 @@
 
 This file maps each test group (`# --- ...`) of `tests/check.sh` and `tests/install.sh` to the contract cases that cover the same behaviour from outside. It also says what is left. "Covered" means the cases pin the user-visible result: exit code, the lines that matter, `status.json`, the sudo calls in order, and the files left behind. It does not mean every assertion of the bash group has a counterpart. Some of what is left needs a seam the black box does not have: a terminal, a signal sent mid-run, a hung child, or a bash function called directly. Some of it is just not written yet.
 
-State as of the first stage: 27 check cases, 37 install cases. Now: 49 check cases, 43 install cases. Every check case also runs against the Python port, `bin/omabump-check-py` (`--check-cmd omabump-check-py`, the `py` part of `tests/run.sh`).
+State as of the first stage: 27 check cases, 37 install cases. Now: 49 check cases, 43 install cases. Every check case runs against `bin/omabump-check`, the Python checker, and again against the bash checker, `bin/omabump-check-bash` (`--check-cmd omabump-check-bash`, the second pass of the `contract` part of `tests/run.sh`).
 
 ## tests/check.sh
 

@@ -1,12 +1,12 @@
 # Contract tests
 
-Black-box cases for `bin/omabump-check` and `bin/omabump-install`. Each case runs one of them as a command, in a scratch home, with stubs on `PATH` for every outside program. It then checks only what can be seen from outside: the exit code, stdout and stderr, `status.json`, the stubs' call log, and the files left behind. Nothing in a case names a bash function or variable, so the same cases can test another implementation of the two commands:
+Black-box cases for `bin/omabump-check` (the checker, in Python) and `bin/omabump-install`. Each case runs one of them as a command, in a scratch home, with stubs on `PATH` for every outside program. It then checks only what can be seen from outside: the exit code, stdout and stderr, `status.json`, the stubs' call log, and the files left behind. Nothing in a case names a bash function or variable, so the same cases can test another implementation of the two commands:
 
     python3 -I tests/contract/run                      # every case, against this checkout
     python3 -I tests/contract/run install/repo-        # the cases whose id contains it (or matches it as a glob)
     python3 -I tests/contract/run --impl ../rewrite    # against another plugin tree
     python3 -I tests/contract/run -v --keep check/notify
-    python3 -I tests/contract/run --check-cmd omabump-check-py check/   # the check cases against the Python port
+    python3 -I tests/contract/run --check-cmd omabump-check-bash check/   # the check cases against the bash checker
 
 The output is TAP, and the exit status is 1 when any case fails. `-v` prints the output and the call log of each case that fails. `--keep` keeps each case's scratch directory (`.tests/contract.*` in the checkout), with the run's `out`, `err` and `rc` in it. `--list` lists the cases. `bash tests/run.sh contract` runs the suite as one part of the test run, one test per case.
 
@@ -47,7 +47,7 @@ A case is a directory under `cases/check` or `cases/install` that holds `case.js
 }
 ```
 
-`run.cmd` is `check` or `install`. `args`, `stdin`, `env` and `timeout` are optional. `--check-cmd` names the program under the plugin's `bin/` that a `check` case runs (`omabump-check` by default). `run.signal`, `{"name": "TERM", "group": true}`, sends that signal once a rule's `hang` is reached: to the command alone, or with `group` to its whole process group, as the shell's `timeout` or a terminal's Ctrl-C does. Answer pacman's prompt through `stdin`. The self route's `[y/N]` reads `/dev/tty`, which a case does not have, so that question always reads as no.
+`run.cmd` is `check` or `install`. `args`, `stdin`, `env` and `timeout` are optional. `--check-cmd` names the program under the plugin's `bin/` that a `check` case runs (`omabump-check` by default; `bash tests/run.sh contract` runs the check cases a second time with `omabump-check-bash`, the bash checker kept as the fallback). `run.signal`, `{"name": "TERM", "group": true}`, sends that signal once a rule's `hang` is reached: to the command alone, or with `group` to its whole process group, as the shell's `timeout` or a terminal's Ctrl-C does. Answer pacman's prompt through `stdin`. The self route's `[y/N]` reads `/dev/tty`, which a case does not have, so that question always reads as no.
 
 ### Placeholders
 

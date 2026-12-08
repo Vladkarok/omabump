@@ -1,6 +1,6 @@
 # How the Python checker differs from the bash one
 
-`bin/omabump-check-py` (lib/omabump) is a port of `bin/omabump-check`. It must leave the same files, print the same lines and exit the same way. `tests/contract/diff-check` holds it to that: it runs both checkers on each check case's world and diffs status.json byte for byte (all but its times), notified.json, seen.json, check-attempt, stdout, stderr, the scratch files left and the stubs' call log. `--live` does the same on this machine. Where the bash checker has a bug, the port copies it, and the bug is listed here with a proposed fix. Nothing here changes the bash checker.
+The checker, `bin/omabump-check`, runs in Python (lib/omabump): a port of the bash checker, `bin/omabump-check-bash`, which stays for one release as the fallback when python3 is older than 3.11 and as the reference here. It must leave the same files, print the same lines and exit the same way. `tests/contract/diff-check` holds it to that: it runs both checkers on each check case's world and diffs status.json byte for byte (all but its times), notified.json, seen.json, check-attempt, stdout, stderr, the scratch files left and the stubs' call log. `--live` does the same on this machine. Where the bash checker has a bug, the port copies it, and the bug is listed here with a proposed fix. Nothing here changes the bash checker.
 
 ## On purpose: the same answers, fewer processes
 
