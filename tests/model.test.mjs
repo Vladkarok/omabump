@@ -311,7 +311,7 @@ test("parseStatus: the fields the widget reads", () => {
 })
 
 test("parseStatus: Show CLI tools off hides the CLI section, a pacman package in it included", () => {
-  const apps = [row({}), row({ pkg: "mise:x", source: "mise" }), row({ pkg: "claude-code", source: "omarchy", section: "cli" })]
+  const apps = [row({}), row({ pkg: "mise:x", source: "mise" }), row({ pkg: "claude-code", source: "repo", section: "cli" })]
   const pkgs = (show) => m.parseStatus(JSON.stringify({ schemaVersion: 1, apps }), show).apps.map((a) => a.pkg)
   same([pkgs(true).length, pkgs(false)], [3, [row({}).pkg]])
 })

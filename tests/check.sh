@@ -1071,9 +1071,9 @@ due_status() {
   jq -n --arg at "$(date -Iseconds -d "@$(( $(date +%s) + $1 ))")" --argjson more "${2:-"{}"}" '
     {schemaVersion: 1, checkedAt: $at, checking: false, startedAt: $at, inventoryAt: $at, runError: "", retry: false,
      omarchyPkgs: {commit: "", following: false, error: "", note: ""}, miseError: "",
-     apps: [{pkg: "claude-desktop", label: "Claude Desktop", source: "omarchy", error: ""}]} * $more' >"$run_state/status.json"
+     apps: [{pkg: "claude-desktop", label: "Claude Desktop", source: "repo", error: ""}]} * $more' >"$run_state/status.json"
 }
-due_failed='{"apps": [{"pkg": "claude-desktop", "source": "omarchy", "error": "the feed timed out"}]}'
+due_failed='{"apps": [{"pkg": "claude-desktop", "source": "repo", "error": "the feed timed out"}]}'
 # The check's exit, whether it called mise, and status.json's retry.
 due_run() {
   local rc
@@ -1114,7 +1114,7 @@ run_settings ', "showCli": "false"'
 due_status -300 '{"miseError": "mise failed"}'
 same "--if-due: a miseError with Show CLI tools off: no retry" '76|none|false' "$(due_run)"
 run_settings ', "mutedApps": ["mise:t"]'
-due_status -300 '{"miseError": "mise failed", "apps": [{"pkg": "claude-desktop", "source": "omarchy", "error": ""},
+due_status -300 '{"miseError": "mise failed", "apps": [{"pkg": "claude-desktop", "source": "repo", "error": ""},
   {"pkg": "mise:t", "label": "T", "source": "mise", "error": ""}]}'
 same "--if-due: a miseError with every mise row muted: no retry" '76|none|false' "$(due_run)"
 run_settings ''
@@ -1579,8 +1579,8 @@ printf '%s|%s\n' "$2" "$3" >>"$OMABUMP_TEST_NOTIFY"
 EOF
 chmod +x "$run_dir/rpnotify/notify-send"
 jq -n '[{pkg: "rp-a", label: "Rp A", feed: "1.2"}, {pkg: "rp-b", label: "Rp B", feed: "2.0"}, {pkg: "rp-c", label: "Rp C", feed: "3.0"},
-  {pkg: "rp-x", label: "Rp X", feed: "1.0"}, {pkg: "om-a", label: "Om A", feed: "1.2", source: "omarchy"}]
-  | map({pkg, label, source: (.source // "repo"), feed: {type: "command", command: "echo \(.feed)"}})' \
+  {pkg: "rp-x", label: "Rp X", feed: "1.0"}, {pkg: "om-a", label: "Om A", feed: "1.2", source: "repo", build: true}]
+  | map({pkg, label, source: (.source // "repo"), build, feed: {type: "command", command: "echo \(.feed)"}})' \
   >"$run_dir/config/omarchy/omabump/apps.json"
 repo_db "$rp_served/omarchy.db" 'rp-a 1.2-1' 'rp-b 1.0-1' 'rp-c 3.0-2' 'rp-x 1.0-1' 'rp-x-debug 9.0-1' 'om-a 1.2-1'
 rp_same() { loc_pkgs 'rp-a 1.0-1' 'rp-b 1.0-1' 'rp-c 3.0-1' 'rp-x 1.0-1' 'om-a 1.0-1'; }
@@ -1612,7 +1612,7 @@ same "repo: the vendor ahead of the repo: the update shows, held, no Update, and
 same "repo: and holdClause is that note's" "Not in Omarchy's repo yet" "$(rp_row rp-b .holdClause)"
 same "repo: a pkgrel only the repo has: Update, to its full version" 'true|true|false|3.0-2|repo|||3.0-2' "$(rp_row rp-c "$rp_fields")"
 same "repo: rp-x-debug is not taken for rp-x" 'false|false|false|1.0|feed|||1.0-1' "$(rp_row rp-x "$rp_fields")"
-same "repo: an omarchy entry of 0.1.19 is a repo row, which Build now may build" '1.2-1|true|false|repo' \
+same "repo: a repo entry with build true: switchRoute, not held" '1.2-1|true|false|repo' \
   "$(rp_row om-a '"\(.repoVersion)|\(.switchRoute)|\(.held)|\(.source)"')"
 same "repo: Switch on a repo row, in the desktop section unless apps.json says cli" 'true|desktop' \
   "$(rp_row rp-a '"\(.switchRoute)|\(.section)"')"

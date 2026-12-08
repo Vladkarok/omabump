@@ -254,8 +254,6 @@ A package of Omarchy's repo takes `"source": "repo"`. Its newest version is then
   "feed": { "type": "github-release", "repo": "owner/my-agent" } }
 ```
 
-An entry from before 0.2.0 with `"source": "omarchy"` still works: it is read as `repo` with `"build": true`, unless the entry sets `build` itself.
-
 Every field, and every kind of feed, is in the [apps.json reference](docs/internals.md#appsjson-fields).
 
 ## Updating Omabump

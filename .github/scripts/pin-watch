@@ -8,11 +8,11 @@
 #     (update_code); the rest of helpers/ is omarchy-pkgs' own build and
 #     publish tooling, so its changes are listed but are not news;
 #   - the recipes of the apps in apps.json Build now may build ("build":
-#     true, or the "omarchy" source of 0.1.19 and before), less pkgver,
-#     pkgrel and checksum arrays, which sync-upstream rewrites itself on
-#     every build, less what the recipe's own hook rewrites (hook_writes),
-#     and less the variables its upstream watch rewrites (watch_names), so
-#     a routine "sync upstream releases" commit is not news.
+#     true), less pkgver, pkgrel and checksum arrays, which sync-upstream
+#     rewrites itself on every build, less what the recipe's own hook
+#     rewrites (hook_writes), and less the variables its upstream watch
+#     rewrites (watch_names), so a routine "sync upstream releases" commit
+#     is not news.
 #
 # Prints nothing and exits 0 when none of that changed. Exits 3 with the
 # report on stdout when something did. Anything else is an error. Runs the
@@ -56,7 +56,7 @@ pin=$(jq -r '.omarchyPkgs.commit // ""' "$plugin_dir/pins.json")
 ref=$(jq -r '.omarchyPkgs.ref // "refs/heads/master"' "$plugin_dir/pins.json")
 [[ $ref =~ ^refs/heads/[A-Za-z0-9._/-]+$ && $ref != *..* ]] || { echo "pin-watch: bad ref '$ref' in pins.json" >&2; exit 1; }
 branch=${ref#refs/heads/}
-mapfile -t apps < <(jq -r '.[] | select(.build == true or .source == "omarchy") | .pkg' "$plugin_dir/apps.json")
+mapfile -t apps < <(jq -r '.[] | select(.build == true) | .pkg' "$plugin_dir/apps.json")
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

@@ -698,11 +698,7 @@ jq_apps_merge='
 
 # The app table: the shipped one, with the user's file merged over it by pkg.
 # A user entry adds an app or overrides fields of a shipped one; "disabled":
-# true hides it. "source": "omarchy", the route that built every Omarchy
-# app until 0.1.19, reads as "repo" with "build": true (unless the entry
-# says build itself): Update takes the repo's package, and Build now the
-# recipe. A shim for users' files of 0.1.19 and before; it can go once
-# such files are not expected any more. Shipped order comes first, user additions after. An entry
+# true hides it. Shipped order comes first, user additions after. An entry
 # whose feed the user's file set carries "_userFeed": true (never taken from
 # either file), which feed_version requires for a command feed. An entry
 # whose pkg, installed names, tool names, appImage, npmPackage, updateBlocked,
@@ -726,11 +722,10 @@ apps_table() {
   merged=$(jq -c --slurpfile user "$user" "$jq_apps_merge"'
     ($user[0] // [] | map(select(type == "object"))) as $u
     | apps_merge($u)
-    | [.order[] as $p | .by[$p] | select(.disabled != true)
-       | if .source == "omarchy" then .source = "repo" | (if has("build") then . else .build = true end) else . end]' \
+    | [.order[] as $p | .by[$p] | select(.disabled != true)]' \
     "$shipped_apps") || return 1
   jq -r --argjson max "$app_entry_max" "$jq_name_rules"' .[]
-    | if entry_ok | not then "ignoring app \(.pkg | tojson): a pkg, installed or tool name with characters Omabump does not accept, an appImage or npmPackage that is not a ~/ path Omabump accepts, an updateBlocked or selfUpdate too long, a source other than repo, vendor-pkg, mise or indicator (omarchy reads as repo), a build that is not true or false, a section other than desktop or cli, or a releaseNotes that is not an https link Omabump accepts"
+    | if entry_ok | not then "ignoring app \(.pkg | tojson): a pkg, installed or tool name with characters Omabump does not accept, an appImage or npmPackage that is not a ~/ path Omabump accepts, an updateBlocked or selfUpdate too long, a source other than repo, vendor-pkg, mise or indicator, a build that is not true or false, a section other than desktop or cli, or a releaseNotes that is not an https link Omabump accepts"
       elif (tojson | utf8bytelength) > $max then "ignoring app \(.pkg | tojson): its entry is larger than \($max) bytes"
       else empty end' <<<"$merged" >&2
   jq -c --argjson max "$app_entry_max" "$jq_name_rules"' map(select(entry_ok and (tojson | utf8bytelength) <= $max))' <<<"$merged"

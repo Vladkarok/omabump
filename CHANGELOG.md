@@ -15,6 +15,7 @@ Removed
 
 - `omabump-check --no-mise`, the name of `--no-cli` until 0.1.19. It is now a usage error (exit 2); use `--no-cli`.
 - The `showMise` setting, the name of `showCli` until 0.1.19. A `showMise` in `shell.json` no longer counts for Show CLI tools, and the panel no longer moves it to `showCli` on its next settings write; set `showCli` instead.
+- `"source": "omarchy"` in your `apps.json`, the route of 0.1.19 and before, which was read as `repo` with `"build": true`. Such an entry is now dropped with a line on stderr, as any unknown source is; give it `"source": "repo"` and `"build": true`.
 
 ## 0.3.9 (2026-12-08)
 
