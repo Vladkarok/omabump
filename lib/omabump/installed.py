@@ -150,13 +150,13 @@ class Installed:
     def of(self, app):
         """(installed name, version) of the app, or None when it is not
         installed."""
-        if route(app.source, "installed", "mise"):
+        if route(app.source).installed == "mise":
             a = active(app, self.mise_ls)
             if a is None:
                 return None
             tool, version = a
             return tool, version.split("\n", 1)[0].strip(" \t")
-        if route(app.source, "installed", "manifest"):
+        if route(app.source).installed == "manifest":
             v = self.self_version()
             return ("omabump", v) if version_ok(v) else None
         got = None

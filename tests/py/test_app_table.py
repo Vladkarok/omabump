@@ -3,6 +3,7 @@ apps.json and the user's file, the rules each entry is held to, its
 sources and the routes (tests/run.sh's apps_table, the app table's sources
 and route groups)."""
 
+import dataclasses
 import unittest
 
 from omabump import apps, feeds, text
@@ -206,19 +207,17 @@ class Sources(TableCase):
 
 class Route(unittest.TestCase):
     def test_the_facts_of_each_route(self):
-        got = [" ".join([r] + [apps.route_fact(r, f) for f in ("versions", "newest", "installed", "switch", "section",
-                                                                "build")]) for r in apps.ROUTES]
-        self.assertEqual(got, ["repo vercmp repo pacman yes desktop yes",
-                               "vendor-pkg vercmp feed pacman yes desktop no",
-                               "indicator vercmp feed pacman no desktop no",
-                               "mise exact mise mise no cli no",
-                               "self exact feed manifest no plugin no"])
+        got = {name: dataclasses.astuple(r) for name, r in apps.ROUTES.items()}
+        self.assertEqual(got, {"repo": ("vercmp", "repo", "pacman", True, "desktop", True),
+                               "vendor-pkg": ("vercmp", "feed", "pacman", True, "desktop", False),
+                               "indicator": ("vercmp", "feed", "pacman", False, "desktop", False),
+                               "mise": ("exact", "mise", "mise", False, "cli", False),
+                               "self": ("exact", "feed", "manifest", False, "plugin", False)})
 
     def test_a_source_no_route_names_has_no_fact(self):
-        self.assertFalse(apps.route("shell", "switch", "yes"))
-        self.assertFalse(apps.route("", "versions", "vercmp"))
-        self.assertFalse(apps.route(None, "versions", "vercmp"))
-        self.assertIsNone(apps.route_fact("shell", "switch"))
+        for source in ("shell", "", None, 1):
+            self.assertIs(apps.route(source), apps.NO_ROUTE, source)
+        self.assertEqual(dataclasses.astuple(apps.NO_ROUTE), ("", "", "", False, "", False))
 
     def test_row_section_by_source_desktop_for_none_or_another(self):
         objs = [{"source": "shell"}, {"source": "repo"}, {"source": "vendor-pkg"}, {"source": "indicator"},

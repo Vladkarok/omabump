@@ -475,7 +475,7 @@ class Checker:
             return
         got = self.installed.of(app)
         if got is None:
-            if env.pacman_busy() and route(source, "installed", "pacman"):
+            if env.pacman_busy() and route(source).installed == "pacman":
                 prev = self.previous.row(pkg)
                 if prev != {}:
                     prev = {k: v for k, v in prev.items() if k != "checking"}
@@ -534,7 +534,7 @@ class Checker:
         row.blocked = update_blocked(app, row.self_updating)
         apply_blocked(row)
 
-        if route(source, "newest", "feed") or (route(source, "newest", "repo") and app.has_feed):
+        if route(source).newest == "feed" or (route(source).newest == "repo" and app.has_feed):
             try:
                 row.latest = feed_version(app, self.net, tag_out)
                 row.from_ = "feed"
@@ -544,10 +544,10 @@ class Checker:
                 row.feed_error = str(e)
         if row.feed_error:
             row.latest, row.from_, row.stale = p["latest"], p["from"], True
-            if route(source, "newest", "mise") and p["installed"] == row.installed:
+            if route(source).newest == "mise" and p["installed"] == row.installed:
                 row.mise_update = p["update"]
 
-        if not row.self_updating and route(source, "newest", "repo"):
+        if not row.self_updating and route(source).newest == "repo":
             row.vendor_version = row.latest if not row.feed_error else p["vendor"]
             if not self.repo.state:
                 self.repo.load(self.net, self.net.arch)
@@ -587,7 +587,7 @@ class Checker:
 
         if self.notify and not row.held:
             shown, version, announces = row.latest, row.latest, True
-            if route(source, "newest", "repo") and not row.self_updating:
+            if route(source).newest == "repo" and not row.self_updating:
                 announces, version = row.repo_new, row.repo_version
                 if row.ahead:
                     shown = row.repo_version

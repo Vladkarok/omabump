@@ -101,8 +101,7 @@ FUNCTIONS = {
 }
 VALUES = {
     "routes": list(apps.ROUTES),
-    "routeFacts": {r: {"section": apps.route_fact(r, "section"), "switch": apps.route(r, "switch", "yes")}
-                   for r in apps.ROUTES},
+    "routeFacts": {name: {"section": r.section, "switch": r.switch} for name, r in apps.ROUTES.items()},
     "dueSlackSec": state.DUE_SLACK_SEC,
     "quietMax": settings.QUIET_MAX,
 }

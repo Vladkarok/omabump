@@ -16,15 +16,32 @@ from .text import home_path_ok, notes_ok, pkg_name_ok, tool_name_ok
 
 APP_ENTRY_MAX = 65536
 
-# route: versions, newest, installed, switch, section, build
+
+@dataclasses.dataclass(frozen=True)
+class Route:
+    """What an app's source means: how its versions compare (vercmp, or
+    exact as strings), where its newest version comes from (repo, feed or
+    mise), what tells the installed one (pacman, mise or manifest), whether
+    it may switch to another package or build its recipe, and the section
+    its row shows in unless the app names one."""
+    versions: str
+    newest: str
+    installed: str
+    switch: bool
+    section: str
+    build: bool
+
+
 ROUTES = {
-    "repo": ("vercmp", "repo", "pacman", "yes", "desktop", "yes"),
-    "vendor-pkg": ("vercmp", "feed", "pacman", "yes", "desktop", "no"),
-    "indicator": ("vercmp", "feed", "pacman", "no", "desktop", "no"),
-    "mise": ("exact", "mise", "mise", "no", "cli", "no"),
-    "self": ("exact", "feed", "manifest", "no", "plugin", "no"),
+    "repo": Route("vercmp", "repo", "pacman", switch=True, section="desktop", build=True),
+    "vendor-pkg": Route("vercmp", "feed", "pacman", switch=True, section="desktop", build=False),
+    "indicator": Route("vercmp", "feed", "pacman", switch=False, section="desktop", build=False),
+    "mise": Route("exact", "mise", "mise", switch=False, section="cli", build=False),
+    "self": Route("exact", "feed", "manifest", switch=False, section="plugin", build=False),
 }
-_FACTS = ("versions", "newest", "installed", "switch", "section", "build")
+# The route of a source no route names: it has none of the facts.
+NO_ROUTE = Route("", "", "", switch=False, section="", build=False)
+
 FILE_SOURCES = ("repo", "vendor-pkg", "indicator", "mise")
 
 DROP_WHY = ("a pkg, installed or tool name with characters Omabump does not accept, an appImage or npmPackage "
@@ -33,20 +50,13 @@ DROP_WHY = ("a pkg, installed or tool name with characters Omabump does not acce
             "or cli, or a releaseNotes that is not an https link Omabump accepts")
 
 
-def route(source, fact, value):
-    """True when the route of source has fact at value; a source no route
-    names has none."""
-    r = ROUTES.get(source) if isinstance(source, str) else None
-    return r is not None and r[_FACTS.index(fact)] == value
-
-
-def route_fact(source, fact):
-    r = ROUTES.get(source) if isinstance(source, str) else None
-    return r[_FACTS.index(fact)] if r else None
+def route(source):
+    """The Route of source; NO_ROUTE for anything no route names."""
+    return ROUTES.get(source, NO_ROUTE) if isinstance(source, str) else NO_ROUTE
 
 
 def string_versions(source):
-    return route(source, "versions", "exact")
+    return route(source).versions == "exact"
 
 
 def row_section(row):
@@ -55,7 +65,7 @@ def row_section(row):
     s = row.get("section")
     if s in ("desktop", "cli", "plugin"):
         return s
-    return route_fact(row.get("source"), "section") or "desktop"
+    return route(row.get("source")).section or "desktop"
 
 
 def _given(v):
@@ -203,12 +213,12 @@ class App:
     @property
     def section(self):
         """The section it names, else its route's."""
-        return self.section_given or route_fact(self.source, "section") or "desktop"
+        return self.section_given or route(self.source).section or "desktop"
 
     @property
     def build_allowed(self):
         """Build now may build its recipe."""
-        return route(self.source, "build", "yes") and self.build
+        return route(self.source).build and self.build
 
     @property
     def has_feed(self):

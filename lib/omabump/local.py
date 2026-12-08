@@ -158,7 +158,7 @@ class LocalRows:
                 why = f"{pkg} is installed as {name} now"
             return row, why
 
-        if route(source, "newest", "mise"):
+        if route(source).newest == "mise":
             row = dict(prev)
             if name == p_name and p_latest and installed == p_latest:
                 row.update({"installed": installed, "updateAvailable": False, "skipped": False})
@@ -170,7 +170,7 @@ class LocalRows:
                 row.update({"latest": "", "versionFrom": "", "request": ""})
             return row, f"{pkg} is {name} {installed} now"
 
-        if route(source, "newest", "repo"):
+        if route(source).newest == "repo":
             r = Row(pkg, source, app, label)
             r.installed_name, r.installed = name, installed
             r.repo_failed = p_repo_failed

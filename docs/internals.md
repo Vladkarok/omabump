@@ -196,7 +196,7 @@ A button on a row runs `bin/omabump-install` in a floating terminal, and the row
 
 ### Route facts
 
-One table in `lib/omabump/apps.py` (`ROUTES`) holds what differs between routes. The check, the local refresh and the installer ask it with `route(source, fact, value)`, never by the source's name.
+One table in `lib/omabump/apps.py` (`ROUTES`, a `Route` for each source) holds what differs between routes. The check, the local refresh and the installer ask it with `route(source)`, never by the source's name; a source the table does not name gets `NO_ROUTE`, which has none of the facts.
 
 | Route | versions | newest | installed | switch | section | build |
 |---|---|---|---|---|---|---|

@@ -73,8 +73,8 @@ class Table(Scratch):
         self.assertIn('"c-app"', self.lines[0])
 
     def test_routes(self):
-        self.assertTrue(apps.route("repo", "newest", "repo"))
-        self.assertFalse(apps.route("nope", "newest", "repo"))
+        self.assertEqual(apps.route("repo").newest, "repo")
+        self.assertEqual(apps.route("nope").newest, "")
         self.assertEqual(apps.row_section({"source": "mise"}), "cli")
         self.assertEqual(apps.row_section({"source": "repo", "section": "cli"}), "cli")
         self.assertEqual(apps.App("p", "repo", section_given="cli").section, "cli")

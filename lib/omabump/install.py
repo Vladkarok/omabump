@@ -137,8 +137,8 @@ class Sudo:
         self.forget()
 
 
-ROUTES = {"self": route_self.install, "repo": route_repo.install, "vendor-pkg": route_vendor.install,
-          "mise": route_mise.install}
+INSTALLERS = {"self": route_self.install, "repo": route_repo.install, "vendor-pkg": route_vendor.install,
+              "mise": route_mise.install}
 
 
 class Run:
@@ -291,7 +291,7 @@ class Run:
         or with the buildAhead setting off; an indicator row; Omabump run
         from a local checkout."""
         req, pkg, label, source = self.req, self.pkg, self.label, self.source
-        if req.switch and not route(source, "switch", "yes"):
+        if req.switch and not route(source).switch:
             return "--switch works for rows from Omarchy's repo and vendor rows only"
         if req.switch and req.build:
             return ("--switch and --build do not go together: Build now replaces a package installed under another "
@@ -320,7 +320,7 @@ class Run:
         version it installed, or with --prepare where it stopped."""
         if self.source == "repo" and self.req.build:
             return route_build.install(self)
-        install = ROUTES.get(self.source)
+        install = INSTALLERS.get(self.source)
         if install is None:
             self.io.die(f"unknown source '{self.source}'")
         return install(self)

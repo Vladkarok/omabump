@@ -4,7 +4,7 @@ row_json, the one place a whole row is built."""
 
 import dataclasses
 
-from .apps import App, route, route_fact, string_versions
+from .apps import App, route, string_versions
 from .i18n import part, parts_cat
 from .text import clean_text, full_version_ok, upstream_part, version_ok
 from .vercmp import newer
@@ -95,7 +95,7 @@ def switch_target_ok(installed, target):
 
 
 def row_switchable(source, name, pkg, route_ok, update, installable, target, installed):
-    return (route(source, "switch", "yes") and name != pkg and route_ok
+    return (route(source).switch and name != pkg and route_ok
             and not (update and installable) and switch_target_ok(installed, target))
 
 
@@ -275,12 +275,12 @@ def row_derive(row, settings, have_7z, repo_error):
     row.route_ok = row.installable
     if row.self_updating:
         self_row(row, have_7z, row.installed_name, row.installed, row.latest)
-    elif route(row.source, "newest", "repo"):
+    elif route(row.source).newest == "repo":
         repo_derive(row, repo_error)
-    elif row.latest and not route(row.source, "newest", "mise"):
+    elif row.latest and route(row.source).newest != "mise":
         if row_newer(row.latest, row.installed, row.from_):
             row.update = True
-    target = row.repo_version if route(row.source, "newest", "repo") else row.latest
+    target = row.repo_version if route(row.source).newest == "repo" else row.latest
     row.switchable = (row_switchable(row.source, row.installed_name, row.pkg, row.route_ok, row.update,
                                      row.installable, target, row.installed) and not row.self_updating)
     row_quiet(row, settings, row.update, row.latest, row.installed)
@@ -294,7 +294,7 @@ def row_json(row):
     if not (notes and changelog):
         changelog = False
     app = row.app
-    section = app.section_given or route_fact(row.source, "section") or "desktop"
+    section = app.section_given or route(row.source).section or "desktop"
     return {
         "pkg": row.pkg, "label": clean_text(row.label), "source": row.source,
         "installedName": clean_text(row.installed_name), "installed": clean_text(row.installed),
@@ -305,7 +305,7 @@ def row_json(row):
         "held": row.held, "omarchyUpdate": row.omarchy_update, "blocked": row.blocked != "",
         "selfUpdating": row.self_updating, "icon": app.icon, "iconLight": app.icon_light,
         "holdClause": clean_text(row.hold_clause), "unread": row.unread,
-        "section": section, "switchRoute": route(row.source, "switch", "yes"),
+        "section": section, "switchRoute": route(row.source).switch,
         "repoVersion": clean_text(row.repo_version), "vendorVersion": clean_text(row.vendor_version),
         "ahead": row.ahead, "buildable": row.buildable, "buildNote": clean_text(row.build_note),
         "buildNoteFrom": row.build_note_from, "noteParts": row.note_parts,
