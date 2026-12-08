@@ -1,0 +1,105 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import qs.Commons
+import qs.Ui
+
+// The panel's head, which stays put while the rows scroll: the hero with
+// the state line and the Refresh and settings buttons, why the check
+// failed or is not fresh, then a separator.
+Column {
+  id: header
+  property PanelLook look: null
+  // The hero's state line (Model.heroMeta).
+  property string meta: ""
+  // The hero icon's colour: the bar icon's while it signals something.
+  property color glyphColor: "transparent"
+  property bool settingsOpen: false
+  property bool checking: false
+  // "checked 3 min ago" (Model.checkedText), for Refresh's tooltip.
+  property string checkedText: ""
+  // Why the hero says Check failed, or that the result is not fresh.
+  property string note: ""
+
+  signal refreshClicked()
+  signal settingsClicked()
+
+  spacing: Style.space(12)
+
+  // The header buttons sit at the card's right edge, and a centred
+  // tooltip would run past it (and off a screen the panel hugs), so these
+  // keep their tooltip's right edge on the button instead of using
+  // PanelActionButton's own.
+  component HeaderButton: PanelActionButton {
+    id: headerButton
+    property bool hot: false
+    property string tipText: ""
+    foreground: header.look.foreground
+    fontFamily: header.look.fontFamily
+    onHovered: function(isHovered) { headerButton.hot = isHovered }
+
+    PanelToolTip {
+      visible: headerButton.hot
+      text: headerButton.tipText
+      fontFamily: header.look.fontFamily
+      // Wraps past the cards' width.
+      width: Math.min(implicitWidth, header.look.cardMaxWidth)
+      // The edge the button sits on: the left one, mirrored.
+      x: headerButton.LayoutMirroring.enabled ? 0 : headerButton.width - width
+    }
+  }
+
+  PanelHero {
+    width: parent.width
+    title: "Omabump"
+    meta: header.meta
+    foreground: header.look.foreground
+    fontFamily: header.look.fontFamily
+
+    trailingControl: Component {
+      Row {
+        spacing: Style.spacing.xs
+
+        HeaderButton {
+          visible: !header.settingsOpen
+          enabled: !header.checking
+          iconText: "󰑐"
+          tipText: header.look.t("panel.refreshTip", [header.checkedText])
+          onClicked: header.refreshClicked()
+        }
+
+        HeaderButton {
+          iconText: "󰒓"
+          bordered: header.settingsOpen
+          tipText: header.look.t(header.settingsOpen ? "panel.backTip" : "panel.settingsTip")
+          onClicked: header.settingsClicked()
+        }
+      }
+    }
+
+    iconComponent: Component {
+      Text {
+        textFormat: Text.PlainText
+        text: header.look.glyph
+        color: header.glyphColor
+        font.family: header.look.fontFamily
+        font.pixelSize: Style.font.display
+      }
+    }
+  }
+
+  Text {
+    textFormat: Text.PlainText
+    visible: !header.settingsOpen && text !== ""
+    width: parent.width
+    text: header.note
+    color: header.look.dim
+    font.family: header.look.fontFamily
+    font.pixelSize: Style.font.caption
+    wrapMode: Text.WordWrap
+    maximumLineCount: 2
+    elide: Text.ElideRight
+  }
+
+  PanelSeparator { foreground: header.look.foreground }
+}
