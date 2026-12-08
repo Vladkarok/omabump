@@ -1,0 +1,60 @@
+{
+  "about": "a vendor package installed under another name: at the vendor's version the row is switchable, with a newer version Update switches (not switchable); installedName says which, and no note carries a switch clause",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-same-bin",
+        "label": "CT Same",
+        "source": "vendor-pkg",
+        "installed": ["ct-same-bin", "ct-same-old"],
+        "vendorPkg": "https://vendor.example/ct-same-{version}.pkg.tar.zst",
+        "checksum": "feed",
+        "feed": {"type": "command", "command": "echo 1.0"}
+      },
+      {
+        "pkg": "ct-new-bin",
+        "label": "CT New",
+        "source": "vendor-pkg",
+        "installed": ["ct-new-bin", "ct-new-old"],
+        "vendorPkg": "https://vendor.example/ct-new-{version}.pkg.tar.zst",
+        "checksum": "feed",
+        "feed": {"type": "command", "command": "echo 2.0"}
+      }
+    ],
+    "installed": {"ct-same-old": "1.0-1", "ct-new-old": "1.0-1"}
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {"q": ".schemaVersion", "equals": 1},
+      {
+        "row": "ct-same-bin",
+        "fields": {
+          "installedName": "ct-same-old",
+          "installable": true,
+          "updateAvailable": false,
+          "switchable": true,
+          "note": "",
+          "unchecked": false,
+          "unread": false,
+          "holdClause": ""
+        }
+      },
+      {
+        "row": "ct-new-bin",
+        "fields": {
+          "installedName": "ct-new-old",
+          "installable": true,
+          "updateAvailable": true,
+          "switchable": false,
+          "note": "",
+          "unchecked": false,
+          "unread": false,
+          "holdClause": ""
+        }
+      }
+    ]
+  }
+}
