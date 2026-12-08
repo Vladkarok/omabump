@@ -245,16 +245,16 @@ staged_left_copies() {
   done
 }
 
-# The command that removes the staged copy $1 and then its run directory.
-# rm -d removes a directory only when it is empty: nothing else in it, and
-# nothing outside it, can go.
 # Refuses a package file name root would not stage (staging_name_re):
 # before a download, and again before staging.
 pkg_file_ok() {
   [[ $1 =~ $staging_name_re ]] || refuse "the package file name $(printf %q "$1") holds characters Omabump does not stage (letters, digits and @._+:~- only); nothing was staged"
 }
 
-# Quoted for a shell, as it is printed for you to paste.
+# The command that removes the staged copy $1 and then its run directory,
+# quoted for a shell, as it is printed for you to paste. rm -d removes a
+# directory only when it is empty: nothing else in it, and nothing outside
+# it, can go.
 unstage_cmd() { printf 'sudo rm -f -d -- %q %q\n' "$1" "${1%/*}"; }
 
 # Where the recorded copy $1 is not in directories root alone can change
