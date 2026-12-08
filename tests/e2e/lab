@@ -16,8 +16,9 @@
 #   tests/e2e/lab down             the guest back to the base snapshot
 #   tests/e2e/lab shots [--lang en|uk|ru] [scenario...]
 #                                  screenshots of the panel in each row state
-#                                  (tests/e2e/shots), a contact sheet and a
-#                                  preview.png, in .tests/e2e/shots
+#                                  (tests/e2e/shots), a contact sheet, a
+#                                  preview.png and a settings.png, in
+#                                  .tests/e2e/shots
 #   tests/e2e/lab shell-check [--update]
 #                                  the panel on the guest's shell (with
 #                                  --update, on current Omarchy first): TAP,
@@ -776,14 +777,20 @@ cmd_shots() {
   note "shots: preview"
   desk_scene "$(scenario ahead-build-on | jq -c '.keepOrder = true')"
   desk open
-  desk point 1716 199
+  desk point 1686 199
   desk shot "$desk_out/preview.png"
+  # The settings, at their defaults, opened with s (docs/settings.png).
+  note "shots: settings"
+  desk_scene "$(scenario current)"
+  desk open
+  desk keys s
+  desk shot "$desk_out/settings.png"
   fetch_shots "$dir/full"
   desk_down
-  for f in "${files[@]}" preview; do
+  for f in "${files[@]}" preview settings; do
     magick "$dir/full/$f.png" -crop "$frame" +repage "$dir/$f.png"
   done
-  [[ $lang != en ]] || cp "$dir/preview.png" "$out_dir/shots/preview.png"
+  [[ $lang != en ]] || cp "$dir/preview.png" "$dir/settings.png" "$out_dir/shots/"
   font=$(label_font)
   (
     cd "$dir"

@@ -6,15 +6,16 @@ Updates for your AI apps and coding-agent CLIs: what is newer in Omarchy's repo,
 
 An Omarchy bar widget. It lists the AI desktop apps and coding-agent CLIs installed on this machine, the installed and the newest version of each, and updates one app in a terminal when you press a button. It never installs anything on its own. The project was previously called Agent Apps.
 
-Omarchy ships these apps as packages of its own pacman repo, [omarchy], built from the recipes in [omacom/omarchy-pkgs](https://github.com/omacom/omarchy-pkgs), and pacman owns their updates. Omabump works with that. For each app it shows the newest version in Omarchy's repo and the newest at the vendor, and **Update** installs the signed package from Omarchy's repo, the one `omarchy update` would install next, without waiting for it. It never builds anything.
+Omarchy ships these apps as packages of its own pacman repo, [omarchy], built from the recipes in [omacom/omarchy-pkgs](https://github.com/omacom/omarchy-pkgs), and pacman owns their updates. Omabump works with that. For each app it shows the newest version in Omarchy's repo and the newest at the vendor, and **Update** installs the signed package from Omarchy's repo, the one `omarchy update` would install next, without waiting for it. Update never builds anything.
 
-The repo follows a vendor release after a while: usually under an hour, but measured at hours for some apps (Claude Code about 3.5 hours, Codex about 16, Pi about 25, because Omarchy holds that recipe's new releases for 24 hours). In that window the row shows the vendor's version in the warning colour. **Build now** covers it: it builds Omarchy's own recipe for that release on this machine, from a pinned omarchy-pkgs commit. It is off until you turn it on, and the package it produces is not signed by Omarchy. pacman replaces it with the repo's signed package once the repo has that version.
+The repo follows a vendor release after a while: usually under an hour, but measured at hours for some apps (Claude Code about 3.5 hours, Codex about 16, Pi about 25, because Omarchy holds that recipe's new releases for 24 hours). In that window the row shows the vendor's version in the warning colour. **Build now** covers it: it builds Omarchy's own recipe for that release on this machine, from a pinned omarchy-pkgs commit. It is off until you turn it on, and the package it produces is not signed by Omarchy. Once the repo publishes a higher version than that build (a later release or pkgrel), Update and `omarchy update` replace it with the repo's signed package.
 
 How it works inside, from the check's schedule to the security model, is in [docs/internals.md](docs/internals.md).
 
 ## Prerequisites
 
-- sudo rights for `pacman -U`
+- sudo rights: Update runs `pacman -U` and a few file commands as root ([which](#what-update-and-build-now-do-to-your-machine))
+- `jq` and `python` (`python3`), for the check itself
 - For Update: `sudo`, `curl`, `gpg` (`gnupg`), `bsdtar` (`libarchive`) and `vercmp` (`pacman`)
 - For Build now, also: `base-devel` (makepkg), `git`, `jq`, `python` 3.11 or newer (what omarchy-pkgs' `bin/sync-upstream` needs), and `gpgconf` (`gnupg`)
 - `mise`, optional, for the agent CLIs your own mise config still asks for
@@ -30,7 +31,7 @@ omarchy plugin add https://github.com/vladkarok/omabump.git --enable
 
 `omarchy plugin add` asks for confirmation; from a script pass `--yes`.
 
-The widget lands in the bar's right section. Move it with `omarchy bar move io.github.vladkarok.omabump --section center --index 0` (sections: left, center, right).
+The widget lands in the bar's right section. Move it with `omarchy bar move io.github.vladkarok.omabump --section center --index 0` (sections: left, centerBegin, center, centerEnd, tray, right).
 
 ## What Update and Build now do to your machine
 
@@ -44,19 +45,42 @@ Nothing changes until you press a button on a row. Update, Build now and Switch 
 - **Omabump's own row**: a git fast-forward of the plugin's clone to the release tag, after you answer y (see [Updating Omabump](#updating-omabump)).
 - **indicator** rows, and apps that update themselves, have no Update; the row says how the app updates.
 
-Everything but the install runs as you. sudo is used for one thing: installing a package you asked for, in that visible terminal. Omabump makes `/var/cache/omabump` root's and 0755 if it is not there (`sudo install -d`), makes a directory of the run's own in it (`sudo mkdir`), copies the verified package into that directory (`sudo install`), runs `sudo pacman -U` on that copy, where pacman asks before it installs, and removes the copy and then its directory (`sudo rm -f -d`, or `sudo -n rm -f -d` when the run is stopped before pacman starts; the next run for that app removes what a run stopped during pacman left). After a vendor install it also runs `sudo rm` on `/usr/bin/<pkg>` when that is a link no package owns to a file of the installed package ([why](docs/internals.md#vendor)): while the vendor build of ZCode is installed, `zcode` is not on PATH, so start it from the app launcher or run `/opt/ZCode/zcode`. makepkg also calls `sudo pacman -S --asdeps` when a recipe's build dependencies are missing, and pacman asks before it installs them. What runs as root is pacman, the package's install script and pacman's hooks. Omabump never changes sudo configuration and never installs from the background check, which runs as you and executes nothing it downloads.
+Everything but the install runs as you. sudo runs only in that visible terminal, to install a package you asked for:
 
-Omabump itself writes to `~/.cache/omabump`, `~/.local/state/omarchy/plugins/io.github.vladkarok.omabump`, `/var/cache/omabump` (the staged package, through sudo), the plugin's own clone in `~/.config/omarchy/plugins/io.github.vladkarok.omabump` (its own Update, whose rollback runs `git reset --hard` and `git clean -fd` there, so untracked files in it go) and, when you change a setting, Omarchy's `~/.config/omarchy/shell.json`. Beyond that, pacman installs packages, `mise install` (and `mise outdated`) may write under `~/.local/share/mise`, `mise up` rewrites a lockfile as above, and `bin/sync-upstream`, its hooks and your own `command` feeds can write wherever your user can. What runs at each step, and what each guarantee covers, is in the [security model](docs/internals.md#security-model).
+- `sudo install -d` makes `/var/cache/omabump`, root's and 0755, when it is not there. `sudo mkdir` makes the run's own directory in it, and `sudo install` copies the verified package there.
+- `sudo pacman -U` installs that copy, after pacman asks.
+- `sudo rm -f -d` removes the copy and its directory (`sudo -n` when the run is stopped before pacman starts; the next run for that app removes what a run stopped during pacman left).
+- After a vendor install, `sudo rm` removes `/usr/bin/<pkg>` when it is a link no package owns to a file of the installed package ([why](docs/internals.md#vendor)). While the vendor build of ZCode is installed, `zcode` is not on PATH, so start it from the app launcher or run `/opt/ZCode/zcode`.
+- Build now's `makepkg -s` runs `sudo -k pacman -S --asdeps` when the recipe's build dependencies are missing, and pacman asks first.
+
+Once the install is done, Omabump drops the cached sudo credential (`sudo -k`), so nothing that runs after it can reuse it; that includes one you cached in that terminal before the run. What runs as root is pacman, the package's install script and pacman's hooks. Omabump never changes sudo configuration, and the background check runs as you and executes nothing it downloads. [docs/sudo-surface.md](docs/sudo-surface.md) lists every privileged call with its guard.
+
+Omabump itself writes to `~/.cache/omabump`, `~/.local/state/omarchy/plugins/io.github.vladkarok.omabump`, `/var/cache/omabump` (the staged package, through sudo), the plugin's own clone in `~/.config/omarchy/plugins/io.github.vladkarok.omabump` (its own Update, which refuses while the clone has local changes or untracked files, and rolls a failed update back with `git reset --hard` and `git clean -fd`) and, when you change a setting, Omarchy's `~/.config/omarchy/shell.json`. Beyond that, pacman installs packages, `mise install` (and `mise outdated`) may write under `~/.local/share/mise`, `mise up` rewrites a lockfile as above, and `bin/sync-upstream`, its hooks and your own `command` feeds can write wherever your user can. What runs at each step, and what each guarantee covers, is in the [security model](docs/internals.md#security-model).
 
 A package built by Build now says `Packager: Unknown Packager` in `pacman -Qi`. pacman replaces it with the repo package once the repo's full version is higher, and `sudo pacman -S <pkg>` puts the repo package back at any time. Switching Omarchy's channel (`omarchy channel set`) runs `pacman -Syyuu --noconfirm`, which also puts the repo's older version back, without asking.
 
 ## Using it
 
-The bar icon turns the urgent colour when an app can be updated, and the warning colour when the only news is a release the vendor has and Omarchy's repo does not. Left click opens the panel, middle or right click checks now. The tooltip and the panel header say one of: all current, N updates, N ahead of the repo (or both, as `2 updates · 1 ahead of the repo`), check failed, last known (rows that keep an earlier run's version because this run could not get one), "N newer, no Update here" (newer releases on rows without an Update button), or "All checked current, N unchecked" (rows whose newest version is not known: CLI tools whose update check was skipped, see [How CLI tools are found](docs/internals.md#how-cli-tools-are-found); a self-updating app's pre-release or unknown version; a version the local refresh found that no check has read yet), plus "(+N muted/skipped)" when quiet rows have updates. A failed or skipped check never reads as up to date; the one exception is a row you muted (see [Mute](#mute)). A check that stopped part way, killed or interrupted, says so in every bar, whoever started it.
+The bar icon turns the urgent colour when an app can be updated, and the warning colour when the only news is a release the vendor has and Omarchy's repo does not. Left click opens the panel, middle or right click checks now.
+
+The tooltip and the panel header say one of:
+
+- all current;
+- N updates, N ahead of the repo, or both (`2 updates · 1 ahead of the repo`);
+- check failed;
+- last known: rows that keep an earlier run's version because this run could not get one;
+- N newer, no Update here: newer releases on rows without an Update button;
+- All checked current, N unchecked: rows whose newest version is not known, such as a CLI tool whose update check was skipped ([How CLI tools are found](docs/internals.md#how-cli-tools-are-found)), a self-updating app's pre-release or unknown version, or a version the local refresh found that no check has read yet.
+
+"(+N muted/skipped)" follows when quiet rows have updates. A failed or skipped check never reads as up to date. A muted row's failed check shows only on the row and in the tooltip ([Mute](#mute)); an unchecked muted row still counts as unchecked. A check that stopped part way, killed or interrupted, says so in every bar, whoever started it.
 
 A check runs once per interval (an hour by default), and a failed one is tried once more about 5 minutes after it started. Between checks the panel rereads the installed versions, offline, so an app updated by `omarchy update` stops offering its Update. [How both are scheduled](docs/internals.md#checks-and-the-local-refresh).
 
-The panel has three sections: Desktop apps, CLI tools and Plugin (Omabump itself, only while it has an update or its check failed, see [Updating Omabump](#updating-omabump)). Apps and packaged CLI tools are found with `pacman -Q` (exact package names), CLI tools of mise with `mise ls`. A row shows the installed version, or `installed → newest` when there is something newer. A second line appears only for an exception: a pin, a hold and until when, another package name, a failed check, no install route, the reason Build now is not available. On the row under the cursor (the pointer's, or the one picked with the arrow keys) the buttons take the right side, and the second line shows the newer version in its colour (the installed one when there is nothing newer); the installed version and the row's exception are then in the card. Hovering a row, or moving to it with the arrow keys, shows its card beside the panel, on the side of the screen with room (below the row when neither side has any), level with the row: the versions Omabump knows (installed, Omarchy's repo, the vendor's or mise's), the row's note once, and what each of its keys does (`Enter` Update, `b` Build now, `w` Switch, `n` release notes), or why there is no Update. A button's card says in a line or two what it does. A row with a newer version but no button has no action, and `Enter` on it does nothing; its note and card say why, and how the app updates.
+The panel has three sections: Desktop apps, CLI tools and Plugin (Omabump itself, only while it has an update or its check failed, see [Updating Omabump](#updating-omabump)). Apps and packaged CLI tools are found with `pacman -Q` (exact package names), CLI tools of mise with `mise ls`.
+
+A row shows the installed version, or `installed → newest` when there is something newer. A second line appears only for an exception: a pin, a hold and until when, another package name, a failed check, no install route, the reason Build now is not available. On the row under the cursor (the pointer's, or the one picked with the arrow keys) the buttons take the right side, the second line shows the newer version in its colour, and the installed version and the row's exception move to the card.
+
+The card opens beside the panel when you hover a row or move to it with the arrow keys, on the side of the screen with room (below the row when neither side has any). It lists the versions Omabump knows (installed, Omarchy's repo, the vendor's or mise's), the row's note, and what each of its keys does (`Enter` Update, `b` Build now, `w` Switch, `n` release notes), or why there is no Update. A button's card says in a line or two what it does. A row with a newer version but no button has no action, and `Enter` does nothing there; its note and card say why, and how the app updates.
 
 A row with a newer version links to that version's release notes when Omabump knows where they are, so you can see what changed before you press Update: `n`, or the 󰧮 button on the row under the cursor (not on a row with two of Update, Build now and Switch, which leave no room), opens them in your browser; the row's card names the key. For a GitHub release feed the link is the release's own page, by its exact tag; other apps have a `releaseNotes` link in `apps.json`, some to a changelog page of every release, which the card calls the changelog. The link is built from `apps.json` and the tag alone, never from what a feed says ([Release notes](docs/internals.md#release-notes)).
 
@@ -81,7 +105,14 @@ Signed sources, such as Claude Code's, are verified with a keyring made for the 
 
 ### Keys
 
-Arrows or `j` and `k` select a row, `Enter` updates it, `b` is Build now on the row, `w` switches the package, `m` mutes or unmutes the row, `n` opens the release notes of its newer version, `K` (Shift+k) skips or unskips its newest version (with CapsLock on, `j` and `k` still move the cursor), `r` checks now, `s` opens the settings, `Esc` closes. `Enter` only updates and never builds. The footer lists `b` only on a row that offers Build now (`b build now`, or `b turn on Build now` once it has been explained). The selected row always scrolls into view. The panel opens on the first row with something to do. As the rows change (a check, or the refresh on open), the cursor goes to whichever row has something to do first until you move it or act on a row; after that it stays on that app. A pointer at rest over the rows does not move it.
+- Arrows, or `j` and `k`: select a row (with CapsLock on, `j` and `k` still move)
+- `Enter`: Update; it never builds
+- `b`: Build now; `w`: switch the package
+- `m`: mute or unmute the row; `K` (Shift+k): skip or unskip its newest version
+- `n`: the release notes of its newer version
+- `r`: check now; `s`: settings; `Esc`: close
+
+The footer lists `b` only on a row that offers Build now. The panel opens on the first row with something to do. As the rows change (a check, or the refresh on open), the cursor follows the first row with something to do until you move it or act on a row; after that it stays on that app. The selected row always scrolls into view, and a pointer at rest over the rows does not move it.
 
 From a script: `omarchy-shell io.github.vladkarok.omabump status|open|close|toggle|refresh|settings` ([what each answers](docs/internals.md#ipc)).
 
@@ -110,7 +141,11 @@ Muted and skipped rows send neither.
 
 ### Mute
 
-Mute (`m`, or the 󰖁 button on the row under the cursor) keeps a row in the list, dimmed with the same glyph after its name, and takes it out of every signal: no badge, no update or ahead count, no urgent or warning icon, no reason to show the bar icon when it is hidden until an update, no notification. A muted row's failed check shows only on the row itself ("Check failed: ...") and in the tooltip and IPC status ("check failed for N muted apps"), not in the header or the bar; an omarchy-pkgs or mise failure that only muted rows share does not fail the check. Its update stays visible and its buttons and Enter still work. Mute again to undo, or Clear in the settings. The list is the widget setting `mutedApps`, an array of row ids (`pkg`), set with `omarchy bar set io.github.vladkarok.omabump mutedApps '["mise:grok-cli"]' --json`. [How mute and skip are applied](docs/internals.md#mute-and-skip-in-detail).
+Mute (`m`, or the 󰖁 button on the row under the cursor) keeps a row in the list, dimmed with the same glyph after its name, and takes it out of every signal: no badge, no update or ahead count, no urgent or warning icon, no reason to show a hidden bar icon, no notification. Its update stays visible, and its buttons and `Enter` still work.
+
+A muted row's failed check shows only on the row ("Check failed: ...") and in the tooltip and IPC status ("check failed for N muted apps"), not in the header or the bar. An omarchy-pkgs or mise failure that only muted rows share does not fail the check.
+
+Mute again to undo, or Clear in the settings. The list is the widget setting `mutedApps`, an array of row ids (`pkg`), set with `omarchy bar set io.github.vladkarok.omabump mutedApps '["mise:grok-cli"]' --json`. [How mute and skip are applied](docs/internals.md#mute-and-skip-in-detail).
 
 ### Skip a version
 
@@ -122,7 +157,7 @@ Omarchy's settings schema has no array or object type, so `mutedApps` and `skipp
 
 The panel, the bar tooltip, `status` over IPC and the notifications follow the language picked in Omarchy under Setup > Region > Language, and switch with it without a shell restart. Omabump ships English, Ukrainian and Russian (`i18n/en.json`, `uk.json`, `ru.json`); any other language reads English.
 
-To add a language, copy `i18n/en.json` to `i18n/<code>.json`, with the code Omarchy uses for it (`$OMARCHY_PATH/default/i18n/locales.json` lists them, `pt-BR` for example), and translate the values. Keep the `%1` holes. An entry with `one` and `other` counts something: give it the plural forms your language has (`one`, `few`, `many`, `other` in Ukrainian). A string your file lacks reads English, so a file can be partial. Nothing else needs changing; `tests/run.sh model` checks the file against English.
+To add a language, copy `i18n/en.json` to `i18n/<code>.json`, with the code Omarchy uses for it (`$OMARCHY_PATH/default/i18n/locales.json` lists them, `pt-BR` for example), and translate the values. Keep the `%1` holes. An entry with `one` and `other` counts something: give it the plural forms your language has (`one`, `few`, `many`, `other` in Ukrainian). Nothing else needs changing. A string a file lacks reads English, so a file of your own can be partial; one sent to this repo needs every key, since `tests/run.sh model` checks each shipped file against English.
 
 What stays English on purpose: everything `bin/omabump-install` and `bin/omabump-check` print in a terminal, like pacman's own output; the English fields of status.json; the errors a check reports (after "Check failed:" on a row, or under the header), which are diagnostics; text from outside (a feed's or curl's error, a vendor's self-update hint, `updateBlocked` in apps.json); the settings labels in `manifest.json`, which Omarchy's bar settings show as written; and product and package names. On Omarchy before 4.5.0, which has no translation support for plugins, the panel is English.
 
@@ -244,7 +279,7 @@ rm -rf ~/.config/omarchy/omabump   # only if you created overrides
 sudo rm -rf /var/cache/omabump     # the staging directory: empty unless a staged package failed its check or a stopped run left one (in a run.* directory, or directly in it from 0.3.6 and older)
 ```
 
-Packages Omabump installed stay installed; pacman manages them like any other. Build dependencies that Build now's `makepkg -s` installed stay too, marked as dependencies, also after a failed or declined build: `pacman -Qdtq` lists the ones nothing needs, and `sudo pacman -Rns $(pacman -Qdtq)` removes them (check the list first: it has every orphan, not only Omabump's).
+Packages Omabump installed stay installed; pacman manages them like any other. Build dependencies that Build now's `makepkg -s` installed stay too, marked as dependencies, also after a failed or declined build: `pacman -Qdtq` lists the packages nothing needs, every orphan and not only Omabump's; check the list, then remove the ones you want with `sudo pacman -Rns <package>...`.
 
 ## Internals
 
@@ -252,7 +287,7 @@ Packages Omabump installed stay installed; pacman manages them like any other. B
 
 ## Tested on
 
-Omarchy 4.0.0 r6692 (host and a lab VM), Quickshell 0.3.1, x86_64.
+Omarchy 4.6.0 with Quickshell 0.3.2 on x86_64, and an end-to-end lab VM that runs the plugin against a fake repo and vendor ([tests/e2e](tests/e2e/README.md)).
 
 ## License
 
