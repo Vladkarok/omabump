@@ -159,6 +159,9 @@ def _clone_lock(run):
         run.io.die("the omarchy-pkgs clone stayed locked")
     try:
         yield
+    except BaseException:
+        procs.ending()
+        raise
     finally:
         run.clone.drop_lock()
 
@@ -179,6 +182,9 @@ def _checkout(run, commit):
             run.io.die(f"could not check out omarchy-pkgs {commit[:12]}")
     try:
         yield
+    except BaseException:
+        procs.ending()
+        raise
     finally:
         if clone.git("checkout", "-q", "-f", "--detach", commit).rc == 0:
             clone.git("clean", "-qfdx", "--", f"pkgbuilds/{run.pkg}")
@@ -187,9 +193,9 @@ def _checkout(run, commit):
 @contextlib.contextmanager
 def _keyring(run, base, fprs):
     """The recipe's own keyring (signature.recipe_keyring) in the cache,
-    for the block; it goes after, as it does when it could not be made,
-    unless its directory could not be made: one of that name may be
-    another run's."""
+    for the block; it goes after, as it does when making it fails or is
+    stopped part way, unless its directory could not be made: one of that
+    name may be another run's."""
     os.makedirs(run.env.cache_dir, exist_ok=True)
     home = os.path.join(run.env.cache_dir, _name("gnupg."))
     try:
@@ -199,8 +205,15 @@ def _keyring(run, base, fprs):
     except KeyError_ as e:
         keyring_drop(home)
         run.io.refuse(str(e) or f"could not make the keyring for the {run.pkg} recipe; not building")
+    except BaseException:
+        procs.ending()
+        keyring_drop(home)
+        raise
     try:
         yield home
+    except BaseException:
+        procs.ending()
+        raise
     finally:
         keyring_drop(home)
 

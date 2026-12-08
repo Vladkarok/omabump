@@ -260,6 +260,20 @@ class Names(unittest.TestCase):
         self.assertEqual({p: text.home_path_ok(p) for p in paths}, paths)
 
 
+class HasFeed(unittest.TestCase):
+    def test_a_feed_object_with_a_wrong_field_is_still_a_feed(self):
+        """A repo row reads it, and reading it reports the field."""
+        app = apps.App.from_entry({"pkg": "a", "source": "repo", "feed": {"type": "github-release", "repo": 5}})
+        self.assertEqual((app.has_feed, app.feed.error), (True, "the feed's repo in apps.json is not a string"))
+        with self.assertRaises(feeds.FeedError) as e:
+            feeds.feed_version(app, feeds.Net("x86_64"))
+        self.assertEqual(str(e.exception), "the feed's repo in apps.json is not a string")
+
+    def test_no_feed_or_one_that_is_no_object(self):
+        for feed in (None, "x", [], False):
+            self.assertFalse(apps.App.from_entry({"pkg": "a", "source": "repo", "feed": feed}).has_feed, feed)
+
+
 class SelfUpdateText(unittest.TestCase):
     """What a copy that updates itself says to do."""
 

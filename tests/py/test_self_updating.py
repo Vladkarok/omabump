@@ -227,6 +227,10 @@ class InstalledApp(Home):
     def test_its_package_wins(self):
         self.assertEqual(self.of(make_app(AI_APP), {"x": "1.0-1"}), ("x", "1.0-1"))
 
+    def test_an_empty_installed_list_names_no_package(self):
+        app = make_app({**AI_APP, "installed": []})
+        self.assertEqual(self.of(app, {"x": "1.0-1"}), ("~/apps/X.AppImage", "0.1.0"))
+
     def test_no_package_and_no_app_image_not_installed(self):
         self.assertIsNone(Packages(self.path("no-such-home")).of(make_app(AI_APP)))
 

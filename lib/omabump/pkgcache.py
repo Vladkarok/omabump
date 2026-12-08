@@ -105,5 +105,7 @@ class Leftovers:
         return self
 
     def __exit__(self, exc_type, exc, tb):
+        if exc_type is not None:
+            procs.ending()
         if exc_type is not None and self.left:
             self.io.err(f"omabump: the build and download files stay in {self.cache_dir}/{{build,packages,sources}}")

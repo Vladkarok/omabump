@@ -6,20 +6,25 @@ parsers; InstalledNow.why_not; the owners a built package may carry; and
 what the makepkg.conf a Build now writes makes of your PACMAN_AUTH, sourced
 by bash as makepkg sources it."""
 
+import contextlib
+import errno
 import io
 import os
 import shutil
+import signal
 import subprocess
+import sys
 import tarfile
 import tempfile
-import unittest
-
 import types
+import unittest
+from unittest import mock
 
 from omabump import procs, route_build, staging, switch
 from omabump.install import USAGE, parse_args
 from omabump.installed_now import InstalledNow
 from omabump.output import Output, Stop
+from omabump.signature import KeyError_, KeyringNotMade, recipe_keyring
 from omabump.switch import qi_names, srcinfo_values
 
 
@@ -243,7 +248,6 @@ class BuildKeyring(unittest.TestCase):
     def test_a_keyring_name_taken_is_not_this_runs(self):
         # Another run's keyring under the same name: refused as not made,
         # which tells Build now not to remove it on the way out.
-        from omabump.signature import KeyError_, KeyringNotMade, recipe_keyring
         with tempfile.TemporaryDirectory() as d:
             home = os.path.join(d, "gnupg.abcdef")
             os.mkdir(home, 0o700)
@@ -254,12 +258,20 @@ class BuildKeyring(unittest.TestCase):
             self.assertIsInstance(cm.exception, KeyError_)
             self.assertTrue(os.path.exists(os.path.join(home, "pubring.kbx")))
 
+    def test_a_keyring_stopped_part_way_goes(self):
+        def stopped(clone, rev, recipe, home, fprs):
+            os.mkdir(home, 0o700)
+            raise procs.Signalled(signal.SIGINT)
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(route_build, "recipe_keyring", stopped):
+            run = types.SimpleNamespace(env=types.SimpleNamespace(cache_dir=d), clone=None, pkg="app", io=Output())
+            with self.assertRaises(procs.Signalled), route_build._keyring(run, "0" * 40, []):
+                self.fail("the block ran without a keyring")
+            self.assertEqual(os.listdir(d), [])
+
 
 class HungUpTerminal(unittest.TestCase):
     def test_a_line_the_terminal_cannot_take_is_lost_and_the_run_goes_on(self):
-        import errno
-        import sys
-
         class Dead:
             def write(self, _):
                 raise OSError(errno.EIO, "Input/output error")
@@ -276,7 +288,6 @@ class HungUpTerminal(unittest.TestCase):
 
 class Usage(unittest.TestCase):
     def test_no_package_after_the_options(self):
-        import contextlib
         for argv in (["--prepare", "--switch"], [], ["--build", ""], ["--other", "x"]):
             err = io.StringIO()
             with contextlib.redirect_stderr(err), self.assertRaises(Stop) as cm:

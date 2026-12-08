@@ -357,7 +357,8 @@ class StagedCopy:
     goes with sudo -n; when root may still be at it (root), or sudo -n
     cannot (the terminal is gone, and with it the password sudo kept for
     it), it is recorded for the next Update to remove instead. The removal
-    and the record come first and the message last."""
+    comes first, then sudo -k (the credential sudo cached goes before
+    anything else runs), then the record, and the message last."""
 
     def __init__(self, run, path):
         self.run, self.path = run, path
@@ -392,22 +393,30 @@ class StagedCopy:
         return self
 
     def __exit__(self, exc_type, exc, tb):
-        if self.ours:
-            self._left_behind()
-
-    def _left_behind(self):
-        """The run ends with its copy (or its run directory) maybe still
-        there: removed with sudo -n, or recorded and named."""
+        if exc_type is None and not self.ours:
+            return
+        # The run ends here: an exception, or a copy still the run's.
         procs.ending()
-        run, copy = self.run, self.path
-        left = ""
+        left = self._unstage() if self.ours else ""
+        self.run.sudo.forget()
+        if left:
+            self._name_left(left)
+
+    def _unstage(self):
+        """The copy (or its run directory) maybe still there removed with
+        sudo -n: "" when it went or was never made, else the copy's path,
+        left behind."""
+        copy = self.path
         if os.path.exists(copy) or os.path.exists(_parent(copy)):
             if self.root_at == "pacman" or privileged.unstage_unattended(copy) != 0:
-                left = copy
+                return copy
         elif self.root_at == "sudo":
-            left = copy
-        if not left:
-            return
+            return copy
+        return ""
+
+    def _name_left(self, left):
+        """The copy left behind recorded for the next Update and named."""
+        run = self.run
         later = f" (the next Update of {run.label} removes it too)" if record_left(run, left) else ""
         cmd = unstage_cmd(left)
         if self.root_at == "pacman":

@@ -101,7 +101,8 @@ FEED_TEXT = ("type", "path", "pattern", "repo", "command", "package", "name")
 class Feed:
     """An entry's feed: where its newest version comes from. error says
     why the feed cannot be read at all (it is no object, or a field of it
-    is no string); the check reports it as the row's error."""
+    is no string); the check reports it as the row's error. is_object is
+    False for a feed that is no object."""
     type: str = ""
     url: str | dict = ""
     path: str = ""
@@ -111,13 +112,14 @@ class Feed:
     package: str = ""
     name: str = ""
     error: str = ""
+    is_object: bool = True
 
     @classmethod
     def from_json(cls, v):
         if v is None:
             return None
         if not isinstance(v, dict):
-            return cls(error="the feed in apps.json is not an object")
+            return cls(error="the feed in apps.json is not an object", is_object=False)
         fields = {}
         for key in FEED_TEXT:
             x = v.get(key)
@@ -167,15 +169,16 @@ def _text(e, key):
 @dataclasses.dataclass(frozen=True)
 class App:
     """One entry of the app table (docs/internals.md, apps.json fields).
-    installed and tools are the names as given; release_notes is None
-    when the entry names no link (a github-release feed's own is used)
-    and "" when it turns links off."""
+    installed and tools are the names as given, installed None when the
+    entry gives none (an empty list names no package, not pkg);
+    release_notes is None when the entry names no link (a github-release
+    feed's own is used) and "" when it turns links off."""
     pkg: str
     source: str
     label: str = ""
     section_given: str | None = None
     build: bool = False
-    installed: tuple = ()
+    installed: tuple | None = None
     tools: tuple = ()
     feed: Feed | None = None
     user_feed: bool = False
@@ -202,7 +205,7 @@ class App:
         return cls(
             pkg=pkg, source=e.get("source", ""), label=label if isinstance(label, str) else pkg,
             section_given=e.get("section") if e.get("section") in ("desktop", "cli") else None,
-            build=e.get("build") is True, installed=tuple(installed) if isinstance(installed, list) else (),
+            build=e.get("build") is True, installed=tuple(installed) if isinstance(installed, list) else None,
             tools=tuple(_flatten([tool])) if _given(tool) else (), feed=Feed.from_json(e.get("feed")),
             user_feed=user_feed, vendor_pkg=vendor if isinstance(vendor, (str, dict)) else "",
             checksum=Checksum.from_json(e.get("checksum")), update_blocked=_text(e, "updateBlocked").rstrip("\n"),
@@ -222,7 +225,9 @@ class App:
 
     @property
     def has_feed(self):
-        return self.feed is not None and not self.feed.error
+        """The entry gives a feed object. A field of it may still be wrong:
+        reading the feed reports that as the row's error."""
+        return self.feed is not None and self.feed.is_object
 
     def self_update_text(self, label):
         """What Updates itself says to do: selfUpdate, or open the app

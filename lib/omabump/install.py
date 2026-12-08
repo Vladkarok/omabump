@@ -134,6 +134,8 @@ class Sudo:
         return self
 
     def __exit__(self, exc_type, exc, tb):
+        if exc_type is not None:
+            procs.ending()
         self.forget()
 
 
@@ -174,7 +176,7 @@ class Run:
             table = apps_table(self.env.shipped_apps, self.env.user_apps, self.io.err)
             app = next((a for a in table if a.pkg == pkg), None)
             if app is None:
-                app = next((a for a in table if pkg in a.installed + a.tools), None)
+                app = next((a for a in table if pkg in (a.installed or ()) + a.tools), None)
             if app is None:
                 self.io.die(f"{pkg} is not in the app table")
         self.app = app

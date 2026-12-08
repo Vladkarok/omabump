@@ -163,7 +163,7 @@ class Installed:
         if app.npm_package:
             got = self.npm(app)
         if got is None:
-            got = self.package(app.installed or (app.pkg,))
+            got = self.package(app.installed if app.installed is not None else (app.pkg,))
         if got is None and app.app_image:
             got = self.appimage(app)
         return got

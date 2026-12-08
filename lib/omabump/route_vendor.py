@@ -139,16 +139,16 @@ def install(run):
         run.io.refuse(f"{latest} is older than the installed {run.installed_name} {run.installed}; nothing to do")
     file = f"{run.env.cache_dir}/packages/{name}"
     with pkgcache.Leftovers(run.io, run.env.cache_dir) as files:
-        ver = _download_and_install(run, url, file, latest, algo, want)
+        ver = _download_and_install(run, files, url, file, latest, algo, want)
         files.done()
     run.io.prepare_stop("Prepared: stopping before sudo.")
     return ver
 
 
-def _download_and_install(run, url, file, latest, algo, want):
+def _download_and_install(run, files, url, file, latest, algo, want):
     """The package at url into file, its digest, name and version checked,
     staged and installed; the full version installed. With --prepare it
-    stops before sudo."""
+    stops before sudo. files: the Leftovers block it downloads in."""
     pkg = run.pkg
     if os.path.isfile(file):
         run.io.out(f"Using the download from an earlier run: {file}")
@@ -160,6 +160,7 @@ def _download_and_install(run, url, file, latest, algo, want):
         got = ""
     if got != want:
         pkgcache.rm_f(file)
+        files.done()
         run.io.die(f"{algo} of the download is {got}, the vendor publishes {want}; removed the file, not installing")
     run.io.out(f"{algo} matches.")
     line = pkgcache.package_line(file)
