@@ -1,0 +1,71 @@
+{
+  "about": "pins.json follows master: the check fetches master's head (blob-less) instead of a pinned commit, reads the recipe there, and status.json says it follows",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "settings": {"showCli": false, "buildAhead": true},
+    "pins": {"omarchyPkgs": {"follow": "master"}},
+    "apps": [
+      {
+        "pkg": "ct-ahead",
+        "label": "CT Ahead",
+        "source": "repo",
+        "build": true,
+        "feed": {"type": "command", "command": "echo 2.0"}
+      }
+    ],
+    "installed": {"ct-ahead": "1.0-1"},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-ahead", "version": "1.0-1"}]
+    },
+    "files": {"$CACHE/omarchy-pkgs/.git": {"dir": true}},
+    "commands": {
+      "git": [
+        {
+          "glob": "-C $CACHE/omarchy-pkgs remote get-url origin",
+          "stdout": "https://github.com/omacom/omarchy-pkgs.git\n"
+        },
+        {
+          "args": "-C $CACHE/omarchy-pkgs fetch -q --filter=blob:none origin -- +refs/heads/master:refs/remotes/origin/master"
+        },
+        {
+          "args": "-C $CACHE/omarchy-pkgs rev-parse --verify -q refs/remotes/origin/master^{commit}",
+          "stdout": "4444444444444444444444444444444444444444\n"
+        },
+        {
+          "glob": "-C $CACHE/omarchy-pkgs ls-tree 4444444444444444444444444444444444444444 -- pkgbuilds/ct-ahead/PKGBUILD",
+          "stdout": "100644 blob 2222222222222222222222222222222222222222\tpkgbuilds/ct-ahead/PKGBUILD\n"
+        },
+        {
+          "glob": "-C $CACHE/omarchy-pkgs ls-tree 4444444444444444444444444444444444444444 -- pkgbuilds/ct-ahead/.omarchy/package.json",
+          "stdout": "100644 blob 3333333333333333333333333333333333333333\tpkgbuilds/ct-ahead/.omarchy/package.json\n"
+        },
+        {
+          "glob": "-C $CACHE/omarchy-pkgs show 4444444444444444444444444444444444444444:pkgbuilds/ct-ahead/.omarchy/package.json",
+          "stdout": "{\"upstream\": {\"type\": \"github\"}}\n"
+        },
+        {"glob": "-C $CACHE/omarchy-pkgs ls-tree *", "stdout": ""}
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {"q": ".omarchyPkgs.following", "equals": true},
+      {"q": ".omarchyPkgs.commit", "equals": "4444444444444444444444444444444444444444"},
+      {"q": ".omarchyPkgs.error", "equals": ""},
+      {"row": "ct-ahead", "fields": {"ahead": true, "buildable": true, "buildNote": ""}}
+    ],
+    "calls": [
+      {
+        "inOrder": [
+          "git * -C $CACHE/omarchy-pkgs fetch -q --filter=blob:none origin -- +refs/heads/master:refs/remotes/origin/master",
+          "git * -C $CACHE/omarchy-pkgs rev-parse --verify -q refs/remotes/origin/master^{commit}",
+          "git * -C $CACHE/omarchy-pkgs ls-tree 4444444444444444444444444444444444444444 -- pkgbuilds/ct-ahead/PKGBUILD"
+        ]
+      },
+      {"filter": "^git ", "hasNot": "* cat-file *"},
+      {"filter": "^git .* fetch ", "count": 1}
+    ]
+  }
+}
