@@ -6,6 +6,7 @@ self_git). tests/run.sh's Omabump's own row group."""
 import json
 import os
 import shutil
+import tempfile
 import signal
 import types
 import unittest
@@ -32,9 +33,11 @@ class Installed(unittest.TestCase):
         self.assertEqual(i.of(apps.SELF_APP), ("omabump", version))
 
     def test_a_manifest_without_a_version_is_not_installed(self):
-        for text in ('{"name": "x"}', '{"version": "1 0"}', "not json"):
-            with mock.patch.object(installed.jqlike, "read_file", return_value=text):
-                i = installed.Installed(types.SimpleNamespace(plugin_dir="/nonexistent", home="/nonexistent"), {})
+        for text in ('{"name": "x"}', '{"version": "1 0"}', '{"version": 1}', "not json"):
+            with tempfile.TemporaryDirectory() as d:
+                with open(os.path.join(d, "manifest.json"), "w") as f:
+                    f.write(text)
+                i = installed.Installed(types.SimpleNamespace(plugin_dir=d, home="/nonexistent"), {})
                 self.assertIsNone(i.of(apps.SELF_APP), text)
 
 

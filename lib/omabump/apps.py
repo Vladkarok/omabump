@@ -1,10 +1,18 @@
 """The app table: apps.json with the user's file merged over it, each
-entry held to the rules (apps_table), and the routes (route_table)."""
+entry held to the rules (entry_ok) and read into an App (apps_table), and
+the routes (ROUTES).
 
+An entry is checked once, as the merged JSON object, and then read into
+its model; the rest of the checker and the installer work on the App. A
+field set to null or false counts as not set, as it always has in
+apps.json."""
+
+import dataclasses
+import json
 import os
 
-from . import jqlike
-from .text import (home_path_ok, notes_ok, pkg_name_ok, tool_name_ok)
+from . import jsonio
+from .text import home_path_ok, notes_ok, pkg_name_ok, tool_name_ok
 
 APP_ENTRY_MAX = 65536
 
@@ -18,9 +26,6 @@ ROUTES = {
 }
 _FACTS = ("versions", "newest", "installed", "switch", "section", "build")
 FILE_SOURCES = ("repo", "vendor-pkg", "indicator", "mise")
-
-SELF_APP = {"pkg": "self:omabump", "label": "Omabump", "source": "self",
-            "feed": {"type": "github-release", "repo": "vladkarok/omabump"}}
 
 DROP_WHY = ("a pkg, installed or tool name with characters Omabump does not accept, an appImage or npmPackage "
             "that is not a ~/ path Omabump accepts, an updateBlocked or selfUpdate too long, a source other than "
@@ -44,72 +49,18 @@ def string_versions(source):
     return route(source, "versions", "exact")
 
 
-def route_section(obj):
-    """The section of a row or entry: the one it names, else its
+def row_section(row):
+    """The section of a status.json row: the one it names, else its
     source's, else desktop."""
-    s = obj.get("section")
+    s = row.get("section")
     if s in ("desktop", "cli", "plugin"):
         return s
-    src = obj.get("source")
-    if isinstance(src, str) and src in ROUTES:
-        return ROUTES[src][4]
-    return "desktop"
+    return route_fact(row.get("source"), "section") or "desktop"
 
 
-def route_rank(obj):
-    return {"desktop": 0, "cli": 1, "plugin": 2}[route_section(obj)]
-
-
-def build_allowed(app):
-    return route(app.get("source"), "build", "yes") and app.get("build") is True
-
-
-def has_feed(app):
-    return isinstance(app.get("feed"), dict)
-
-
-def entry_ok(e):
-    """jq_name_rules' entry_ok."""
-    pkg = e.get("pkg")
-    src = e.get("source")
-    pkg_ok = pkg_name_ok(pkg)
-    id_ok = pkg_ok or (isinstance(pkg, str) and pkg.startswith("mise:") and pkg_name_ok(pkg[5:]))
-    if not id_ok or not (pkg_ok or src == "mise"):
-        return False
-    if not (isinstance(src, str) and src in FILE_SOURCES):
-        return False
-    build = e.get("build")
-    if jqlike.truthy(build) and not isinstance(build, bool):
-        return False
-    section = e.get("section")
-    section = section if jqlike.truthy(section) else "cli"
-    if section not in ("desktop", "cli"):
-        return False
-    if src == "mise" and section != "cli":
-        return False
-    installed = e.get("installed")
-    installed = installed if jqlike.truthy(installed) else []
-    if not isinstance(installed, list) or not all(pkg_name_ok(x) for x in installed):
-        return False
-    tool = e.get("tool")
-    tools = _flatten([tool]) if jqlike.truthy(tool) else []
-    if not all(tool_name_ok(t) for t in tools):
-        return False
-    for key, limit in (("updateBlocked", 200), ("selfUpdate", 100)):
-        v = e.get(key)
-        v = v if jqlike.truthy(v) else ""
-        if not (isinstance(v, str) and len(v) <= limit):
-            return False
-    for key in ("appImage", "npmPackage"):
-        v = e.get(key)
-        v = v if jqlike.truthy(v) else ""
-        if v != "" and not (src != "mise" and home_path_ok(v)):
-            return False
-    notes = e.get("releaseNotes")
-    notes = notes if jqlike.truthy(notes) else ""
-    if notes != "" and not notes_ok(notes):
-        return False
-    return True
+def _given(v):
+    """A field that is set: null and false count as not set."""
+    return v is not None and v is not False
 
 
 def _flatten(v):
@@ -122,77 +73,242 @@ def _flatten(v):
     return out
 
 
+def per_arch(value, arch):
+    """A value given per architecture: a string, or an object keyed by
+    `uname -m`; "" when there is none for this one."""
+    if isinstance(value, dict):
+        value = value.get(arch)
+    return value if isinstance(value, str) else ""
+
+
+# --- the model -----------------------------------------------------------------------
+
+
+FEED_TEXT = ("type", "path", "pattern", "repo", "command", "package", "name")
+
+
+@dataclasses.dataclass(frozen=True)
+class Feed:
+    """An entry's feed: where its newest version comes from. error says
+    why the feed cannot be read at all (it is no object, or a field of it
+    is no string); the check reports it as the row's error."""
+    type: str = ""
+    url: str | dict = ""
+    path: str = ""
+    pattern: str = ""
+    repo: str = ""
+    command: str = ""
+    package: str = ""
+    name: str = ""
+    error: str = ""
+
+    @classmethod
+    def from_json(cls, v):
+        if v is None:
+            return None
+        if not isinstance(v, dict):
+            return cls(error="the feed in apps.json is not an object")
+        fields = {}
+        for key in FEED_TEXT:
+            x = v.get(key)
+            if isinstance(x, str):
+                fields[key] = x
+            elif _given(x):
+                return cls(error=f"the feed's {key} in apps.json is not a string")
+        url = v.get("url")
+        return cls(url=url if isinstance(url, (str, dict)) else "", **fields)
+
+
+@dataclasses.dataclass(frozen=True)
+class Checksum:
+    """Where a vendor package's digest is published: the word apps.json
+    gives ("feed": beside the file in the feed's own document), or with
+    is_list a sha256sum-style list at url (per architecture)."""
+    word: str = ""
+    is_list: bool = False
+    url: str | dict = ""
+    algo: str = "sha256"
+    has_url: bool = False
+
+    @classmethod
+    def from_json(cls, v):
+        if isinstance(v, str):
+            return cls(word=v)
+        if isinstance(v, dict):
+            algo = v.get("algo")
+            if not _given(algo):
+                algo = "sha256"
+            elif not isinstance(algo, str):
+                algo = jsonio.compact(algo)
+            url = v.get("url")
+            return cls(is_list=True, url=url if isinstance(url, (str, dict)) else "", algo=algo, has_url="url" in v)
+        return None
+
+    @property
+    def declared(self):
+        return self.word == "feed" or (self.is_list and self.has_url)
+
+
+def _text(e, key):
+    v = e.get(key)
+    return v if isinstance(v, str) else ""
+
+
+@dataclasses.dataclass(frozen=True)
+class App:
+    """One entry of the app table (docs/internals.md, apps.json fields).
+    installed and tools are the names as given; release_notes is None
+    when the entry names no link (a github-release feed's own is used)
+    and "" when it turns links off."""
+    pkg: str
+    source: str
+    label: str = ""
+    section_given: str | None = None
+    build: bool = False
+    installed: tuple = ()
+    tools: tuple = ()
+    feed: Feed | None = None
+    user_feed: bool = False
+    vendor_pkg: str | dict = ""
+    checksum: Checksum | None = None
+    update_blocked: str = ""
+    self_update: str = ""
+    app_image: str = ""
+    npm_package: str = ""
+    release_notes: str | None = None
+    config_dir: str = ""
+    icon: str = ""
+    icon_light: str = ""
+
+    @classmethod
+    def from_entry(cls, e, user_feed=False):
+        """The App of an apps.json entry that entry_ok takes."""
+        label = e.get("label")
+        installed = e.get("installed")
+        tool = e.get("tool")
+        notes = e.get("releaseNotes")
+        vendor = e.get("vendorPkg")
+        pkg = e.get("pkg", "")
+        return cls(
+            pkg=pkg, source=e.get("source", ""), label=label if isinstance(label, str) else pkg,
+            section_given=e.get("section") if e.get("section") in ("desktop", "cli") else None,
+            build=e.get("build") is True, installed=tuple(installed) if isinstance(installed, list) else (),
+            tools=tuple(_flatten([tool])) if _given(tool) else (), feed=Feed.from_json(e.get("feed")),
+            user_feed=user_feed, vendor_pkg=vendor if isinstance(vendor, (str, dict)) else "",
+            checksum=Checksum.from_json(e.get("checksum")), update_blocked=_text(e, "updateBlocked").rstrip("\n"),
+            self_update=_text(e, "selfUpdate"), app_image=_text(e, "appImage"), npm_package=_text(e, "npmPackage"),
+            release_notes=notes if isinstance(notes, str) else None if notes is None else "",
+            config_dir=_text(e, "configDir"), icon=_text(e, "icon"), icon_light=_text(e, "iconLight"))
+
+    @property
+    def section(self):
+        """The section it names, else its route's."""
+        return self.section_given or route_fact(self.source, "section") or "desktop"
+
+    @property
+    def build_allowed(self):
+        """Build now may build its recipe."""
+        return route(self.source, "build", "yes") and self.build
+
+    @property
+    def has_feed(self):
+        return self.feed is not None and not self.feed.error
+
+    def self_update_text(self, label):
+        """What Updates itself says to do: selfUpdate, or open the app
+        (by the row's label)."""
+        return self.self_update or f"open {label} to update"
+
+
+SELF_APP = App(pkg="self:omabump", label="Omabump", source="self",
+               feed=Feed(type="github-release", repo="vladkarok/omabump"))
+
+
+# --- the rules and the table -------------------------------------------------------------
+
+
+def entry_ok(e):
+    """The rules an entry is held to, on the merged JSON object."""
+    pkg = e.get("pkg")
+    src = e.get("source")
+    pkg_ok = pkg_name_ok(pkg)
+    id_ok = pkg_ok or (isinstance(pkg, str) and pkg.startswith("mise:") and pkg_name_ok(pkg[5:]))
+    if not id_ok or not (pkg_ok or src == "mise"):
+        return False
+    if not (isinstance(src, str) and src in FILE_SOURCES):
+        return False
+    build = e.get("build")
+    if _given(build) and not isinstance(build, bool):
+        return False
+    section = e.get("section") if _given(e.get("section")) else "cli"
+    if section not in ("desktop", "cli"):
+        return False
+    if src == "mise" and section != "cli":
+        return False
+    installed = e.get("installed") if _given(e.get("installed")) else []
+    if not isinstance(installed, list) or not all(pkg_name_ok(x) for x in installed):
+        return False
+    tool = e.get("tool")
+    if not all(tool_name_ok(t) for t in (_flatten([tool]) if _given(tool) else [])):
+        return False
+    for key, limit in (("updateBlocked", 200), ("selfUpdate", 100)):
+        v = e.get(key) if _given(e.get(key)) else ""
+        if not (isinstance(v, str) and len(v) <= limit):
+            return False
+    for key in ("appImage", "npmPackage"):
+        v = e.get(key) if _given(e.get(key)) else ""
+        if v != "" and not (src != "mise" and home_path_ok(v)):
+            return False
+    notes = e.get("releaseNotes") if _given(e.get("releaseNotes")) else ""
+    return notes == "" or notes_ok(notes)
+
+
+def _size(e):
+    return len(json.dumps(e, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "surrogatepass"))
+
+
 def user_apps_ok(path, err):
     """The user's apps.json as a list when it is one JSON array, else None
     (with a line on err when the file is there)."""
     if not os.path.isfile(path):
         return None
     try:
-        docs = jqlike.loads_all(jqlike.read_file(path) or "")
-    except jqlike.JqError:
-        docs = []
-    if len(docs) == 1 and isinstance(docs[0], list):
-        return docs[0]
+        doc = jsonio.read(path)
+    except jsonio.JsonError:
+        doc = None
+    if isinstance(doc, list):
+        return doc
     err(f"ignoring {path}: not a JSON array")
     return None
 
 
 def apps_table(shipped_path, user_path, err):
-    """The app table, or [] when the shipped file cannot be read. Each
-    entry the rules refuse is named on err."""
+    """The app table, a list of App, or [] when the shipped file cannot be
+    read. The user's entries are merged over the shipped ones by pkg, field
+    by field. Each entry the rules refuse is named on err."""
     user = user_apps_ok(user_path, err)
     try:
-        shipped = jqlike.loads_one(jqlike.read_file(shipped_path) or "")
-    except jqlike.JqError:
+        shipped = jsonio.read(shipped_path)
+    except jsonio.JsonError:
         return []
-    if isinstance(shipped, dict):
-        shipped = list(shipped.values())
     if not isinstance(shipped, list):
         return []
-    merged = []
-    for a in shipped:
-        if isinstance(a, dict):
-            a = dict(a)
-            a.pop("_userFeed", None)
-            merged.append(a)
-    for a in (user or []):
-        if isinstance(a, dict):
-            a = dict(a)
-            a.pop("_userFeed", None)
-            if "feed" in a:
-                a["_userFeed"] = True
-            merged.append(a)
-    order, by = [], {}
-    for a in merged:
-        pkg = a.get("pkg")
-        if not isinstance(pkg, str):
+    by = {}
+    user_feed = set()
+    for e, mine in [(e, False) for e in shipped] + [(e, True) for e in user or []]:
+        if not isinstance(e, dict) or not isinstance(e.get("pkg"), str):
             continue
-        if pkg in by:
-            by[pkg] = {**by[pkg], **a}
-        else:
-            order.append(pkg)
-            by[pkg] = a
-    table = [by[p] for p in order if by[p].get("disabled") is not True]
+        by[e["pkg"]] = {**by.get(e["pkg"], {}), **e}
+        if mine and "feed" in e:
+            user_feed.add(e["pkg"])
     out = []
-    for e in table:
+    for pkg, e in by.items():
+        if e.get("disabled") is True:
+            continue
         if not entry_ok(e):
-            err(f"ignoring app {jqlike.dumps(e.get('pkg'))}: {DROP_WHY}")
-        elif jqlike.utf8len(e) > APP_ENTRY_MAX:
-            err(f"ignoring app {jqlike.dumps(e.get('pkg'))}: its entry is larger than {APP_ENTRY_MAX} bytes")
+            err(f"ignoring app {jsonio.compact(pkg)}: {DROP_WHY}")
+        elif _size(e) > APP_ENTRY_MAX:
+            err(f"ignoring app {jsonio.compact(pkg)}: its entry is larger than {APP_ENTRY_MAX} bytes")
         else:
-            out.append(e)
+            out.append(App.from_entry(e, pkg in user_feed))
     return out
-
-
-def app_label(app):
-    """`.label // .pkg` as jq -r prints it, trailing newlines dropped."""
-    v = app.get("label")
-    if not jqlike.truthy(v):
-        v = app.get("pkg")
-    return jqlike.subst(jqlike.raw(v))
-
-
-def self_update_text(app, label):
-    t = app.get("selfUpdate")
-    t = t if isinstance(t, str) else ""
-    return t if t else f"open {label} to update"

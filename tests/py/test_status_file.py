@@ -1,5 +1,5 @@
 """omabump.state: status.json written, read and checked in one place
-(status_load, status_row, row_unread, the two writers), and the field the
+(status_load, Status, the two writers), and the field the
 installer reads of it (status_field, install.Run.panel_row). tests/run.sh's
 status.json group; tests/py/test_rules_state.py holds row_order,
 check_failed and run_recent."""
@@ -10,7 +10,7 @@ import types
 import unittest
 
 from omabump import install, state
-from unit_helpers import Scratch
+from unit_helpers import Scratch, make_app
 
 ST_OK = {"schemaVersion": 1, "apps": [{"pkg": "a", "latest": "1"}, {"pkg": "b"}]}
 
@@ -19,7 +19,7 @@ class Load(Scratch):
     def load(self, text, finished=False):
         path = self.put("status.json", text)
         doc = state.status_load(path, finished)
-        return None if doc is None else doc["apps"]
+        return None if doc is None else doc.apps
 
     def test_a_file_of_schema_version_1(self):
         self.assertEqual(self.load(json.dumps(ST_OK)), ST_OK["apps"])
@@ -36,17 +36,24 @@ class Load(Scratch):
         self.assertIsNone(self.load(text, finished=True))
         self.assertEqual(self.load('{"schemaVersion": 1, "checking": false, "apps": []}', finished=True), [])
 
-    def test_status_row(self):
-        self.assertEqual(state.status_row(ST_OK, "a"), {"pkg": "a", "latest": "1"})
-        self.assertEqual(state.status_row(ST_OK, "c"), {})
-        self.assertEqual(state.status_row(ST_OK, "a").get("latest"), "1")
-        self.assertEqual(state.status_row(ST_OK, "b").get("latest") or "", "")
-        self.assertEqual(state.status_row(None, "a"), {})
+    def test_a_row_by_its_pkg(self):
+        status = state.Status.from_json(ST_OK)
+        self.assertEqual(status.row("a"), {"pkg": "a", "latest": "1"})
+        self.assertEqual(status.row("c"), {})
+        self.assertEqual(state.row_text(status.row("b"), "latest"), "")
 
-    def test_row_unread_from_its_field(self):
-        self.assertTrue(state.row_unread({"unread": True, "note": "y"}))
-        self.assertFalse(state.row_unread({"unread": False, "unchecked": True, "note": "Not checked yet"}))
-        self.assertFalse(state.row_unread({"unread": False}))
+    def test_the_fields_read_back_as_written(self):
+        doc = {"schemaVersion": 1, "checkedAt": "c", "checking": False, "startedAt": "s", "inventoryAt": "i",
+               "runError": "", "retry": True, "omarchyPkgs": {"commit": "abc", "following": True, "error": "",
+                                                              "note": "n", "noteParts": [{"key": "k", "args": []}]},
+               "miseError": "m", "apps": [{"pkg": "a"}]}
+        self.assertEqual(state.Status.from_json(doc).to_json(), doc)
+
+    def test_a_field_of_another_type_reads_as_not_set(self):
+        status = state.Status.from_json({"schemaVersion": 1, "checkedAt": 5, "retry": "yes", "runError": None,
+                                         "omarchyPkgs": [], "apps": []})
+        self.assertEqual((status.checked_at, status.retry, status.run_error, status.omarchy_pkgs),
+                         ("", False, "", state.OmarchyPkgs()))
 
 
 class Field(Scratch):
@@ -75,15 +82,15 @@ class Field(Scratch):
 
 
 class Write(Scratch):
-    PREV = {"schemaVersion": 1, "inventoryAt": "then",
-            "apps": [{"pkg": "mise:m", "source": "mise"}, {"pkg": "x", "source": "repo"}]}
+    PREV = state.Status(inventory_at="then",
+                        apps=[{"pkg": "mise:m", "source": "mise"}, {"pkg": "x", "source": "repo"}])
 
-    def write(self, final):
+    def write(self, phase):
         path = self.path("status.json")
         ok = state.write_check(path, self.dir, [{"pkg": "self:omabump", "source": "self"}, {"pkg": "y", "source": "repo"}],
-                               final=final, at="at", started="started", retry=1, run_error="", commit="commit",
-                               pkgs_error="", pkgs_note="", mise_error="", previous=self.PREV,
-                               order=["x", "y", "mise:m"], pkgs_note_parts=[], following=False)
+                               phase=phase, at="at", started="started", retry=True, run_error="",
+                               pkgs=state.OmarchyPkgs(commit="commit"), mise_error="", previous=self.PREV,
+                               order=["x", "y", "mise:m"])
         self.assertTrue(ok)
         with open(path) as f:
             d = json.load(f)
@@ -91,24 +98,23 @@ class Write(Scratch):
                 [a["pkg"] + ("*" if a.get("checking") else "") for a in d["apps"]]]
 
     def test_while_checking_the_last_rows_not_read_yet_stay_marked(self):
-        self.assertEqual(self.write(0), [1, True, "then", True, "commit", ["x*", "y", "mise:m*", "self:omabump"]])
+        self.assertEqual(self.write(state.RUNNING), [1, True, "then", True, "commit", ["x*", "y", "mise:m*", "self:omabump"]])
 
     def test_the_final_write_has_the_runs_rows_alone_read_now(self):
-        self.assertEqual(self.write(1), [1, False, "started", True, "commit", ["y", "self:omabump"]])
+        self.assertEqual(self.write(state.DONE), [1, False, "started", True, "commit", ["y", "self:omabump"]])
         self.assertIsNotNone(state.status_load(self.path("status.json"), finished=True))
         self.assertEqual(sorted(os.listdir(self.dir)), ["status.json"])
 
     def test_a_run_that_stopped_early_keeps_the_last_rows_unmarked(self):
-        got = self.write(2)
+        got = self.write(state.STOPPED)
         self.assertEqual((got[1], got[2], got[5]), (False, "then", ["x", "y", "mise:m", "self:omabump"]))
 
     def test_the_local_refresh_rows_changed_dropped_and_added_icons_from_the_table(self):
         path = self.path("status.json")
-        prev = {"schemaVersion": 1, "checkedAt": "c", "inventoryAt": "then",
-                "apps": [{"pkg": "x", "v": 1, "icon": "old"}, {"pkg": "z", "v": 1}]}
-        table = [{"pkg": "x", "icon": "new"}, {"pkg": "w"}, {"pkg": "z"}]
-        self.assertTrue(state.write_local(path, self.dir, prev, table, [{"pkg": "w", "v": 3}, {"pkg": "z", "_drop": True}],
-                                          "now"))
+        prev = state.Status(checked_at="c", inventory_at="then",
+                            apps=[{"pkg": "x", "v": 1, "icon": "old"}, {"pkg": "z", "v": 1}])
+        table = [make_app(e) for e in ({"pkg": "x", "icon": "new"}, {"pkg": "w"}, {"pkg": "z"})]
+        self.assertTrue(state.write_local(path, self.dir, prev, table, {"w": {"pkg": "w", "v": 3}, "z": None}, "now"))
         with open(path) as f:
             d = json.load(f)
         self.assertEqual([d["checkedAt"], d["inventoryAt"], d["apps"]],
@@ -117,7 +123,7 @@ class Write(Scratch):
 
     def test_a_write_that_cannot_rename_fails_and_leaves_nothing(self):
         os.mkdir(self.path("status.json"))
-        self.assertFalse(state.write_local(self.path("status.json"), self.dir, {"apps": []}, [], [], "now"))
+        self.assertFalse(state.write_local(self.path("status.json"), self.dir, state.Status(), [], {}, "now"))
         self.assertEqual(sorted(os.listdir(self.dir)), ["status.json"])
 
 

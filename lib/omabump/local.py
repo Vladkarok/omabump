@@ -3,10 +3,11 @@ else, without the network (local_refresh and local_row in
 bin/omabump-check)."""
 
 import os
+import shutil
 import time
 
-from . import jqlike, state
-from .apps import SELF_APP, app_label, apps_table, build_allowed, route, route_section
+from . import state
+from .apps import SELF_APP, apps_table, route
 from .i18n import NOT_CHECKED, parts_cat
 from .installed import Installed
 from .mise import Mise
@@ -14,11 +15,6 @@ from .pkgs import missing_tools, repo_missing
 from .rules import (Row, apply_blocked, build_why, repo_derive, row_json, row_past, row_newer, row_quiet,
                     row_switchable, self_row, skip_ended, update_blocked)
 from .text import clean_text
-
-
-def _t(v):
-    """A field as text: `.x // "" | tostring`, its first line."""
-    return jqlike.tostring(v if jqlike.truthy(v) else "").split("\n", 1)[0]
 
 
 def _parts(v):
@@ -53,25 +49,22 @@ def local_refresh(c):
         busy()
     installed = Installed(env, mise.ls)
     lr = LocalRows(c)
-    changes = []
+    changes = {}
     need_full = False
     for app in table + [SELF_APP]:
-        if not c.with_cli and route_section(app) == "cli":
+        if not c.with_cli and app.section == "cli":
             continue
-        pkg, source = app.get("pkg"), app.get("source")
+        pkg, source = app.pkg, app.source
         if source == "mise" and not (c.with_cli and not mise.inventory_error):
             continue
         got = installed.of(app)
         if got is None:
-            changes.append({"pkg": pkg, "_drop": True})
+            changes[pkg] = None
             continue
-        prev = state.status_row(previous, pkg)
         name, inst = clean_text(got[0]), clean_text(got[1])
-        row, why = lr.row(app, pkg, source if isinstance(source, str) else "", prev, name, inst)
+        row, why = lr.row(app, pkg, source, previous.row(pkg), name, inst)
         if row is not None:
-            row = dict(row)
-            row["skipEnded"] = skip_ended(c.settings, row)
-            changes.append(row)
+            changes[pkg] = {**row, "skipEnded": skip_ended(c.settings, row)}
         if why:
             err(f"omabump-check: {why}; a full check is needed")
             need_full = True
@@ -87,7 +80,6 @@ class LocalRows:
         self.c = c
         self._missing = None
         self._repo_missing = None
-        self.have_7z = c.have_7z if hasattr(c, "have_7z") else None
 
     def missing(self):
         if self._missing is None:
@@ -96,11 +88,10 @@ class LocalRows:
 
     def row(self, app, pkg, source, prev, name, installed):
         """(row or None, why)."""
-        import shutil
         have_7z = (lambda: shutil.which("7z") is not None)
         settings = self.c.settings
         self_ = name.startswith("~/")
-        label = app_label(app)
+        label = app.label
         if prev == {}:
             r = Row(pkg, source, app, label)
             r.installed_name, r.installed = name, installed
@@ -112,24 +103,21 @@ class LocalRows:
             why = f"{pkg}{' ' + installed if installed else ''} is installed since the last check"
             return row_json(r), why
 
-        p_source = _t(prev.get("source"))
-        p_name = _t(prev.get("installedName"))
-        p_installed = _t(prev.get("installed"))
-        p_latest = _t(prev.get("latest"))
-        p_from = _t(prev.get("versionFrom"))
+        p_source = state.row_text(prev, "source")
+        p_name = state.row_text(prev, "installedName")
+        p_installed = state.row_text(prev, "installed")
+        p_latest = state.row_text(prev, "latest")
+        p_from = state.row_text(prev, "versionFrom")
         p_installable = prev.get("installable") is True
         p_unchecked = prev.get("unchecked") is True
         p_self = prev.get("selfUpdating") is True
-        p_unread = state.row_unread(prev)
-        p_repo = _t(prev.get("repoVersion"))
-        vendor = prev.get("vendorVersion")
-        if not jqlike.truthy(vendor):
-            vendor = prev.get("latest") if prev.get("versionFrom") == "feed" else ""
-        p_vendor = jqlike.tostring(vendor).split("\n", 1)[0]
-        p_note = _t(prev.get("note"))
+        p_unread = prev.get("unread") is True
+        p_repo = state.row_text(prev, "repoVersion")
+        p_vendor = state.row_vendor(prev)
+        p_note = state.row_text(prev, "note")
         p_ahead = prev.get("ahead") is True
-        p_build_note = _t(prev.get("buildNote"))
-        p_build_from = _t(prev.get("buildNoteFrom"))
+        p_build_note = state.row_text(prev, "buildNote")
+        p_build_from = state.row_text(prev, "buildNoteFrom")
         p_note_parts = _parts(prev.get("noteParts"))
         p_build_note_parts = _parts(prev.get("buildNoteParts"))
         p_repo_failed = prev.get("repoFailed") is True
@@ -202,7 +190,7 @@ class LocalRows:
             if p_build_from == "recipe":
                 recipe_why, recipe_parts = p_build_note, p_build_note_parts
             line, parts = self.missing()
-            build_why(r, build_allowed(app), r.blocked, line, recipe_why, parts, recipe_parts)
+            build_why(r, app.build_allowed, r.blocked, line, recipe_why, parts, recipe_parts)
             repo_derive(r, "")
             switchable = row_switchable(source, name, pkg, r.route_ok, r.update, r.installable, r.repo_version,
                                         installed)

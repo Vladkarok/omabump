@@ -10,7 +10,7 @@ import os
 import re
 import shutil
 
-from . import jqlike, procs
+from . import jsonio, procs
 from .feeds import GITHUB_API_RESERVE
 from .i18n import part
 from .text import SPACE
@@ -48,73 +48,57 @@ def err_line(text):
 def active(app, ls):
     """The key a mise row resolves to and its version: the first of its
     tool names mise has installed and active, or None."""
-    tool = app.get("tool")
-    tools = []
-
-    def flat(v):
-        for x in v:
-            if isinstance(x, list):
-                flat(x)
-            else:
-                tools.append(x)
-    if jqlike.truthy(tool):
-        flat([tool])
-    for t in tools:
-        if not isinstance(t, str):
-            continue
-        entries = ls.get(t) if isinstance(ls, dict) else None
-        if not jqlike.truthy(entries):
-            entries = []
-        if isinstance(entries, list):
-            items = entries
-        elif isinstance(entries, dict):
-            items = list(entries.values())
-        else:
-            items = []
-        for e in items:
+    for t in app.tools:
+        entries = ls.get(t)
+        if isinstance(entries, dict):
+            entries = list(entries.values())
+        for e in entries if isinstance(entries, list) else []:
             if isinstance(e, dict) and e.get("active") is True and e.get("installed") is not False:
-                return t, jqlike.tostring(e.get("version"))
+                return t, _scalar(e.get("version"))
     return None
 
 
+def _scalar(v):
+    """A string or number mise gave, as text; "" for anything else."""
+    if isinstance(v, str):
+        return v
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return str(v)
+    return ""
+
+
+def _json(text):
+    """mise's JSON answer, None when it is not JSON."""
+    try:
+        return jsonio.loads(text)
+    except jsonio.JsonError:
+        return None
+
+
 def outdated_table(text):
-    """mise_outdated_table: each entry's string or number fields without
+    """mise outdated's answer: each entry's string or number fields without
     control characters, as text; an entry that is no object {"odd": true}.
     None when the answer is not an object (or not JSON)."""
-    try:
-        docs = jqlike.loads_all(text)
-    except jqlike.JqError:
+    doc = _json(text)
+    if not isinstance(doc, dict):
         return None
-    if not docs:
-        return None
-    out = None
-    for doc in docs:
-        if not isinstance(doc, dict):
-            return None
-        t = {}
-        for k, v in doc.items():
-            if isinstance(v, dict):
-                e = {}
-                for fk, fv in v.items():
-                    if isinstance(fv, str) or jqlike.is_number(fv):
-                        s = jqlike.tostring(fv)
-                        if all(ord(c) >= 32 and ord(c) != 127 for c in s):
-                            e[fk] = s
-                t[k] = e
-            else:
-                t[k] = {"odd": True}
-        out = t if out is None else out
-    return out
+    t = {}
+    for k, v in doc.items():
+        if isinstance(v, dict):
+            e = {}
+            for fk, fv in v.items():
+                s = _scalar(fv) if isinstance(fv, (str, int, float)) and not isinstance(fv, bool) else None
+                if s is not None and all(ord(c) >= 32 and ord(c) != 127 for c in s):
+                    e[fk] = s
+            t[k] = e
+        else:
+            t[k] = {"odd": True}
+    return t
 
 
 def field(table, key, name):
-    e = table.get(key) if isinstance(table, dict) else None
-    if not isinstance(e, dict):
-        return ""
-    v = e.get(name)
-    if isinstance(v, str) or jqlike.is_number(v):
-        return jqlike.tostring(v)
-    return ""
+    e = table.get(key)
+    return e.get(name, "") if isinstance(e, dict) else ""
 
 
 def entry_ok(table, key):
@@ -199,15 +183,7 @@ class Mise:
         self.user_backends = self.user_tools = ""
         self.user_host, self.user_github_auth, self.user_gh_tokens = True, False, True
         r = self.run("settings", "ls", "--all", "--json")
-        if r.rc != 0:
-            return
-        try:
-            docs = jqlike.loads_all(r.text)
-        except jqlike.JqError:
-            return
-        if not docs:
-            return
-        d = docs[0]
+        d = _json(r.text) if r.rc == 0 else None
         if not isinstance(d, dict):
             return
 
@@ -248,32 +224,17 @@ class Mise:
     def inventory(self):
         self.inventory_error = ""
         r = self.run("ls", "--json", offline=True)
-        ls = None
-        if r.rc == 0:
-            try:
-                docs = jqlike.loads_all(r.text)
-            except jqlike.JqError:
-                docs = []
-            if docs:
-                ls = docs[0] if isinstance(docs[0], dict) else {}
+        ls = _json(r.text) if r.rc == 0 else None
         if ls is None:
             self.ls = {}
             self.inventory_error = f"mise ls failed: {err_line(r.etext)}"
         else:
-            self.ls = ls
+            self.ls = ls if isinstance(ls, dict) else {}
 
     def unused_load(self):
         self.unused_tools = ""
         r = self.run("config", "ls", "--json", offline=True)
-        if r.rc != 0:
-            return
-        try:
-            config = jqlike.loads_all(r.text)
-        except jqlike.JqError:
-            return
-        if not config:
-            return
-        config = config[0]
+        config = _json(r.text) if r.rc == 0 else None
         tools = set()
         items = config if isinstance(config, list) else list(config.values()) if isinstance(config, dict) else []
         for c in items:
@@ -310,13 +271,7 @@ class Mise:
         self.backend_error = ""
         self.safe = {}
         out = self.backend_ls(*SAFE_BACKENDS)
-        doc = None
-        if out is not None:
-            try:
-                docs = jqlike.loads_all(out)
-                doc = docs[0] if docs else None
-            except jqlike.JqError:
-                doc = None
+        doc = _json(out) if out is not None else None
         if isinstance(doc, dict):
             self.safe = {k: True for k in doc}
         else:
@@ -326,7 +281,7 @@ class Mise:
         self.query = []
         keys = set()
         for app in table:
-            if app.get("source") != "mise":
+            if app.source != "mise":
                 continue
             a = active(app, self.ls)
             if a and a[0] in self.safe:
@@ -378,16 +333,8 @@ class Mise:
         if self.github_token():
             return
         out = self.backend_ls("aqua", "github", "ubi")
-        keys = None
-        if out is not None:
-            try:
-                docs = jqlike.loads_all(out)
-                if docs and all(isinstance(d, dict) for d in docs):
-                    keys = [k for d in docs for k in sorted(d)]
-            except jqlike.JqError:
-                keys = None
-        if keys is None:
-            keys = list(self.query)
+        doc = _json(out) if out is not None else None
+        keys = sorted(doc) if isinstance(doc, dict) else list(self.query)
         gh = [k for k in self.query if k in keys]
         rest = [k for k in self.query if k not in keys]
         if not gh:

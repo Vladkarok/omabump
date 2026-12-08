@@ -61,8 +61,8 @@ import sys
 import time
 import traceback
 
-from . import jqlike, privileged, procs, staging, state
-from .apps import SELF_APP, app_label, apps_table, build_allowed, route, self_update_text, string_versions
+from . import privileged, procs, staging, state
+from .apps import SELF_APP, apps_table, route, string_versions
 from .env import PLUGIN_ID, Env
 from .feeds import Net
 from .installed import Installed
@@ -202,22 +202,22 @@ class Run:
         """The app's entry: Omabump's own row, or the table's, found by its
         pkg, or an installed or tool name (z-code-bin finds ZCode)."""
         if self.pkg == SELF_PKG:
-            app = dict(SELF_APP)
+            app = SELF_APP
         else:
             table = apps_table(self.env.shipped_apps, self.env.user_apps, self.err)
-            app = next((a for a in table if a.get("pkg") == self.pkg), None)
+            app = next((a for a in table if a.pkg == self.pkg), None)
             if app is None:
-                app = next((a for a in table if self.pkg in _other_names(a)), None)
+                app = next((a for a in table if self.pkg in a.installed + a.tools), None)
             if app is None:
                 self.die(f"{self.pkg} is not in the app table")
         self.app = app
-        self.pkg = app.get("pkg")
+        self.pkg = app.pkg
         # The name becomes a lock file name and reaches pacman and git.
         if not app_id_ok(self.pkg):
             self.die(f"'{self.pkg}' is not a package name Omabump accepts")
         # A label may come from your apps.json: shown on one line,
         # terminal-safe.
-        self.label = one_line(app_label(app) + "\n")
+        self.label = one_line(app.label)
         # The staged copies stopped runs left, one record per app: only a
         # run holding the app's lock reads or writes it.
         self.staged_left = f"{self.env.cache_dir}/staged-left/{self.pkg}"
@@ -286,8 +286,7 @@ class Run:
         """What is installed for the app now: its source, the name it is
         installed under (a package, a mise tool, a self-updating copy's
         path) and the version, both "" when nothing is."""
-        source = self.app.get("source")
-        source = source if isinstance(source, str) else ""
+        source = self.app.source
         ls = {}
         if source == "mise":
             self.mise = Mise(self.env, self.net)
@@ -308,12 +307,12 @@ class Run:
         """An app installed as a copy that updates itself: nothing here may
         stage, build or call sudo for it."""
         a = self.app
-        if not (jqlike.truthy(a.get("appImage")) or jqlike.truthy(a.get("npmPackage"))):
+        if not (a.app_image or a.npm_package):
             return ""
         got = AskedNow(self.env, {}).of(a)
         if got is None or not got[0].startswith("~/"):
             return ""
-        how = one_line(self_update_text(a, self.label) + "\n")
+        how = one_line(a.self_update or f"open {self.label} to update")
         return f"{self.label} updates itself: {how} (it is installed as {got[0]}, which Omabump does not replace)"
 
     def refusal_route(self):
@@ -329,10 +328,10 @@ class Run:
                     "name itself, as Update does")
         if self.switch and (not self.installed_name or self.installed_name == pkg):
             return f"{label} is not installed under another name; nothing to switch"
-        if self.build and not build_allowed(self.app):
+        if self.build and not self.app.build_allowed:
             return (f"Build now is not available for {label}: Omabump does not build its recipe (its apps.json entry "
                     "has no \"build\": true). Update installs it once Omarchy's repo has it")
-        if self.build and self.settings.build_ahead != "true":
+        if self.build and self.settings.build_ahead is not True:
             return (f"Build now is off. It builds {label} on this machine from Omarchy's own recipe, before Omarchy's "
                     "repo has the release: it takes minutes, runs Omarchy's build recipe as you, and the package is "
                     f"not signed by Omarchy. Turn it on with: omarchy bar set {PLUGIN_ID} buildAhead true --json (or "
@@ -355,7 +354,7 @@ class Run:
             r = procs.run(["pacman", "-Q", "--", name], capture_err=False)
             if r.rc != 0:
                 continue
-            line = jqlike.subst(r.text)
+            line = r.text.rstrip("\n")
             if line.split(" ", 1)[0] == name:
                 return line
         return None
@@ -406,10 +405,10 @@ class Run:
     def panel_row(self, field):
         """The field of this app's row in the last check's status.json, on
         one line; true or false for a flag; "" when there is none."""
-        doc = state.status_load(self.env.status_file)
-        if doc is None:
+        status = state.status_load(self.env.status_file)
+        if status is None:
             return ""
-        v = state.status_row(doc, self.pkg).get(field)
+        v = status.row(self.pkg).get(field)
         if isinstance(v, bool):
             v = "true" if v else "false"
         elif not isinstance(v, str):
@@ -532,8 +531,7 @@ class Run:
             self.out("---")
         else:
             self.out(f"{old_name} has no install script.")
-        config = self.app.get("configDir")
-        config = jqlike.subst(jqlike.raw(config)) if jqlike.truthy(config) else ""
+        config = self.app.config_dir
         if config:
             self.out(f"{self.label} keeps its settings in {config}. pacman does not touch $HOME; whether {pkg} reads "
                      "that directory the same way is up to the app.")
@@ -570,7 +568,7 @@ class Run:
     def package_line(self, path):
         """pacman -Qp: "<name> <full version>", or None."""
         r = procs.run(["pacman", "-Qp", "--", path], pass_err=True)
-        return jqlike.subst(r.text) if r.rc == 0 else None
+        return r.text.rstrip("\n") if r.rc == 0 else None
 
     def clean_after_install(self, *files):
         """After pacman -U succeeded: the package files go, and any an
@@ -603,7 +601,7 @@ class Run:
             return
         target = os.path.realpath(link)
         r = procs.run(["pacman", "-Qqo", "--", target], capture_err=False)
-        if jqlike.subst(r.text) != self.pkg:
+        if r.text.rstrip("\n") != self.pkg:
             return
         if self.prepare:
             self.out(f"Would run: sudo rm -f -- {link} (a link to {target} that no package owns)")
@@ -729,24 +727,8 @@ class AskedNow(Installed):
         r = procs.run(["pacman", "-Q", "--", name], capture_err=False)
         if r.rc != 0:
             return None
-        line = jqlike.subst(r.text)
+        line = r.text.rstrip("\n")
         return line if line.split(" ", 1)[0] == name else None
-
-
-def _other_names(app):
-    names = []
-    inst = app.get("installed")
-    if isinstance(inst, list):
-        names += inst
-    tool = app.get("tool")
-    stack = [tool] if tool is not None else []
-    while stack:
-        t = stack.pop(0)
-        if isinstance(t, list):
-            stack = t + stack
-        else:
-            names.append(t)
-    return names
 
 
 def qi_names(field, info):

@@ -156,7 +156,7 @@ def build_recipe(run):
     if not clone.take_lock(600):
         run.die("the omarchy-pkgs clone stayed locked")
     # The wait may have been long: the setting as it is now.
-    if load_quiet(env.shell_json, lambda line: None).build_ahead != "true":
+    if load_quiet(env.shell_json, lambda line: None).build_ahead is not True:
         run.refuse("Build now was turned off while this run waited; not building")
     commit, errtext = clone.fetch()
     if errtext:

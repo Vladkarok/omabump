@@ -6,7 +6,7 @@ import re
 import stat
 import time
 
-from . import jqlike
+from . import jsonio
 from .text import SPACE, clean_text
 
 I18N_MAX_BYTES = 262144
@@ -57,12 +57,12 @@ def catalog(i18n_dir, code):
     if not stat.S_ISREG(st.st_mode) or st.st_size > I18N_MAX_BYTES:
         return {}
     try:
-        docs = jqlike.loads_all(jqlike.read_file(path, I18N_MAX_BYTES) or "")
-    except jqlike.JqError:
+        doc = jsonio.read(path, I18N_MAX_BYTES)
+    except jsonio.JsonError:
         return {}
-    if len(docs) != 1 or not isinstance(docs[0], dict):
+    if not isinstance(doc, dict):
         return {}
-    return {k: v for k, v in docs[0].items() if isinstance(v, str) and v != ""}
+    return {k: v for k, v in doc.items() if isinstance(v, str) and v != ""}
 
 
 def fill(s, args):
@@ -70,7 +70,7 @@ def fill(s, args):
     def sub(m):
         i = int(m.group(1))
         if 1 <= i <= len(args):
-            return jqlike.tostring(args[i - 1])
+            return str(args[i - 1])
         return "%" + m.group(1)
     return _HOLE.sub(sub, s)
 
@@ -99,7 +99,7 @@ class Catalog:
 
     def say(self, key, *args):
         s = self.strings.get(key, key)
-        return jqlike.subst(fill(s, list(args))[:1000])
+        return fill(s, list(args))[:1000]
 
     def say_parts(self, parts):
         """The note in the language, its clauses joined by "; "."""
@@ -112,5 +112,5 @@ class Catalog:
                     args.append(time.strftime("%b %-d %H:%M", time.localtime(int(a.get("date")))))
                 else:
                     args.append(a)
-            out.append(fill(self.strings.get(k, k) if isinstance(k, str) else jqlike.tostring(k), args))
-        return jqlike.subst("; ".join(out))
+            out.append(fill(self.strings.get(k, k) if isinstance(k, str) else jsonio.compact(k), args))
+        return "; ".join(out)

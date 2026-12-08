@@ -20,6 +20,7 @@ import unittest
 from unittest import mock
 
 from omabump import env as envmod
+from unit_helpers import make_app
 from omabump import install, pkgs, route_build, route_vendor, settings, signature, staging
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -245,7 +246,7 @@ files:
 
 class VendorChecksumFeed(unittest.TestCase):
     def checksum(self, url, feed, app=FEED_APP):
-        return route_vendor.vendor_checksum(app, url, "1.2.3", feed, FakeNet({}))
+        return route_vendor.vendor_checksum(make_app(app), url, "1.2.3", feed, FakeNet({}))
 
     def test_exact_url_wins_over_basename(self):
         self.assertEqual(self.checksum(URL, FEED), ("sha512", hexsum("sha512", "exact")))
@@ -279,7 +280,7 @@ class VendorChecksumList(unittest.TestCase):
 
     def checksum(self, url, algo):
         app = {"pkg": "app", "checksum": {"url": url, "algo": algo}}
-        return route_vendor.vendor_checksum(app, URL, "1.2.3", "", self.net)
+        return route_vendor.vendor_checksum(make_app(app), URL, "1.2.3", "", self.net)
 
     def test_sha256(self):
         self.assertEqual(self.checksum("https://example.com/{version}/SHA256SUMS", "sha256"),
@@ -318,18 +319,19 @@ class VendorChecksumList(unittest.TestCase):
 
     def test_no_checksum_source(self):
         with self.assertRaisesRegex(route_vendor.ChecksumError, "apps.json names no checksum source"):
-            route_vendor.vendor_checksum({"pkg": "app"}, URL, "1.2.3", "", self.net)
+            route_vendor.vendor_checksum(make_app({"pkg": "app"}), URL, "1.2.3", "", self.net)
 
     def test_per_arch_list_url(self):
         app = {"pkg": "app", "checksum": {"url": {"aarch64": "https://example.com/{version}/SHA256SUMS"}}}
-        self.assertEqual(route_vendor.vendor_checksum(app, URL, "1.2.3", "", FakeNet(self.net.pages, "aarch64")),
+        self.assertEqual(route_vendor.vendor_checksum(make_app(app), URL, "1.2.3", "", FakeNet(self.net.pages, "aarch64")),
                          ("sha256", hexsum("sha256", "pkg")))
         with self.assertRaisesRegex(route_vendor.ChecksumError, "no https checksum url for x86_64"):
-            route_vendor.vendor_checksum(app, URL, "1.2.3", "", self.net)
+            route_vendor.vendor_checksum(make_app(app), URL, "1.2.3", "", self.net)
 
     def test_vendor_pkg_url(self):
         app = {"vendorPkg": {"x86_64": "https://v.example/{version}/app-{version}.pkg.tar.zst",
                              "aarch64": "http://v.example/app.pkg.tar.zst"}}
+        app = make_app(app)
         self.assertEqual(route_vendor.vendor_pkg_url(app, "1.2", "x86_64"), "https://v.example/1.2/app-1.2.pkg.tar.zst")
         self.assertEqual(route_vendor.vendor_pkg_url(app, "1.2", "aarch64"), "")
         self.assertEqual(route_vendor.vendor_pkg_url(app, "1.2", "riscv64"), "")

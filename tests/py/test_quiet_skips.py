@@ -8,7 +8,7 @@ import unittest
 
 from omabump import rules, settings
 from omabump.settings import Settings
-from unit_helpers import ROOT, Scratch
+from unit_helpers import ROOT, Scratch, make_app
 
 ID = "io.github.vladkarok.omabump"
 
@@ -147,7 +147,7 @@ class Skips(unittest.TestCase):
         def quiet_of(muted, skipped):
             s = Settings()
             s.muted, s.skipped = muted, skipped
-            r = rules.Row("r-app", "repo", {}, "")
+            r = rules.Row("r-app", "repo", make_app({}), "")
             rules.row_quiet(r, s, True, "1.2", "1.0-1")
             return r.muted, r.skipped, r.skip_end, r.quiet
         self.assertEqual(quiet_of(["r-app"], {"r-app": "1.2"}), (True, True, "", True))

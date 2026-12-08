@@ -7,10 +7,10 @@ import re
 import shutil
 import stat
 
-from . import jqlike, procs
+from . import jsonio, procs
 from .apps import route
 from .mise import active
-from .text import read_fields, home_path_ok, skip_version_ok, version_ok
+from .text import home_path_ok, skip_version_ok, version_ok
 
 APPIMAGE_MAX_BYTES = 2 * 1024 * 1024 * 1024
 NPM_PACKAGE_MAX_BYTES = 1024 * 1024
@@ -77,15 +77,8 @@ def appimage_version(path):
 
 
 def npm_package_version(path):
-    text = jqlike.read_file(path)
-    if text is None:
-        return None
-    try:
-        docs = jqlike.loads_all(text)
-    except jqlike.JqError:
-        return None
-    vals = [d.get("version") for d in docs if isinstance(d, dict) and isinstance(d.get("version"), str)]
-    v = jqlike.subst("\n".join(vals))
+    """The version a package.json names, or None."""
+    v = jsonio.read_object(path).get("version")
     return v if skip_version_ok(v) else None
 
 
@@ -117,86 +110,60 @@ class Installed:
             r = procs.run(["pacman", "-Q", "--", name])
             if r.rc != 0:
                 return None
-            line = jqlike.subst(r.text)
+            line = r.text.rstrip("\n")
             return line if line.split(" ", 1)[0] == name else None
         return self._pacman.get(name)
 
     def package(self, names):
+        """(name, version) of the first of names pacman has installed."""
         for name in names:
-            if not name:
-                continue
             line = self.pacman_line(name)
             if line is not None:
-                return line
+                name, _, version = line.partition(" ")
+                return name, version
         return None
 
     def self_version(self):
-        text = jqlike.read_file(os.path.join(self.env.plugin_dir, "manifest.json"))
-        if text is None:
-            return ""
-        try:
-            docs = jqlike.loads_all(text)
-        except jqlike.JqError:
-            return ""
-        out = []
-        for d in docs:
-            v = jqlike.index(d, "version") if isinstance(d, (dict, type(None))) else None
-            if not isinstance(d, (dict, type(None))):
-                return ""
-            out.append(jqlike.raw(v if jqlike.truthy(v) else ""))
-        return jqlike.subst("\n".join(out))
+        """The version in Omabump's own manifest.json, "" when it names
+        none."""
+        v = jsonio.read_object(os.path.join(self.env.plugin_dir, "manifest.json")).get("version")
+        return v if isinstance(v, str) else ""
 
     def appimage(self, app):
-        rel = app.get("appImage")
-        rel = rel if isinstance(rel, str) else ""
+        rel = app.app_image
         if not home_path_ok(rel):
             return None
         path = home_file(self.env.home, rel, APPIMAGE_MAX_BYTES)
         if path is None:
             return None
-        return f"{rel} {appimage_version(path) or ''}"
+        return rel, appimage_version(path) or ""
 
     def npm(self, app):
-        rel = app.get("npmPackage")
-        rel = rel if isinstance(rel, str) else ""
+        rel = app.npm_package
         if not home_path_ok(rel):
             return None
         path = home_file(self.env.home, rel + "/package.json", NPM_PACKAGE_MAX_BYTES)
         if path is None:
             return None
-        return f"{rel} {npm_package_version(path) or ''}"
+        return rel, npm_package_version(path) or ""
 
     def of(self, app):
         """(installed name, version) of the app, or None when it is not
         installed."""
-        source = app.get("source")
-        source = source if jqlike.truthy(source) else ""
-        if route(source, "installed", "mise"):
+        if route(app.source, "installed", "mise"):
             a = active(app, self.mise_ls)
             if a is None:
                 return None
-            line = f"{a[0]} {a[1]}".split("\n")[0]
-            if not line:
-                return None
-        elif route(source, "installed", "manifest"):
+            tool, version = a
+            return tool, version.split("\n", 1)[0].strip(" \t")
+        if route(app.source, "installed", "manifest"):
             v = self.self_version()
-            if not version_ok(v):
-                return None
-            line = f"omabump {v}"
-        else:
-            inst = app.get("installed")
-            names = inst if jqlike.truthy(inst) else [app.get("pkg")]
-            names = " ".join(jqlike.tostring(n) if n is not None else "" for n in names).split()
-            npm = app.get("npmPackage")
-            image = app.get("appImage")
-            line = None
-            if isinstance(npm, str) and npm:
-                line = self.npm(app)
-            if line is None:
-                line = self.package(names)
-            if line is None and isinstance(image, str) and image:
-                line = self.appimage(app)
-            if line is None:
-                return None
-        _, name, version = read_fields(f"{jqlike.tostring(source)} {line}", 3)
-        return name, version
+            return ("omabump", v) if version_ok(v) else None
+        got = None
+        if app.npm_package:
+            got = self.npm(app)
+        if got is None:
+            got = self.package(app.installed or (app.pkg,))
+        if got is None and app.app_image:
+            got = self.appimage(app)
+        return got

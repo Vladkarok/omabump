@@ -1,41 +1,68 @@
 """The rules that turn what a route read into a row: row_derive,
-repo_derive, self_row, row_quiet and the
-skip rules, announce_action, and row_json, the one place a whole row is
-built."""
+repo_derive, self_row, row_quiet and the skip rules, announce_action, and
+row_json, the one place a whole row is built."""
 
-from . import jqlike
-from .apps import ROUTES, route, self_update_text, string_versions
+import dataclasses
+
+from .apps import App, route, route_fact, string_versions
 from .i18n import part, parts_cat
 from .text import clean_text, full_version_ok, upstream_part, version_ok
 from .vercmp import newer
 
 
+@dataclasses.dataclass
 class Row:
-    """One row's facts, as the route read them and the rules derive them."""
-
-    def __init__(self, pkg, source, app, label):
-        self.pkg, self.source, self.app, self.label = pkg, source, app, label
-        self.installed_name = self.installed = ""
-        self.latest = self.from_ = ""
-        self.update = self.installable = self.stale = self.switchable = False
-        self.skipped = self.unchecked = self.held = self.omarchy_update = False
-        self.self_updating = self.unread = self.ahead = self.buildable = self.repo_failed = False
-        self.muted = self.quiet = False
-        self.error = self.note = self.skip_end = self.blocked = self.hold_clause = ""
-        self.note_parts = []
-        self.repo_version = self.vendor_version = ""
-        self.build_note = self.build_note_from = ""
-        self.build_note_parts = []
-        self.release_notes = self.release_notes_version = ""
-        self.release_notes_changelog = False
-        self.mise_update = False
-        self.request = self.feed_error = self.route_error = ""
-        self.repo_new = False
-        self.route_ok = False
-        self.repo_why = ""
-        self.repo_why_parts = []
-        self.build_reason = self.build_from = ""
-        self.build_reason_parts = []
+    """One row's facts, as the route read them and the rules derive them.
+    from_ is where latest came from (feed, repo, mise); a parts field is
+    None when the note's parts are not known."""
+    pkg: str
+    source: str
+    app: App
+    label: str
+    installed_name: str = ""
+    installed: str = ""
+    latest: str = ""
+    from_: str = ""
+    update: bool = False
+    installable: bool = False
+    stale: bool = False
+    switchable: bool = False
+    skipped: bool = False
+    unchecked: bool = False
+    held: bool = False
+    omarchy_update: bool = False
+    self_updating: bool = False
+    unread: bool = False
+    ahead: bool = False
+    buildable: bool = False
+    repo_failed: bool = False
+    muted: bool = False
+    quiet: bool = False
+    error: str = ""
+    note: str = ""
+    skip_end: str = ""
+    blocked: str = ""
+    hold_clause: str = ""
+    note_parts: list | None = dataclasses.field(default_factory=list)
+    repo_version: str = ""
+    vendor_version: str = ""
+    build_note: str = ""
+    build_note_from: str = ""
+    build_note_parts: list | None = dataclasses.field(default_factory=list)
+    release_notes: str = ""
+    release_notes_version: str = ""
+    release_notes_changelog: bool = False
+    mise_update: bool = False
+    request: str = ""
+    feed_error: str = ""
+    route_error: str = ""
+    repo_new: bool = False
+    route_ok: bool = False
+    repo_why: str = ""
+    repo_why_parts: list | None = dataclasses.field(default_factory=list)
+    build_reason: str = ""
+    build_from: str = ""
+    build_reason_parts: list | None = dataclasses.field(default_factory=list)
 
 
 def row_have(installed, frm):
@@ -52,11 +79,7 @@ def row_past(installed, latest, frm):
 
 def update_blocked(app, self_updating):
     """updateBlocked's reason, "" when Update is not off."""
-    v = app.get("updateBlocked")
-    why = jqlike.subst(jqlike.raw(v if jqlike.truthy(v) else ""))
-    if self_updating or not why:
-        return ""
-    return why
+    return "" if self_updating else app.update_blocked
 
 
 def apply_blocked(row):
@@ -82,9 +105,9 @@ def vendor_ahead(installed, repo_version, vendor_version, repo_failed=False):
 
 
 def self_update_parts(app, label):
-    t = app.get("selfUpdate")
-    t = t if isinstance(t, str) else ""
-    return part("note.updatesItself", t) if t else part("note.updatesItselfOpen", label)
+    if app.self_update:
+        return part("note.updatesItself", app.self_update)
+    return part("note.updatesItselfOpen", label)
 
 
 def self_row(row, have_7z, name, have, latest):
@@ -93,11 +116,9 @@ def self_row(row, have_7z, name, have, latest):
     app, label = row.app, row.label
     why = why_key = ""
     row.update = row.unchecked = False
-    npm = app.get("npmPackage")
-    npm = npm if isinstance(npm, str) else ""
     if have == "":
         row.unchecked = True
-        if name == npm:
+        if name == app.npm_package:
             why, why_key = "Version unknown: its package.json names none", "note.versionUnknownNpm"
         elif have_7z():
             why, why_key = "Version unknown: 7z could not read it from the AppImage", "note.versionUnknown7z"
@@ -112,7 +133,7 @@ def self_row(row, have_7z, name, have, latest):
         why, why_key = "Pre-release build, not compared with the feed's stable releases", "note.preRelease"
     elif latest and newer(latest, have):
         row.update = True
-    row.note = (f"{why}; " if why else "") + f"Updates itself: {self_update_text(app, label)}"
+    row.note = (f"{why}; " if why else "") + f"Updates itself: {app.self_update_text(label)}"
     row.note_parts = parts_cat(part(why_key) if why_key else "", self_update_parts(app, label))
 
 
@@ -226,20 +247,12 @@ def row_quiet(row, settings, update, latest, installed):
 
 def skip_ended(settings, prow):
     """skipEnded of a row given as status.json holds it."""
-    pkg = jqlike.tostring(prow.get("pkg"))
-    source = _text(prow.get("source"))
-    update = prow.get("updateAvailable") is True
-    latest = _text(prow.get("latest"))
-    installed = _text(prow.get("installed"))
-    r = Row(pkg, source, {}, "")
-    row_quiet(r, settings, update, latest, installed)
+    def text(key):
+        v = prow.get(key)
+        return v if isinstance(v, str) else ""
+    r = Row(prow["pkg"], text("source"), App(prow["pkg"], text("source")), "")
+    row_quiet(r, settings, prow.get("updateAvailable") is True, text("latest"), text("installed"))
     return r.skip_end
-
-
-def _text(v):
-    """`.x // "" | tostring` of a field: "" for null, false or none."""
-    v = v if jqlike.truthy(v) else ""
-    return jqlike.tostring(v)
 
 
 def announce_action(source, update, error, quiet, latest, announced):
@@ -274,20 +287,14 @@ def row_derive(row, settings, have_7z, repo_error):
 
 
 def row_json(row):
+    """The row as status.json holds it (state.StatusRow)."""
     notes, notes_version, changelog = row.release_notes, row.release_notes_version, row.release_notes_changelog
     if not (notes and notes_version):
         notes = notes_version = ""
     if not (notes and changelog):
         changelog = False
     app = row.app
-    section = app.get("section")
-    if section not in ("desktop", "cli"):
-        r = ROUTES.get(row.source)
-        section = r[4] if r else "desktop"
-
-    def icon(key):
-        v = app.get(key)
-        return jqlike.tostring(v if jqlike.truthy(v) else "")
+    section = app.section_given or route_fact(row.source, "section") or "desktop"
     return {
         "pkg": row.pkg, "label": clean_text(row.label), "source": row.source,
         "installedName": clean_text(row.installed_name), "installed": clean_text(row.installed),
@@ -296,7 +303,7 @@ def row_json(row):
         "note": clean_text(row.note), "stale": row.stale, "switchable": row.switchable,
         "skipped": row.skipped, "skipEnded": row.skip_end, "unchecked": row.unchecked,
         "held": row.held, "omarchyUpdate": row.omarchy_update, "blocked": row.blocked != "",
-        "selfUpdating": row.self_updating, "icon": icon("icon"), "iconLight": icon("iconLight"),
+        "selfUpdating": row.self_updating, "icon": app.icon, "iconLight": app.icon_light,
         "holdClause": clean_text(row.hold_clause), "unread": row.unread,
         "section": section, "switchRoute": route(row.source, "switch", "yes"),
         "repoVersion": clean_text(row.repo_version), "vendorVersion": clean_text(row.vendor_version),

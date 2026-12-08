@@ -4,7 +4,7 @@ and the root paths of paths.json (docs/sudo-surface.md)."""
 import os
 import stat
 
-from . import jqlike, procs
+from . import jsonio, procs
 from .text import root_path_ok, term_safe
 
 PLUGIN_ID = "io.github.vladkarok.omabump"
@@ -79,7 +79,7 @@ class Env:
         elif st.st_size > PATHS_MAX_BYTES:
             why = f"larger than {PATHS_MAX_BYTES} bytes"
         else:
-            why, entries = _paths_entries(jqlike.read_file(f))
+            why, entries = _paths_entries(f)
             if not why:
                 for key, value in entries:
                     if key != "stagingOwner" and (not root_path_ok(value) or (key == "pacmanLock" and value.endswith("/"))):
@@ -139,17 +139,27 @@ class Env:
         return os.path.exists(self.pacman_lock)
 
 
-def _paths_entries(text):
-    """paths_load's jq: every entry checked before any is taken. Returns
-    (why, [(key, value)])."""
+def _uid(v):
+    """A uid from 0 to 4294967294 as JSON gives it, as text; None for
+    anything else."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    if isinstance(v, float) and not v.is_integer():
+        return None
+    return str(int(v)) if 0 <= v <= 4294967294 else None
+
+
+def _paths_entries(path):
+    """paths.json's entries, every one checked before any is taken.
+    Returns (why, [(key, value)])."""
     try:
-        docs = jqlike.loads_all(text or "")
-    except jqlike.JqError:
+        doc = jsonio.read(path)
+    except jsonio.JsonError:
         return "not one JSON object", []
-    if len(docs) != 1 or not isinstance(docs[0], dict):
+    if not isinstance(doc, dict):
         return "not one JSON object", []
     out = []
-    for key, value in docs[0].items():
+    for key, value in doc.items():
         if key in PATH_KEYS:
             if not isinstance(value, str):
                 return f"{key} is not a string", []
@@ -157,10 +167,11 @@ def _paths_entries(text):
                 return f"{key} holds a control character", []
             out.append((key, value))
         elif key == "stagingOwner":
-            if jqlike.is_number(value) and value == int(value) and 0 <= value <= 4294967294:
-                out.append((key, str(int(value))))
+            uid = _uid(value)
+            if uid is not None:
+                out.append((key, uid))
             else:
                 return "stagingOwner is not a uid (a whole number from 0 to 4294967294)", []
         else:
-            return f"unknown key {jqlike.dumps(key)[:80]}", []
+            return f"unknown key {jsonio.compact(key)[:80]}", []
     return "", out

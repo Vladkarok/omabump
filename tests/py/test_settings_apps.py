@@ -32,7 +32,7 @@ class Quiet(Scratch):
         s = settings.load_quiet(path, self.lines.append)
         self.assertEqual(s.muted, ["a-app", "b-app"])
         self.assertEqual(s.skipped, {"c-app": "1.0"})
-        self.assertEqual((s.notify, s.show_cli, s.build_ahead), ("false", "true", ""))
+        self.assertEqual((s.notify, s.show_cli, s.build_ahead), (False, True, None))
         self.assertEqual(self.lines, ['ignoring muted id "Bad Id"', 'ignoring skipped entry "d-app=bad version"'])
 
     def test_not_json(self):
@@ -68,13 +68,14 @@ class Table(Scratch):
         user = self.put("user.json", [{"pkg": "a-app", "label": "Mine"}, {"pkg": "b-app", "disabled": True},
                                       {"pkg": "c-app", "source": "nope"}])
         table = apps.apps_table(shipped, user, self.lines.append)
-        self.assertEqual([(a["pkg"], a.get("label")) for a in table], [("a-app", "Mine")])
+        self.assertEqual([(a.pkg, a.label) for a in table], [("a-app", "Mine")])
         self.assertEqual(len(self.lines), 1)
         self.assertIn('"c-app"', self.lines[0])
 
     def test_routes(self):
         self.assertTrue(apps.route("repo", "newest", "repo"))
         self.assertFalse(apps.route("nope", "newest", "repo"))
-        self.assertEqual(apps.route_section({"source": "mise"}), "cli")
-        self.assertEqual(apps.route_section({"source": "repo", "section": "cli"}), "cli")
-        self.assertEqual(apps.route_rank({"source": "self"}), 2)
+        self.assertEqual(apps.row_section({"source": "mise"}), "cli")
+        self.assertEqual(apps.row_section({"source": "repo", "section": "cli"}), "cli")
+        self.assertEqual(apps.App("p", "repo", section_given="cli").section, "cli")
+        self.assertEqual(apps.SELF_APP.section, "plugin")

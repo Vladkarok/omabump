@@ -18,7 +18,6 @@ omarchy-pkgs runs, and its clone is not touched.
 """
 
 from . import staging
-from .apps import build_allowed
 from .pkgs import REPO_TOOLS, tools_find, tools_line
 from .rules import switch_target_ok
 from .signature import package_signature
@@ -66,7 +65,7 @@ def install(run):
         said, hint = "the vendor's feed shows", "It usually follows within the hour."
         if run.panel_row("versionFrom") == "repo":
             said, hint = "the repo had at the last check", ""
-        if build_allowed(run.app):
+        if run.app.build_allowed:
             hint = (hint + " " if hint else "") + "Build now (b in the panel) builds it from Omarchy's recipe meanwhile."
         run.nothing_newer(run.installed, f"Omarchy's repo has {version}", said, hint)
     _install_file(run, version, file, sha)

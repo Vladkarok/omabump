@@ -4,6 +4,7 @@ the repo database, without the network (a fake Net)."""
 import unittest
 
 from omabump import feeds, repo
+from unit_helpers import make_app
 
 
 class FakeNet:
@@ -21,34 +22,34 @@ class Feeds(unittest.TestCase):
     def test_json_feed(self):
         net = FakeNet({"https://v.example/x.json": '{"version": "1.2.3"}'})
         app = {"pkg": "x", "feed": {"type": "json", "url": "https://v.example/x.json"}}
-        self.assertEqual(feeds.feed_version(app, net), "1.2.3")
+        self.assertEqual(feeds.feed_version(make_app(app), net), "1.2.3")
 
     def test_per_arch_url(self):
         net = FakeNet({"https://v.example/arm.json": '{"v": "2.0"}'}, arch="aarch64")
         app = {"pkg": "x", "feed": {"type": "json", "path": ".v",
                                     "url": {"x86_64": "https://v.example/x.json", "aarch64": "https://v.example/arm.json"}}}
-        self.assertEqual(feeds.feed_version(app, net), "2.0")
+        self.assertEqual(feeds.feed_version(make_app(app), net), "2.0")
 
     def test_failed_fetch(self):
         app = {"pkg": "x", "feed": {"type": "json", "url": "https://v.example/x.json"}}
         with self.assertRaisesRegex(feeds.FeedError, r"could not fetch https://v.example/x.json \(curl exit 22\)"):
-            feeds.feed_version(app, FakeNet({}))
+            feeds.feed_version(make_app(app), FakeNet({}))
 
     def test_http_is_refused(self):
         app = {"pkg": "x", "feed": {"type": "json", "url": "http://v.example/x.json"}}
         with self.assertRaisesRegex(feeds.FeedError, "no https feed url for x86_64"):
-            feeds.feed_version(app, FakeNet({}))
+            feeds.feed_version(make_app(app), FakeNet({}))
 
     def test_odd_version(self):
         net = FakeNet({"https://v.example/x.json": '{"version": "1.2 beta"}'})
         app = {"pkg": "x", "feed": {"type": "json", "url": "https://v.example/x.json"}}
         with self.assertRaises(feeds.FeedError):
-            feeds.feed_version(app, net)
+            feeds.feed_version(make_app(app), net)
 
     def test_latest_yml(self):
         net = FakeNet({"https://v.example/latest.yml": "files:\r\nversion: 0.9.1\r\n"})
         app = {"pkg": "x", "feed": {"type": "latest-yml", "url": "https://v.example/latest.yml"}}
-        self.assertEqual(feeds.feed_version(app, net), "0.9.1")
+        self.assertEqual(feeds.feed_version(make_app(app), net), "0.9.1")
 
     def test_apt_index(self):
         index = "Package: x\nVersion: 1.0-1\n\nPackage: x\nVersion: 1:1.2~rc1-3\n\nPackage: y\nVersion: 9\n"
@@ -65,19 +66,19 @@ class Feeds(unittest.TestCase):
 class Notes(unittest.TestCase):
     def test_template(self):
         app = {"releaseNotes": "https://x.example/notes/{version}"}
-        self.assertEqual(feeds.release_notes_url(app, "1.2+b"), ("notes", "https://x.example/notes/1.2%2Bb"))
+        self.assertEqual(feeds.release_notes_url(make_app(app), "1.2+b"), ("notes", "https://x.example/notes/1.2%2Bb"))
 
     def test_changelog(self):
         app = {"releaseNotes": "https://x.example/changelog"}
-        self.assertEqual(feeds.release_notes_url(app, "1.2"), ("changelog", "https://x.example/changelog"))
+        self.assertEqual(feeds.release_notes_url(make_app(app), "1.2"), ("changelog", "https://x.example/changelog"))
 
     def test_github_tag(self):
         app = {"feed": {"type": "github-release", "repo": "o/r"}}
-        self.assertEqual(feeds.release_notes_url(app, "1.2", "v1.2"),
+        self.assertEqual(feeds.release_notes_url(make_app(app), "1.2", "v1.2"),
                          ("notes", "https://github.com/o/r/releases/tag/v1.2"))
 
     def test_not_https(self):
-        self.assertIsNone(feeds.release_notes_url({"releaseNotes": "http://x.example/{version}"}, "1.2"))
+        self.assertIsNone(feeds.release_notes_url(make_app({"releaseNotes": "http://x.example/{version}"}), "1.2"))
 
 
 SUM = "0" * 64

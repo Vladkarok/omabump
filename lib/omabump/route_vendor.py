@@ -14,8 +14,9 @@ import binascii
 import os
 import re
 
-from . import jqlike, staging
-from .feeds import FeedError, feed_version, per_arch
+from . import staging
+from .apps import per_arch
+from .feeds import FeedError, feed_version
 from .rules import row_newer, switch_target_ok
 from .text import full_version_ok, upstream_part
 
@@ -30,7 +31,7 @@ class ChecksumError(Exception):
 def vendor_pkg_url(app, version, arch):
     """The vendor package URL for this machine's architecture, {version}
     filled in, or "" when the vendor builds none for it."""
-    url = per_arch(app.get("vendorPkg"), arch)
+    url = per_arch(app.vendor_pkg, arch)
     if not url.startswith("https://"):
         return ""
     return url.replace("{version}", version)
@@ -67,9 +68,10 @@ def vendor_checksum(app, url, version, feed_body, net):
       {"url": ..., "algo": ...}  a sha256sum/sha512sum style list at that
                                  HTTPS URL ({version} and per-arch keys)"""
     name = url.rsplit("/", 1)[-1]
-    c = app.get("checksum")
-    kind = c if isinstance(c, str) else "@list" if isinstance(c, dict) else ""
-    if kind == "feed":
+    c = app.checksum
+    if c is None or (not c.is_list and c.word == ""):
+        raise ChecksumError("apps.json names no checksum source for the vendor package")
+    if c.word == "feed":
         algo = "sha512"
         b64 = _feed_sha512(feed_body, url, name)
         if not _B64.fullmatch(b64):
@@ -78,12 +80,11 @@ def vendor_checksum(app, url, version, feed_body, net):
             hexd = base64.b64decode(b64).hex()
         except (binascii.Error, ValueError):
             hexd = ""
-    elif kind == "@list":
-        # jq's .algo // "sha256": only null (or no key) and false default.
-        algo = jqlike.raw(c["algo"]) if jqlike.truthy(c.get("algo")) else "sha256"
+    elif c.is_list:
+        algo = c.algo
         if algo not in ("sha256", "sha512"):
             raise ChecksumError(f"checksum algo '{algo}' is not sha256 or sha512")
-        sums_url = per_arch(c.get("url"), net.arch).replace("{version}", version)
+        sums_url = per_arch(c.url, net.arch).replace("{version}", version)
         if not sums_url.startswith("https://"):
             raise ChecksumError(f"no https checksum url for {net.arch}")
         rc, body = net.get(sums_url)
@@ -100,10 +101,8 @@ def vendor_checksum(app, url, version, feed_body, net):
             if fname == name:
                 hexd = f[0].lower()
                 break
-    elif kind == "":
-        raise ChecksumError("apps.json names no checksum source for the vendor package")
     else:
-        raise ChecksumError(f"unknown checksum source '{kind}'")
+        raise ChecksumError(f"unknown checksum source '{c.word}'")
     if not _HEX[algo].fullmatch(hexd):
         raise ChecksumError(f"no well-formed {algo} for {name}")
     return algo, hexd
