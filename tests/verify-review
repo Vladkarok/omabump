@@ -37,16 +37,55 @@ git -C "$tree" add -A
 git -C "$tree" -c user.name=verify-review -c user.email=verify-review@localhost -c commit.gpgsign=false \
   commit -q --no-verify -m "Omabump at $sha" </dev/null
 
-# The modules with privileged calls, found by this checkout's reader (the
-# commit may predate it).
+# A commit from before the Python installer (0.4.0 and older) reaches root
+# from bash, in bin/. It gets the review this checkout had then: the
+# commit bash_era's tests/verify-review, its prompt and its reader of bash,
+# run from a repository of their own under .tests/ that borrows this one's
+# objects, its findings and logs moved beside the others.
+bash_era=d57ca0d
+if [[ ! -e $tree/lib/omabump/privileged.py ]]; then
+  old=$(mktemp -d -p "$out_dir" "bash-era.XXXXXX")
+  trap 'rm -rf "$tree" "$old"' EXIT
+  mkdir -p "$old/tests"
+  for f in tests/verify-review tests/verify-review.prompt tests/sudo-surface.py; do
+    git -C "$root" show "$bash_era:$f" >"$old/$f" 2>/dev/null \
+      || die "${sha:0:12} has no lib/omabump/privileged.py, and the review of its time ($bash_era:$f) is not in this repository"
+  done
+  chmod +x "$old/tests/verify-review"
+  git -C "$old" init -q
+  printf '%s/objects\n' "$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)" \
+    >"$old/.git/objects/info/alternates"
+  echo "verify-review: ${sha:0:12} has no lib/omabump/privileged.py: reviewing its bin/ as $bash_era did" >&2
+  rc=0
+  VERIFY_REVIEWER=$reviewer "$old/tests/verify-review" "$sha" || rc=$?
+  for f in "$old/.tests/verify-review/${sha:0:12}".*; do
+    if [[ -e $f ]]; then mv -f -- "$f" "$out_dir/"; fi
+  done
+  echo "verify-review: its findings and logs are in $out_dir/${sha:0:12}.*" >&2
+  exit "$rc"
+fi
+
+# The modules with privileged calls, found by this checkout's reader. A
+# module that reaches root outside privileged.py (an OUTSIDE line, which
+# tests/sudo-surface.sh fails on) is reviewed too, and named on its own.
 found=$(cd "$tree" && shopt -s nullglob && python3 -I "$root/tests/sudo-surface.py" pycalls lib/omabump/*.py) \
   || die "tests/sudo-surface.py could not read lib/omabump at ${sha:0:12}"
-mapfile -t files < <(grep -v $'\tOUTSIDE: ' <<<"$found" | cut -f1 | sed '/^$/d' | sort -u)
+mapfile -t files < <(cut -f1 <<<"$found" | sed '/^$/d' | sort -u)
 (( ${#files[@]} )) || die "no privileged calls found in lib/omabump at ${sha:0:12}"
+mapfile -t outside < <(grep $'\tOUTSIDE: ' <<<"$found" | cut -f1,3 | sed 's/\tOUTSIDE: /: /')
 
 prompt=$(<"$root/tests/verify-review.prompt")
 prompt=${prompt//@COMMIT@/$sha}
 prompt=${prompt//@FILES@/$(printf -- '- %s\n' "${files[@]}")}
+if (( ${#outside[@]} )); then
+  echo "verify-review: ${sha:0:12} reaches root outside lib/omabump/privileged.py:" >&2
+  printf '  %s\n' "${outside[@]}" >&2
+  prompt+="
+
+Not every root command at this commit is privileged.py's: these reach root
+outside it, and need the closest reading of all:
+$(printf -- '- %s\n' "${outside[@]}")"
+fi
 
 limit=${VERIFY_REVIEW_TIMEOUT:-1800}
 # Each reviewer's findings and log: one never overwrites the other's, and

@@ -166,6 +166,7 @@ vr_out=$vr/repo/.tests/verify-review/${vr_sha:0:12}
 cat >"$vr/bin/codex" <<'EOF'
 #!/bin/bash
 echo "codex ran" >>"$VR_CALLS"
+[[ -z ${VR_PROMPT:-} ]] || printf '%s\n' "${@: -1}" >"$VR_PROMPT"
 if [[ ${STUB_CODEX:-} == refuse ]]; then echo "This request was flagged for possible cybersecurity risk."; exit 1; fi
 while (( $# )); do [[ $1 == -o ]] && { echo "codex findings" >"$2"; shift; }; shift; done
 echo "codex log"
@@ -217,3 +218,35 @@ VR_KEEP=1 vr_run
 same "verify-review: a Codex run keeps Neon's earlier findings for the commit" "0|neon findings" "$vr_rc|$(cat "$vr_out.neon.md")"
 check "verify-review: names the modules that reach root, and no other" \
   grep -qF 'lib/omabump/privileged.py lib/omabump/staging.py; log in' "$vr/err"
+
+# A module that reaches root outside privileged.py is reviewed too, and
+# named on its own, in the prompt as well.
+printf 'from . import procs\n\n\ndef b():\n    procs.fg(["sudo", "id"])\n' >"$vr/repo/lib/omabump/bad.py"
+git -C "$vr/repo" add -A
+git -C "$vr/repo" -c user.name=t -c user.email=t@localhost -c commit.gpgsign=false commit -q --no-verify -m outside </dev/null
+vr_sha=$(git -C "$vr/repo" rev-parse HEAD)
+VR_PROMPT=$vr/prompt vr_run
+check "verify-review: a module reaching root outside privileged.py is reviewed" \
+  grep -qF 'lib/omabump/bad.py lib/omabump/privileged.py lib/omabump/staging.py; log in' "$vr/err"
+check "verify-review: and named as such" grep -qxF '  lib/omabump/bad.py: sudo id' "$vr/err"
+check "verify-review: in the prompt too" grep -qxF -- '- lib/omabump/bad.py: sudo id' "$vr/prompt"
+
+# A commit from before lib/omabump/privileged.py (0.4.0's bin/) is
+# reviewed by the review of its time, d57ca0d's, from a copy of this
+# checkout's history; its findings land where this script keeps them.
+vr_tag=$(git -C "$root" rev-parse -q --verify 'refs/tags/v0.4.0^{commit}' 2>/dev/null) || vr_tag=""
+if [[ -z $vr_tag ]] || ! git -C "$root" cat-file -e d57ca0d 2>/dev/null; then
+  echo "SKIP - verify-review of a bash-era commit: no v0.4.0 or d57ca0d in this checkout"
+else
+  git clone -q --shared --no-checkout "$root" "$vr/clone" </dev/null
+  mkdir -p "$vr/clone/tests"
+  cp "$root/tests/verify-review" "$vr/clone/tests/"
+  rm -f "$vr/calls"
+  vr_stdout=$(PATH="$vr/bin:$PATH" VR_CALLS="$vr/calls" timeout 60 "$vr/clone/tests/verify-review" v0.4.0 2>"$vr/err" </dev/null)
+  same "verify-review: a bash-era commit: Codex reviews, its findings printed" $'0|codex ran|# Codex\n\ncodex findings' \
+    "$?|$(paste -sd' ' "$vr/calls")|$vr_stdout"
+  check "verify-review: a bash-era commit: says so" grep -qF "${vr_tag:0:12} has no lib/omabump/privileged.py: reviewing its bin/ as d57ca0d did" "$vr/err"
+  check "verify-review: a bash-era commit: the review names its bin/" grep -qF 'bin/omabump-install' "$vr/err"
+  same "verify-review: a bash-era commit: its findings and log beside the others, nothing else left" \
+    "${vr_tag:0:12}.codex.log ${vr_tag:0:12}.codex.md" "$(ls "$vr/clone/.tests/verify-review" | paste -sd' ')"
+fi
