@@ -1005,6 +1005,10 @@ build_and_install() {
   done
   [[ -n $match ]] || die "makepkg would not produce $want $target_version: ${files[*]}"
   echo "Package file: $match"
+  # The name is known here, from makepkg reading the recipe (its arch
+  # among it), and not before: a name Omabump would not stage ends the run
+  # now, not after a build that can take many minutes.
+  pkg_file_ok "${match##*/}"
   if (( prepare )); then
     if replaces_other; then show_switch "$(recipe_install "$want")" "$PWD"; fi
     echo "After the build:"

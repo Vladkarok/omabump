@@ -4,6 +4,7 @@
 
 Fixed
 
+- Build now refused a package file name Omabump does not stage only after the whole build; it now refuses it once makepkg names the file, before it builds.
 - Update read pacman's lock file and the old package's install script at fixed paths under `/var/lib/pacman`, while the check asked `pacman-conf DBPath`. Both now take `db.lck` and `local/` in the DBPath pacman-conf names, when it is a plain absolute path, else `/var/lib/pacman/`.
 - A vendor package refused for its file name (a URL with `%2B` in it) left the feed's scratch copy, `~/.cache/omabump/.feed.XXXXXX`, behind.
 
