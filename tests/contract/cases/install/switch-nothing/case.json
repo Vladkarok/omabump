@@ -1,0 +1,24 @@
+{
+  "about": "--switch with the app installed under its own name: nothing to switch",
+  "run": {"cmd": "install", "args": ["--switch", "ct-repo"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "installed": {"ct-repo": "1.0-1"},
+    "packages": {"ct-repo-1.2": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "1.2-1"}}},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-repo", "version": "1.2-1", "package": "ct-repo-1.2"}]
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {"lastLine": "omabump: CT Repo is not installed under another name; nothing to switch"}
+    ],
+    "calls": [
+      {"filter": "^sudo ", "count": 0},
+      {"filter": "^(?!uname -m$|git config |pacman -Q -- )", "count": 0}
+    ]
+  }
+}

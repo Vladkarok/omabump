@@ -70,10 +70,12 @@ source "$here/omabump-common"
 # pacman -U reads the package from a root-owned copy in a directory of the
 # run's own under staging_dir, which must be owned by staging_owner, root
 # (stage_and_install), a running pacman holds pacman_lock, and bin_dir is
-# where drop_orphan_link looks. Set here, whatever the environment says, so
-# a run as a command changes none of them: only the tests, which source this
-# file (see the end), set their own afterwards.
-staging_dir=/var/cache/omabump staging_owner=0 pacman_lock=/var/lib/pacman/db.lck bin_dir=/usr/bin
+# where drop_orphan_link looks. omabump-common sets them, whatever the
+# environment says, and a run reads the plugin's paths.json, when it has
+# one, before anything else (paths_load, in install_setup): no environment
+# variable moves them. Only the tests, which source this file (see the
+# end), set their own afterwards, in a plugin copy with no paths.json (a
+# run's paths_load would apply one over them).
 # A run directory's name, and a staged package file's: letters, digits and
 # what pacman file names hold (an epoch's colon included), nothing a shell
 # reads.
@@ -337,6 +339,9 @@ clear_staged_left() {
 # the run where one of them stops it.
 install_setup() {
   local why copy left_copies bad
+  # The root paths come first: a paths.json that cannot be read stops the
+  # run before anything is read or written.
+  paths_load || exit 1
   install_args "$@"
   install_app
   # The widget's settings, once: only buildAhead matters here.
@@ -693,7 +698,7 @@ show_switch() {
   else
     echo "$pkg's recipe has no install script."
   fi
-  old=/var/lib/pacman/local/$installed_name-$installed/install
+  old=$pacman_local_dir/$installed_name-$installed/install
   if [[ -f $old ]]; then
     echo "--- $installed_name's install script, its remove hooks run as root:"
     term_safe <"$old"
@@ -1590,6 +1595,7 @@ omabump_install() {
 # tests/install.sh sources this file, which runs nothing, with stub
 # commands first on PATH, then sets staging_dir, staging_owner, pacman_lock
 # and bin_dir to its own directories and uid and calls omabump_install, install_setup or single
-# functions. Run as a command, the run starts here; the exit means nothing
+# functions; tests/contract runs it as a command, from a copy of the plugin
+# with a paths.json. Run as a command, the run starts here; the exit means nothing
 # after this line is read, whatever the file holds by then.
 (return 0 2>/dev/null) || { omabump_install "$@"; exit; }

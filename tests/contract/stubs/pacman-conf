@@ -1,0 +1,22 @@
+#!/bin/bash
+# pacman-conf from the case's world: the [omarchy] repo's Server lines are
+# world/repo-server (no such repo without that file; "broken" for a
+# pacman.conf it cannot read), GPGDir and DBPath the scratch system's.
+# shellcheck source=_lib.sh
+source "$(dirname "$0")/_lib.sh"
+log pacman-conf "$@"
+case "$*" in
+  GPGDir) cat -- "$W/gpgdir" ;;
+  DBPath) cat -- "$W/dbpath" ;;
+  "--repo omarchy Server")
+    if [[ ! -f $W/repo-server ]]; then
+      echo "error: repo 'omarchy' not configured" >&2
+      exit 1
+    fi
+    if [[ $(<"$W/repo-server") == broken ]]; then
+      echo "error: config file /etc/pacman.d/private could not be read: Permission denied" >&2
+      exit 1
+    fi
+    cat -- "$W/repo-server" ;;
+  *) echo "pacman-conf stub: unexpected $*" >&2; exit 99 ;;
+esac

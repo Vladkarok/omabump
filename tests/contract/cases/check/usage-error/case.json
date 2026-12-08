@@ -1,0 +1,11 @@
+{
+  "about": "an option the checker does not know, or --if-due without --interval: exit 2 with the usage, nothing written",
+  "run": {"cmd": "check", "args": ["--bogus"]},
+  "world": {},
+  "expect": {
+    "exit": 2,
+    "stderr": [{"regex": "^usage: omabump-check "}],
+    "status": null,
+    "calls": [{"filter": "^(curl|pacman|pacman-conf|mise) |^git (?!config )", "count": 0}]
+  }
+}

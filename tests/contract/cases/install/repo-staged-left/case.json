@@ -1,0 +1,44 @@
+{
+  "about": "a staged copy a stopped run recorded is removed with sudo -k rm on the next run, and its record goes",
+  "run": {"cmd": "install", "args": ["ct-repo"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "installed": {"ct-repo": "1.0-1"},
+    "packages": {"ct-repo-1.2": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "1.2-1"}}},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-repo", "version": "1.2-1", "package": "ct-repo-1.2"}]
+    },
+    "files": {
+      "$STAGING": {"dir": true, "mode": "0755"},
+      "$STAGING/run.Left000001": {"dir": true, "mode": "0755"},
+      "$STAGING/run.Left000001/ct-repo-1.1-1-x86_64.pkg.tar.zst": "",
+      "$CACHE/staged-left/ct-repo": "$STAGING/run.Left000001/ct-repo-1.1-1-x86_64.pkg.tar.zst\n"
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {
+        "contains": "Removed the staged copy a stopped run left: $STAGING/run.<RUN>/ct-repo-1.1-1-x86_64.pkg.tar.zst\n"
+      }
+    ],
+    "calls": [
+      {
+        "inOrder": [
+          "sudo -k rm -f -d -- $STAGING/run.<RUN>/ct-repo-1.1-1-x86_64.pkg.tar.zst $STAGING/run.<RUN>",
+          "curl * -fsSL https://pkgs.example/stable/x86_64/omarchy.db",
+          "sudo mkdir -m 0755 -- $STAGING/run.<RUN>",
+          "sudo pacman -U -- $STAGING/run.<RUN>/ct-repo-1.2-1-x86_64.pkg.tar.zst",
+          "sudo -k"
+        ]
+      }
+    ],
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-repo 1.2-1"]},
+      {"path": "$STAGING", "entries": []},
+      {"path": "$CACHE/staged-left", "entries": []}
+    ]
+  }
+}

@@ -535,6 +535,34 @@ same "updateBlocked unread: stderr names the row" 'claude-desktop' \
 rm -rf "$run_dir/jq-killed" "$run_dir/jq.err"
 check_run
 
+# A paths.json in the plugin directory that cannot be read (tests/contract's
+# seam): the check refuses before it takes its lock or writes anything. A
+# copy of the plugin, so the checkout never has one.
+# Physical, as the checker finds its own directory with readlink -f.
+mkdir -p "$scratch/paths-plugin/bin"
+pcopy=$(cd "$scratch/paths-plugin" && pwd -P)
+cp -r "$root/apps.json" "$root/pins.json" "$root/manifest.json" "$root/i18n" "$pcopy/"
+cp "$root/bin/omabump-check" "$root/bin/omabump-common" "$pcopy/bin/"
+echo '{"pacmanDbPath": "relative/db"}' >"$pcopy/paths.json"
+rm -rf "$run_dir/paths-state"
+out=$(env "${run_env[@]}" XDG_STATE_HOME="$run_dir/paths-state" timeout -k 5 120 "$pcopy/bin/omabump-check" --no-notify 2>&1 >/dev/null); rc=$?
+same "a paths.json that cannot be read: the check exits 1, saying why" \
+  "1|omabump: $pcopy/paths.json: pacmanDbPath is not a plain absolute path; not running" "$rc|$out"
+same "a paths.json that cannot be read: nothing written, not even the state directory" no \
+  "$([[ -e $run_dir/paths-state ]] && echo yes || echo no)"
+echo "{\"pacmanDbPath\": \"$run_dir/pacman-db/\"}" >"$pcopy/paths.json"
+env "${run_env[@]}" XDG_STATE_HOME="$run_dir/paths-state" timeout -k 5 120 "$pcopy/bin/omabump-check" --no-notify >/dev/null 2>&1; rc=$?
+same "a paths.json it reads: the check runs" '0|false' \
+  "$rc|$(jq -r .checking "$run_dir/paths-state/omarchy/plugins/io.github.vladkarok.omabump/status.json" 2>&1)"
+# Its pacmanLock is the lock file the checker looks for, not the one in
+# pacman-conf's DBPath.
+echo "{\"pacmanLock\": \"$run_dir/elsewhere.lck\"}" >"$pcopy/paths.json"
+: >"$run_dir/elsewhere.lck"
+out=$(env "${run_env[@]}" XDG_STATE_HOME="$run_dir/paths-state" timeout -k 5 120 "$pcopy/bin/omabump-check" --local 2>&1 >/dev/null); rc=$?
+same "a paths.json's pacmanLock: --local finds pacman busy by that file" \
+  "82|omabump-check: pacman is running ($run_dir/elsewhere.lck); nothing changed, a later try reads the installed versions" "$rc|$out"
+rm -rf "$pcopy" "$run_dir/paths-state" "$run_dir/elsewhere.lck"
+
 # --- status.json's shape: schemaVersion, the switch, old scratch files ---------------------
 
 # A vendor package installed under another name (foo-old for foo-bin), its

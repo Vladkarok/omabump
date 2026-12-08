@@ -1,0 +1,61 @@
+{
+  "about": "--prepare on Omabump's own row: the release tag fetched and checked as a fast-forward, the log shown, stops before asking",
+  "run": {"cmd": "install", "args": ["--prepare", "self:omabump"]},
+  "world": {
+    "settings": {"showCli": false},
+    "files": {"$PLUGIN/.git": {"dir": true}},
+    "http": {
+      "https://github.com/vladkarok/omabump/releases/latest": {
+        "status": 302,
+        "redirect": "https://github.com/vladkarok/omabump/releases/tag/v99.0.0"
+      }
+    },
+    "commands": {
+      "git": [
+        {
+          "glob": "-C $PLUGIN remote get-url origin",
+          "stdout": "https://github.com/vladkarok/omabump.git\n"
+        },
+        {"glob": "-C $PLUGIN status --porcelain --untracked-files=normal", "stdout": ""},
+        {"glob": "-C $PLUGIN fetch -q --no-tags origin -- refs/tags/v99.0.0"},
+        {
+          "glob": "-C $PLUGIN rev-parse --verify -q FETCH_HEAD^{commit}",
+          "stdout": "abcdef0123456789abcdef0123456789abcdef01\n"
+        },
+        {
+          "glob": "-C $PLUGIN merge-base --is-ancestor HEAD abcdef0123456789abcdef0123456789abcdef01"
+        },
+        {"glob": "-C $PLUGIN rev-parse --short HEAD", "stdout": "1234567\n"},
+        {
+          "glob": "-C $PLUGIN rev-parse HEAD",
+          "stdout": "1234567890123456789012345678901234567890\n"
+        },
+        {"glob": "-C $PLUGIN --no-pager log *", "stdout": "abcdef0 feat: the next release\n"},
+        {"glob": "-C $PLUGIN --no-pager diff *", "stdout": " Main.qml | 2 +-\n"}
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {"contains": "Release v99.0.0 is commit abcdef0123456789abcdef0123456789abcdef01.\n"},
+      {"contains": "Commits after the installed 1234567:\nabcdef0 feat: the next release\n"},
+      {"contains": "Would ask: Update Omabump to 99.0.0? [y/N]\n"},
+      {
+        "regex": "^Would run: git merge --ff-only abcdef0123456789abcdef0123456789abcdef01 in \\$PLUGIN, "
+      }
+    ],
+    "calls": [
+      {
+        "inOrder": [
+          "git * -C $PLUGIN status --porcelain --untracked-files=normal",
+          "git * -C $PLUGIN fetch -q --no-tags origin -- refs/tags/v99.0.0",
+          "git * -C $PLUGIN merge-base --is-ancestor HEAD abcdef0123456789abcdef0123456789abcdef01"
+        ]
+      },
+      {"filter": "^git (?!config )", "hasNot": "* merge --ff-only *"},
+      {"filter": "^(omarchy-plugin-validate|omarchy-shell) ", "count": 0}
+    ],
+    "status": null
+  }
+}

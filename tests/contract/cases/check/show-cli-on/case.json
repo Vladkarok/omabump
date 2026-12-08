@@ -1,0 +1,23 @@
+{
+  "about": "without the setting (and --no-cli not given) the CLI section is checked: the cli repo row is there, in the cli section, and mise's settings and inventory are read",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "apps": [
+      {"pkg": "ct-cli", "label": "CT CLI", "source": "repo", "section": "cli"},
+      {"pkg": "ct-desk", "label": "CT Desk", "source": "repo"}
+    ],
+    "installed": {"ct-cli": "1.0-1", "ct-desk": "1.0-1"},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-cli", "version": "1.1-1"}, {"name": "ct-desk", "version": "1.1-1"}]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {"row": "ct-cli", "fields": {"section": "cli", "latest": "1.1-1", "installable": true}},
+      {"row": "ct-desk", "fields": {"section": "desktop", "latest": "1.1-1"}}
+    ],
+    "calls": [{"inOrder": ["mise settings ls --all --json", "mise ls --json"]}]
+  }
+}

@@ -1,0 +1,11 @@
+#!/bin/bash
+# uname: -m is world/arch (x86_64 unless the case says), anything else
+# Linux.
+# shellcheck source=_lib.sh
+source "$(dirname "$0")/_lib.sh"
+log uname "$@"
+case "$*" in
+  -m) cat -- "$W/arch" ;;
+  -r) echo 6.0.0-contract ;;
+  *) echo Linux ;;
+esac

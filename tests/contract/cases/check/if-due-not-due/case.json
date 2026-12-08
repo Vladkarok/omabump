@@ -1,0 +1,22 @@
+{
+  "about": "--if-due with the last check started a minute ago and an hour's interval: none due, exit 76, nothing written",
+  "run": {"cmd": "check", "args": ["--no-notify", "--if-due", "--interval", "3600"]},
+  "world": {
+    "settings": {"showCli": false},
+    "status": {
+      "schemaVersion": 1,
+      "checkedAt": "$NOW-50",
+      "startedAt": "$NOW-60",
+      "checking": false,
+      "runError": "",
+      "omarchyPkgs": {"commit": "", "following": false, "error": "", "note": ""},
+      "apps": []
+    }
+  },
+  "expect": {
+    "exit": 76,
+    "stdout": [{"equals": ""}],
+    "status": [{"q": ".checkedAt", "equals": "$NOW-50"}, {"q": ".startedAt", "equals": "$NOW-60"}],
+    "calls": [{"filter": "^(curl|pacman|pacman-conf|mise) |^git (?!config )", "count": 0}]
+  }
+}

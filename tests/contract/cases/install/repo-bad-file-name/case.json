@@ -1,0 +1,27 @@
+{
+  "about": "a repo database entry whose file name is not the package file name of its name and version: the entry is not taken, so the repo has no ct-repo",
+  "run": {"cmd": "install", "args": ["ct-repo"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "installed": {"ct-repo": "1.0-1"},
+    "packages": {"ct-repo-1.2": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "1.2-1"}}},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [
+        {
+          "name": "ct-repo",
+          "version": "1.2-1",
+          "package": "ct-repo-1.2",
+          "file": "ct-repo-1.2-1-x86_64.pkg.tar.zst;x"
+        },
+        {"name": "ct-other", "version": "1.0-1"}
+      ]
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [{"lastLine": "omabump: Omarchy's repo has no ct-repo package"}],
+    "calls": [{"filter": "^sudo ", "count": 0}, {"filter": "\\.pkg\\.tar", "count": 0}]
+  }
+}

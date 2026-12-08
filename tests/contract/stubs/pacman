@@ -1,0 +1,72 @@
+#!/bin/bash
+# pacman from the case's world:
+#   -Q            world/installed ("<name> <version>" lines; -U changes it)
+#   -Qqn, -Qqm    world/native, world/foreign (names a repo has, the AUR's)
+#   -Qi           world/qi/<name>, else made up from world/installed
+#   -Qqo          world/owners ("<path>\t<package>"), else "No package owns"
+#   -Qp, -Qip     the package file's .PKGINFO (read with bsdtar)
+#   -U            asks "Proceed with installation? [Y/n]" and reads the
+#                 answer from stdin: y, Y or an empty line installs, n or
+#                 the end of input does not (exit 1); world/pacman-u, when
+#                 there, answers instead: yes, no, or hookfail (installs,
+#                 then fails as a failed hook does). Installing puts the
+#                 package in world/installed and takes out what it
+#                 declares a conflict with.
+# Any other call fails loudly with 99.
+# shellcheck source=_lib.sh
+source "$(dirname "$0")/_lib.sh"
+log pacman "$@"
+last=${*: -1}
+pkginfo() { bsdtar -xOf "$1" .PKGINFO 2>/dev/null; }
+field() { sed -n "s/^$1 = //p" <<<"$2"; }
+case $1 in
+  -Q)
+    awk -v n="$last" '$1 == n { print; found = 1; exit } END { exit !found }' "$W/installed" 2>/dev/null \
+      || { echo "error: package '$last' was not found" >&2; exit 1; } ;;
+  -Qqn) grep -qxF -- "$last" "$W/native" 2>/dev/null ;;
+  -Qqm) grep -qxF -- "$last" "$W/foreign" 2>/dev/null ;;
+  -Qi)
+    if [[ -f $W/qi/$last ]]; then cat -- "$W/qi/$last"
+    elif line=$(awk -v n="$last" '$1 == n { print; found = 1; exit } END { exit !found }' "$W/installed" 2>/dev/null); then
+      printf 'Name            : %s\nVersion         : %s\nProvides        : None\nConflicts With  : None\n' "${line%% *}" "${line#* }"
+    else
+      echo "error: package '$last' was not found" >&2
+      exit 1
+    fi ;;
+  -Qqo)
+    awk -F'\t' -v p="$last" '$1 == p { print $2; found = 1 } END { exit !found }' "$W/owners" 2>/dev/null \
+      || { echo "error: No package owns $last" >&2; exit 1; } ;;
+  -Qp)
+    info=$(pkginfo "$last") || { echo "error: could not load package '$last'" >&2; exit 1; }
+    echo "$(field pkgname "$info") $(field pkgver "$info")" ;;
+  -Qip)
+    info=$(pkginfo "$last") || { echo "error: could not load package '$last'" >&2; exit 1; }
+    p=$(field provides "$info" | paste -sd' ') c=$(field conflict "$info" | paste -sd' ')
+    printf 'Name            : %s\nVersion         : %s\nProvides        : %s\nConflicts With  : %s\n' \
+      "$(field pkgname "$info")" "$(field pkgver "$info")" "${p:-None}" "${c:-None}" ;;
+  -U)
+    info=$(pkginfo "$last") || { echo "error: could not load package '$last'" >&2; exit 1; }
+    name=$(field pkgname "$info") version=$(field pkgver "$info")
+    echo "Packages (1) $name-$version"
+    printf ':: Proceed with installation? [Y/n] '
+    answer=""
+    [[ ! -f $W/pacman-u ]] || answer=$(<"$W/pacman-u")
+    if [[ -z $answer ]]; then
+      if IFS= read -r line; then
+        case $line in ''|y|Y|yes) answer=yes ;; *) answer=no ;; esac
+      else
+        answer=no
+      fi
+    fi
+    echo "$answer"
+    [[ $answer == yes || $answer == hookfail ]] || exit 1
+    { echo "$name"; field conflict "$info" | sed 's/[<>=].*//'; } >"$W/drop"
+    awk 'NR == FNR { d[$1]; next } !($1 in d)' "$W/drop" "$W/installed" >"$W/installed.new" 2>/dev/null || true
+    echo "$name $version" >>"$W/installed.new"
+    mv -f -- "$W/installed.new" "$W/installed"
+    if [[ $answer == hookfail ]]; then
+      echo "error: command failed to execute correctly" >&2
+      exit 1
+    fi ;;
+  *) echo "pacman stub: unexpected $*" >&2; exit 99 ;;
+esac

@@ -1,0 +1,43 @@
+{
+  "about": "a vendor-pkg row: the feed's newer version, and Update offered (https package, a published checksum, sudo and curl there)",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-vendor",
+        "label": "CT Vendor",
+        "source": "vendor-pkg",
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/ct-vendor/latest.yml"},
+        "vendorPkg": "https://vendor.example/ct-vendor/ct-vendor-{version}-1-x86_64.pkg.tar",
+        "checksum": "feed"
+      }
+    ],
+    "installed": {"ct-vendor": "1.0.0-1"},
+    "http": {"https://vendor.example/ct-vendor/latest.yml": {"body": "version: 2.0.0\n"}}
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {
+        "row": "ct-vendor",
+        "fields": {
+          "source": "vendor-pkg",
+          "installed": "1.0.0-1",
+          "latest": "2.0.0",
+          "versionFrom": "feed",
+          "updateAvailable": true,
+          "installable": true,
+          "note": "",
+          "error": "",
+          "stale": false
+        }
+      }
+    ],
+    "calls": [
+      {"filter": "^curl ", "has": "curl * -fsSL https://vendor.example/ct-vendor/latest.yml"},
+      {"filter": "omarchy\\.db", "count": 0},
+      {"filter": "\\.pkg\\.tar", "count": 0}
+    ]
+  }
+}

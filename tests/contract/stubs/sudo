@@ -1,0 +1,54 @@
+#!/bin/bash
+# sudo, which never runs anything as root. It logs its arguments (the
+# inner command included), then runs, as you, only the commands the
+# installer's privileged calls are, and only on paths inside the case's
+# scratch directory:
+#   -k                                       drops nothing, never asks
+#   -k|-n <command>                          the command; -n fails as with
+#                                            no cached password when
+#                                            world/sudo-n says fail
+#   install -d -o root -g root -m 0755 -- D  makes D, 0755
+#   mkdir -m 0755 -- D                       mkdir
+#   install -o root -g root -m 0644 /dev/stdin F
+#                                            copies stdin to F, 0644
+#                                            (world/sudo-install fail: fails
+#                                            before it writes)
+#   pacman -U -- F                           the pacman stub
+#   rm -f [-d] -- P...                       rm
+# Anything else, or a path outside the scratch directory, is refused with
+# 97, loudly.
+# shellcheck source=_lib.sh
+source "$(dirname "$0")/_lib.sh"
+log sudo "$@"
+refuse() { echo "sudo stub: refusing $*" >&2; exit 97; }
+[[ $* != "-k" ]] || exit 0
+case ${1:-} in
+  -n)
+    shift
+    [[ $(cat "$W/sudo-n" 2>/dev/null) != fail ]] || { echo "sudo: a password is required" >&2; exit 1; } ;;
+  -k) shift ;;
+esac
+dest=${*: -1}
+case "$*" in
+  "install -d -o root -g root -m 0755 -- $dest")
+    under_root "$dest" || refuse "$@"
+    mkdir -p -- "$dest" && chmod 0755 -- "$dest" ;;
+  "mkdir -m 0755 -- $dest")
+    under_root "$dest" || refuse "$@"
+    exec mkdir -m 0755 -- "$dest" ;;
+  "install -o root -g root -m 0644 /dev/stdin $dest")
+    under_root "$dest" || refuse "$@"
+    [[ $(cat "$W/sudo-install" 2>/dev/null) != fail ]] || exit 1
+    cat >"$dest" && chmod 0644 -- "$dest" ;;
+  "pacman -U -- $dest")
+    under_root "$dest" || refuse "$@"
+    exec pacman -U -- "$dest" ;;
+  "rm -f -d -- "*|"rm -f -- "*)
+    cmd=("$@")
+    shift 2
+    [[ $1 != -d ]] || shift
+    shift
+    for p; do under_root "$p" || refuse "${cmd[@]}"; done
+    exec "${cmd[@]}" ;;
+  *) refuse "$@" ;;
+esac

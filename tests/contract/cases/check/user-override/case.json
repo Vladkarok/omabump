@@ -1,0 +1,51 @@
+{
+  "about": "the user's apps.json merged over the shipped one by pkg: a shipped entry's label and feed overridden, another hidden with disabled, a bad entry dropped with a line on stderr",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "claude-desktop",
+        "label": "My Claude",
+        "feed": {"type": "json", "url": "https://mirror.example/claude.json", "path": ".v"}
+      },
+      {"pkg": "lmstudio-bin", "disabled": true},
+      {"pkg": "Bad Name", "label": "Bad", "source": "repo"}
+    ],
+    "installed": {"claude-desktop": "1.0-1", "lmstudio-bin": "0.3.0-1"},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [
+        {"name": "claude-desktop", "version": "1.0-1"},
+        {"name": "lmstudio-bin", "version": "0.4.0-1"}
+      ]
+    },
+    "http": {"https://mirror.example/claude.json": {"bodyJson": {"v": "1.5"}}}
+  },
+  "expect": {
+    "exit": 0,
+    "stderr": [{"regex": "^ignoring app \"Bad Name\": "}],
+    "status": [
+      {"q": "[.apps[].pkg] | sort", "equals": ["claude-desktop", "self:omabump"]},
+      {
+        "row": "claude-desktop",
+        "fields": {
+          "label": "My Claude",
+          "installed": "1.0-1",
+          "latest": "1.5",
+          "versionFrom": "feed",
+          "updateAvailable": true,
+          "ahead": true,
+          "held": true,
+          "installable": false,
+          "repoVersion": "1.0-1",
+          "vendorVersion": "1.5"
+        }
+      }
+    ],
+    "calls": [
+      {"has": "curl * -fsSL https://mirror.example/claude.json"},
+      {"filter": "^pacman -Q", "hasNot": "* Bad Name"}
+    ]
+  }
+}

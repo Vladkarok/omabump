@@ -1,0 +1,7 @@
+#!/bin/bash
+# git for a case with "realGit": the host's git (its path in world/realgit),
+# each call logged as the rule-driven stub logs it.
+# shellcheck source=_lib.sh
+source "$(dirname "$0")/_lib.sh"
+log git "$@"
+exec "$(<"$W/realgit")" "$@"

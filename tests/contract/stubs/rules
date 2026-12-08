@@ -1,0 +1,24 @@
+#!/bin/bash
+# A stub that answers from the case's rules alone: the runner installs it
+# as git, mise, gpgconf, 7z, notify-send, omarchy, omarchy-shell and
+# omarchy-plugin-validate. git's -c <setting> pairs are left out of what
+# the rules match (they are hardening, the same on every call); the call
+# log has them. With no rule that matches, a command's default answers
+# (the runner writes one for each), else it fails loudly with 99.
+# shellcheck source=_lib.sh
+source "$(dirname "$0")/_lib.sh"
+log "$me" "$@"
+args=("$@")
+if [[ $me == git ]]; then
+  args=()
+  while (( $# )); do
+    if [[ $1 == -c && $# -gt 1 ]]; then shift 2; continue; fi
+    args+=("$1")
+    shift
+  done
+fi
+rc=0
+rules "$me" "${args[@]}" || rc=$?
+(( rc != 98 )) && exit "$rc"
+echo "$me stub: no rule for: ${args[*]}" >&2
+exit 99

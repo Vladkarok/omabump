@@ -1,0 +1,768 @@
+#!/usr/bin/env -S python3 -I
+"""Omabump's contract tests: black-box cases for bin/omabump-check and
+bin/omabump-install, run against any implementation of them.
+
+    tests/contract/run [--impl <plugin dir>] [-v] [--keep] [--list] [<filter>...]
+
+Each case is a directory under tests/contract/cases holding case.json (and
+any fixture files it names): the world the run sees, the run, and what it
+must do. The runner copies the plugin tree into a scratch home, writes a
+paths.json there so that root's paths lie in the scratch directory, puts
+stubs of every outside program first on a PATH that holds nothing else of
+the host but plain tools, runs the executable as a process, and checks the
+exit code, the output, status.json, the stubs' call log and the files left.
+README.md in this directory says how to write a case.
+
+Output is TAP; the exit status is 1 when a case fails. A filter selects the
+cases whose id (e.g. install/repo-installs) contains it, or matches it as a
+glob. Python 3 standard library only; run with python3 -I.
+"""
+
+import argparse
+import base64
+import fcntl
+import fnmatch
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+CASES = os.path.join(HERE, "cases")
+STUBS = os.path.join(HERE, "stubs")
+PLUGIN_ID = "io.github.vladkarok.omabump"
+
+# Stubs: every program outside the plugin that the scripts run and whose
+# answer depends on the machine. The rule-driven ones answer from the case's
+# "commands"; the rest have their own world files.
+OWN_STUBS = ["pacman", "pacman-conf", "sudo", "curl", "gpg", "makepkg", "uname"]
+RULE_STUBS = ["git", "mise", "gpgconf", "7z", "notify-send", "omarchy", "omarchy-shell",
+              "omarchy-plugin-validate"]
+# What a rule-driven stub answers when no rule of the case matches: (match
+# kind, pattern, exit, stdout). A stub with no default fails loudly (99).
+RULE_DEFAULTS = {
+    "git": [("glob", "config *", 1, "")],
+    # No mise tool installed: an empty inventory, mise's settings empty.
+    "mise": [("glob", "ls --json*", 0, "{}\n"), ("exact", "settings ls --all --json", 0, "{}\n"),
+             ("exact", "config ls --json", 0, "[]\n"), ("glob", "settings get *", 0, "\n")],
+    "gpgconf": [("glob", "*", 0, "")],
+    "notify-send": [("glob", "*", 0, "")],
+    "omarchy": [("glob", "*", 0, "")],
+    "omarchy-shell": [("glob", "*", 0, "")],
+    "omarchy-plugin-validate": [("glob", "*", 0, "")],
+}
+# Plain tools taken from the host, as links in the scratch hostbin: the
+# only part of the host's PATH a run sees. A program that is not here and
+# not a stub is not found, so a run can never reach the host's own pacman,
+# sudo, git or mise.
+HOST_TOOLS = """
+bash sh env timeout flock jq python3 bsdtar
+cat cp mv rm ln ls mkdir rmdir chmod chown install touch mktemp stat readlink realpath dirname basename
+head tail cut tr sort uniq wc paste fold tee comm join seq printf echo true false test expr yes
+grep egrep fgrep sed awk gawk find xargs diff cmp
+date sleep id whoami hostname nproc getconf locale tty
+sha256sum sha512sum sha1sum md5sum base64 od xxd hexdump
+gzip zstd xz bzip2 tar file kill
+""".split()
+
+PLACEHOLDER_ORDER = ["STAGING", "PKGDB", "BIN", "SYS", "PLUGIN", "STATE", "CACHE", "CONFIG", "HOME", "ROOT"]
+
+
+def fail_setup(msg):
+    raise SetupError(msg)
+
+
+class SetupError(Exception):
+    pass
+
+
+class Case:
+    def __init__(self, cid, path):
+        self.id = cid
+        self.dir = path
+        with open(os.path.join(path, "case.json"), encoding="utf-8") as f:
+            self.spec = json.load(f)
+
+
+def find_cases(filters):
+    out = []
+    for dirpath, dirnames, filenames in os.walk(CASES):
+        dirnames.sort()
+        if "case.json" in filenames:
+            cid = os.path.relpath(dirpath, CASES)
+            if not filters or any(f in cid or fnmatch.fnmatch(cid, f) for f in filters):
+                out.append(Case(cid, dirpath))
+    out.sort(key=lambda c: c.id)
+    return out
+
+
+class World:
+    """One case's scratch machine: the directories, the plugin copy, the
+    stubs and their world files."""
+
+    def __init__(self, case, impl, scratch):
+        self.case = case
+        self.impl = impl
+        self.root = scratch
+        self.home = os.path.join(scratch, "home")
+        self.config = os.path.join(self.home, ".config")
+        self.plugin = os.path.join(self.config, "omarchy", "plugins", PLUGIN_ID)
+        self.state = os.path.join(self.home, ".local", "state", "omarchy", "plugins", PLUGIN_ID)
+        self.cache = os.path.join(self.home, ".cache", "omabump")
+        self.sys = os.path.join(scratch, "sys")
+        self.pkgdb = os.path.join(self.sys, "var", "lib", "pacman")
+        self.staging = os.path.join(self.sys, "var", "cache", "omabump")
+        self.bin = os.path.join(self.sys, "usr", "bin")
+        self.stubs = os.path.join(scratch, "stubs")
+        self.hostbin = os.path.join(scratch, "hostbin")
+        self.world = os.path.join(scratch, "world")
+        self.uid = os.getuid()
+        self.packages = {}  # fixture id -> bytes
+        self.locks = []
+        self.now = int(time.time())
+        try:
+            with open(os.path.join(impl, "manifest.json")) as f:
+                self.selfver = str(json.load(f).get("version", ""))
+        except (OSError, ValueError):
+            self.selfver = ""
+
+    # --- placeholders -----------------------------------------------------
+
+    def ph(self):
+        return {"STAGING": self.staging, "PKGDB": self.pkgdb, "BIN": self.bin, "SYS": self.sys,
+                "PLUGIN": self.plugin, "STATE": self.state, "CACHE": self.cache,
+                "CONFIG": self.config, "HOME": self.home, "ROOT": self.root, "UID": str(self.uid),
+                "SELFVER": self.selfver}
+
+    def expand(self, value):
+        """$NAME placeholders in a case's strings, recursively."""
+        if isinstance(value, str):
+            ph = self.ph()
+            value = re.sub(r"\$NOW(?:-(\d+))?\b", lambda m: time.strftime(
+                "%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(self.now - int(m.group(1) or 0))), value)
+            return re.sub(r"\$(STAGING|PKGDB|BIN|SYS|PLUGIN|STATE|CACHE|CONFIG|HOME|ROOT|UID|SELFVER)\b",
+                          lambda m: ph[m.group(1)], value)
+        if isinstance(value, list):
+            return [self.expand(v) for v in value]
+        if isinstance(value, dict):
+            return {self.expand(k): self.expand(v) for k, v in value.items()}
+        return value
+
+    def expand_values(self, value):
+        """$NOW, $NOW-<secs>, $SELFVER and $UID alone: the placeholders of
+        values, not of paths, for expectations on values read back."""
+        if isinstance(value, str):
+            value = re.sub(r"\$NOW(?:-(\d+))?\b", lambda m: time.strftime(
+                "%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(self.now - int(m.group(1) or 0))), value)
+            return re.sub(r"\$(SELFVER|UID)\b", lambda m: self.ph()[m.group(1)], value)
+        if isinstance(value, list):
+            return [self.expand_values(v) for v in value]
+        if isinstance(value, dict):
+            return {k: self.expand_values(v) for k, v in value.items()}
+        return value
+
+    def normalize(self, text):
+        """Real paths back to placeholders, longest first, and a staging run
+        directory's random name to run.<RUN>."""
+        ph = self.ph()
+        for name in PLACEHOLDER_ORDER:
+            text = text.replace(ph[name], "$" + name)
+        return re.sub(r"(\$STAGING/run\.)(?!X{10})[A-Za-z0-9]{10}\b", r"\1<RUN>", text)
+
+    # --- building ---------------------------------------------------------
+
+    def build(self):
+        w = self.case.spec.get("world", {})
+        for d in (self.home, self.config, self.cache, self.sys, self.pkgdb,
+                  os.path.join(self.pkgdb, "local"), os.path.join(self.sys, "etc", "pacman.d", "gnupg"),
+                  self.bin, self.stubs, self.hostbin, self.world, os.path.join(self.root, "tmp")):
+            os.makedirs(d, exist_ok=True)
+        with open(os.path.join(self.root, "case-id"), "w") as f:
+            f.write(self.case.id + "\n")
+        self.copy_plugin()
+        self.write_paths(w)
+        self.make_packages(w.get("packages", {}))
+        self.install_stubs(w)
+        self.write_world(w)
+        self.write_config(w)
+        self.write_files(w.get("files", {}))
+        self.make_git_repos(w.get("gitRepos", {}))
+
+    def copy_plugin(self):
+        ignore = shutil.ignore_patterns(".git", ".tests", ".claude", "tests", "docs", "paths.json", "__pycache__")
+        shutil.copytree(self.impl, self.plugin, ignore=ignore, symlinks=True)
+
+    def write_paths(self, w):
+        target = os.path.join(self.plugin, "paths.json")
+        if "pathsJson" in w:
+            if w["pathsJson"] is not None:
+                with open(target, "w", encoding="utf-8") as f:
+                    f.write(self.expand(w["pathsJson"]))
+            return
+        paths = {"stagingDir": self.staging, "stagingOwner": self.uid,
+                 "pacmanLock": os.path.join(self.pkgdb, "db.lck"), "binDir": self.bin,
+                 "pacmanLocalDir": os.path.join(self.pkgdb, "local"), "pacmanDbPath": self.pkgdb + "/",
+                 "pacmanGpgDir": os.path.join(self.sys, "etc", "pacman.d", "gnupg")}
+        paths.update(self.expand(w.get("paths", {})))
+        with open(target, "w", encoding="utf-8") as f:
+            json.dump(paths, f, indent=1)
+
+    def make_packages(self, specs):
+        """A package fixture: a plain tar of .PKGINFO (and .INSTALL), its
+        entries owned as the spec says (root by default)."""
+        for pid, spec in specs.items():
+            info = spec.get("pkginfo", {})
+            lines = []
+            for key in ("pkgname", "pkgver"):
+                lines.append(f"{key} = {info[key]}")
+            for key in ("conflict", "provides", "depend"):
+                for v in info.get(key, []):
+                    lines.append(f"{key} = {v}")
+            members = [(".PKGINFO", ("\n".join(lines) + "\n").encode())]
+            if "install" in spec:
+                members.append((".INSTALL", spec["install"].encode()))
+            for name, text in spec.get("files", {}).items():
+                members.append((name, text.encode()))
+            uid, gid = (int(x) for x in spec.get("owner", "0:0").split(":"))
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w", format=tarfile.GNU_FORMAT) as tar:
+                for name, data in members:
+                    ti = tarfile.TarInfo(name)
+                    ti.size, ti.mode, ti.uid, ti.gid, ti.mtime = len(data), 0o644, uid, gid, 1767225600
+                    ti.uname = ti.gname = ""
+                    tar.addfile(ti, io.BytesIO(data))
+            self.packages[pid] = buf.getvalue()
+
+    def package_bytes(self, pid):
+        if pid not in self.packages:
+            fail_setup(f"no package fixture '{pid}'")
+        return self.packages[pid]
+
+    def install_stubs(self, w):
+        absent = set(w.get("absent", []))
+        shutil.copy(os.path.join(STUBS, "_lib.sh"), os.path.join(self.stubs, "_lib.sh"))
+        for name in OWN_STUBS:
+            if name not in absent:
+                shutil.copy(os.path.join(STUBS, name), os.path.join(self.stubs, name))
+        for name in RULE_STUBS:
+            if name not in absent:
+                shutil.copy(os.path.join(STUBS, "rules"), os.path.join(self.stubs, name))
+        if w.get("realGit"):
+            # The host's git behind a stub that logs each call: for a route
+            # that needs a real clone (Build now), made by gitRepos.
+            self.wfile("realgit", self.host_git() + "\n")
+            shutil.copy(os.path.join(STUBS, "realgit"), os.path.join(self.stubs, "git"))
+        for name in os.listdir(self.stubs):
+            os.chmod(os.path.join(self.stubs, name), 0o755)
+        host_path = os.environ.get("PATH", "/usr/bin:/bin")
+        for tool in HOST_TOOLS:
+            if tool in absent:
+                continue
+            real = shutil.which(tool, path=host_path)
+            if real:
+                os.symlink(real, os.path.join(self.hostbin, tool))
+        if "vercmp" not in absent:
+            real = shutil.which("vercmp", path=host_path)
+            if real:
+                os.symlink(real, os.path.join(self.hostbin, "vercmp"))
+            else:
+                shutil.copy(os.path.join(STUBS, "vercmp.py"), os.path.join(self.stubs, "vercmp.py"))
+                with open(os.path.join(self.stubs, "vercmp"), "w") as f:
+                    f.write('#!/bin/bash\nexec python3 -I "$(dirname "$0")/vercmp.py" "$@"\n')
+                os.chmod(os.path.join(self.stubs, "vercmp"), 0o755)
+
+    def host_git(self):
+        git = shutil.which("git", path=os.environ.get("PATH", "/usr/bin:/bin"))
+        if not git:
+            fail_setup("the case needs git on the host (realGit or gitRepos)")
+        return git
+
+    def make_git_repos(self, repos):
+        """A real git repository for each entry: its files committed once,
+        origin set, and with "pin": true its commit as the user's pins.json's
+        omarchyPkgs.commit."""
+        for raw, spec in repos.items():
+            path = self.expand(raw)
+            for rel, f in spec.get("files", {}).items():
+                f = {"text": f} if isinstance(f, str) else f
+                self.put(os.path.join(path, rel), self.expand(f.get("text", "")),
+                         int(f["mode"], 8) if "mode" in f else None)
+            env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
+            git = [self.host_git(), "-c", "user.name=t", "-c", "user.email=t@example.com",
+                   "-c", "init.defaultBranch=main", "-C", path]
+            for args in (["init", "-q"], ["remote", "add", "origin", spec["origin"]], ["add", "-A"],
+                         ["commit", "-q", "-m", "fixture"]):
+                subprocess.run(git + args, env=env, check=True, stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if spec.get("pin"):
+                head = subprocess.run(git + ["rev-parse", "HEAD"], env=env, check=True, capture_output=True,
+                                      text=True, stdin=subprocess.DEVNULL).stdout.strip()
+                self.put(os.path.join(self.config, "omarchy", "omabump", "pins.json"),
+                         json.dumps({"omarchyPkgs": {"commit": head}}))
+
+    def wfile(self, rel, data, mode=None):
+        path = os.path.join(self.world, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data if isinstance(data, bytes) else data.encode())
+        if mode:
+            os.chmod(path, mode)
+        return path
+
+    def write_world(self, w):
+        w = dict(w)
+        self.wfile("root", self.root)
+        self.wfile("calls.log", "")
+        self.wfile("arch", w.get("arch", "x86_64") + "\n")
+        self.wfile("gpgdir", os.path.join(self.sys, "etc", "pacman.d", "gnupg") + "/\n")
+        self.wfile("dbpath", self.pkgdb + "/\n")
+        self.wfile("installed", "".join(f"{n} {v}\n" for n, v in w.get("installed", {}).items()))
+        self.wfile("native", "".join(n + "\n" for n in w.get("native", [])))
+        self.wfile("foreign", "".join(n + "\n" for n in w.get("foreign", [])))
+        for name, text in w.get("qi", {}).items():
+            self.wfile(os.path.join("qi", name), text)
+        owners = self.expand(w.get("owners", {}))
+        self.wfile("owners", "".join(f"{p}\t{o}\n" for p, o in owners.items()))
+        if "pacmanU" in w:
+            self.wfile("pacman-u", w["pacmanU"])
+        sudo = w.get("sudo", {})
+        if sudo.get("n"):
+            self.wfile("sudo-n", sudo["n"])
+        if sudo.get("install"):
+            self.wfile("sudo-install", sudo["install"])
+        if "makepkgOwner" in w:
+            self.wfile("makepkg-owner", w["makepkgOwner"])
+        if w.get("pacmanBusy"):
+            open(os.path.join(self.pkgdb, "db.lck"), "w").close()
+        http = {k: dict(v) for k, v in self.expand(w.get("http", {})).items()}
+        repo = w.get("repo")
+        if repo is not None:
+            self.write_repo(self.expand(repo), http)
+        for url, spec in http.items():
+            self.write_http(url, spec)
+        self.write_rules(self.expand(w.get("commands", {})))
+
+    def write_repo(self, repo, http):
+        server = repo.get("server")
+        if server is None:
+            return
+        self.wfile("repo-server", "\n".join(server if isinstance(server, list) else [server]) + "\n")
+        if server == "broken":
+            return
+        base = server[0] if isinstance(server, list) else server
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            for e in repo.get("packages", []):
+                name, version = e["name"], e["version"]
+                fname = e.get("file") or f"{name}-{version}-{self.case.spec.get('world', {}).get('arch', 'x86_64')}.pkg.tar.zst"
+                data = self.package_bytes(e["package"]) if "package" in e else None
+                sha = e.get("sha256") or hashlib.sha256(data if data is not None else fname.encode()).hexdigest()
+                desc = (f"%FILENAME%\n{fname}\n\n%NAME%\n{name}\n\n%VERSION%\n{version}\n\n"
+                        f"%SHA256SUM%\n{sha}\n\n%CSIZE%\n{len(data) if data else 100}\n\n").encode()
+                ti = tarfile.TarInfo(f"{name}-{version}/desc")
+                ti.size, ti.mtime = len(desc), 1767225600
+                tar.addfile(ti, io.BytesIO(desc))
+                if data is not None and e.get("serve", True):
+                    url = base.rstrip("/") + "/" + fname.replace(":", "%3A")
+                    http.setdefault(url, {"package": e["package"]})
+                    sig = e.get("sig", "signed")
+                    if sig is not None:
+                        http.setdefault(url + ".sig", {"signature": {"of": e["package"], "trust": sig}})
+        if repo.get("db", True):
+            http.setdefault(base.rstrip("/") + "/omarchy.db", {"bytes": buf.getvalue()})
+
+    def write_http(self, url, spec):
+        d = os.path.join("http", hashlib.sha256(url.encode()).hexdigest())
+        body = None
+        if "bytes" in spec:
+            body = spec["bytes"]
+        elif "body" in spec:
+            body = spec["body"].encode()
+        elif "bodyJson" in spec:
+            body = json.dumps(spec["bodyJson"]).encode()
+        elif "bodyFile" in spec:
+            with open(os.path.join(self.case.dir, spec["bodyFile"]), "rb") as f:
+                body = f.read()
+        elif "package" in spec:
+            body = self.package_bytes(spec["package"])
+        elif "signature" in spec:
+            sig = spec["signature"]
+            sha = hashlib.sha256(self.package_bytes(sig["of"])).hexdigest()
+            trust = sig.get("trust", "signed")
+            body = (f"{trust}:{sha}" if trust in ("signed", "untrusted", "text") else "bad").encode()
+        elif "latestYml" in spec:
+            y = spec["latestYml"]
+            data = self.package_bytes(y["package"])
+            b64 = base64.b64encode(hashlib.sha512(data).digest()).decode()
+            body = f"version: {y['version']}\nfiles:\n  - url: {y['url']}\n    sha512: {b64}\n".encode()
+        self.wfile(os.path.join(d, "url"), url)
+        if body is not None:
+            self.wfile(os.path.join(d, "body"), body)
+        for key in ("status", "redirect", "exit"):
+            if key in spec:
+                self.wfile(os.path.join(d, key), str(spec[key]))
+
+    def write_rules(self, commands):
+        for name in RULE_STUBS:
+            rules = list(commands.get(name, []))
+            base = os.path.join("rules", name)
+            for i, r in enumerate(rules):
+                kind = "exact" if "args" in r else "glob"
+                self.write_rule(os.path.join(base, f"{i:03d}"), kind, r.get("args", r.get("glob", "*")), r)
+            for i, (kind, pat, rc, out) in enumerate(RULE_DEFAULTS.get(name, [])):
+                self.write_rule(os.path.join(base, f"9{i:02d}"), kind, pat, {"exit": rc, "stdout": out})
+
+    def write_rule(self, rel, kind, pat, r):
+        self.wfile(os.path.join(rel, "match"), pat)
+        self.wfile(os.path.join(rel, "kind"), kind)
+        self.wfile(os.path.join(rel, "exit"), str(r.get("exit", 0)))
+        if "stdout" in r:
+            self.wfile(os.path.join(rel, "stdout"), r["stdout"])
+        if "stdoutJson" in r:
+            self.wfile(os.path.join(rel, "stdout"), json.dumps(r["stdoutJson"]) + "\n")
+        if "stderr" in r:
+            self.wfile(os.path.join(rel, "stderr"), r["stderr"])
+        if "stdoutFrom" in r:
+            self.wfile(os.path.join(rel, "stdout-from"), r["stdoutFrom"])
+        for key in ("writes", "appends"):
+            lines = []
+            for j, (dest, content) in enumerate(r.get(key, {}).items()):
+                src = self.wfile(os.path.join(rel, f"{key}.{j}"), content if isinstance(content, str) else json.dumps(content) + "\n")
+                lines.append(f"{dest}\t{src}\n")
+            if lines:
+                self.wfile(os.path.join(rel, key), "".join(lines))
+
+    def write_config(self, w):
+        conf = os.path.join(self.config, "omarchy")
+        os.makedirs(os.path.join(conf, "omabump"), exist_ok=True)
+        if "apps" in w:
+            self.put(os.path.join(conf, "omabump", "apps.json"), json.dumps(self.expand(w["apps"]), indent=1))
+        if "pins" in w:
+            self.put(os.path.join(conf, "omabump", "pins.json"), json.dumps(w["pins"]))
+        if "settings" in w:
+            entry = {"id": PLUGIN_ID}
+            entry.update(w["settings"])
+            self.put(os.path.join(conf, "shell.json"), json.dumps({"plugins": [entry]}))
+        if "language" in w:
+            self.put(os.path.join(conf, "language"), w["language"] + "\n")
+        if "status" in w:
+            self.put(os.path.join(self.state, "status.json"), json.dumps(self.expand(w["status"]), indent=1))
+        if "notified" in w:
+            self.put(os.path.join(self.state, "notified.json"), json.dumps(w["notified"]))
+
+    def put(self, path, text, mode=None):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(text if isinstance(text, bytes) else text.encode())
+        if mode is not None:
+            os.chmod(path, mode)
+
+    def write_files(self, files):
+        for raw, spec in files.items():
+            path = self.expand(raw)
+            if not os.path.isabs(path) or not os.path.realpath(path).startswith(self.root + "/"):
+                fail_setup(f"file {raw} is not in the scratch directory")
+            if isinstance(spec, str):
+                spec = {"text": spec}
+            mode = int(spec["mode"], 8) if "mode" in spec else None
+            if spec.get("dir"):
+                os.makedirs(path, exist_ok=True)
+                if mode is not None:
+                    os.chmod(path, mode)
+            elif "symlink" in spec:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                os.symlink(self.expand(spec["symlink"]), path)
+            elif "package" in spec:
+                self.put(path, self.package_bytes(spec["package"]), mode)
+            elif "json" in spec:
+                self.put(path, json.dumps(self.expand(spec["json"]), indent=1) + "\n", mode)
+            else:
+                self.put(path, self.expand(spec.get("text", "")), mode)
+            if "mtimeDaysAgo" in spec:
+                t = time.time() - 86400 * spec["mtimeDaysAgo"]
+                os.utime(path, (t, t), follow_symlinks=False)
+
+    # --- running ----------------------------------------------------------
+
+    def hold_locks(self):
+        for raw in self.case.spec.get("world", {}).get("locks", []):
+            path = self.expand(raw)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o644)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            self.locks.append(fd)
+
+    def release_locks(self):
+        for fd in self.locks:
+            os.close(fd)
+        self.locks = []
+
+    def run(self):
+        run = self.case.spec["run"]
+        exe = {"check": "omabump-check", "install": "omabump-install"}[run["cmd"]]
+        env = {
+            "HOME": self.home, "PATH": self.stubs + ":" + self.hostbin,
+            "XDG_CONFIG_HOME": self.config, "XDG_STATE_HOME": os.path.join(self.home, ".local", "state"),
+            "XDG_CACHE_HOME": os.path.join(self.home, ".cache"), "XDG_DATA_HOME": os.path.join(self.home, ".local", "share"),
+            "XDG_RUNTIME_DIR": os.path.join(self.root, "tmp"), "TMPDIR": os.path.join(self.root, "tmp"),
+            "LANG": "C.UTF-8", "TZ": "UTC", "TERM": "dumb", "USER": "contract", "LOGNAME": "contract",
+        }
+        env.update(self.expand(run.get("env", {})))
+        stdin = run.get("stdin")
+        self.hold_locks()
+        start = time.monotonic()
+        proc = subprocess.Popen([os.path.join(self.plugin, "bin", exe)] + self.expand(run.get("args", [])),
+                                cwd=self.home, env=env, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        try:
+            out, err = proc.communicate(stdin.encode() if stdin is not None else None, timeout=run.get("timeout", 120))
+            timed_out = False
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            out, err = proc.communicate()
+            timed_out = True
+        finally:
+            self.release_locks()
+        self.elapsed = time.monotonic() - start
+        return proc.returncode, out.decode("utf-8", "replace"), err.decode("utf-8", "replace"), timed_out
+
+
+# --- expectations -------------------------------------------------------------
+
+
+def text_checks(name, text, checks, problems):
+    for c in checks:
+        if isinstance(c, str):
+            c = {"contains": c}
+        if "contains" in c and c["contains"] not in text:
+            problems.append(f"{name} has no {c['contains']!r}")
+        if "notContains" in c and c["notContains"] in text:
+            problems.append(f"{name} has {c['notContains']!r}")
+        if "regex" in c and not re.search(c["regex"], text, re.M):
+            problems.append(f"{name} matches no /{c['regex']}/")
+        if "notRegex" in c and re.search(c["notRegex"], text, re.M):
+            problems.append(f"{name} matches /{c['notRegex']}/")
+        if "equals" in c and text != c["equals"]:
+            problems.append(f"{name} is not {c['equals']!r}")
+        if "lastLine" in c:
+            last = text.rstrip("\n").split("\n")[-1] if text.strip() else ""
+            if last != c["lastLine"]:
+                problems.append(f"{name}'s last line is {last!r}, not {c['lastLine']!r}")
+
+
+def line_match(pattern, line):
+    """A call-log pattern: {"re": regex} matches by re.fullmatch; a string
+    matches exactly, but that each * in it stands for any text."""
+    if isinstance(pattern, dict):
+        return re.fullmatch(pattern["re"], line) is not None
+    if "*" not in pattern:
+        return pattern == line
+    return re.fullmatch(".*".join(re.escape(p) for p in pattern.split("*")), line, re.S) is not None
+
+
+def call_checks(calls, checks, problems):
+    for c in checks:
+        sel = calls
+        if "filter" in c:
+            sel = [l for l in calls if re.search(c["filter"], l)]
+        if "equals" in c and sel != c["equals"]:
+            problems.append(f"calls{' ~ /' + c['filter'] + '/' if 'filter' in c else ''} are {sel!r},\n  not {c['equals']!r}")
+        if "inOrder" in c:
+            at = 0
+            for p in c["inOrder"]:
+                while at < len(sel) and not line_match(p, sel[at]):
+                    at += 1
+                if at == len(sel):
+                    problems.append(f"calls have no {p!r} in order (after the ones before it)")
+                    break
+                at += 1
+        if "has" in c and not any(line_match(c["has"], l) for l in sel):
+            problems.append(f"calls have no {c['has']!r}")
+        if "hasNot" in c:
+            bad = [l for l in sel if line_match(c["hasNot"], l)]
+            if bad:
+                problems.append(f"calls have {c['hasNot']!r}: {bad[:3]!r}")
+        if "count" in c and len(sel) != c["count"]:
+            problems.append(f"calls ~ /{c.get('filter', '')}/ number {len(sel)}, not {c['count']}")
+
+
+def jq(world, query, path):
+    """The values of a jq query on a JSON file, as a list, with real paths
+    back to their placeholders."""
+    p = subprocess.run(["jq", "-c", f"[{query}]", path], capture_output=True, text=True)
+    if p.returncode:
+        return None, p.stderr.strip()
+    return json.loads(world.normalize(p.stdout)), None
+
+
+def json_checks(world, name, path, checks, problems):
+    """Expected values have $NOW, $NOW-<secs>, $SELFVER and $UID filled in;
+    path placeholders compare as they are (the values read are normalized)."""
+    checks = world.expand_values(checks)
+    if not os.path.isfile(path):
+        problems.append(f"{name} is missing")
+        return
+    for c in checks:
+        if "row" in c:
+            for field, want in c.get("fields", {}).items():
+                got, err = jq(world, f'.apps[] | select(.pkg == {json.dumps(c["row"])}) | .{field}', path)
+                if err or len(got) != 1 or got[0] != want:
+                    problems.append(f"{name} row {c['row']}.{field} is {err or (got[0] if got and len(got) == 1 else got)!r}, not {want!r}")
+            if c.get("absent"):
+                got, err = jq(world, f'.apps[] | select(.pkg == {json.dumps(c["row"])})', path)
+                if got:
+                    problems.append(f"{name} has a row {c['row']}")
+            continue
+        got, err = jq(world, c["q"], path)
+        if err:
+            problems.append(f"{name} {c['q']}: jq failed: {err}")
+        elif "equals" in c and (len(got) != 1 or got[0] != c["equals"]):
+            problems.append(f"{name} {c['q']} is {got[0] if len(got) == 1 else got!r}, not {c['equals']!r}")
+        elif "all" in c and got != c["all"]:
+            problems.append(f"{name} {c['q']} gives {got!r}, not {c['all']!r}")
+        elif "contains" in c and not (len(got) == 1 and isinstance(got[0], str) and c["contains"] in got[0]):
+            problems.append(f"{name} {c['q']} is {got!r}, without {c['contains']!r}")
+
+
+def file_checks(world, checks, problems):
+    for c in checks:
+        path = world.expand(c["path"])
+        exists = os.path.lexists(path)
+        if "exists" in c and exists != c["exists"]:
+            problems.append(f"{c['path']} {'is missing' if c['exists'] else 'is there'}")
+            continue
+        if "entries" in c:
+            got = sorted(world.normalize(os.path.join(path, n)).rsplit("/", 1)[1] for n in os.listdir(path)) if os.path.isdir(path) else None
+            if got != sorted(c["entries"]):
+                problems.append(f"{c['path']} holds {got!r}, not {sorted(c['entries'])!r}")
+        if "glob" in c:
+            import glob as g
+            got = sorted(world.normalize(p) for p in g.glob(world.expand(c["glob"])))
+            if "count" in c and len(got) != c["count"]:
+                problems.append(f"{c['glob']} matches {got!r}, not {c['count']} paths")
+        if "contains" in c or "equals" in c or "lines" in c:
+            try:
+                with open(path, encoding="utf-8") as f:
+                    text = world.normalize(f.read())
+            except OSError as e:
+                problems.append(f"{c['path']}: {e.strerror}")
+                continue
+            if "contains" in c and c["contains"] not in text:
+                problems.append(f"{c['path']} has no {c['contains']!r}")
+            if "equals" in c and text != c["equals"]:
+                problems.append(f"{c['path']} is {text!r}, not {c['equals']!r}")
+            if "lines" in c and text.splitlines() != c["lines"]:
+                problems.append(f"{c['path']} lines are {text.splitlines()!r}, not {c['lines']!r}")
+        if "json" in c:
+            json_checks(world, c["path"], path, c["json"], problems)
+        if "mode" in c and exists:
+            got = oct(os.lstat(path).st_mode & 0o7777)[2:].zfill(4)
+            if got != c["mode"].zfill(4):
+                problems.append(f"{c['path']} has mode {got}, not {c['mode']}")
+
+
+def judge(world, rc, out, err, timed_out):
+    exp = world.case.spec.get("expect", {})
+    problems = []
+    out, err = world.normalize(out), world.normalize(err)
+    if timed_out:
+        problems.append("timed out")
+    if "exit" in exp:
+        want = exp["exit"]
+        if (rc not in want) if isinstance(want, list) else rc != want:
+            problems.append(f"exit {rc}, not {want}")
+    text_checks("stdout", out, exp.get("stdout", []), problems)
+    text_checks("stderr", err, exp.get("stderr", []), problems)
+    text_checks("output", out + err, exp.get("output", []), problems)
+    status = os.path.join(world.state, "status.json")
+    if "status" in exp:
+        if exp["status"] is None:
+            if os.path.exists(status):
+                problems.append("status.json was written")
+        else:
+            json_checks(world, "status.json", status, exp["status"], problems)
+    with open(os.path.join(world.world, "calls.log"), encoding="utf-8", errors="replace") as f:
+        calls = [world.normalize(l.rstrip("\n")) for l in f]
+    call_checks(calls, exp.get("calls", []), problems)
+    file_checks(world, exp.get("files", []), problems)
+    return problems, out, err, calls
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--impl", default=REPO, help="the plugin directory to test (default: this checkout)")
+    ap.add_argument("--keep", action="store_true", help="keep each case's scratch directory, and say where")
+    ap.add_argument("--list", action="store_true", help="list the cases and exit")
+    ap.add_argument("-v", "--verbose", action="store_true", help="print output and calls of failing cases")
+    ap.add_argument("filters", nargs="*")
+    args = ap.parse_args()
+    cases = find_cases(args.filters)
+    if args.list:
+        for c in cases:
+            print(c.id)
+        return 0
+    impl = os.path.abspath(args.impl)
+    for exe in ("omabump-check", "omabump-install"):
+        if not os.access(os.path.join(impl, "bin", exe), os.X_OK):
+            print(f"tests/contract/run: {impl}/bin/{exe} is not an executable", file=sys.stderr)
+            return 2
+    if not cases:
+        print("tests/contract/run: no case matches", file=sys.stderr)
+        return 2
+    base = os.path.join(REPO, ".tests")
+    os.makedirs(base, exist_ok=True)
+    print(f"1..{len(cases)}")
+    failed = 0
+    for n, case in enumerate(cases, 1):
+        scratch = tempfile.mkdtemp(prefix="contract.", dir=base)
+        world = World(case, impl, scratch)
+        try:
+            world.build()
+            rc, out, err, timed_out = world.run()
+            problems, out, err, calls = judge(world, rc, out, err, timed_out)
+            if args.keep:
+                for name, text in (("out", out), ("err", err), ("rc", f"{rc}\n")):
+                    with open(os.path.join(scratch, name), "w", encoding="utf-8") as f:
+                        f.write(text)
+        except Exception as e:  # a malformed case fails alone; the others still run
+            problems, out, err, calls = [f"setup: {type(e).__name__}: {e}"], "", "", []
+        about = case.spec.get("about", "")
+        if problems:
+            failed += 1
+            print(f"not ok {n} - {case.id}{' - ' + about if about else ''}")
+            for p in problems:
+                for line in p.split("\n"):
+                    print(f"#   {line}")
+            if args.verbose:
+                for name, text in (("stdout", out), ("stderr", err), ("calls", "\n".join(calls))):
+                    print(f"#   --- {name}:")
+                    for line in text.rstrip("\n").split("\n")[-60:]:
+                        print(f"#   {line}")
+        else:
+            print(f"ok {n} - {case.id}{' - ' + about if about else ''}")
+        if args.keep:
+            print(f"#   kept {scratch}")
+        else:
+            shutil.rmtree(scratch, ignore_errors=True)
+    try:
+        os.rmdir(base)
+    except OSError:
+        pass
+    if failed:
+        print(f"# {failed} of {len(cases)} cases failed")
+        return 1
+    print(f"# all {len(cases)} cases passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

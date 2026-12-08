@@ -1,0 +1,29 @@
+{
+  "about": "pacman's lock file (pacmanLock) is there: no staging, no sudo",
+  "run": {"cmd": "install", "args": ["ct-repo"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "installed": {"ct-repo": "1.0-1"},
+    "packages": {"ct-repo-1.2": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "1.2-1"}}},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-repo", "version": "1.2-1", "package": "ct-repo-1.2"}]
+    },
+    "pacmanBusy": true
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {
+        "contains": "omabump: pacman's lock file $PKGDB/db.lck is there: a pacman is running, or one ended without removing it. Not staging ct-repo-1.2-1-x86_64.pkg.tar.zst; run Update again once no pacman runs"
+      }
+    ],
+    "calls": [{"filter": "^sudo ", "count": 0}],
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-repo 1.0-1"]},
+      {"path": "$STAGING", "exists": false},
+      {"path": "$CACHE/packages/ct-repo-1.2-1-x86_64.pkg.tar.zst", "exists": true}
+    ]
+  }
+}

@@ -105,6 +105,11 @@ fi
 # failed run, not as one of these.
 full_check_exit=80 no_status_exit=81 pacman_busy_exit=82
 
+# The root paths (pacman's database when pacman-conf names none): a
+# paths.json in the plugin directory that cannot be read stops the run
+# before it writes anything.
+paths_load || exit 1
+
 mkdir -p "$state_dir"
 # The shell timer and a hand run can overlap; the second one has nothing to
 # add, unless it was asked to --wait. It exits 75, not 0, so a caller can
@@ -373,13 +378,14 @@ local_refresh() {
 # pacman's lock file is there while a transaction runs, and pacman -Q may
 # read the database half way through one: a package being replaced reads as
 # uninstalled, its row would go, and the next run would bring it back as
-# new and ask for a check it does not need. pacman_lock is where it looks.
-pacman_lock=""
+# new and ask for a check it does not need. pacman_lock is where it looks:
+# the lock file in pacman-conf's DBPath, or the one a paths.json names.
+(( paths_lock_given )) || pacman_lock=""
 pacman_busy() {
   local db=""
   if [[ -z $pacman_lock ]]; then
     read -r db < <(pacman-conf DBPath 2>/dev/null </dev/null) || true
-    db=${db:-/var/lib/pacman/}
+    db=${db:-$pacman_db_path}
     pacman_lock=${db%/}/db.lck
   fi
   [[ -e $pacman_lock ]]

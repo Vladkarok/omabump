@@ -1,0 +1,59 @@
+{
+  "about": "--prepare --build: the recipe synced and read, its install script shown, no makepkg build, no sudo, the clone back at the pin",
+  "run": {"cmd": "install", "args": ["--prepare", "--build", "ct-build"]},
+  "world": {
+    "settings": {"showCli": false, "buildAhead": true},
+    "apps": [
+      {
+        "pkg": "ct-build",
+        "label": "CT Build",
+        "source": "repo",
+        "build": true,
+        "feed": {"type": "github-release", "repo": "ct-org/ct-build"}
+      }
+    ],
+    "installed": {"ct-build": "1.0.0-1"},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-build", "version": "1.0.0-1"}]
+    },
+    "http": {
+      "https://github.com/ct-org/ct-build/releases/latest": {
+        "status": 302,
+        "redirect": "https://github.com/ct-org/ct-build/releases/tag/v2.0.0"
+      }
+    },
+    "realGit": true,
+    "gitRepos": {
+      "$CACHE/omarchy-pkgs": {
+        "origin": "https://github.com/omacom/omarchy-pkgs.git",
+        "pin": true,
+        "files": {
+          "bin/sync-upstream": {
+            "text": "#!/bin/bash\n# Moves the recipe to the release 2.0.0.\nsed -i \"s/^pkgver=.*/pkgver=2.0.0/\" \"pkgbuilds/$1/PKGBUILD\"\n",
+            "mode": "0755"
+          },
+          "pkgbuilds/ct-build/.omarchy/package.json": "{\"upstream\": {\"type\": \"github\"}}\n",
+          "pkgbuilds/ct-build/PKGBUILD": "pkgname=ct-build\npkgver=1.0.0\npkgrel=1\narch=(x86_64)\ninstall=$pkgname.install\n",
+          "pkgbuilds/ct-build/ct-build.install": "post_install() { echo \"ct-build recipe hook\"; }\n"
+        }
+      }
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {"contains": "Recipe builds ct-build 2.0.0-1\n"},
+      {
+        "contains": "Would check: sha256sum of $STAGING/run.XXXXXXXXXX/ct-build-2.0.0-1-x86_64.pkg.tar is the one taken of $CACHE/packages/ct-build-2.0.0-1-x86_64.pkg.tar right after the build\n"
+      },
+      {"lastLine": "Prepared: stopping before makepkg builds."}
+    ],
+    "calls": [{"filter": "^sudo ", "count": 0}, {"filter": "^makepkg ", "hasNot": "* -sfC"}],
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-build 1.0.0-1"]},
+      {"path": "$CACHE/omarchy-pkgs/pkgbuilds/ct-build/PKGBUILD", "contains": "pkgver=1.0.0\n"}
+    ],
+    "status": null
+  }
+}

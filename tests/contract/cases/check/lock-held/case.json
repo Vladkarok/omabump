@@ -1,0 +1,16 @@
+{
+  "about": "another check holds the lock: exit 75, one line on stderr, nothing written, nothing asked",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {"settings": {"showCli": false}, "locks": ["$STATE/.check.lock"]},
+  "expect": {
+    "exit": 75,
+    "stderr": [
+      {
+        "equals": "omabump-check: another check is running and will write status.json; no check ran (--wait runs one after it)\n"
+      }
+    ],
+    "stdout": [{"equals": ""}],
+    "status": null,
+    "calls": [{"filter": "^(curl|pacman|pacman-conf|mise) |^git (?!config )", "count": 0}]
+  }
+}

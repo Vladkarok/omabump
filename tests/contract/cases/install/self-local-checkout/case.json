@@ -1,0 +1,15 @@
+{
+  "about": "Omabump's own row from a local checkout: refused, update it with git",
+  "run": {"cmd": "install", "args": ["self:omabump"]},
+  "world": {"settings": {"showCli": false}},
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {"lastLine": "omabump: Omabump runs from a local checkout ($PLUGIN); update it with git"}
+    ],
+    "calls": [
+      {"filter": "^sudo ", "count": 0},
+      {"filter": "^(?!uname -m$|git config |pacman -Q -- )", "count": 0}
+    ]
+  }
+}

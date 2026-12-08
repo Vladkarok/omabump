@@ -1,0 +1,20 @@
+{
+  "about": "no [omarchy] repo in pacman.conf: refused, saying so",
+  "run": {"cmd": "install", "args": ["ct-repo"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "installed": {"ct-repo": "1.0-1"},
+    "packages": {"ct-repo-1.2": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "1.2-1"}}},
+    "repo": {"packages": []}
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {
+        "lastLine": "omabump: No [omarchy] repo in pacman.conf, so there is no package to install CT Repo from"
+      }
+    ],
+    "calls": [{"filter": "^sudo ", "count": 0}, {"filter": "^curl ", "count": 0}]
+  }
+}

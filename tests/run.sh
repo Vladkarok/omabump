@@ -9,12 +9,12 @@
 #   tests/run.sh --list        the parts
 #
 # unit is this file's tests of bin/omabump-common; model is Model.js under
-# node (tests/model.sh); qml, check, install, sudo-surface, pin-watch,
+# node (tests/model.sh); qml, check, install, contract, sudo-surface, pin-watch,
 # apps-watch and live-canary are tests/<part>.sh.
 set -uo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-parts=(unit model qml check install sudo-surface pin-watch apps-watch live-canary)
+parts=(unit model qml check install contract sudo-surface pin-watch apps-watch live-canary)
 
 # Each part runs in a bash of its own, from the setup below and nothing an
 # earlier part left, so one part can run alone. The counts file carries the
@@ -143,12 +143,75 @@ case $part in
   qml) source "$root/tests/qml.sh"; finish ;;
   check) source "$root/tests/check.sh"; finish ;;
   install) source "$root/tests/install.sh"; finish ;;
+  contract) source "$root/tests/contract.sh"; finish ;;
   sudo-surface) source "$root/tests/sudo-surface.sh"; finish ;;
   pin-watch) source "$root/tests/pin-watch.sh"; finish ;;
   apps-watch) source "$root/tests/apps-watch.sh"; finish ;;
   live-canary) source "$root/tests/live-canary.sh"; finish ;;
   *) echo "tests/run.sh: no part '$part'" >&2; exit 2 ;;
 esac
+
+# --- paths.json: the root paths ----------------------------------------------
+
+same "the shipped plugin has no paths.json" no "$([[ -e $root/paths.json || -L $root/paths.json ]] && echo yes || echo no)"
+same "root paths: the defaults, with no paths.json" \
+  '/var/cache/omabump|0|/var/lib/pacman/db.lck|/usr/bin|/var/lib/pacman/local|/var/lib/pacman/|/etc/pacman.d/gnupg' \
+  "$staging_dir|$staging_owner|$pacman_lock|$bin_dir|$pacman_local_dir|$pacman_db_path|$pacman_gpg_dir"
+# paths_of <text>: paths_load on a paths.json holding <text> (nothing: no
+# file), under set -e, from the defaults: "ok|<the paths>", or the
+# status and the message.
+paths_of() (
+  set -euo pipefail
+  paths_file=$scratch/plugin-paths.json
+  rm -f "$paths_file"
+  [[ -z ${1+x} ]] || printf '%s' "$1" >"$paths_file"
+  if out=$(paths_load 2>&1) && paths_load; then
+    echo "ok|$staging_dir|$staging_owner|$pacman_lock|$bin_dir|$pacman_local_dir|$pacman_db_path|$pacman_gpg_dir"
+  else
+    echo "$?|${out//$paths_file/P}"
+  fi
+)
+same "paths_load: no file, no change" 'ok|/var/cache/omabump|0|/var/lib/pacman/db.lck|/usr/bin|/var/lib/pacman/local|/var/lib/pacman/|/etc/pacman.d/gnupg' \
+  "$(paths_of)"
+same "paths_load: every key, a trailing slash cut from the directories that are compared" \
+  'ok|/t/staging|1000|/t/db/db.lck|/t/bin|/t/db/local|/t/db/|/t/gnupg/' \
+  "$(paths_of '{"stagingDir": "/t/staging/", "stagingOwner": 1000, "pacmanLock": "/t/db/db.lck", "binDir": "/t/bin",
+    "pacmanLocalDir": "/t/db/local/", "pacmanDbPath": "/t/db/", "pacmanGpgDir": "/t/gnupg/"}')"
+same "paths_load: a key left out keeps its default" 'ok|/t/s|0|/var/lib/pacman/db.lck|/usr/bin|/var/lib/pacman/local|/var/lib/pacman/|/etc/pacman.d/gnupg' \
+  "$(paths_of '{"stagingDir": "/t/s"}')"
+for bad in '{"stagingDir": "t/s"}|stagingDir is not a plain absolute path' \
+  '{"binDir": "/"}|binDir is not a plain absolute path' \
+  '{"stagingDir": "/t/../etc"}|stagingDir is not a plain absolute path' \
+  '{"stagingDir": "/t/./s"}|stagingDir is not a plain absolute path' \
+  '{"pacmanLock": "/t//db.lck"}|pacmanLock is not a plain absolute path' \
+  '{"pacmanLock": "/t/db.lck/"}|pacmanLock is not a plain absolute path' \
+  '{"stagingDir": "/t/s\nx"}|stagingDir holds a control character' \
+  '{"stagingDir": 5}|stagingDir is not a string' \
+  '{"stagingOwner": "0"}|stagingOwner is not a uid (a whole number from 0 to 4294967294)' \
+  '{"stagingOwner": -1}|stagingOwner is not a uid (a whole number from 0 to 4294967294)' \
+  '{"stagingOwner": 1.5}|stagingOwner is not a uid (a whole number from 0 to 4294967294)' \
+  '{"stagingDir": "/t/s", "staging_dir": "/x"}|unknown key "staging_dir"' \
+  '[{"stagingDir": "/t/s"}]|not one JSON object' \
+  '{"stagingDir": "/t/s"} {}|not one JSON object' \
+  'stagingDir=/t/s|not one JSON object' \
+  '|not one JSON object'; do
+  same "paths_load: refuses ${bad%%|*}" "1|omabump: P: ${bad#*|}; not running" "$(paths_of "${bad%%|*}")"
+done
+same "paths_load: a bad key after good ones sets none of them" '/var/cache/omabump' \
+  "$( paths_file=$scratch/plugin-paths.json; printf '{"stagingDir": "/t/s", "binDir": "t"}' >"$paths_file"; paths_load 2>/dev/null; echo "$staging_dir")"
+ln -sf "$root/manifest.json" "$scratch/plugin-paths.json"
+same "paths_load: refuses a link, even to a file" "1|omabump: P: not a regular file; not running" \
+  "$( paths_file=$scratch/plugin-paths.json; out=$(paths_load 2>&1); echo "$?|${out//$paths_file/P}")"
+rm -f "$scratch/plugin-paths.json"
+mkdir -p "$scratch/plugin-paths.json"
+same "paths_load: refuses a directory" 1 "$( paths_file=$scratch/plugin-paths.json; paths_load 2>/dev/null; echo "$?")"
+rmdir "$scratch/plugin-paths.json"
+{ printf '{"stagingDir": "/t/s", "x": "'; head -c 70000 /dev/zero | tr '\0' a; printf '"}'; } >"$scratch/plugin-paths.json"
+same "paths_load: refuses a file over 64 KiB, unread" "1|omabump: P: larger than 65536 bytes; not running" \
+  "$( paths_file=$scratch/plugin-paths.json; out=$(paths_load 2>&1); echo "$?|${out//$paths_file/P}")"
+rm -f "$scratch/plugin-paths.json"
+check "paths_load: the installer reads paths.json" grep -qx '  paths_load || exit 1' "$root/bin/omabump-install"
+check "paths_load: the checker reads paths.json" grep -qx 'paths_load || exit 1' "$root/bin/omabump-check"
 
 # --- clean_text ---------------------------------------------------------------
 

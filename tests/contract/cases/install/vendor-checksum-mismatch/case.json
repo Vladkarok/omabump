@@ -1,0 +1,53 @@
+{
+  "about": "the downloaded package's sha512 is not the feed's: refused, no sudo",
+  "run": {"cmd": "install", "args": ["ct-vendor"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-vendor",
+        "label": "CT Vendor",
+        "source": "vendor-pkg",
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/ct-vendor/latest.yml"},
+        "vendorPkg": "https://vendor.example/ct-vendor/ct-vendor-{version}-1-x86_64.pkg.tar",
+        "checksum": "feed"
+      }
+    ],
+    "installed": {"ct-vendor": "1.0.0-1"},
+    "packages": {
+      "ct-vendor-2": {
+        "pkginfo": {"pkgname": "ct-vendor", "pkgver": "2.0.0-1"},
+        "install": "post_install() { echo hello; }\n"
+      },
+      "ct-vendor-other": {
+        "pkginfo": {"pkgname": "ct-vendor", "pkgver": "2.0.0-1"},
+        "files": {"x": "other\n"}
+      }
+    },
+    "http": {
+      "https://vendor.example/ct-vendor/latest.yml": {
+        "latestYml": {
+          "package": "ct-vendor-other",
+          "version": "2.0.0",
+          "url": "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar"
+        }
+      },
+      "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar": {
+        "package": "ct-vendor-2"
+      }
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {
+        "regex": "^omabump: sha512 of the download is [0-9a-f]{128}, the vendor publishes [0-9a-f]{128}; removed the file, not installing$"
+      }
+    ],
+    "calls": [{"filter": "^sudo ", "count": 0}],
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-vendor 1.0.0-1"]},
+      {"path": "$CACHE/packages/ct-vendor-2.0.0-1-x86_64.pkg.tar", "exists": false}
+    ]
+  }
+}

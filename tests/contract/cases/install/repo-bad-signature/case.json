@@ -1,0 +1,28 @@
+{
+  "about": "a signature that does not verify: refused before any sudo",
+  "run": {"cmd": "install", "args": ["ct-repo"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "installed": {"ct-repo": "1.0-1"},
+    "packages": {"ct-repo-1.2": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "1.2-1"}}},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-repo", "version": "1.2-1", "package": "ct-repo-1.2", "sig": "bad"}]
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {
+        "lastLine": "omabump: the signature of ct-repo-1.2-1-x86_64.pkg.tar.zst did not verify (gpg exited 1: it is not a good signature from a key in pacman's keyring). Removed the download, not installing"
+      }
+    ],
+    "calls": [{"filter": "^sudo ", "count": 0}, {"filter": "^pacman -U", "count": 0}],
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-repo 1.0-1"]},
+      {"path": "$CACHE/packages/ct-repo-1.2-1-x86_64.pkg.tar.zst", "exists": false},
+      {"path": "$CACHE/packages/ct-repo-1.2-1-x86_64.pkg.tar.zst.sig", "exists": false}
+    ]
+  }
+}

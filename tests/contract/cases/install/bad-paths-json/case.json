@@ -1,0 +1,29 @@
+{
+  "about": "a paths.json that is not one the scripts accept: the installer refuses before anything, exit 1",
+  "run": {"cmd": "install", "args": ["ct-repo"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "installed": {"ct-repo": "1.0-1"},
+    "packages": {"ct-repo-1.2": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "1.2-1"}}},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-repo", "version": "1.2-1", "package": "ct-repo-1.2"}]
+    },
+    "pathsJson": "{\"stagingOwner\": \"0\"}\n"
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {
+        "equals": "omabump: $PLUGIN/paths.json: stagingOwner is not a uid (a whole number from 0 to 4294967294); not running\n"
+      }
+    ],
+    "stdout": [{"equals": ""}],
+    "calls": [{"filter": "^(?!uname -m$|git config |pacman -Q -- )", "count": 0}],
+    "files": [
+      {"path": "$CACHE/locks", "exists": false},
+      {"path": "$ROOT/world/installed", "lines": ["ct-repo 1.0-1"]}
+    ]
+  }
+}

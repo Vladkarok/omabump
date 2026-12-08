@@ -1,0 +1,40 @@
+{
+  "about": "a check with notifications on announces an update Update installs once, records it by the repo's full version, and leaves a muted row quiet",
+  "run": {"cmd": "check"},
+  "world": {
+    "settings": {"showCli": false, "mutedApps": ["ct-muted"]},
+    "apps": [
+      {"pkg": "ct-repo", "label": "CT Repo", "source": "repo"},
+      {"pkg": "ct-muted", "label": "CT Muted", "source": "repo"}
+    ],
+    "installed": {"ct-repo": "1.0-1", "ct-muted": "1.0-1"},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [
+        {"name": "ct-repo", "version": "1.2-1"},
+        {"name": "ct-muted", "version": "1.2-1"}
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "calls": [
+      {
+        "filter": "^notify-send ",
+        "equals": [
+          "notify-send -a Omabump -- CT Repo 1.2-1 available Installed: 1.0-1. Open the Omabump panel to update."
+        ]
+      }
+    ],
+    "status": [
+      {"row": "ct-repo", "fields": {"updateAvailable": true, "installable": true}},
+      {"row": "ct-muted", "fields": {"updateAvailable": true, "installable": true}}
+    ],
+    "files": [
+      {
+        "path": "$STATE/notified.json",
+        "json": [{"q": ".", "equals": {"ct-repo": "1.2-1", "ct-muted": "1.2-1"}}]
+      }
+    ]
+  }
+}

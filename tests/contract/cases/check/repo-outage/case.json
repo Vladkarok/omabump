@@ -1,0 +1,50 @@
+{
+  "about": "Omarchy's repo database cannot be fetched: the check ends well, a row with an update says why and has no Update, and is never ahead",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-repo",
+        "label": "CT Repo",
+        "source": "repo",
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/ct-repo/latest.yml"}
+      },
+      {
+        "pkg": "ct-current",
+        "label": "CT Current",
+        "source": "repo",
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/ct-current/latest.yml"}
+      }
+    ],
+    "installed": {"ct-repo": "1.0-1", "ct-current": "3.0-1"},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "db": false,
+      "packages": [{"name": "ct-repo", "version": "1.2-1"}]
+    },
+    "http": {
+      "https://vendor.example/ct-repo/latest.yml": {"body": "version: 1.2\n"},
+      "https://vendor.example/ct-current/latest.yml": {"body": "version: 3.0\n"}
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {"q": ".runError", "equals": ""},
+      {
+        "row": "ct-repo",
+        "fields": {
+          "latest": "1.2",
+          "updateAvailable": true,
+          "installable": false,
+          "ahead": false,
+          "repoFailed": true,
+          "error": "could not fetch Omarchy's repo database from https://pkgs.example/stable/x86_64 (curl exit 7)"
+        }
+      },
+      {"row": "ct-current", "fields": {"updateAvailable": false, "error": "", "repoFailed": true}}
+    ],
+    "calls": [{"filter": "omarchy\\.db$", "count": 1}]
+  }
+}

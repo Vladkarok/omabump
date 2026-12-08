@@ -1,0 +1,35 @@
+{
+  "about": "the repo database lists another sha256 than the downloaded file's: refused before any sudo",
+  "run": {"cmd": "install", "args": ["ct-repo"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "installed": {"ct-repo": "1.0-1"},
+    "packages": {"ct-repo-1.2": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "1.2-1"}}},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [
+        {
+          "name": "ct-repo",
+          "version": "1.2-1",
+          "package": "ct-repo-1.2",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {
+        "lastLine": "omabump: sha256 of the download is bd83d2d00fa7f6afd8cb3e27e7b997103f8dfcc083acfa9729556febc72051a5, Omarchy's repo database lists 0000000000000000000000000000000000000000000000000000000000000000; removed the file, not installing"
+      }
+    ],
+    "calls": [{"filter": "^sudo ", "count": 0}, {"filter": "^gpg ", "count": 0}],
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-repo 1.0-1"]},
+      {"path": "$CACHE/packages/ct-repo-1.2-1-x86_64.pkg.tar.zst", "exists": false},
+      {"path": "$STAGING", "exists": false}
+    ]
+  }
+}

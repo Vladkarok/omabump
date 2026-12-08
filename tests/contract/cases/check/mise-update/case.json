@@ -1,0 +1,75 @@
+{
+  "about": "a mise row: mise outdated's newer version under the configured request, Update offered",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "apps": [{"pkg": "mise:ct-tool", "label": "CT Tool", "source": "mise", "tool": "ct-tool"}],
+    "commands": {
+      "mise": [
+        {
+          "args": "ls --json",
+          "stdoutJson": {"ct-tool": [{"version": "1.0.0", "active": true, "installed": true}]}
+        },
+        {"args": "ls --json --backend aqua --backend github --backend ubi", "stdoutJson": {}},
+        {
+          "glob": "ls --json --backend *",
+          "stdoutJson": {"ct-tool": [{"version": "1.0.0", "active": true, "installed": true}]}
+        },
+        {
+          "args": "outdated --json -- ct-tool",
+          "stdoutJson": {
+            "ct-tool": {
+              "name": "ct-tool",
+              "requested": "latest",
+              "current": "1.0.0",
+              "latest": "1.1.0",
+              "bump": "1.1.0"
+            }
+          }
+        },
+        {
+          "args": "outdated --bump --json -- ct-tool",
+          "stdoutJson": {
+            "ct-tool": {
+              "name": "ct-tool",
+              "requested": "latest",
+              "current": "1.0.0",
+              "latest": "1.1.0",
+              "bump": "1.1.0"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {"q": ".miseError", "equals": ""},
+      {
+        "row": "mise:ct-tool",
+        "fields": {
+          "source": "mise",
+          "installedName": "ct-tool",
+          "installed": "1.0.0",
+          "latest": "1.1.0",
+          "versionFrom": "mise",
+          "updateAvailable": true,
+          "installable": true,
+          "section": "cli",
+          "error": ""
+        }
+      }
+    ],
+    "calls": [
+      {
+        "inOrder": [
+          "mise settings ls --all --json",
+          "mise ls --json",
+          "mise outdated --json -- ct-tool"
+        ]
+      },
+      {"filter": "^mise ", "hasNot": "mise install*"},
+      {"filter": "^mise ", "hasNot": "mise use*"}
+    ]
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "about": "--if-due with the last check two hours old and an hour's interval: says due, checks, exit 0",
+  "run": {"cmd": "check", "args": ["--no-notify", "--if-due", "--interval", "3600"]},
+  "world": {
+    "settings": {"showCli": false},
+    "status": {
+      "schemaVersion": 1,
+      "checkedAt": "$NOW-7150",
+      "startedAt": "$NOW-7200",
+      "checking": false,
+      "runError": "",
+      "omarchyPkgs": {"commit": "", "following": false, "error": "", "note": ""},
+      "apps": []
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [{"equals": "due\n"}],
+    "status": [
+      {"q": ".checking", "equals": false},
+      {"q": ".retry", "equals": false},
+      {"q": ".startedAt != \"$NOW-7200\"", "equals": true}
+    ]
+  }
+}

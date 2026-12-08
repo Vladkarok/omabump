@@ -1,0 +1,59 @@
+{
+  "about": "the vendor's github-release ahead of Omarchy's repo, buildAhead off: held, no Update, ahead and buildable shown, no recipe read",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-ahead",
+        "label": "CT Ahead",
+        "source": "repo",
+        "build": true,
+        "feed": {"type": "github-release", "repo": "ct-org/ct-ahead"}
+      }
+    ],
+    "installed": {"ct-ahead": "1.0-1"},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-ahead", "version": "1.0-1"}]
+    },
+    "http": {
+      "https://github.com/ct-org/ct-ahead/releases/latest": {
+        "status": 302,
+        "redirect": "https://github.com/ct-org/ct-ahead/releases/tag/v2.0"
+      }
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {
+        "row": "ct-ahead",
+        "fields": {
+          "installed": "1.0-1",
+          "latest": "2.0",
+          "versionFrom": "feed",
+          "repoVersion": "1.0-1",
+          "vendorVersion": "2.0",
+          "updateAvailable": true,
+          "ahead": true,
+          "held": true,
+          "holdClause": "Not in Omarchy's repo yet",
+          "note": "Not in Omarchy's repo yet",
+          "noteParts": [{"key": "note.notInRepo", "args": []}],
+          "buildable": true,
+          "installable": false,
+          "releaseNotes": "https://github.com/ct-org/ct-ahead/releases/tag/v2.0",
+          "releaseNotesVersion": "2.0"
+        }
+      }
+    ],
+    "calls": [
+      {
+        "has": "curl * -o /dev/null -w %{http_code} %{redirect_url} https://github.com/ct-org/ct-ahead/releases/latest"
+      },
+      {"filter": "^git .* (init|fetch|ls-tree|show|cat-file) ", "count": 0},
+      {"filter": "^makepkg ", "count": 0}
+    ]
+  }
+}

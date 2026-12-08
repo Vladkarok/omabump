@@ -1,0 +1,38 @@
+{
+  "about": "a vendor-pkg row on a machine without sudo: the update shows, without Update, and the note says what to install",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "settings": {"showCli": false},
+    "absent": ["sudo"],
+    "apps": [
+      {
+        "pkg": "ct-vendor",
+        "label": "CT Vendor",
+        "source": "vendor-pkg",
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/ct-vendor/latest.yml"},
+        "vendorPkg": "https://vendor.example/ct-vendor/ct-vendor-{version}-1-x86_64.pkg.tar",
+        "checksum": "feed"
+      }
+    ],
+    "installed": {"ct-vendor": "1.0.0-1"},
+    "http": {"https://vendor.example/ct-vendor/latest.yml": {"body": "version: 2.0.0\n"}}
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {
+        "row": "ct-vendor",
+        "fields": {
+          "latest": "2.0.0",
+          "updateAvailable": true,
+          "installable": false,
+          "note": "Missing: sudo or curl; sudo pacman -S --needed base-devel curl"
+        }
+      },
+      {
+        "q": ".apps[] | select(.pkg == \"ct-vendor\") | .noteParts[].key",
+        "all": ["note.missingSudoCurl", "note.installWith"]
+      }
+    ]
+  }
+}
