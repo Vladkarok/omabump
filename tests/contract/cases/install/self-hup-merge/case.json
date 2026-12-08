@@ -1,0 +1,151 @@
+{
+  "about": "Omabump's own Update, HUP to its whole process group, as a terminal sends it, while git merge runs: the rollback waits for the merge, then puts the installed commit back",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "self:omabump"
+    ],
+    "tty": "y\n"
+  },
+  "world": {
+    "settings": {
+      "showCli": false
+    },
+    "realGit": true,
+    "gitRepos": {
+      "$PLUGIN": {
+        "origin": "https://github.com/vladkarok/omabump",
+        "files": {
+          "a.txt": "one\n",
+          "d/keep": "keep\n",
+          ".gitignore": "__pycache__/\n*.log\n"
+        },
+        "commits": [
+          {
+            "files": {
+              "a.txt": "two\n",
+              "c.txt": "new\n",
+              "d/new": "new\n",
+              "n/sub/f": "new\n",
+              "b.log": "new\n"
+            },
+            "force": [
+              "b.log"
+            ],
+            "tag": "v99.0.0",
+            "message": "feat: the next release"
+          }
+        ],
+        "head": "HEAD~1"
+      }
+    },
+    "http": {
+      "https://github.com/vladkarok/omabump/releases/latest": {
+        "status": 302,
+        "redirect": "https://github.com/vladkarok/omabump/releases/tag/v99.0.0"
+      }
+    },
+    "commands": {
+      "git": [
+        {
+          "glob": "-C $PLUGIN fetch -q --no-tags origin -- refs/tags/v99.0.0",
+          "realArgs": [
+            "-C",
+            "$PLUGIN",
+            "fetch",
+            "-q",
+            "--no-tags",
+            ".",
+            "--",
+            "refs/tags/v99.0.0"
+          ]
+        }
+      ]
+    },
+    "stop": [
+      {
+        "at": "git * merge *",
+        "signal": "HUP",
+        "wait": 1,
+        "then": "run",
+        "group": true
+      }
+    ]
+  },
+  "expect": {
+    "exit": 1,
+    "stdout": [
+      {
+        "contains": " feat: the next release\n"
+      },
+      {
+        "notContains": "Omabump is now"
+      }
+    ],
+    "stderr": [
+      {
+        "regex": "\\AUpdate Omabump to 99\\.0\\.0\\? \\[y/N\\] omabump: the update stopped part way; rolled back to [0-9a-f]{12}, the old version is still installed\\n\\Z"
+      }
+    ],
+    "output": [
+      {
+        "regex": "Commits after the installed ([0-9a-f]{7,}):\\n[\\s\\S]*; rolled back to \\1[0-9a-f]*, the old version"
+      }
+    ],
+    "calls": [
+      {
+        "inOrder": [
+          "git * merge -q --ff-only *",
+          {
+            "re": "^git .*-C \\$PLUGIN reset -q --hard [0-9a-f]{40}$"
+          },
+          {
+            "re": "^git .*-C \\$PLUGIN clean -qfd$"
+          }
+        ]
+      },
+      {
+        "filter": "^omarchy-plugin-validate ",
+        "count": 0
+      },
+      {
+        "filter": "^omarchy-shell ",
+        "count": 0
+      }
+    ],
+    "files": [
+      {
+        "path": "$PLUGIN/a.txt",
+        "equals": "one\n"
+      },
+      {
+        "path": "$PLUGIN/d/keep",
+        "equals": "keep\n"
+      },
+      {
+        "path": "$PLUGIN/c.txt",
+        "exists": false
+      },
+      {
+        "path": "$PLUGIN/d/new",
+        "exists": false
+      },
+      {
+        "path": "$PLUGIN/n",
+        "exists": false
+      },
+      {
+        "path": "$PLUGIN/b.log",
+        "exists": false
+      },
+      {
+        "path": "$PLUGIN/.git/logs/HEAD",
+        "contains": ": Fast-forward\n"
+      },
+      {
+        "path": "$ROOT/world/stop.sent",
+        "equals": "HUP\n"
+      }
+    ]
+  }
+}

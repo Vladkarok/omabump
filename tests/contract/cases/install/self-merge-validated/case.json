@@ -50,10 +50,13 @@
           "omarchy-shell shell rescanPlugins"
         ]
       },
-      {"hasNot": "git * reset *"}
+      {"hasNot": "git * reset *"},
+      {"hasNot": "git * clean *"}
     ],
     "files": [
       {"path": "$PLUGIN/a.txt", "equals": "two\n"},
+      {"path": "$PLUGIN/d/keep", "equals": "keep\n"},
+      {"path": "$PLUGIN/d/new", "exists": true},
       {"path": "$PLUGIN/c.txt", "exists": true},
       {"path": "$PLUGIN/n/sub/f", "exists": true},
       {"path": "$PLUGIN/b.log", "exists": true}
