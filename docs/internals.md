@@ -5,7 +5,7 @@ How Omabump works inside: when it checks, what it reads, and what Update and Bui
 ## Contents
 
 - [Checks and the local refresh](#checks-and-the-local-refresh)
-  - [Which checker runs](#which-checker-runs)
+  - [Python](#python)
   - [When a check runs](#when-a-check-runs)
   - [A check you ask for](#a-check-you-ask-for)
   - [The local refresh](#the-local-refresh)
@@ -38,16 +38,17 @@ How Omabump works inside: when it checks, what it reads, and what Update and Bui
 - [apps.json fields](#appsjson-fields)
 - [Development and tests](#development-and-tests)
   - [Live canary](#live-canary)
+- [Differences from the bash era](#differences-from-the-bash-era)
 
 ## Checks and the local refresh
 
-### Which checker runs
+### Python
 
-The checker runs in Python: `lib/omabump/`, standard library only, under `python3 -I`. `bin/omabump-check`, which the panel, the installer's refresh and a terminal all run, is a launcher. When `python3` on `PATH` is 3.11 or newer, it runs the Python checker. When there is no `python3`, or it is older, or it does not say its version, the launcher says why in one line on stderr and runs `bin/omabump-check-bash` with the same arguments: the bash checker of 0.3.10 and before, which the Python one is a port of. Either way it replaces itself with the checker (`exec`), so the shell's deadline and a Ctrl-C reach the checker itself.
+The checker and the installer run in Python: `lib/omabump/`, standard library only, under `python3 -I`. `bin/omabump-check`, which the panel, the installer's refresh and a terminal all run, and `bin/omabump-install`, which the panel's Update and Build now run in a terminal, are launchers. Each needs `python3` 3.11 or newer on `PATH`: without it, or with an older one, it says so in one line on stderr and exits, the checker with 69 (sysexits' `EX_UNAVAILABLE`, which the panel shows as a failed check, with the line in the shell log) and the installer with 1. Otherwise it replaces itself with Python (`exec`), so the shell's deadline and a Ctrl-C reach the run itself.
 
-The two take the same flags and leave the same files, the same lines on stdout and stderr and the same exit codes. `tests/contract/diff-check` runs both on every check case's world and compares everything they leave; [DIFFS.md](../tests/contract/DIFFS.md) lists where they differ, and the bash bugs the port copies. The bash checker stays for one release, as that fallback and as the reference the Python one is compared with, and then goes.
+Up to 0.4.0 both were bash scripts (`bin/omabump-common` held what they shared), and 0.4.0 shipped the Python checker with the bash one as its fallback. [Differences from the bash era](#differences-from-the-bash-era) lists what changed on the way.
 
-The Python checker parses the JSON and the repo database and compares versions in process, where bash ran `jq`, `vercmp`, `sed`, `awk` and the rest for every step. On the host, a full check takes 3.3 to 3.7 s in Python and 7.1 to 8.3 s in bash, and starts 43 processes instead of 1405; a local refresh (`--local`) takes 0.1 s instead of 1.4 s.
+The Python checker parses the JSON and the repo database and compares versions in process, where bash ran `jq`, `vercmp`, `sed`, `awk` and the rest for every step. On the host, a full check takes 3.3 to 3.7 s in Python and 7.1 to 8.3 s in bash, and starts 43 processes instead of 1405; a local refresh (`--local`) takes 0.1 s instead of 1.4 s. pacman's version comparison runs in process too (`lib/omabump/vercmp.py`, held to the real `vercmp` by its unit tests).
 
 ### When a check runs
 
@@ -75,7 +76,7 @@ Run by hand, `bin/omabump-check` exits 0 when it ran a check, 75 when it did not
 
 ## status.json
 
-The last check's result is `~/.local/state/omarchy/plugins/io.github.vladkarok.omabump/status.json`, with a top-level `schemaVersion` (1). Fields are added within a schema version, never removed or renamed, so a panel still loaded from an older release reads the file a newer checker wrote. The checker, the local refresh and the installer read the file only when its `schemaVersion` is 1 and every row is an object with a `pkg`; any other file counts as no check at all. The scripts write and read it only through the status.json section of `bin/omabump-common`.
+The last check's result is `~/.local/state/omarchy/plugins/io.github.vladkarok.omabump/status.json`, with a top-level `schemaVersion` (1). Fields are added within a schema version, never removed or renamed, so a panel still loaded from an older release reads the file a newer checker wrote. The checker, the local refresh and the installer read the file only when its `schemaVersion` is 1 and every row is an object with a `pkg`; any other file counts as no check at all. The checker and the installer write and read it only through `lib/omabump/state.py`.
 
 Top level:
 
@@ -121,7 +122,7 @@ Meanings that changed in 0.2.0: `latest` is the vendor's version while the row i
 
 ## Release notes
 
-A row with an update whose newest version is the feed's (`versionFrom` `feed`) gets a link to that version's release notes, so you can read what changed before Update. The check builds it only from what Omabump holds, never from a feed's document (`release_notes_url` in `bin/omabump-common`):
+A row with an update whose newest version is the feed's (`versionFrom` `feed`) gets a link to that version's release notes, so you can read what changed before Update. The check builds it only from what Omabump holds, never from a feed's document (`release_notes_url` in `lib/omabump/feeds.py`):
 
 - the entry's `releaseNotes` in `apps.json`, with `{version}` replaced by the version, percent-encoded (`1.2+3` becomes `1.2%2B3`); without `{version}` it is a changelog page of every release (`releaseNotesChangelog`);
 - else, while `releaseNotes` is unset or `null`, for a `github-release` feed, `https://github.com/<repo>/releases/tag/<tag>`: the repo `apps.json` names and the exact tag github.com named as the latest release (`v1.2` or `1.2`, as the project tags it), percent-encoded, and only when that tag is the version less at most one `v`;
@@ -169,9 +170,9 @@ Every word the panel shows (rows, header, footer, tooltips, the settings view, t
                {"key": "note.installWith", "args": ["base-devel curl"]}]}
 ```
 
-The parts are made where the English is (`part` in `bin/omabump-common`, at `mise_row`, `apply_blocked`, `repo_route_base`, `self_row`, `build_why` and `build_hold_parts`, `repo_derive`, the route case and `recipe_read` in `bin/omabump-check`, and `local_row`); free text from outside (a feed's or curl's error, `updateBlocked`, a vendor's `selfUpdate`) is an argument, through `clean_text` as the English field is. The panel words a note from its parts, and from the English field when there are none (a status.json from an older checker, or a note carried over from one) or when it names a key the panel does not know (a newer checker). It shortens a release-age hold (`build.hold`) on the row's second line by that key, never by its words. `tests/check.sh` keeps every row the test runs write and holds each note to its parts, in the scripts' words and in `Model.js`'s, and checks that the runs met every key the checker has a part for.
+The parts are made where the English is (`part` in `lib/omabump/i18n.py`, called by the rules, the routes and the local refresh beside each English note); free text from outside (a feed's or curl's error, `updateBlocked`, a vendor's `selfUpdate`) is an argument, through `clean_text` as the English field is. The panel words a note from its parts, and from the English field when there are none (a note carried over from an older checker) or when it names a key the panel does not know (a newer checker). It shortens a release-age hold (`build.hold`) on the row's second line by that key, never by its words. The check cases pin each note with its parts and their arguments ([COVERAGE.md](../tests/contract/COVERAGE.md) names them).
 
-**Notifications.** They are sent by `bin/omabump-check`, outside the shell, so `say` in `bin/omabump-common` words them: it reads the language code from `~/.config/omarchy/language` (`$OMARCHY_LANGUAGE_FILE` overrides where, as for the shell) as `Commons.I18n` reads it (trimmed, `^[a-z]{2,3}(-[A-Za-z]{2})?$`, anything else and no file are `en`), takes each key from `i18n/<code>.json`, then the base language's (`pt-BR` to `pt`), then `en.json`, then the key itself, and fills the holes as `Model.fill` does. A catalog is data: read with jq, never sourced, at most 256 KiB, and one that is not a JSON object, or a value that is not a non-empty string, reads as missing. `say_parts` words a note's parts the same way for a notification's body. No notification counts anything, so the scripts have no plural rules.
+**Notifications.** They are sent by `bin/omabump-check`, outside the shell, so `say` in `lib/omabump/i18n.py` words them: it reads the language code from `~/.config/omarchy/language` (`$OMARCHY_LANGUAGE_FILE` overrides where, as for the shell) as `Commons.I18n` reads it (trimmed, `^[a-z]{2,3}(-[A-Za-z]{2})?$`, anything else and no file are `en`), takes each key from `i18n/<code>.json`, then the base language's (`pt-BR` to `pt`), then `en.json`, then the key itself, and fills the holes as `Model.fill` does. A catalog is data: parsed as JSON, never run, at most 256 KiB, and one that is not a JSON object, or a value that is not a non-empty string, reads as missing. `say_parts` words a note's parts the same way for a notification's body. No notification counts anything, so the checker has no plural rules.
 
 Everything the scripts print to a terminal or stderr stays English, as pacman's own output does, and so do the errors a check reports (a row's `error`, `runError`, `miseError`, `omarchyPkgs.error`), which the panel shows after "Check failed:" as diagnostics. The settings in `manifest.json` are Omarchy's bar settings, which take their labels as written. Right-to-left languages: the panel is a `KeyboardPanel`, which Omarchy mirrors; the header tooltips, placed by `x`, follow `LayoutMirroring.enabled`; a row's card (beside the panel, `Model.cardPlace`) goes to the side of the screen with more room in either direction, and reads mirrored as the panel does; and the `→` before a newer version turns to `←` with `Commons.I18n.rightToLeft`.
 
@@ -195,7 +196,7 @@ A button on a row runs `bin/omabump-install` in a floating terminal, and the row
 
 ### Route facts
 
-One table in `bin/omabump-common` (`route_table`) holds what differs between routes. The check, the local refresh and the installer ask it with `route <source> <fact> <value>`, never by the source's name.
+One table in `lib/omabump/apps.py` (`ROUTES`) holds what differs between routes. The check, the local refresh and the installer ask it with `route(source, fact, value)`, never by the source's name.
 
 | Route | versions | newest | installed | switch | section | build |
 |---|---|---|---|---|---|---|
@@ -241,12 +242,12 @@ What the check records for such a row:
 
 An app installed under another package name (`chatgpt-desktop`) is replaced by Update when the repo's package is newer, and by Switch at the same version, as on the vendor route. The notification of a repo row is recorded by the repo's full version, whatever the row's newest shows: `latest` is the feed's upstream version at one check and the repo's full version at another, and an epoch-less `1.2` ranks below `1:1.1-1`.
 
-The row's functions, all in `bin/omabump-common`:
+The row's functions, all in `lib/omabump/rules.py`:
 
 | Function | Does |
 |---|---|
 | `vendor_ahead` | true when the vendor's release is newer than the installed version and than the repo's package, and the repo's database was read (or there is no such repo here) |
-| `build_why` | sets `build_reason` and `build_from` (`entry`, `off`, `tools`, `recipe`): why Build now could not run, in that order |
+| `build_why` | sets the row's `build_reason` and `build_from` (`entry`, `off`, `tools`, `recipe`): why Build now could not run, in that order |
 | `repo_derive` | the fields above, from the repo's version, the vendor's, the installed one and `build_why`'s answer |
 | `row_derive` | the rest of a row (switchable, quiet, skipped), calling `repo_derive` for a route whose newest is the repo's |
 
@@ -290,13 +291,13 @@ Update is off for `openclaw` (`updateBlocked`): since [omarchy-pkgs#797](https:/
 
 #### PGP keyring
 
-A recipe that checks a vendor's signature on its sources (Claude Code's) lists the keys in `validpgpkeys`, and omarchy-pkgs ships each as `keys/pgp/<FPR>.asc`. The functions are in the keyring section of `bin/omabump-common`, which knows nothing about rows:
+A recipe that checks a vendor's signature on its sources (Claude Code's) lists the keys in `validpgpkeys`, and omarchy-pkgs ships each as `keys/pgp/<FPR>.asc`. The functions are in `lib/omabump/signature.py`, which knows nothing about rows:
 
 | Function | Does |
 |---|---|
-| `pgp_fingerprints` | reads `validpgpkeys` from the PKGBUILD text, every `=` and `+=` assignment, parsed and never sourced; an entry that is not a 40-hex fingerprint, or a form it does not read, refuses |
-| `pgp_keyring` | makes a new directory (mode 700, `no-auto-key-retrieve`) and imports each `keys/pgp/<FPR>.asc`, read with git at the pinned commit, whose one primary key must be exactly that fingerprint; then checks the keyring holds exactly the listed keys |
-| `pgp_keyring_drop` | stops the keyring's gpg-agent and removes it |
+| `recipe_fingerprints` | reads `validpgpkeys` from the PKGBUILD text, every `=` and `+=` assignment, parsed and never sourced; an entry that is not a 40-hex fingerprint, or a form it does not read, refuses |
+| `recipe_keyring` | makes a new directory (mode 700, `no-auto-key-retrieve`) and imports each `keys/pgp/<FPR>.asc`, read with git at the pinned commit, whose one primary key must be exactly that fingerprint; then checks the keyring holds exactly the listed keys. A name already taken is not this run's: it refuses and removes nothing (`KeyringNotMade`) |
+| `keyring_drop` | stops the keyring's gpg-agent and removes it |
 
 Every build gets such a keyring, an empty one when nothing is listed, in `~/.cache/omabump/gnupg.XXXXXX`, and makepkg runs with `GNUPGHOME` set to it. Your own keyring is never used, there is no keyserver and no `--skippgpcheck`. It is removed after the build or on any exit. The refusal texts name the recipe, the fingerprint and the commit. This is covered by unit tests of the keyring; a full makepkg of a signed recipe is not part of the test suite.
 
@@ -501,9 +502,9 @@ pacman versions are compared with `vercmp`; mise versions are left to mise; a se
 
 ## Development and tests
 
-`bash tests/run.sh` runs every suite: the bash helpers, whole runs of the bash checker and the installer against fake `pacman`, `pacman-conf`, `gpg`, `sudo`, `curl`, `git` and `mise` (no network, no root; Omarchy's repo database is a zstd tar the tests build with bsdtar), the Python checker's own unit tests (`tests/py/run`), the widget's logic in `Model.js` through node (`tests/model.test.mjs`, in English, Ukrainian and Russian, and the catalogs in `i18n/`), the panel's cursor under the pointer and its translator on shells with and without `Commons.Translations` (`tests/tst_pointer.qml`, `tests/tst_strings_*.qml`, offscreen through qmltestrunner), and the workflows' scripts (the pin report and its candidate, the agent list, the live canary's report and the pin repair's decisions, pull request body and `pins.json` edit). It needs `vercmp` (pacman), `jq` and `python`; without `node` the `Model.js` tests and the runs of `bin/omabump-check` by the command lines `Model.js` builds (`tests/qml.sh`), and without `qt6-declarative` the pointer test, are reported as skipped, except on CI, where they fail. Run it in the foreground: the Ctrl-C tests need a shell that can trap INT. The suite comes in parts, which `tests/run.sh --list` names (`unit`, `model`, `qml`, `check`, `install`, `contract`, `py`, `sudo-surface`, `pin-watch`, `apps-watch`, `live-canary`): `tests/run.sh check install` runs only those two, each from a clean scratch directory, and every part prints its time as it ends. After a change to one file, run the part that tests it (`unit` for `bin/omabump-common`, `check` for `bin/omabump-check-bash` and the launcher, `py` and `contract` for `lib/omabump/`, `model` and `qml` for `Model.js`, `qml` for the QML, `sudo-surface` for any change to a privileged call in `bin/`), then the whole suite before a commit. CI also runs `bash -n` and shellcheck on the scripts and checks that `manifest.json`, `apps.json`, `pins.json` and the catalogs in `i18n/` parse.
+`bash tests/run.sh` runs every suite, in parts that `tests/run.sh --list` names: `contract` (whole runs of `bin/omabump-check` and `bin/omabump-install` against fake `pacman`, `pacman-conf`, `gpg`, `sudo`, `curl`, `git` and `mise`: no network, no root; Omarchy's repo database is a zstd tar the tests build with bsdtar), `py` (the unit tests of `lib/omabump`, `tests/py/run`), `self-switch` (Omabump's own Update from the last bash release to this tree), `model` (the widget's logic in `Model.js` through node, `tests/model.test.mjs`, in English, Ukrainian and Russian, the catalogs in `i18n/`, and where `Model.js` repeats a rule of `lib/omabump`, asked through `tests/py/call`), `qml` (the panel's cursor under the pointer and its translator on shells with and without `Commons.Translations`, `tests/tst_pointer.qml` and `tests/tst_strings_*.qml`, offscreen through qmltestrunner, and the checker run by the command lines `Model.js` builds), `sudo-surface` (every privileged call is `lib/omabump/privileged.py`'s, see [sudo-surface.md](sudo-surface.md)), `pin-watch`, `apps-watch` and `live-canary` (the workflows' scripts: the pin report and its candidate, the agent list, the live canary's report and the pin repair's decisions, pull request body and `pins.json` edit), and `lint` (`bash -n` and shellcheck on every tracked bash script, the list `tests/run.sh --bash-files` prints and CI's lint job checks too). It needs `jq`, `python` 3.11 or newer and `git`; without `node` the `Model.js` tests, without `qt6-declarative` the pointer test, and without shellcheck the shellcheck half of `lint` are reported as skipped, except on CI, where the first two fail. Run it in the foreground: the Ctrl-C tests need a shell that can trap INT. `tests/run.sh contract py` runs only those two, each from a clean scratch directory, and every part prints its time as it ends. After a change, run the part that tests it (`py` and `contract` for `lib/omabump/`, `model` and `qml` for `Model.js`, `qml` for the QML, `sudo-surface` for a privileged call), then the whole suite before a commit. CI also checks that `manifest.json`, `apps.json`, `pins.json` and the catalogs in `i18n/` parse.
 
-`tests/run.sh contract` runs the black-box contract suite: each case in `tests/contract/cases` runs `bin/omabump-check` (the Python checker) or `bin/omabump-install` as a command, in a scratch home with stub programs on `PATH`. The case states the world as data and checks the exit code, the output, `status.json`, the stubs' call log and the files left behind. The part then runs the check cases again against `bin/omabump-check-bash`, so the fallback is held to the same contract while it ships, and the install cases again against `bin/omabump-install-py`, the installer in Python that will replace the bash one (`--install-cmd` picks the installer). `tests/contract/diff-install` runs both installers on every install case and compares the exit code, the output, the stubs' ordered calls and the files, and [DIFFS.md](../tests/contract/DIFFS.md) lists where they differ. `tests/contract/run --impl <plugin dir>` runs the same cases against another implementation. [tests/contract/README.md](../tests/contract/README.md) says how to write a case, and [COVERAGE.md](../tests/contract/COVERAGE.md) lists what the cases cover of `tests/check.sh` and `tests/install.sh`.
+`tests/run.sh contract` runs the black-box contract suite: each case in `tests/contract/cases` runs `bin/omabump-check` or `bin/omabump-install` as a command, in a scratch home with stub programs on `PATH`. The case states the world as data and checks the exit code, the output, `status.json`, the stubs' call log and the files left behind. `tests/contract/self-switch` builds the same world with the plugin clone at v0.4.0, the last release whose installer is bash, and this tree committed after it as a release, and runs that release's own Update of Omabump: it must complete, roll back when the validation fails or the run is stopped, and leave an installer that runs (CI fetches the tag; a shallow clone without it skips the part). [tests/contract/README.md](../tests/contract/README.md) says how to write a case, and [COVERAGE.md](../tests/contract/COVERAGE.md) maps each group of the bash era's tests to the cases and unit tests that took it over.
 
 `tests/e2e/lab` runs the unmodified scripts end to end in a disposable lab VM, against a fake Omarchy repo, vendor feed and omarchy-pkgs that it controls; it is not part of `tests/run.sh` or CI. [tests/e2e/README.md](../tests/e2e/README.md) says how to run it and what it covers.
 
@@ -513,10 +514,25 @@ Before you file a marketplace [Verify], follow [Before filing a Verify](sudo-sur
 
 The tests stub every outside tool, so they cannot see one change: on 2026-12-04 mise 2026.12.2 dropped its `ubi` backend, `mise ls --backend ... ubi` failed, and every mise row read "Update check skipped" until someone noticed. A weekly workflow (`.github/workflows/live-canary.yml`) runs Omabump's own code against the real thing, each check in a fresh `archlinux:latest` container, as a user of its own (`.github/scripts/live-canary`):
 
-- `mise`: mise from Arch's repos, `crush` installed at 0.50.0 under a `latest` request, as Omarchy's config asks for its agents. `mise_load`, `mise_active` and `mise_row` must read it with no error, on an allowed backend, with a newer version to update to. Against `bin/omabump-common` from before the ubi fix it fails with `mise_backend_error`.
+- `mise`: mise from Arch's repos, `crush` installed at 0.50.0 under a `latest` request, as Omarchy's config asks for its agents. The checker's mise code (`lib/omabump/mise.py`, through `.github/scripts/live_canary_probe.py`) must read it with no error, on an allowed backend, with a newer version to update to. Against the checker from before the ubi fix it fails with `backend_error`.
 - `feeds`: `feed_version` for every entry of `apps.json` with a feed, and Omabump's own. A feed that fails is asked again once, 30 seconds later.
 - `build`: `bin/omabump-install --build crush-bin`, the real run, with `buildAhead` on: the pinned omarchy-pkgs commit, `bin/sync-upstream`, the recipe's hook when it has one, makepkg. `sudo` is a stub that refuses every call but the `mkdir` of the run's own staging directory (which it only pretends to make), so the run ends at the next one, which must be the copy of the package it built into that directory; the package's files must then all be root's (`foreign_owners`). Not covered: the staged copy's checks, `pacman -U`, the package's install script, and the comparison with Omarchy's repo (the container has no [omarchy] repo, so the run never refuses for "use Update instead"). The job runs omarchy-pkgs' code with no token at all.
 
 Each check runs the same by hand, from the plugin's directory: `docker run --rm -v "$PWD":/src:ro archlinux:latest /src/.github/scripts/live-canary mise` (or `feeds`, `build`). `build <40-hex commit>` builds at that omarchy-pkgs commit instead of the pin.
 
 A check's failure, or its step's time limit, does not fail the run, so a network error mails nobody; only a runner or container that never starts does. The report job saves the ids that failed (`mise`, `build`, or `feed:<pkg>` for one feed; a check that stopped half way counts under its own name too), with `pin:<commit>` beside a failing `build`, as the run's `live-canary-state` artifact, reads the one the scheduled run before it left, and opens or updates one issue ("Live canary: a real-world check is failing") only when an id failed in both. Any run that finds every check passing closes it. The issue names the failing checks with their logs, under 65536 characters. A `build` failure in two scheduled runs in a row also starts the pin repair ([Pinned snapshots](#pinned-snapshots)). mise gets the run's read-only token for its GitHub calls, as it would a user's; `feed_version` sends none, as in a check. GitHub pauses scheduled workflows after 60 days without activity in the repository; Actions then offers to enable it again.
+
+## Differences from the bash era
+
+0.4.0 is the last release whose checker and installer hold bash code. Its checker had a Python port beside it, held to the bash one by a tool that ran both on every case and diffed what they left; the installer's port was held the same way before it replaced the bash one. What the ports did on purpose differently, and the bash bugs fixed on the way:
+
+- **Fewer processes.** `jq`, `vercmp`, `mktemp`, `stat`, `sed`, `awk`, `sha256sum` and the rest run in process. pacman's installed packages are read with one `pacman -Q`; `uname -m`, `pacman-conf DBPath` and git's `http.*` settings are asked once, when first needed; Build now's `--prepare` of a switch runs `makepkg --printsrcinfo` once.
+- **The staging directory's checks** use `lstat` and give `stat`'s own words in any locale; the run directory's random name is picked in process (`secrets`), the same form as before. The package file root reads is checked on the descriptor (`fstat` after an `O_NONBLOCK` open), not through `/proc/self/fd`.
+- **A `json` feed's path** is read by a small reader of jq's path syntax (see [apps.json fields](#appsjson-fields)): a path with a jq function fails where the bash checker, which ran `jq`, accepted it.
+- **Stopping a run.** TERM to the checker's pid alone (`kill <pid>`) ended it only once the command it waited for ended, up to 120 s for mise; it now stops that command and ends at once, exit 143. The panel signals the whole group through `timeout`, which both always handled. A Ctrl-C during Omabump's own fast-forward was sometimes lost in bash, which then kept the release; Python rolls back every time.
+- **A status.json of the wrong shape.** One whose `omarchyPkgs` was not an object stopped every check with a jq error and exit 5, so the rows never refreshed until the file was removed; a check now starts from no pin commit. One holding several JSON documents was accepted; it now counts as no check.
+- **An apps.json feed that is not an object** printed jq's errors as the row's error and on the indicator's stderr; the row now says the feed is not an object.
+- **Build now's keyring.** The keyring's name was chosen before the directory was made, so a run whose name was taken removed another run's keyring on its way out; a name taken now refuses and removes nothing.
+- **Shell errors.** No terminal for the `[y/N]` of Omabump's own Update printed bash's own error with a line number; it now says `omabump: no terminal to ask on (/dev/tty: ...)`, and reads it as no as before. `omabump-install` with options and no package exited 1 with bash's `${1:?}` error; it now prints the usage line and exits 2, as for an unknown option.
+- **Paths printed for you to paste** are quoted in the form of bash's `printf %q`, but a path with any character that does not show as itself (a no-break space, a zero-width or format character, a private-use one) is written whole as `$'...'`, where `printf %q` left those as they were.
+- **Old status.json rows.** A row without `section` or `switchRoute` (written by 0.1.17 or earlier) is read as a desktop row with no Switch until the next check rewrites the file, where the panel used to guess both from the row's source.

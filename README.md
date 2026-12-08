@@ -15,8 +15,8 @@ How it works inside, from the check's schedule to the security model, is in [doc
 ## Prerequisites
 
 - sudo rights: Update runs `pacman -U` and a few file commands as root ([which](#what-update-and-build-now-do-to-your-machine))
-- `python` (`python3`) 3.11 or newer, for the check itself. With an older one the check runs its bash version instead, which needs `jq`
-- For Update: `jq`, `sudo`, `curl`, `gpg` (`gnupg`), `bsdtar` (`libarchive`) and `vercmp` (`pacman`)
+- `python` (`python3`) 3.11 or newer: the check and the installer are Python. Without it the check fails with a line in the shell log saying so, and the panel shows the check as failed
+- For Update: `sudo`, `curl`, `gpg` (`gnupg`), `bsdtar` (`libarchive`) and `vercmp` (`pacman`)
 - For Build now, also: `base-devel` (makepkg), `git`, `jq`, `python` 3.11 or newer (what omarchy-pkgs' `bin/sync-upstream` needs), and `gpgconf` (`gnupg`)
 - `mise`, optional, for the agent CLIs your own mise config still asks for
 - `7zip`, optional, to read the version of an app installed as its self-updating AppImage (T3 Code); without it that row shows "version unknown"

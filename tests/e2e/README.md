@@ -89,7 +89,7 @@ For each state the panel is opened over IPC (`omarchy-shell io.github.vladkarok.
 
 Every run also makes `preview.png` in the same directory: the shipped list in its order, Codex ahead of the repo with Build now on, and the pointer on Codex's row between the name and the button, so its card shows beside the panel and the pointer covers no text. An English run copies it to `.tests/e2e/shots/preview.png`, ready to replace the repo's.
 
-`--lang` writes the code to the guest's `~/.config/omarchy/language`, the file Omarchy's language setting writes and both the shell (`Commons.I18n`) and `bin/omabump-common` (`i18n_language`) read, before the shell restarts.
+`--lang` writes the code to the guest's `~/.config/omarchy/language`, the file Omarchy's language setting writes and both the shell (`Commons.I18n`) and the checker (`lib/omabump/i18n.py`) read, before the shell restarts.
 
 ### shell-check
 
@@ -127,7 +127,7 @@ The service needs what the lab needs without a terminal: `ssh omarchy-vm` with a
 
 ## Not covered
 
-- The bar, notifications from the panel, and the panel's buttons doing their work: shots and shell-check only look at the panel; the scenarios drive the bash scripts.
+- The bar, notifications from the panel, and the panel's buttons doing their work: shots and shell-check only look at the panel; the scenarios drive the checker and the installer.
 - Notifications: every check runs with `--no-notify`.
 - vendor-pkg, mise and Omabump's own Update routes; Switch (`--switch`); self-updating apps; mute and skip (shots shows how the panel draws them, nothing runs them).
 - A recipe with signed sources (`validpgpkeys`): grok-cli's has none, so the build keyring is always empty.
