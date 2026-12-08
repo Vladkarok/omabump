@@ -1,0 +1,84 @@
+{
+  "about": "--local after the package was removed and its self-updating AppImage left: the row is the AppImage's, read with 7z, without the package's updateBlocked mark or Build now, and a check is asked for (exit 80)",
+  "run": {"cmd": "check", "args": ["--local"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "t3code-bin", "updateBlocked": "a known problem"}],
+    "files": {"$HOME/.local/share/t3code/T3-Code.AppImage": "not really an AppImage"},
+    "commands": {
+      "7z": [
+        {
+          "glob": "e -so -r- -x!*/* -- */T3-Code.AppImage *.desktop",
+          "stdout": "[Desktop Entry]\nName=T3 Code\nX-AppImage-Version=0.1.0\n"
+        }
+      ]
+    },
+    "status": {
+      "schemaVersion": 1,
+      "checkedAt": "$NOW-3600",
+      "startedAt": "$NOW-3600",
+      "inventoryAt": "$NOW-3600",
+      "checking": false,
+      "runError": "",
+      "omarchyPkgs": {"commit": "", "following": false, "error": "", "note": ""},
+      "apps": [
+        {
+          "pkg": "t3code-bin",
+          "label": "T3 Code",
+          "source": "repo",
+          "installedName": "t3code-bin",
+          "installed": "0.1.1-1",
+          "latest": "0.2.0",
+          "versionFrom": "feed",
+          "repoVersion": "0.1.1-1",
+          "vendorVersion": "0.2.0",
+          "updateAvailable": true,
+          "installable": false,
+          "switchable": false,
+          "selfUpdating": false,
+          "blocked": true,
+          "ahead": true,
+          "buildable": true,
+          "buildNote": "x",
+          "buildNoteFrom": "recipe",
+          "buildNoteParts": [],
+          "unchecked": false,
+          "unread": false,
+          "error": "",
+          "note": "Update off: a known problem",
+          "noteParts": [{"key": "note.updateOff", "args": ["a known problem"]}]
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 80,
+    "stderr": [
+      {
+        "contains": "omabump-check: t3code-bin is installed as ~/.local/share/t3code/T3-Code.AppImage now; a full check is needed"
+      }
+    ],
+    "status": [
+      {
+        "row": "t3code-bin",
+        "fields": {
+          "installedName": "~/.local/share/t3code/T3-Code.AppImage",
+          "installed": "0.1.0",
+          "selfUpdating": true,
+          "installable": false,
+          "updateAvailable": false,
+          "unchecked": true,
+          "blocked": false,
+          "ahead": false,
+          "buildable": false,
+          "buildNote": "",
+          "note": "Not checked yet"
+        }
+      }
+    ],
+    "calls": [
+      {"has": "7z e -so -r- -x!*/* -- $HOME/.local/share/t3code/T3-Code.AppImage *.desktop"},
+      {"filter": "^(curl|mise) |^git (?!config )", "count": 0}
+    ]
+  }
+}
