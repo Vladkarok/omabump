@@ -66,10 +66,9 @@ class Field(Scratch):
         now = InstalledNow(types.SimpleNamespace(status_file=path), None, pkg, "repo", pkg, "1")
         return now.panel_row(name)
 
-    def test_a_string_field_a_flag_as_text(self):
-        doc = {"schemaVersion": 1, "apps": [{"pkg": "a", "latest": "1", "updateAvailable": True, "held": False}]}
-        self.assertEqual((self.field(doc, "a", "latest"), self.field(doc, "a", "updateAvailable"),
-                          self.field(doc, "a", "held")), ("1", "true", "false"))
+    def test_a_text_field_and_nothing_for_a_flag(self):
+        doc = {"schemaVersion": 1, "apps": [{"pkg": "a", "latest": "1", "updateAvailable": True}]}
+        self.assertEqual((self.field(doc, "a", "latest"), self.field(doc, "a", "updateAvailable")), ("1", ""))
 
     def test_nothing_from_another_schema_version_a_missing_row_or_a_number(self):
         self.assertEqual(self.field({"schemaVersion": 2, "apps": [{"pkg": "a", "latest": "1"}]}, "a", "latest"), "")

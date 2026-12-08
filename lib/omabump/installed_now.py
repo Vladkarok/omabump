@@ -27,11 +27,9 @@ class AskedNow(Installed):
 
 
 def _field(row, name):
-    """A field of a status.json row on one line, terminal-safe; true or
-    false for a flag; "" for anything else."""
+    """A text field of a status.json row on one line, terminal-safe; ""
+    for anything that is not text."""
     v = row.get(name)
-    if isinstance(v, bool):
-        return "true" if v else "false"
     if not isinstance(v, str):
         return ""
     return term_safe(v.split("\n", 1)[0])
@@ -132,7 +130,7 @@ class InstalledNow:
             return True
         if string_versions(self.source):
             return (have == self.shown or have != _field(row, "installed")
-                    or _field(row, "updateAvailable") != "true")
+                    or row.get("updateAvailable") is not True)
         frm = "repo" if _field(row, "versionFrom") == "repo" else "feed"
         return not row_newer(self.shown, have, frm)
 
