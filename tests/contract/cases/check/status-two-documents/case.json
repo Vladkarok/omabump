@@ -1,0 +1,19 @@
+{
+  "about": "a status.json holding two JSON documents, each of the right shape, is no status.json: --local exits 81 and writes nothing (the bash checker read it, then ran each later read once per document)",
+  "run": {"cmd": "check", "args": ["--local"]},
+  "world": {
+    "settings": {"showCli": false},
+    "installed": {"ct-repo": "1.0-1"},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "files": {
+      "$STATE": {"dir": true},
+      "$STATE/status.json": "{\"schemaVersion\": 1, \"checkedAt\": \"2026-01-01T00:00:00+00:00\", \"startedAt\": \"2026-01-01T00:00:00+00:00\", \"checking\": false, \"apps\": [{\"pkg\": \"ct-repo\", \"source\": \"repo\", \"installed\": \"1.0-1\"}]}\n{\"schemaVersion\": 1, \"checkedAt\": \"2026-01-02T00:00:00+00:00\", \"startedAt\": \"2026-01-02T00:00:00+00:00\", \"checking\": false, \"apps\": [{\"pkg\": \"ct-repo\", \"source\": \"repo\", \"installed\": \"0.9-1\"}]}\n"
+    }
+  },
+  "expect": {
+    "exit": 81,
+    "stderr": [{"equals": "omabump-check: no status.json of a finished check to start from; a full check is needed\n"}],
+    "files": [{"path": "$STATE/status.json", "contains": "2026-01-02T00:00:00+00:00"}],
+    "calls": [{"filter": "^(curl|mise|gpg|sudo|notify-send) |^git (?!config )", "count": 0}]
+  }
+}

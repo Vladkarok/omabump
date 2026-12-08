@@ -215,20 +215,15 @@ def feed_version(app, net, tag_out=None, err_extra=None, body_out=None):
     be in it)."""
     errs = []
     feed = app.get("feed")
-    if feed is not None and not isinstance(feed, dict):
-        # The jq reads of .feed.type and .feed.url fail, and say so on
-        # stderr, which is the feed's error.
-        kind = jqlike.jtype(feed)
-        errs.append(f'jq: error (at <stdin>:1): Cannot index {kind} with string ("type")\n')
-        errs.append(f'jq: error (at <stdin>:1): Cannot index {kind} with string ("url")\n')
-        ftype = url = ""
-    else:
-        ftype = jqlike.get(feed, "type")
-        ftype = jqlike.subst(jqlike.raw(ftype)) if jqlike.truthy(ftype) else ""
-        url = per_arch(jqlike.get(feed, "url"), net.arch)
 
     def fail(msg):
         raise FeedError(jqlike.subst("".join(errs) + msg + "\n"))
+
+    if feed is not None and not isinstance(feed, dict):
+        fail("the feed in apps.json is not an object")
+    ftype = jqlike.get(feed, "type")
+    ftype = jqlike.subst(jqlike.raw(ftype)) if jqlike.truthy(ftype) else ""
+    url = per_arch(jqlike.get(feed, "url"), net.arch)
 
     body = ""
     if ftype in ("apt-index", "zcode-manifest", "latest-yml", "regex", "json"):

@@ -1,0 +1,28 @@
+{
+  "about": "a status.json whose omarchyPkgs is not an object (a string): read as no pin commit, the check runs and writes a fresh file (the bash checker's jq read of it stopped every check with exit 5, writing nothing)",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "settings": {"showCli": false},
+    "installed": {"ct-repo": "1.0-1"},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "repo": {"server": "https://pkgs.example/omarchy", "packages": [{"name": "ct-repo", "version": "1.1-1"}]},
+    "status": {
+      "schemaVersion": 1,
+      "checkedAt": "$NOW-3600",
+      "startedAt": "$NOW-3600",
+      "checking": false,
+      "omarchyPkgs": "Could not fetch omarchy-pkgs",
+      "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo", "installed": "1.0-1", "latest": "1.0-1"}]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stderr": [{"notContains": "jq: error"}],
+    "status": [
+      {"q": ".runError", "equals": ""},
+      {"q": ".omarchyPkgs | type", "equals": "object"},
+      {"q": ".omarchyPkgs.commit", "equals": ""},
+      {"row": "ct-repo", "fields": {"installed": "1.0-1", "latest": "1.1-1", "updateAvailable": true, "installable": true}}
+    ]
+  }
+}
