@@ -30,3 +30,69 @@ These show up in the call log only, so `diff-check` leaves these calls out when 
 
 - The feed `path` of a `json` feed is evaluated by a small jq path reader (`.a.b`, `."a b"`, `.["a"]`, `.[0]`, `.[]`, `?` and `|`). A path with any other jq syntax fails as "the feed path fails on this feed". bash runs it through jq, where some of that syntax works. The shipped apps.json uses `.version` only.
 - `date -d` and `find -mmin +1440` are matched to the second only for the times the checkers write and to the minute for the sweep (a day-old file is one modified 1441 minutes ago or earlier).
+
+# How the Python installer differs from the bash one
+
+`bin/omabump-install-py` runs the installer in Python (`lib/omabump/install.py`, the `route_*.py` modules, `staging.py`, `signature.py` and `privileged.py`). `bin/omabump-install` stays the bash one until the switch.
+
+`tests/contract/diff-install` runs both on every install case and diffs:
+- the exit code;
+- stdout and stderr;
+- the stubs' ordered call log;
+- every file left under the scratch home and root file system.
+
+Before the diff it names three things by order of appearance, since they differ between two runs:
+- commit ids: a fixture commit of the plugin's own clone holds the scratch paths of its `paths.json`;
+- a temporary keyring's random name;
+- a staging run directory's random name.
+
+A case that differs on purpose lists the diff lines that may differ in its `diffInstall`.
+
+Its last full run was over 215 install cases:
+- 214 of them agree;
+- `install/self-int-merge` agrees in most runs and is the bash flake below.
+
+## On purpose: the same answers, fewer processes
+
+These show up in the call log only. `diff-install` leaves them out when it compares logs.
+
+- **Installed packages:** read with `pacman -Q -- <name>`, once per name and when needed. bash's order of these reads differs.
+- **`pacman-conf DBPath`:** asked once, when the lock file or the local database is first needed.
+- **`uname -m`:** asked once.
+- **git's `http.*` settings** (`git config --system/--global --get-regexp`): read when a clone is first touched.
+- **vercmp, jq, mktemp, stat, sed, awk, sha256sum and the like:** they run in process. The staging directory checks use `lstat` and give `stat`'s own words, "regular empty file" and "symbolic link" among them, in any locale (`stage-locale-*`).
+- **`makepkg --printsrcinfo`:** Build now's `--prepare` of a switch runs it once and hands the result to both readers. bash runs it twice. See `install/build-switch-prepare` and its `diffInstall`.
+
+## Behaviour that differs
+
+- **No terminal for the self route's `[y/N]`.**
+  - bash's `read … </dev/tty` prints the shell's own error, which names the script and a line number: `…/bin/omabump-install: line 1570: /dev/tty: No such device or address`.
+  - Python says `omabump: no terminal to ask on (/dev/tty: No such device or address)`.
+  - Both read it as no, print "Not updated." and exit 0 (`install/self-no-terminal`, `diffInstall`).
+  - *Proposal for bash:* check that `/dev/tty` opens before the `read`, and print the same line.
+- **The run directory's random name.** bash takes it from the `mktemp -u` it finds on `PATH` and then checks its form; Python picks it in process (`secrets`). The form is the same, `run.` and 10 letters or digits. The bash test of a `mktemp` that names another directory has no counterpart, since nothing outside the installer names it.
+- **An updateBlocked that cannot be read.** In bash it is a `jq` killed on that one read, and the run fails. Python reads apps.json in process: there is no reader to kill, so there is no counterpart.
+- **The package file root reads.** bash checks it through `/proc/self/fd` with `readlink`. Python opens it with `O_NONBLOCK` and checks the descriptor with `fstat`. Both have root read only the regular file the run opened, and a FIFO cannot hang either (see docs/sudo-surface.md).
+
+## bash bugs
+
+- **A Ctrl-C during the self route's `git merge` is sometimes lost.**
+  - **What happens:** an INT sent to the installer's process group while `self_git_held merge` runs should set `self_stop` through the `trap 'self_stop=1' HUP INT TERM`, and the run should roll back. In two of about six full contract runs (each time while the machine was busy with other tests), the bash installer went on as if no signal had come: it validated, kept the release and exited 0. Python rolls back every time.
+  - **Reproduction:** run alone, or with the self cases only, the case has passed every time so far, under CPU load too. A plain bash with the same trap and a `timeout` child in its own group ran its trap in 30 of 30 runs. The window is therefore somewhere between bash's handling of a signal during `waitchld` and the `(( ! self_stop ))` check after the merge, and has not been pinned down.
+  - **Effect:** a Ctrl-C at that moment does not stop the update, and the user is not told so.
+  - *Proposal:* check `self_stop` once more after the validation and roll back then too; better, run the merge as a background job and `wait` for it, which a trapped signal interrupts at once, as `run_killable` does.
+  - The case asserts the rollback.
+
+## Port bugs the diff and the cases found, fixed
+
+- **The signature's download** used the package's bounds (1800 s, 4G). It now uses bash's 30 s and 8M (`diff-install`).
+- **`shell_quote`**, the quoting of the commands printed for you to paste, differed from bash's `printf %q` in five ways. It now matches, and is unit-tested against bash.
+  - With an unprintable character, bash quotes the whole string as one `$'…'`, with `\E` for ESC.
+  - Python did not escape `!`, `,`, or `~` after `:` or `=`.
+  - Python escaped `#` in places bash does not, and a leading `=`.
+  - glibc's printable set, which includes format and private-use characters.
+- **A vendor checksum's `"algo": ""` or `0`** was read as sha256. jq's `.algo // "sha256"` keeps it, and the run refuses it as neither sha256 nor sha512; Python now does the same.
+
+## Known gaps
+
+- **INT and HUP before the rollback's `git clean`.** The bash test signals from the installer's own `kill` builtin, between two commands. The contract case's stop point fires as `git clean`'s stub starts, so a signal landing exactly between two commands is not reproduced.
