@@ -1,0 +1,100 @@
+{
+  "about": "TERM to the process group (the shell's timeout) while mise hangs under its own timeout: the check ends with 143 within seconds, status.json says it stopped early, no row is left checking, the hanging mise is stopped and no scratch file is left",
+  "run": {
+    "cmd": "check",
+    "args": [
+      "--no-notify"
+    ],
+    "signal": {
+      "name": "TERM",
+      "group": true
+    },
+    "timeout": 60
+  },
+  "world": {
+    "installed": {
+      "ct-repo": "1.0-1"
+    },
+    "apps": [
+      {
+        "pkg": "ct-repo",
+        "label": "CT Repo",
+        "source": "repo"
+      }
+    ],
+    "commands": {
+      "mise": [
+        {
+          "args": "ls --json",
+          "hang": true
+        }
+      ]
+    },
+    "status": {
+      "schemaVersion": 1,
+      "checkedAt": "$NOW-3600",
+      "startedAt": "$NOW-3600",
+      "checking": false,
+      "omarchyPkgs": {
+        "commit": "",
+        "following": false,
+        "error": "",
+        "note": ""
+      },
+      "apps": [
+        {
+          "pkg": "ct-repo",
+          "label": "CT Repo",
+          "source": "repo",
+          "installedName": "ct-repo",
+          "installed": "1.0-1",
+          "latest": "1.0-1",
+          "versionFrom": "repo",
+          "updateAvailable": false,
+          "installable": false,
+          "error": "",
+          "note": ""
+        }
+      ]
+    },
+    "files": {
+      "$STATE/.run.stale": {
+        "dir": true
+      },
+      "$STATE/.status.stale": "",
+      "$STATE/.state.stale": ""
+    }
+  },
+  "expect": {
+    "exit": 143,
+    "hangStopped": true,
+    "maxSecondsAfterSignal": 4,
+    "status": [
+      {
+        "q": ".runError",
+        "equals": "The check stopped early (exit 143)"
+      },
+      {
+        "q": ".checking",
+        "equals": false
+      },
+      {
+        "q": "[.apps[] | select(.checking == true)] | length",
+        "equals": 0
+      },
+      {
+        "row": "ct-repo",
+        "fields": {
+          "installed": "1.0-1"
+        }
+      }
+    ],
+    "files": [
+      {
+        "path": "$STATE",
+        "glob": "$STATE/.[rs][ut]*",
+        "count": 0
+      }
+    ]
+  }
+}

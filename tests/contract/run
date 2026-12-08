@@ -33,6 +33,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -109,9 +110,10 @@ class World:
     """One case's scratch machine: the directories, the plugin copy, the
     stubs and their world files."""
 
-    def __init__(self, case, impl, scratch):
+    def __init__(self, case, impl, scratch, check_cmd="omabump-check"):
         self.case = case
         self.impl = impl
+        self.check_cmd = check_cmd
         self.root = scratch
         self.home = os.path.join(scratch, "home")
         self.config = os.path.join(self.home, ".config")
@@ -350,6 +352,8 @@ class World:
         for url, spec in http.items():
             self.write_http(url, spec)
         self.write_rules(self.expand(w.get("commands", {})))
+        for name, names in w.get("logEnv", {}).items():
+            self.wfile(os.path.join("logenv", name), "".join(n + "\n" for n in names))
 
     def write_repo(self, repo, http):
         server = repo.get("server")
@@ -433,6 +437,8 @@ class World:
             self.wfile(os.path.join(rel, "stderr"), r["stderr"])
         if "stdoutFrom" in r:
             self.wfile(os.path.join(rel, "stdout-from"), r["stdoutFrom"])
+        if r.get("hang"):
+            self.wfile(os.path.join(rel, "hang"), "")
         for key in ("writes", "appends"):
             lines = []
             for j, (dest, content) in enumerate(r.get(key, {}).items()):
@@ -494,21 +500,90 @@ class World:
     # --- running ----------------------------------------------------------
 
     def hold_locks(self):
+        """Takes each lock of world.locks: a path, or {"path", "releaseAfter":
+        seconds} for one let go while the command runs."""
+        self.timed_locks = []
         for raw in self.case.spec.get("world", {}).get("locks", []):
-            path = self.expand(raw)
+            spec = raw if isinstance(raw, dict) else {"path": raw}
+            path = self.expand(spec["path"])
             os.makedirs(os.path.dirname(path), exist_ok=True)
             fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o644)
             fcntl.flock(fd, fcntl.LOCK_EX)
-            self.locks.append(fd)
+            if "releaseAfter" in spec:
+                self.timed_locks.append([time.monotonic() + spec["releaseAfter"], fd])
+            else:
+                self.locks.append(fd)
+
+    def release_due_locks(self, all_=False):
+        """Lets go of the timed locks whose time has come."""
+        left = []
+        for entry in self.timed_locks:
+            if all_ or time.monotonic() >= entry[0]:
+                os.close(entry[1])
+            else:
+                left.append(entry)
+        self.timed_locks = left
 
     def release_locks(self):
         for fd in self.locks:
             os.close(fd)
         self.locks = []
+        self.release_due_locks(all_=True)
+
+    def reap_hang(self):
+        """True when the command a rule hung in still runs a second after
+        the run ended (a stopped one may take a moment to go); it is
+        killed either way."""
+        hung = self.hang_pid()
+        if not hung:
+            return False
+        deadline = time.monotonic() + 1
+        alive = True
+        while alive and time.monotonic() < deadline:
+            try:
+                with open(f"/proc/{hung}/stat", encoding="utf-8") as f:
+                    alive = f.read().rsplit(")", 1)[1].split()[0] != "Z"
+            except (OSError, IndexError):
+                alive = False
+            if alive:
+                time.sleep(0.05)
+        if alive:
+            try:
+                os.kill(hung, signal.SIGKILL)
+            except OSError:
+                pass
+        return alive
+
+    def hang_pid(self):
+        try:
+            with open(os.path.join(self.world, "hang.pid"), encoding="utf-8") as f:
+                return int(f.read().strip() or 0)
+        except (OSError, ValueError):
+            return 0
+
+    def drive(self, proc, run):
+        """While the command runs: lets go of timed locks, and with
+        run.signal sends it a signal once a rule's hang is reached:
+        {"name": "TERM", "group": false}. group sends it to the command's
+        whole process group, as a terminal's Ctrl-C or hang-up does."""
+        sig = run.get("signal")
+        sent = sig is None
+        deadline = time.monotonic() + run.get("timeout", 120)
+        while proc.poll() is None and time.monotonic() < deadline:
+            self.release_due_locks()
+            if not sent and self.hang_pid():
+                num = getattr(signal, "SIG" + sig["name"])
+                self.signal_at = time.monotonic()
+                if sig.get("group"):
+                    os.killpg(proc.pid, num)
+                else:
+                    os.kill(proc.pid, num)
+                sent = True
+            time.sleep(0.02)
 
     def run(self):
         run = self.case.spec["run"]
-        exe = {"check": "omabump-check", "install": "omabump-install"}[run["cmd"]]
+        exe = {"check": self.check_cmd, "install": "omabump-install"}[run["cmd"]]
         env = {
             "HOME": self.home, "PATH": self.stubs + ":" + self.hostbin,
             "XDG_CONFIG_HOME": self.config, "XDG_STATE_HOME": os.path.join(self.home, ".local", "state"),
@@ -520,19 +595,47 @@ class World:
         stdin = run.get("stdin")
         self.hold_locks()
         start = time.monotonic()
+        self.signal_at = None
+        self.hang_alive = False
+        self.after_signal = None
+        threads, bufs = [], {}
         proc = subprocess.Popen([os.path.join(self.plugin, "bin", exe)] + self.expand(run.get("args", [])),
                                 cwd=self.home, env=env, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
         try:
-            out, err = proc.communicate(stdin.encode() if stdin is not None else None, timeout=run.get("timeout", 120))
+            if "signal" in run or self.timed_locks:
+                # The output read by threads while the runner watches the run.
+                def drain(name, f):
+                    bufs[name] = f.read()
+                threads = [threading.Thread(target=drain, args=(n, f)) for n, f in (("out", proc.stdout), ("err", proc.stderr))]
+                for t in threads:
+                    t.start()
+                if stdin is not None:
+                    proc.stdin.write(stdin.encode())
+                    proc.stdin.close()
+                self.drive(proc, run)
+                proc.wait(timeout=max(1, run.get("timeout", 120) - (time.monotonic() - start)))
+                for t in threads:
+                    t.join()
+                out, err = bufs["out"], bufs["err"]
+            else:
+                out, err = proc.communicate(stdin.encode() if stdin is not None else None, timeout=run.get("timeout", 120))
             timed_out = False
         except subprocess.TimeoutExpired:
             os.killpg(proc.pid, signal.SIGKILL)
-            out, err = proc.communicate()
+            if "signal" in run or self.timed_locks:
+                proc.wait()
+                for t in threads:
+                    t.join()
+                out, err = bufs.get("out", b""), bufs.get("err", b"")
+            else:
+                out, err = proc.communicate()
             timed_out = True
         finally:
             self.release_locks()
         self.elapsed = time.monotonic() - start
+        self.after_signal = None if self.signal_at is None else time.monotonic() - self.signal_at
+        self.hang_alive = self.reap_hang()
         return proc.returncode, out.decode("utf-8", "replace"), err.decode("utf-8", "replace"), timed_out
 
 
@@ -676,6 +779,13 @@ def judge(world, rc, out, err, timed_out):
     out, err = world.normalize(out), world.normalize(err)
     if timed_out:
         problems.append("timed out")
+    if "hangStopped" in exp and world.hang_alive == exp["hangStopped"]:
+        problems.append("the hanging command " + ("was still running" if world.hang_alive else "was stopped"))
+    if "maxSecondsAfterSignal" in exp:
+        if world.after_signal is None:
+            problems.append("no signal was sent: no rule hung")
+        elif world.after_signal > exp["maxSecondsAfterSignal"]:
+            problems.append(f"it ended {world.after_signal:.1f} s after the signal, not within {exp['maxSecondsAfterSignal']} s")
     if "exit" in exp:
         want = exp["exit"]
         if (rc not in want) if isinstance(want, list) else rc != want:
@@ -703,6 +813,9 @@ def main():
     ap.add_argument("--keep", action="store_true", help="keep each case's scratch directory, and say where")
     ap.add_argument("--list", action="store_true", help="list the cases and exit")
     ap.add_argument("-v", "--verbose", action="store_true", help="print output and calls of failing cases")
+    ap.add_argument("--check-cmd", default="omabump-check", metavar="NAME",
+                    help="the checker under the plugin's bin/ that check cases run (default: omabump-check; "
+                         "omabump-check-py runs the Python port)")
     ap.add_argument("filters", nargs="*")
     args = ap.parse_args()
     cases = find_cases(args.filters)
@@ -711,7 +824,7 @@ def main():
             print(c.id)
         return 0
     impl = os.path.abspath(args.impl)
-    for exe in ("omabump-check", "omabump-install"):
+    for exe in (args.check_cmd, "omabump-install"):
         if not os.access(os.path.join(impl, "bin", exe), os.X_OK):
             print(f"tests/contract/run: {impl}/bin/{exe} is not an executable", file=sys.stderr)
             return 2
@@ -724,7 +837,7 @@ def main():
     failed = 0
     for n, case in enumerate(cases, 1):
         scratch = tempfile.mkdtemp(prefix="contract.", dir=base)
-        world = World(case, impl, scratch)
+        world = World(case, impl, scratch, args.check_cmd)
         try:
             world.build()
             rc, out, err, timed_out = world.run()

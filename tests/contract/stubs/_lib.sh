@@ -9,12 +9,20 @@ W=$(cd "$(dirname "${BASH_SOURCE[0]}")/../world" && pwd)
 # shellcheck disable=SC2034 # read by the stubs that source this
 me=${0##*/}
 
-# log <words...>: one line of the call log.
+# log <words...>: one line of the call log. With world/logenv/<stub>, a
+# list of variable names, one line of world/env.log too: the call and
+# NAME=value for each of them that is set.
 log() {
-  local IFS=' ' line
+  local IFS=' ' line name
   line="$*"
   line=${line//$'\n'/\\n}
   printf '%s\n' "$line" >>"$W/calls.log"
+  if [[ -f $W/logenv/$1 ]]; then
+    while IFS= read -r name; do
+      [[ -n $name && -v $name ]] && line+=" $name=${!name}"
+    done <"$W/logenv/$1"
+    printf '%s\n' "$line" >>"$W/env.log"
+  fi
 }
 
 # under_root <path>: the path lies in the case's scratch directory, with no
@@ -30,7 +38,8 @@ under_root() {
 # or glob, against the arguments joined by blanks), exit, and optionally
 # stdout, stderr, stdout-from (a file to print instead), writes (lines of
 # "<destination>\t<source file>", copied before the answer) and appends
-# (the same, appended). Returns 98 when no rule matches.
+# (the same, appended), and hang (the answer printed, it sleeps until it is
+# stopped). Returns 98 when no rule matches.
 rules() {
   local name=$1 dir rule pat kind dest src
   shift
@@ -67,6 +76,12 @@ rules() {
       cat -- "$rule/stdout"
     fi
     [[ ! -f $rule/stderr ]] || cat -- "$rule/stderr" >&2
+    if [[ -f $rule/hang ]]; then
+      # Hangs, as a stuck command does, until something stops it: its pid
+      # in world/hang.pid tells the runner it got here.
+      echo "$$" >"$W/hang.pid.part" && mv -f -- "$W/hang.pid.part" "$W/hang.pid"
+      exec sleep 300
+    fi
     return "$(<"$rule/exit")"
   done
   return 98

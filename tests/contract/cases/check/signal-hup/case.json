@@ -1,0 +1,93 @@
+{
+  "about": "a closed terminal (HUP to the whole process group) while mise hangs: exit 129, status.json says so, mise is stopped",
+  "run": {
+    "cmd": "check",
+    "args": [
+      "--no-notify"
+    ],
+    "signal": {
+      "name": "HUP",
+      "group": true
+    },
+    "timeout": 60
+  },
+  "world": {
+    "installed": {
+      "ct-repo": "1.0-1"
+    },
+    "apps": [
+      {
+        "pkg": "ct-repo",
+        "label": "CT Repo",
+        "source": "repo"
+      }
+    ],
+    "commands": {
+      "mise": [
+        {
+          "args": "ls --json",
+          "hang": true
+        }
+      ]
+    },
+    "status": {
+      "schemaVersion": 1,
+      "checkedAt": "$NOW-3600",
+      "startedAt": "$NOW-3600",
+      "checking": false,
+      "omarchyPkgs": {
+        "commit": "",
+        "following": false,
+        "error": "",
+        "note": ""
+      },
+      "apps": [
+        {
+          "pkg": "ct-repo",
+          "label": "CT Repo",
+          "source": "repo",
+          "installedName": "ct-repo",
+          "installed": "1.0-1",
+          "latest": "1.0-1",
+          "versionFrom": "repo",
+          "updateAvailable": false,
+          "installable": false,
+          "error": "",
+          "note": ""
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 129,
+    "hangStopped": true,
+    "maxSecondsAfterSignal": 4,
+    "status": [
+      {
+        "q": ".runError",
+        "equals": "The check stopped early (exit 129)"
+      },
+      {
+        "q": ".checking",
+        "equals": false
+      },
+      {
+        "q": "[.apps[] | select(.checking == true)] | length",
+        "equals": 0
+      },
+      {
+        "row": "ct-repo",
+        "fields": {
+          "installed": "1.0-1"
+        }
+      }
+    ],
+    "files": [
+      {
+        "path": "$STATE",
+        "glob": "$STATE/.[rs][ut]*",
+        "count": 0
+      }
+    ]
+  }
+}

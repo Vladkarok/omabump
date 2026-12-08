@@ -1,0 +1,91 @@
+{
+  "about": "a mise tool pinned below a newer release: the newer version shows, without Update, and the note says what it is pinned to",
+  "run": {
+    "cmd": "check",
+    "args": [
+      "--no-notify"
+    ]
+  },
+  "world": {
+    "apps": [
+      {
+        "pkg": "mise:ct-tool",
+        "label": "CT Tool",
+        "source": "mise",
+        "tool": "ct-tool"
+      }
+    ],
+    "commands": {
+      "mise": [
+        {
+          "args": "ls --json",
+          "stdoutJson": {
+            "ct-tool": [
+              {
+                "version": "1.0.0",
+                "active": true,
+                "installed": true
+              }
+            ]
+          }
+        },
+        {
+          "args": "ls --json --backend aqua --backend github --backend ubi",
+          "stdoutJson": {}
+        },
+        {
+          "glob": "ls --json --backend *",
+          "stdoutJson": {
+            "ct-tool": [
+              {
+                "version": "1.0.0",
+                "active": true,
+                "installed": true
+              }
+            ]
+          }
+        },
+        {
+          "args": "outdated --json -- ct-tool",
+          "stdoutJson": {}
+        },
+        {
+          "args": "outdated --bump --json -- ct-tool",
+          "stdoutJson": {
+            "ct-tool": {
+              "name": "ct-tool",
+              "requested": "1.0",
+              "current": "1.0.0",
+              "latest": "2.0.0",
+              "bump": "2.0"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {
+        "row": "mise:ct-tool",
+        "fields": {
+          "latest": "2.0.0",
+          "updateAvailable": false,
+          "installable": false,
+          "error": "",
+          "note": "Pinned to 1.0, 2.0.0 exists",
+          "noteParts": [
+            {
+              "key": "note.misePinned",
+              "args": [
+                "1.0",
+                "2.0.0"
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

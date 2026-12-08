@@ -1,0 +1,89 @@
+{
+  "about": "--local after a mise tool moved to the version the last check offered: the row is current, nothing else asked of mise than its offline inventory",
+  "run": {
+    "cmd": "check",
+    "args": [
+      "--local"
+    ]
+  },
+  "world": {
+    "apps": [
+      {
+        "pkg": "mise:ct-tool",
+        "label": "CT Tool",
+        "source": "mise",
+        "tool": "ct-tool"
+      }
+    ],
+    "commands": {
+      "mise": [
+        {
+          "args": "ls --json",
+          "stdoutJson": {
+            "ct-tool": [
+              {
+                "version": "1.1.0",
+                "active": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "status": {
+      "schemaVersion": 1,
+      "checkedAt": "$NOW-3600",
+      "startedAt": "$NOW-3600",
+      "checking": false,
+      "omarchyPkgs": {
+        "commit": "",
+        "following": false,
+        "error": "",
+        "note": ""
+      },
+      "apps": [
+        {
+          "pkg": "mise:ct-tool",
+          "label": "CT Tool",
+          "source": "mise",
+          "installedName": "ct-tool",
+          "installed": "1.0.0",
+          "latest": "1.1.0",
+          "versionFrom": "mise",
+          "updateAvailable": true,
+          "installable": true,
+          "error": "",
+          "note": "",
+          "section": "cli"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 80,
+    "stderr": [
+      {
+        "contains": "omabump-check: mise:ct-tool reached 1.1.0; a full check is needed"
+      }
+    ],
+    "status": [
+      {
+        "row": "mise:ct-tool",
+        "fields": {
+          "installed": "1.1.0",
+          "updateAvailable": false,
+          "latest": "1.1.0"
+        }
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^mise ",
+        "equals": [
+          "mise settings ls --all --json",
+          "mise ls --json"
+        ]
+      }
+    ]
+  }
+}

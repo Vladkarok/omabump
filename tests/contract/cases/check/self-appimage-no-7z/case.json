@@ -1,0 +1,42 @@
+{
+  "about": "an AppImage on a machine without 7z: its version is unknown, the row never claims an update, and the note says to install 7zip",
+  "run": {
+    "cmd": "check",
+    "args": [
+      "--no-notify"
+    ]
+  },
+  "world": {
+    "settings": {
+      "showCli": false
+    },
+    "absent": [
+      "7z"
+    ],
+    "files": {
+      "$HOME/.local/share/t3code/T3-Code.AppImage": "x"
+    },
+    "http": {
+      "https://github.com/pingdotgg/t3code/releases/latest": {
+        "status": 302,
+        "redirect": "https://github.com/pingdotgg/t3code/releases/tag/v0.2.0"
+      }
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {
+        "row": "t3code-bin",
+        "fields": {
+          "installed": "",
+          "latest": "0.2.0",
+          "updateAvailable": false,
+          "unchecked": true,
+          "selfUpdating": true,
+          "note": "Version unknown: install 7zip to read it (sudo pacman -S --needed 7zip); Updates itself: open T3 Code to update"
+        }
+      }
+    ]
+  }
+}
