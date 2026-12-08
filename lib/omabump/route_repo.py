@@ -104,7 +104,7 @@ def _install_file(run, version, name, sha):
             run.die(f"could not download {url}")
     # The signature comes fresh each time; a few hundred bytes.
     _rm(sig)
-    if not run.download(url + ".sig", sig):
+    if not run.download(url + ".sig", sig, max_time=30, max_size="8M"):
         run.die(f"could not download {url}.sig")
     got = _digest(file)
     if got != sha:

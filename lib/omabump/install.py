@@ -542,12 +542,14 @@ class Run:
 
     # --- downloads and package files --------------------------------------------
 
-    def download(self, url, dest):
+    def download(self, url, dest, max_time=1800, max_size="4G"):
         """curl into dest.part, then dest: HTTPS only, redirects included,
-        bounded in time and size, its progress on the terminal."""
+        bounded in time and size (a package's, unless told a signature's),
+        its progress on the terminal."""
         part = dest + ".part"
         rc = procs.fg(["curl", "--no-insecure", "--proto", "=https", "--proto-redir", "=https", "--connect-timeout",
-                       "15", "--max-time", "1800", "--max-filesize", "4G", "-fL", "--retry", "2", "-o", part, url])
+                       "15", "--max-time", str(max_time), "--max-filesize", max_size, "-fL", "--retry", "2",
+                       "-o", part, url])
         if rc != 0:
             return False
         os.replace(part, dest)
