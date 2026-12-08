@@ -86,6 +86,89 @@ pkgs_lock=$cache_dir/omarchy-pkgs.lock
 shipped_pins=$plugin_dir/pins.json
 user_pins=${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/omabump/pins.json
 
+# --- root paths ------------------------------------------------------------------
+#
+# The places outside your home the scripts act on or read: where Update
+# stages a package for pacman (staging_dir, which must be owned by
+# staging_owner, root), pacman's lock file (pacman_lock; the checker
+# reads DBPath from pacman-conf instead, unless paths.json names one),
+# where drop_orphan_link looks (bin_dir), where a switch reads the old
+# package's install script (pacman_local_dir), and the database and keyring
+# directories when pacman-conf names none (pacman_db_path, pacman_gpg_dir).
+# These are the paths. paths_load replaces them with a paths.json in the
+# plugin directory, which the shipped plugin does not have: the contract
+# tests (tests/contract) write one into their copy of the plugin, so that a
+# run as a command stages in a scratch directory. No environment variable
+# moves them: the plugin directory is code, as bin/ is, and whoever can
+# write paths.json can rewrite the scripts themselves, while an environment
+# variable could be set by any caller and point root's writes elsewhere.
+staging_dir=/var/cache/omabump staging_owner=0 pacman_lock=/var/lib/pacman/db.lck bin_dir=/usr/bin
+pacman_local_dir=/var/lib/pacman/local pacman_db_path=/var/lib/pacman/ pacman_gpg_dir=/etc/pacman.d/gnupg
+paths_file=$plugin_dir/paths.json
+# 1 once paths_load set pacman_lock from the file: the checker then looks
+# there, not where pacman-conf's DBPath says.
+paths_lock_given=0
+paths_max_bytes=65536
+
+# Reads paths_file when there is one, strictly: a regular file, not a link,
+# of at most paths_max_bytes, holding one JSON object whose keys are all
+# known; each path a string that is absolute and plain (no empty, . or ..
+# component, no control character, at most 4096 characters; pacman's lock
+# file with no trailing slash), stagingOwner a
+# whole number from 0 to 4294967294. Sets the variables above from it, or
+# fails, setting nothing, with why on stderr: a run refuses to go on with
+# root paths it cannot read. No file is no change.
+paths_load() {
+  local out key value why="" keys=() values=() i
+  [[ -e $paths_file || -L $paths_file ]] || return 0
+  if [[ -L $paths_file || ! -f $paths_file ]]; then
+    why="not a regular file"
+  elif (( $(stat -c %s -- "$paths_file") > paths_max_bytes )); then
+    why="larger than $paths_max_bytes bytes"
+  # Every entry is checked before any is printed: a bad one leaves only
+  # jq's error in out.
+  elif ! out=$(jq -sr '
+      if length == 1 and (.[0] | type == "object") then .[0] else error("not one JSON object") end
+      | [to_entries[]
+      | if (.key | IN("stagingDir", "pacmanLock", "binDir", "pacmanLocalDir", "pacmanDbPath", "pacmanGpgDir")) then
+          if (.value | type) != "string" then error("\(.key) is not a string")
+          elif (.value | test("[[:cntrl:]]")) then error("\(.key) holds a control character")
+          else "\(.key)\t\(.value)" end
+        elif .key == "stagingOwner" then
+          if (.value | type) == "number" and .value == (.value | floor) and .value >= 0 and .value <= 4294967294
+          then "\(.key)\t\(.value | floor | tostring)" else error("stagingOwner is not a uid (a whole number from 0 to 4294967294)") end
+        else error("unknown key \(.key | tojson | .[0:80])") end] | .[]' "$paths_file" 2>&1); then
+    why=${out#jq: error (at *): }
+    [[ $why != "$out" ]] || why="not one JSON object"
+  else
+    while IFS=$'\t' read -r key value; do
+      [[ -n $key ]] || continue
+      if [[ $key != stagingOwner ]] && { [[ $value != /?* || ${#value} -gt 4096 || $value == *//* ]] \
+          || [[ /${value%/}/ == */./* || /${value%/}/ == */../* ]] || [[ $key == pacmanLock && $value == */ ]]; }; then
+        why="$key is not a plain absolute path"
+        break
+      fi
+      keys+=("$key") values+=("$value")
+    done <<<"$out"
+  fi
+  if [[ -n $why ]]; then
+    echo "omabump: $paths_file: $(term_safe <<<"$why" | head -n1); not running" >&2
+    return 1
+  fi
+  for i in "${!keys[@]}"; do
+    value=${values[i]}
+    case ${keys[i]} in
+      stagingDir) staging_dir=${value%/} ;;
+      stagingOwner) staging_owner=$value ;;
+      pacmanLock) pacman_lock=$value paths_lock_given=1 ;;
+      binDir) bin_dir=${value%/} ;;
+      pacmanLocalDir) pacman_local_dir=${value%/} ;;
+      pacmanDbPath) pacman_db_path=$value ;;
+      pacmanGpgDir) pacman_gpg_dir=$value ;;
+    esac
+  done
+}
+
 # --- text in the user's language -------------------------------------------------
 #
 # The panel words its text from the catalogs in i18n/, one flat JSON file
@@ -2030,7 +2113,7 @@ package_signature_ok() {
   local sig=$1 file=$2 dir="" out err rc=0 verdict uid fpr
   sig_signer="" sig_error=""
   read -r dir < <(run_unlocked timeout 10 pacman-conf GPGDir 2>/dev/null </dev/null) || true
-  dir=${dir:-/etc/pacman.d/gnupg}
+  dir=${dir:-$pacman_gpg_dir}
   if [[ $dir != /* ]]; then
     sig_error="pacman-conf names GPGDir '$(term_safe <<<"$dir")', not an absolute path"
     return 1

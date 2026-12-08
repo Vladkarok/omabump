@@ -617,6 +617,43 @@ check "install, run as a command: no environment variable moves the staging dire
 refuse "install, run as a command: nor pacman's lock file" grep -qF "$idb/db.lck" <<<"$iout"
 rm -f "$idb/db.lck"
 
+# A paths.json in the plugin directory moves them: the contract tests'
+# seam (tests/contract). A run as a command then stages where it says, and
+# honours its pacman lock file.
+jq -n --arg s "$istaging" --argjson o "$(id -u)" --arg l "$idb/db.lck" --arg b "$ibin" \
+  '{stagingDir: $s, stagingOwner: $o, pacmanLock: $l, binDir: $b}' >"$iplugin/paths.json"
+fresh 'testapp 1.0.0-1'
+iout=$("${inst_env[@]}" STUB_PACMAN_U=no timeout 120 "$iplugin/bin/omabump-install" testapp </dev/null 2>&1)
+irc=$?
+vstaged=$(staged_in_run "$vpkg")
+same "install, run as a command with a paths.json: stages in its stagingDir, as its stagingOwner" \
+  "1|sudo install -d -o root -g root -m 0755 -- $istaging|sudo mkdir -m 0755 -- ${vstaged%/*}" \
+  "$irc|$(grep '^sudo ' "$ilog/calls" | head -n2 | paste -sd'|')"
+check "install, run as a command with a paths.json: its run directory is in that stagingDir" \
+  grep -qE "^$istaging/run\.[A-Za-z0-9]{10}\$" <<<"${vstaged%/*}"
+fresh 'testapp 1.0.0-1'
+: >"$idb/db.lck"
+iout=$("${inst_env[@]}" timeout 120 "$iplugin/bin/omabump-install" testapp </dev/null 2>&1)
+same "install, run as a command with a paths.json: its pacmanLock stops the staging" 1 "$?"
+says "install, run as a command with a paths.json: and says which lock file" "pacman's lock file $idb/db.lck is there"
+no_call "install, run as a command with a paths.json: no sudo while it is there" 'sudo '
+rm -f "$idb/db.lck"
+# One it cannot read stops the run before anything: no lock, no stub, no
+# record. The run as tests/install.sh sources it reads it too.
+for bad in '{"stagingDir": "var/cache/x"}' '{"stagingOwner": "0"}' '{"stagingDir": "/x", "bogus": 1}' '[]'; do
+  printf '%s\n' "$bad" >"$iplugin/paths.json"
+  fresh 'testapp 1.0.0-1'
+  rm -rf "$it/cache/omabump/locks"
+  iout=$("${inst_env[@]}" timeout 120 "$iplugin/bin/omabump-install" testapp </dev/null 2>&1)
+  same "install, run as a command, paths.json $bad: refuses, saying why in one line" \
+    "1|1|omabump: $iplugin/paths.json: " "$?|$(wc -l <<<"$iout")|${iout:0:$(( ${#iplugin} + 22 ))}"
+  same "install, run as a command, paths.json $bad: nothing ran, nothing was written" '|' \
+    "$(<"$ilog/calls")|$(ls "$it/cache/omabump/locks" 2>/dev/null)"
+  inst testapp
+  same "install, sourced, paths.json $bad: refuses all the same" "1|nothing" "$irc|$([[ -s $ilog/calls ]] && echo calls || echo nothing)"
+done
+rm -f "$iplugin/paths.json"
+
 fresh 'testapp 1.0.0-1'
 STUB_PACMAN_U=no inst testapp
 vstaged=$(staged_in_run "$vpkg")
