@@ -1,15 +1,11 @@
 {
-  "about": "options but no package: the usage, nothing run. The Python installer exits 2 with the usage line, as for an unknown option; the bash one exits 1 with the shell's own error (${1:?usage}), see DIFFS.md",
+  "about": "options but no package: the usage line on stderr and exit 2, as for an unknown option, nothing run (the bash installer printed the shell's own ${1:?usage} error and exited 1)",
   "run": {"cmd": "install", "args": ["--prepare", "--switch"]},
   "world": {"settings": {"showCli": false}},
   "expect": {
-    "exit": [2, 1],
-    "stderr": [{"regex": "\\A(\\$PLUGIN/bin/omabump-install: line [0-9]+: 1: )?usage: omabump-install \\[--prepare\\] \\[--switch \\| --build\\] <pkg>\\n\\Z"}],
+    "exit": 2,
+    "stderr": [{"equals": "usage: omabump-install [--prepare] [--switch | --build] <pkg>\n"}],
     "stdout": [{"equals": ""}],
     "calls": [{"filter": "^(?!uname -m$|git config |pacman -Q -- )", "count": 0}]
-  },
-  "diffInstall": [
-    "^[12]$",
-    "^(\\$PLUGIN/bin/omabump-install: line [0-9]+: 1: )?usage: omabump-install \\[--prepare\\] \\[--switch \\| --build\\] <pkg>$"
-  ]
+  }
 }

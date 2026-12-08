@@ -1,5 +1,5 @@
 {
-  "about": "Omabump's own Update with no terminal to ask on: read as no, Not updated., the clone untouched",
+  "about": "Omabump's own Update with no terminal to ask on: one line that says so (the bash installer printed the shell's own error, with its line number), read as no, Not updated., the clone untouched",
   "run": {
     "cmd": "install",
     "args": [
@@ -64,6 +64,11 @@
   },
   "expect": {
     "exit": 0,
+    "stderr": [
+      {
+        "regex": "\\Aomabump: no terminal to ask on \\(/dev/tty: [^\\n]*\\)\\n\\Z"
+      }
+    ],
     "stdout": [
       {
         "contains": " feat: the next release\n"
@@ -112,9 +117,5 @@
         "exists": false
       }
     ]
-  },
-  "diffInstall": [
-    "^\\$PLUGIN/bin/omabump-install: line [0-9]+: /dev/tty: No such device or address$",
-    "^omabump: no terminal to ask on \\(/dev/tty: No such device or address\\)$"
-  ]
+  }
 }

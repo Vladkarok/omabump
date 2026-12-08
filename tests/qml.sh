@@ -1,6 +1,6 @@
 # shellcheck shell=bash disable=SC2154 # root and the helpers come from tests/run.sh
 # Sourced by tests/run.sh: where Main.qml or Model.js repeats a rule of the
-# scripts, the two must agree. The QML itself needs a shell to run, so these
+# checker (lib/omabump), the two must agree. The QML itself needs a shell to run, so these
 # run the command lines Model.js builds for it, or read it; tests/model.sh
 # runs Model.js under node, and the panel's pointer test runs offscreen
 # below.
@@ -63,7 +63,7 @@ PACMAN
   qml_status=$(sed -n 's|^  readonly property string statusPath: stateDir + "\([^"]*\)"$|\1|p' "$root/Main.qml")
   check "Main.qml's state directory, lock and status file are read from it" test -n "$qml_dir" -a -n "$qml_lock" -a -n "$qml_status"
   qml_lock=$proto/state$qml_dir$qml_lock qml_status=$proto/state$qml_dir$qml_status
-  check_script=$root/bin/omabump-check bash_check=$root/bin/omabump-check-bash
+  check_script=$root/bin/omabump-check
 
   # proto_run <command...>: runs it as the shell would, stdout to
   # $proto/out, stderr to $proto/err; prints its exit. proto_flock runs it
@@ -80,15 +80,12 @@ PACMAN
   # widget_command <function> <arguments as JSON>: the command line Model.js
   # builds, into the array cmd. check_args <options as JSON> and local_args:
   # Main.qml's arguments to checkCommand and to localCommand (Show mise
-  # tools off); check_args takes another checker as a second argument.
+  # tools off).
   widget_command() { mapfile -d '' cmd < <(model_call "$1" <<<"$2" | jq -j '.[] | ., "\u0000"'); }
-  check_args() { jq -nc --arg c "${2:-$check_script}" --arg l "$qml_lock" --argjson o "$1" '[$c, $l, $o]'; }
+  check_args() { jq -nc --arg c "$check_script" --arg l "$qml_lock" --argjson o "$1" '[$c, $l, $o]'; }
   local_args=$(jq -nc --arg c "$check_script" '[$c, false]')
-  # The waits the bash checker asked flock for, on fd <n>, in the last
-  # proto_flock run. The Python checker locks in process, where the fake
-  # flock cannot see it: py_waits <local|check> reads the waits it takes
-  # on .local.lock or .check.lock from lib/omabump/check.py instead.
-  flock_waits() { sed -n "s/^-w \([0-9]*\) $1\$/\1/p" "$proto/flock.log" | sort -u | paste -sd' '; }
+  # The checker locks in process: py_waits <local|check> reads the waits
+  # it takes on .local.lock or .check.lock from lib/omabump/check.py.
   py_waits() { sed -n "s/.*flock(self\.$1_fd, \([0-9]*\)).*/\1/p" "$root/lib/omabump/check.py" | sort -u | paste -sd' '; }
   # outcome <function> <exit> [waited]: what Model.js makes of the exit.
   outcome() { model_call "$1" <<<"[$2${3:+, $3}]" | jq -r .; }
@@ -134,10 +131,6 @@ PACMAN
   # So does an --if-due run, which takes .local.lock (fd 6) while it decides.
   same "--if-due waits for a local refresh as long as Model.localCommand lets one run" \
     "$(( local_deadline + kill_after ))" "$(py_waits local)"
-  widget_command checkCommand "$(check_args "$timer_opts" "$bash_check")"
-  rc=$(proto_flock "${cmd[@]}")
-  same "and so does the bash checker's, not due right after it" \
-    "$not_due_exit|$(( local_deadline + kill_after ))" "$rc|$(flock_waits 6)"
   widget_command checkCommand "$(check_args "$timer_opts")"
   rc=$(proto_run "${cmd[@]}")
   same "--if-due right after it: exits Model.notDueExit, says nothing, read as none due" \
@@ -163,10 +156,6 @@ PACMAN
   rc=$(proto_flock "${cmd[@]}")
   same "a check, Main.qml's lock held: exits Model.lockBusyExit, read as one that left on it" \
     "$busy_exit|left" "$rc|$(outcome checkOutcome "$rc" false)"
-  widget_command checkCommand "$(check_args "$(jq -c '.ifDue = false' <<<"$timer_opts")" "$bash_check")"
-  rc=$(proto_flock "${cmd[@]}")
-  same "a check waits for a local refresh as long as Model.localCommand lets one run (the bash checker's, the lock held)" \
-    "$busy_exit|$(( local_deadline + kill_after ))" "$rc|$(flock_waits 6)"
   widget_command checkCommand "$(check_args "$timer_opts")"
   rc=$(proto_run "${cmd[@]}")
   same "--if-due, Main.qml's lock held: exits Model.lockBusyExit, says nothing" "$busy_exit|" "$rc|$(cat "$proto/out")"
@@ -177,13 +166,10 @@ PACMAN
   # The installer's refresh passes --wait (the widget never does: see
   # tests/model.test.mjs's checkCommand). The widget's own wait
   # (Model.lockWaitSec) lasts as long as the checker's, and both outlast a
-  # check: its deadline and the KILL after it. The fake flock cuts the
-  # bash checker's wait short; the Python one's is read from its source.
-  rc=$(proto_flock "$bash_check" --no-notify --no-cli --wait)
-  same "--wait, the lock held past its wait: exits Model.lockBusyExit (the bash checker)" "$busy_exit" "$rc"
-  same "Model.lockWaitSec is as long as the checker's --wait" "$lock_wait|$lock_wait" "$(flock_waits 9)|$(py_waits check)"
+  # check: its deadline and the KILL after it.
+  same "Model.lockWaitSec is as long as the checker's --wait" "$lock_wait" "$(py_waits check)"
   check "and a check under Model.checkCommand's deadline ends before that wait gives up" \
-    test "$(( check_deadline + kill_after ))" -le "$(flock_waits 9)"
+    test "$(( check_deadline + kill_after ))" -le "$(py_waits check)"
   let_go
 
   # --- waitScript (Model.waitScript), as Model.checkCommand runs it
@@ -217,7 +203,7 @@ PACMAN
     "$(head -1 "$proto/out")|$(outcome checkOutcome "$rc" true)"
 fi
 
-# --- Main.qml and the scripts -------------------------------------------------
+# --- Main.qml and the checker ------------------------------------------------
 
 # Main.qml itself needs a shell to run, so where it hands the settings to
 # the command lines above, and reads the words they say, these read it.
@@ -236,29 +222,17 @@ check "and shows none before" grep -qx '  readonly property bool checking: check
 
 # The checker decides whether a skip applies and writes it as each row's
 # skipped; Model.js reads that field and compares no versions itself.
-# tests/check.sh reads the fields the checker writes and tests/model.test.mjs
-# feeds Model.js rows with them, so only these say both use one name. The
-# rows are the checker's own: row_derive and row_json, which build every
-# row a check writes, run here on a repo row the vendor is ahead on (the
-# repo has 1.0-1).
-# qml_row <installed> <latest> <hold seconds> <jq filter>: that row, with
-# a skip of 1.2 in the settings, through the filter; the release first
-# seen now, the recipe holding it that long.
-# shellcheck disable=SC2034 # the row's fields, read by row_derive and row_json
+# The contract cases read the fields the checker writes and
+# tests/model.test.mjs feeds Model.js rows with them, so only these say
+# both use one name. The rows are the checker's own: row_derive and
+# row_json, which build every row a check writes, on a repo row the vendor
+# is ahead on (the repo has 1.0-1).
+# qml_row <installed> <latest> <hold seconds> <jq filter> [<facts>]: that
+# row, with a skip of 1.2 in the settings, through the filter; the release
+# first seen now, the recipe holding it that long (tests/py/call repoRow).
 qml_row() {
-  local pkg=qml-app source=repo app='{"pkg": "qml-app", "label": "Qml App"}' label="Qml App"
-  local installed_name=qml-app installed=$1 latest="" from="" vendor_version=$2 mise_update=false self_updating=false
-  local now=1767225600 installable=true note="" held=false unchecked=false repo_version=1.0-1 repo_why="" repo_failed=false
-  local error="" stale=false omarchy_update=false blocked="" feed_error="" route_error=""
-  local muted_json='[]' skipped_json='{"qml-app": "1.2"}' seen_file=$scratch/qml-seen.json
-  local update switchable muted skipped skip_end quiet hold_clause unread=false build_reason build_from
-  local repo_new ahead buildable build_note build_note_from build_note_parts route_ok note_parts='[]'
-  mkdir -p "$state_dir"
-  rm -f "$seen_file"
-  build_why true "" "" "$(build_hold_clause "$pkg" "$vendor_version" "$3" "$now")" '[]' \
-    "$(build_hold_parts "$pkg" "$vendor_version" "$3" "$now")"
-  row_derive
-  row_json | jq -r "$4"
+  jq -cn --arg i "$1" --arg l "$2" --argjson h "$3" --argjson x "${5:-{\}}" '[$i, $l, $h, $x]' \
+    | python3 -I "$root/tests/py/call" repoRow | jq -r "$4"
 }
 check "Model.js reads the skipped field bin/omabump-check writes" grep -q 'app.skipped === true' "$root/Model.js"
 same "the rows a check writes (row_json) carry skipped" true "$(qml_row 1.0-1 1.2 0 .skipped)"
@@ -273,22 +247,16 @@ same "a check (build_hold_parts) writes the hold as build.hold, its end a date" 
   "$(qml_row 1.0-1 1.3 86400 '.buildNoteParts[0] | "\(.key)|\(.args[0])|\(.args[1].date)"')"
 check "and Model.js shortens it by that key" grep -q 'part.key === "build.hold"' "$root/Model.js"
 refuse "Model.js reads no note by its words" grep -qE 'holdNote|Build now from |indexOf\("All current' "$root/Model.js"
-same "Model.js caps the quiet settings where load_quiet does" "$quiet_max" \
+same "Model.js caps the quiet settings where load_quiet does" "$(python3 -I "$root/tests/py/call" quietMax)" \
   "$(sed -n 's/^var quietMax = \([0-9]*\)$/\1/p' "$root/Model.js")"
 
 # status.json's runError, and a row's selfUpdating, by the same name on
 # both sides: the panel offers no Update or Switch for a selfUpdating row.
 check "Model.js reads the runError field bin/omabump-check writes" grep -q 'file.runError' "$root/Model.js"
-# status_write_check, which writes every check's status.json, into a file
-# of its own.
-qml_status=$(
-  # shellcheck disable=SC2034 # read by status_write_check
-  status_file=$scratch/qml-status.json run_tmp=$scratch
-  echo '{"apps": []}' >"$scratch/qml-prev.json"
-  printf '' | status_write_check 2 2026-01-01T00:00:00+00:00 2026-01-01T00:00:00+00:00 0 "The check stopped early (exit 143)" \
-    "" "" "" "" "$scratch/qml-prev.json" '[]'
-  jq -r .runError "$status_file")
-same "a check (status_write_check) writes runError into status.json" "The check stopped early (exit 143)" "$qml_status"
+# write_check, which writes every check's status.json, into a file of its
+# own.
+same "a check (write_check) writes runError into status.json" "The check stopped early (exit 143)" \
+  "$(jq -cn '["The check stopped early (exit 143)"]' | python3 -I "$root/tests/py/call" runErrorWritten | jq -r .)"
 check "Model.js reads the selfUpdating field bin/omabump-check writes" \
   grep -q 'function selfUpdating(app) { return !!app && app.selfUpdating === true }' "$root/Model.js"
 same "the rows a check writes (row_json) carry selfUpdating" false "$(qml_row 1.0-1 1.2 0 .selfUpdating)"
@@ -299,7 +267,8 @@ same "the rows a check writes (row_json) carry selfUpdating" false "$(qml_row 1.
 # the row offers.
 same "the rows a check writes (row_json) carry releaseNotes, releaseNotesVersion and releaseNotesChangelog" \
   'https://ex.com/n/1.3?a=1&b=2|1.3|true' \
-  "$(release_notes='https://ex.com/n/1.3?a=1&b=2' release_notes_version=1.3 release_notes_changelog=true qml_row 1.0-1 1.3 0 '"\(.releaseNotes)|\(.releaseNotesVersion)|\(.releaseNotesChangelog)"')"
+  "$(qml_row 1.0-1 1.3 0 '"\(.releaseNotes)|\(.releaseNotesVersion)|\(.releaseNotesChangelog)"' \
+    '{"release_notes": "https://ex.com/n/1.3?a=1&b=2", "release_notes_version": "1.3", "release_notes_changelog": true}')"
 check "Model.js reads them" grep -q 'app.releaseNotesVersion' "$root/Model.js"
 check "and the changelog field" grep -q 'app.releaseNotesChangelog === true' "$root/Model.js"
 check "Panel.qml closes only once the browser has the link" grep -q '^    if (Qt.openUrlExternally(url)) {$' "$root/Panel.qml"
@@ -316,24 +285,15 @@ if command -v node >/dev/null 2>&1; then
     https://-ex.com/ https://ex-.com/ https://ex.com.:1/ "https://ex.com/$(printf 'a%.0s' {1..497})" "https://ex.com/$(printf 'a%.0s' {1..498})" ''
     https://ex.com:0/ https://ex.com:00 https://ex.com:1 https://ex.com:65535/x https://ex.com:65536 https://ex.com:99999/
     https://ex.com:00443/)
-  notes_bash=$(for u in "${notes_samples[@]}"; do if notes_url_ok "$u"; then echo true; else echo false; fi; done | paste -sd' ')
-  notes_js=$(for u in "${notes_samples[@]}"; do jq -cn --arg u "$u" '[$u]'; done | model_call notesUrlOk | paste -sd' ')
-  same "Model.notesUrlOk takes the links notes_url_ok takes, and no other" "$notes_bash" "$notes_js"
-  check "and takes some, refuses some" test "${notes_bash//true}" != "$notes_bash" -a "${notes_bash//false}" != "$notes_bash"
+  notes_json=$(for u in "${notes_samples[@]}"; do jq -cn --arg u "$u" '[$u]'; done)
+  notes_py=$(python3 -I "$root/tests/py/call" notesUrlOk <<<"$notes_json" | paste -sd' ')
+  notes_js=$(model_call notesUrlOk <<<"$notes_json" | paste -sd' ')
+  same "Model.notesUrlOk takes the links notes_url_ok takes, and no other" "$notes_py" "$notes_js"
+  check "and takes some, refuses some" test "${notes_py//true}" != "$notes_py" -a "${notes_py//false}" != "$notes_py"
 fi
 
 # A row without Update has no action at all: the panel starts no agent.
-refuse "the widget starts no coding agent" grep -qE 'omarchy-agent|omabump-prompt' "$root/Main.qml" "$root/Panel.qml"
-# 0.1.13's panel, still loaded after an Update until the shell restarts,
-# runs bin/omabump-prompt as its prompt script did: it gets an error to show
-# as the row's note, not an agent.
-# shellcheck disable=SC2016 # 0.1.13's prompt script, expanded by its bash
-same "bin/omabump-prompt tells a 0.1.13 panel to restart the shell" \
-  'error
-Omabump was updated; restart the shell to load its new panel: omarchy restart shell' \
-  "$(bash -c 'out=$("$1" "$2" 2>&1) || { printf "error\n%s" "$out"; exit 0; }; printf "ok\n%s" "$out"' \
-    omabump-prompt "$root/bin/omabump-prompt" omabump </dev/null)"
-refuse "bin/omabump-prompt starts no coding agent" grep -qE 'omarchy-agent|exec|launch' "$root/bin/omabump-prompt"
+refuse "the widget starts no coding agent" grep -qE 'omarchy-agent' "$root/Main.qml" "$root/Panel.qml"
 
 # The widget reads states from status.json's fields, never from the
 # checker's wording: no "Update check skipped" prefix for unchecked, no

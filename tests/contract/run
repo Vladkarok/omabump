@@ -1,8 +1,8 @@
 #!/usr/bin/env -S python3 -I
 """Omabump's contract tests: black-box cases for bin/omabump-check and
-bin/omabump-install, run against any implementation of them.
+bin/omabump-install, run as commands.
 
-    tests/contract/run [--impl <plugin dir>] [-v] [--keep] [--list] [<filter>...]
+    tests/contract/run [-v] [--keep] [--list] [<filter>...]
 
 Each case is a directory under tests/contract/cases holding case.json (and
 any fixture files it names): the world the run sees, the run, and what it
@@ -112,11 +112,11 @@ class World:
     """One case's scratch machine: the directories, the plugin copy, the
     stubs and their world files."""
 
-    def __init__(self, case, impl, scratch, check_cmd="omabump-check", install_cmd="omabump-install"):
+    def __init__(self, case, scratch, plugin_src=REPO):
+        """plugin_src is the plugin tree the run copies: this checkout,
+        or (tests/self-switch) an older release's."""
         self.case = case
-        self.impl = impl
-        self.check_cmd = check_cmd
-        self.install_cmd = install_cmd
+        self.plugin_src = plugin_src
         self.root = scratch
         self.home = os.path.join(scratch, "home")
         self.config = os.path.join(self.home, ".config")
@@ -135,7 +135,7 @@ class World:
         self.locks = []
         self.now = int(time.time())
         try:
-            with open(os.path.join(impl, "manifest.json")) as f:
+            with open(os.path.join(plugin_src, "manifest.json")) as f:
                 self.selfver = str(json.load(f).get("version", ""))
         except (OSError, ValueError):
             self.selfver = ""
@@ -204,7 +204,7 @@ class World:
 
     def copy_plugin(self):
         ignore = shutil.ignore_patterns(".git", ".tests", ".claude", "tests", "docs", "paths.json", "__pycache__")
-        shutil.copytree(self.impl, self.plugin, ignore=ignore, symlinks=True)
+        shutil.copytree(self.plugin_src, self.plugin, ignore=ignore, symlinks=True)
 
     def write_paths(self, w):
         target = os.path.join(self.plugin, "paths.json")
@@ -644,7 +644,7 @@ class World:
 
     def run(self):
         run = self.case.spec["run"]
-        exe = {"check": self.check_cmd, "install": self.install_cmd}[run["cmd"]]
+        exe = {"check": "omabump-check", "install": "omabump-install"}[run["cmd"]]
         env = {
             "HOME": self.home, "PATH": self.stubs + ":" + self.hostbin,
             "XDG_CONFIG_HOME": self.config, "XDG_STATE_HOME": os.path.join(self.home, ".local", "state"),
@@ -912,16 +912,9 @@ def judge(world, rc, out, err, timed_out):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--impl", default=REPO, help="the plugin directory to test (default: this checkout)")
     ap.add_argument("--keep", action="store_true", help="keep each case's scratch directory, and say where")
     ap.add_argument("--list", action="store_true", help="list the cases and exit")
     ap.add_argument("-v", "--verbose", action="store_true", help="print output and calls of failing cases")
-    ap.add_argument("--check-cmd", default="omabump-check", metavar="NAME",
-                    help="the checker under the plugin's bin/ that check cases run (default: omabump-check; "
-                         "omabump-check-bash runs the bash checker)")
-    ap.add_argument("--install-cmd", default="omabump-install", metavar="NAME",
-                    help="the installer under the plugin's bin/ that install cases run (default: omabump-install; "
-                         "omabump-install-py runs the Python installer)")
     ap.add_argument("filters", nargs="*")
     args = ap.parse_args()
     cases = find_cases(args.filters)
@@ -929,11 +922,6 @@ def main():
         for c in cases:
             print(c.id)
         return 0
-    impl = os.path.abspath(args.impl)
-    for exe in (args.check_cmd, args.install_cmd):
-        if not os.access(os.path.join(impl, "bin", exe), os.X_OK):
-            print(f"tests/contract/run: {impl}/bin/{exe} is not an executable", file=sys.stderr)
-            return 2
     if not cases:
         print("tests/contract/run: no case matches", file=sys.stderr)
         return 2
@@ -943,7 +931,7 @@ def main():
     failed = 0
     for n, case in enumerate(cases, 1):
         scratch = tempfile.mkdtemp(prefix="contract.", dir=base)
-        world = World(case, impl, scratch, args.check_cmd, args.install_cmd)
+        world = World(case, scratch)
         try:
             world.build()
             rc, out, err, timed_out = world.run()

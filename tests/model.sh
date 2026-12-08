@@ -1,6 +1,8 @@
 # shellcheck shell=bash disable=SC2154 # root and the helpers come from tests/run.sh
 # Sourced by tests/run.sh: Model.js under node (tests/model.test.mjs), and
-# where Model.js repeats a rule of the scripts, the two must agree.
+# where Model.js repeats a rule of the checker (lib/omabump), the two must
+# agree: tests/py/call asks the checker's side, tests/model.mjs the
+# widget's, on the same input.
 
 # --- Model.js under node -------------------------------------------------------
 
@@ -29,24 +31,25 @@ else
   # model_call <function>: Model.js's answer to each line of stdin, a JSON
   # array of arguments.
   model_call() { node "$root/tests/model.mjs" "$@"; }
+  # py_call <name>: the checker's answer, the same way (tests/py/call).
+  py_call() { python3 -I "$root/tests/py/call" "$@"; }
 
-  # K stores only a version load_quiet keeps, by the script's own function.
+  # K stores only a version load_quiet keeps, by the checker's own rule.
   model_versions=(1.0 1.0.0-beta.1 v1 1.0~rc1 1+2_3 -1 .1 1..2 1:2 '1 0' '' é1 1é
     "$(printf '1%.0s' {1..64})" "$(printf '1%.0s' {1..65})")
+  model_versions_json=$(for v in "${model_versions[@]}"; do jq -cn --arg v "$v" '[$v]'; done)
   same "Model.skipVersionOk accepts the versions skip_version_ok accepts" \
-    "$(for v in "${model_versions[@]}"; do if skip_version_ok "$v"; then echo true; else echo false; fi; done)" \
-    "$(for v in "${model_versions[@]}"; do jq -cn --arg v "$v" '[$v]'; done | model_call skipVersionOk)"
+    "$(py_call skipVersionOk <<<"$model_versions_json")" "$(model_call skipVersionOk <<<"$model_versions_json")"
 
   # load_quiet and Model.js read the same shell.json entry alike: wrong
   # types, refused versions, and the cap on each setting. Prints
   # load_quiet's mutes and skips, then Model.js's, one line each. The ids
   # are ones app_id_ok keeps: no listed row has another.
   model_quiet() {
-    local entry
-    jq '{plugins: [{id: "io.github.vladkarok.omabump"} + .]}' >"$shell_json"
-    load_quiet 2>/dev/null
-    echo "$(jq -c 'sort' <<<"$muted_json") $(jq -cS . <<<"$skipped_json")"
-    entry=$(jq -c '[.plugins[0]]' "$shell_json")
+    local entry out
+    entry=$(jq -c '[{id: "io.github.vladkarok.omabump"} + .]')
+    out=$(py_call quiet <<<"$entry")
+    echo "$(jq -c '.[0] | sort' <<<"$out") $(jq -cS '.[1]' <<<"$out")"
     echo "$(model_call mutedApps <<<"$entry" | jq -c 'sort') $(model_call skippedVersions <<<"$entry" | jq -cS .)"
   }
   model_pair=$(jq -n '{mutedApps: ["a", 1, "mise:x", "a", "self:omabump", null],
@@ -60,7 +63,7 @@ else
 
   # --- did the last check fail ---------------------------------------------------
 
-  # The checker retries a failed check by check_failed (bin/omabump-common);
+  # The checker retries a failed check by check_failed (lib/omabump/state.py);
   # the widget says "Check failed" by Model.failureText, or by
   # Model.errorCount above 0, on the rows and errors Model.parseStatus reads
   # (this shell's own checkError aside, which no file holds). The same
@@ -120,8 +123,11 @@ EOF
     | if $mr then .muted += [$mr] else . end
     | .file = ({schemaVersion: 1, runError: "", checking: false, miseError: "", omarchyPkgs: {error: ""}} + .file)' \
     >"$scratch/failed-cases"
-  model_failed_bash=$(jq -r "$jq_status"' .name as $n | .muted as $m | .mise as $s
-    | "\($n): \(.file | if check_failed($m; $s) then "failed" else "ok" end)"' "$scratch/failed-cases")
+  model_failed_py=$(paste -d'\t' <(jq -r .name "$scratch/failed-cases") \
+      <(jq -c '[.file, .muted, .mise == 1]' "$scratch/failed-cases" | py_call checkFailed) \
+    | while IFS=$'\t' read -r name verdict; do
+        if [[ $verdict == true ]]; then echo "$name: failed"; else echo "$name: ok"; fi
+      done)
   jq -c '[(.file | tojson), .mise == 1]' "$scratch/failed-cases" | model_call parseStatus >"$scratch/failed-parsed"
   model_failed_js=$(jq -nc --slurpfile c "$scratch/failed-cases" --slurpfile p "$scratch/failed-parsed" '
     [$c, $p] | transpose[] | {name: .[0].name, muted: .[0].muted, s: .[1]}' >"$scratch/failed-pairs"
@@ -136,7 +142,7 @@ EOF
         elif [[ $checking == true ]]; then echo "$name: checking"
         else echo "$name: ok"; fi
       done)
-  same "check_failed: each case's verdict" "$(jq -r '"\(.name): \(.want)"' "$scratch/failed-cases")" "$model_failed_bash"
+  same "check_failed: each case's verdict" "$(jq -r '"\(.name): \(.want)"' "$scratch/failed-cases")" "$model_failed_py"
   # Where they part, on purpose or on input no checker writes:
   # - a check still marked as running: under the checker's lock no check
   #   runs, so the mark is a killed run's and earns a retry; the widget,
@@ -144,8 +150,8 @@ EOF
   #   after Main.qml's staleMs none), and the next --if-due retries it.
   # - an error 0 or [] (a row's, runError, miseError): check_failed takes
   #   any value but null, false and "" for an error, the widget's
-  #   String(x || "") reads those two as none. bin/omabump-check writes
-  #   every error as a string (clean_text), and a retry is all it costs.
+  #   String(x || "") reads those two as none. The checker writes every
+  #   error as a string (clean_text), and a retry is all it costs.
   same "Model.failureText and Model.errorCount give the widget's verdict on the same files" \
     "$(jq -r '"\(.name): \(.widget // .want)"' "$scratch/failed-cases")" "$model_failed_js"
 
@@ -157,7 +163,7 @@ EOF
     {"pkg": "s", "source": "repo", "selfUpdating": true}, {"pkg": "n"}, {"pkg": "mise:o", "source": "mise"}]}'
   for model_mise in 1 0; do
     same "status_apps lists the rows Model.parseStatus lists, Show CLI tools $model_mise, an array row aside" \
-      "$(jq -c --argjson s "$model_mise" "$jq_status"' [status_apps($s)[] | .pkg]' <<<"$model_rows_doc")" \
+      "$(jq -c --argjson s "$model_mise" '[., $s == 1]' <<<"$model_rows_doc" | py_call statusApps)" \
       "$(jq -c --argjson s "$model_mise" '[tojson, $s == 1]' <<<"$model_rows_doc" | model_call parseStatus \
         | jq -c '[.apps[] | objects | .pkg]')"
   done
@@ -166,54 +172,38 @@ EOF
 
   # --- what a route knows ---------------------------------------------------------
 
-  # A row of each route as a check writes it (row_json, from route_table),
-  # installed under another name, with an Update: the panel reads its
-  # section and switchRoute from it. A row a 0.1.17 checker wrote has
-  # neither, and Model.js reads them from its source then: both must say
-  # the same of every route, in each section's order, and of the switch.
-  model_route_row() (
-    # shellcheck disable=SC2034 # row_json's fields
-    {
-      local pkg=p-$1 label=P source=$1 installed_name=other installed=1.0-1 latest=1.1 from=feed update=true
-      local installable=true error="" note="" stale=false switchable=false
-      local skipped=false skip_end="" unchecked=false held=false omarchy_update=false blocked="" self_updating=false
-      local hold_clause="" unread=false app='{}'
-    }
-    row_json
-  )
-  for model_route in "${route_names[@]}"; do model_route_row "$model_route"; done >"$scratch/route-rows"
-  model_route_reads() {
-    jq -c '[.]' "$1" | model_call rowSection | paste -sd' '
-    jq -c '[.]' "$1" | model_call switchRoute | paste -sd' '
-    jq -c '[.]' "$1" | model_call switchClause en | paste -sd'|'
-    jq -sc '[.]' "$1" | model_call panelLayout | jq -c '.rows | map(.pkg)'
-  }
-  jq -c 'del(.section, .switchRoute)' "$scratch/route-rows" >"$scratch/route-rows-old"
-  same "the panel reads each route's row (section, switchRoute) as it reads a 0.1.17 row of it" \
-    "$(model_route_reads "$scratch/route-rows-old")" "$(model_route_reads "$scratch/route-rows")"
-  same "and the rows say route_table's sections and switches" \
-    "$(for r in "${route_names[@]}"; do printf '%s %s\n' "${route_facts[$r.section]}" \
-      "$([[ ${route_facts[$r.switch]} == yes ]] && echo true || echo false)"; done)" \
+  # A row of each route as a check writes it (row_json, from the route
+  # table), installed under another name, with an Update: the panel reads
+  # its section and switchRoute from it, and orders the sections as the
+  # checker does.
+  py_call routes | jq -c '.[] | [.]' | py_call routeRow >"$scratch/route-rows"
+  same "the rows say the route table's sections and switches" \
+    "$(py_call routeFacts | jq -r 'to_entries[] | "\(.value.section) \(.value.switch)"')" \
     "$(jq -r '"\(.section) \(.switchRoute)"' "$scratch/route-rows")"
-  # Reversed, as route_table's order is already the sections': a row_order
-  # that did nothing would agree with panelLayout on it (whose own tests
-  # hold its section order).
+  same "the panel reads each row's section and switch as the row says them" \
+    "$(jq -r '"\(.section) \(.switchRoute)"' "$scratch/route-rows")" \
+    "$(paste -d' ' <(jq -c '[.]' "$scratch/route-rows" | model_call rowSection | jq -r .) \
+      <(jq -c '[.]' "$scratch/route-rows" | model_call switchRoute))"
+  # Reversed, as the route table's order is already the sections': a
+  # row_order that did nothing would agree with panelLayout on it (whose
+  # own tests hold its section order).
   tac "$scratch/route-rows" >"$scratch/route-rows-reversed"
   same "row_order sorts the rows as the panel's sections show them" \
-    "$(jq -sc --argjson order '[]' "$jq_status"' row_order($order) | map(.pkg)' "$scratch/route-rows-reversed")" \
+    "$(jq -sc '[.]' "$scratch/route-rows-reversed" | py_call rowOrder)" \
     "$(jq -sc '[.]' "$scratch/route-rows-reversed" | model_call panelLayout | jq -c '.rows | map(.pkg)')"
 
   # The slack every bar allows a run that started about when its own did:
   # run_recent's for a check (--if-due), Model.localDue's for a local
   # refresh, at each side of the edge, a time ahead of the clock and none.
-  same "Model.dueSlackSec is due_slack_sec" "$due_slack_sec" "$(model_call dueSlackSec </dev/null)"
+  due_slack_sec=$(py_call dueSlackSec)
+  same "Model.dueSlackSec is the checker's DUE_SLACK_SEC" "$due_slack_sec" "$(model_call dueSlackSec </dev/null)"
   model_now=1800000000
   model_ages=(-1 0 1 "$(( 300 - due_slack_sec - 1 ))" "$(( 300 - due_slack_sec ))" 299 300 100000 none)
   same "run_recent and Model.localDue agree on what is recent, at a 300 s interval" \
     "$(for age in "${model_ages[@]}"; do
         if [[ $age == none ]]; then last=""; else last=$(( model_now - age )); fi
-        if run_recent "$model_now" "$last" 300; then echo recent; else echo due; fi
-      done)" \
+        jq -cn --arg n "$model_now" --arg l "$last" '[$n, $l, 300]'
+      done | py_call runRecent | sed 's/^true$/recent/; s/^false$/due/')" \
     "$(for age in "${model_ages[@]}"; do
         if [[ $age == none ]]; then echo "[$(( model_now * 1000 )), 0, 300]"
         else echo "[$(( model_now * 1000 )), $(( (model_now - age) * 1000 )), 300]"; fi

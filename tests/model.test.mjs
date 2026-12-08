@@ -1145,9 +1145,9 @@ test("tooltipText: the bar icon's tooltip and IPC status", () => {
 // --- the catalogs ------------------------------------------------------------------
 
 // Where keys are used: Model.js picks most of them, the QML the labels,
-// and the scripts the notes they write parts for and the notifications:
-// the bash checker's and the Python one's (lib/omabump), which ships.
-const keySources = ["Model.js", "Main.qml", "Panel.qml", "Translator.qml", "Strings.qml", "bin/omabump-common", "bin/omabump-check-bash",
+// and the checker (lib/omabump) the notes it writes parts for and the
+// notifications.
+const keySources = ["Model.js", "Main.qml", "Panel.qml", "Translator.qml", "Strings.qml",
   ...fs.readdirSync(path.join(root, "lib/omabump")).filter(f => f.endsWith(".py")).sort().map(f => `lib/omabump/${f}`)]
   .map(f => [f, fs.readFileSync(path.join(root, f), "utf8")])
 const english = catalog("en")
@@ -1170,8 +1170,7 @@ test("catalogs: every file in i18n/ is a flat JSON object of strings and plural 
   }
 })
 
-// A key in the code: quoted, or in the scripts the first word after part
-// or say (bin/omabump-common).
+// A key in the code: quoted, or the first word after part or say.
 test("catalogs: every key the code uses is in en.json", () => {
   const key = `((?:${namespaces.join("|")})\\.[a-z][A-Za-z0-9]*)`
   // And by the shape of the call, whatever the namespace: a key of a new
