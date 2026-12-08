@@ -847,12 +847,13 @@ test("button cards: one short line each, its key first", () => {
 test("notesUrlOk: https links of plain URL characters only, as notes_url_ok has them", () => {
   same(["https://github.com/o/r/releases/tag/v1.2%2B3", "https://lmstudio.ai/changelog/lmstudio/lmstudio-v0.4.30",
     "https://ex.com", "https://ex.com:8443/a?b=1&c=2#d", "https://github.com/o/r/releases/tag/@scope/pkg@1.0", "https://ex.com/%2e",
-    "https://a-b.ex.co/~x/(y)!*,;=:@"].map(u => m.notesUrlOk(u)), [true, true, true, true, true, true, true])
+    "https://a-b.ex.co/~x/(y)!*,;=:@", "https://ex.com:1/", "https://ex.com:65535"].map(u => m.notesUrlOk(u)), Array(9).fill(true))
   same(["http://ex.com/", "https://localhost/", "https://1.2.3.4/", "https://ex.0x7f/", "https://u@ex.com/", "https://ex.com/a b",
     "https://ex.com/\"x", "https://ex.com/'x", "https://ex.com/<x>", "https://ex.com/\\x", "https://ex.com/\n", "https://ex.com/%",
     "https://ex.com/%zz", "https://ex.com/%25", "https://ex.com/%0a", "https://ex.com/%5c", "https://ex.com/é", "javascript:alert(1)",
-    "file:///etc/passwd", "https://ex.com/" + "a".repeat(500), "", null, 5].map(u => m.notesUrlOk(u)),
-    Array(23).fill(false))
+    "file:///etc/passwd", "https://ex.com/" + "a".repeat(500), "", null, 5,
+    "https://ex.com:0/", "https://ex.com:00", "https://ex.com:65536/", "https://ex.com:99999"].map(u => m.notesUrlOk(u)),
+    Array(27).fill(false))
 })
 
 test("notesUrl: the link while the row's newer version is the one it is for", () => {
@@ -876,6 +877,22 @@ test("release notes: the row's card says n, the button's card the version; the f
   same([m.notesCard(uk, noted).lines[0].text, m.notesCard(ru, noted).lines[0].text],
     ["Що нового у 0.105.0: відкрити в браузері", "Что нового в 0.105.0: открыть в браузере"])
   same(m.hintText(tr, false, noted, 2, [], {}, ""), "Enter update · K skip · m mute · Esc close")
+})
+
+test("release notes: a link to a changelog page, no version in it, is worded as the changelog", () => {
+  const changelog = Object.assign({}, noted, { releaseNotes: "https://claude.com/changelog", releaseNotesChangelog: true })
+  const lines = cardText(m.rowCard(tr, changelog, [], {}, ""))
+  same(lines[lines.length - 1], "n Changelog, in the browser")
+  same([cardText(m.notesCard(tr, changelog)), m.notesCard(uk, changelog).lines[0].text, m.notesCard(ru, changelog).lines[0].text],
+    [["n Changelog, in the browser"], "Журнал змін: відкрити в браузері", "Список изменений: открыть в браузере"])
+  // Only true says so: a row from an older check has no such field.
+  same(cardText(m.notesCard(tr, Object.assign({}, changelog, { releaseNotesChangelog: "true" }))), ["n Release notes for 0.105.0, in the browser"])
+})
+
+test("release notes: the note when the browser could not be asked to open the link", () => {
+  same([m.noteText(tr, m.notesFailedNote(noted)), m.noteText(uk, m.notesFailedNote(noted)), m.noteText(ru, m.notesFailedNote(noted))],
+    ["Could not open the browser", "Не вдалося відкрити браузер", "Не удалось открыть браузер"])
+  same(m.notesFailedNote(null), null)
 })
 
 test("cardPlace: beside the panel on the side with room, level with the row; below it when neither side has room", () => {

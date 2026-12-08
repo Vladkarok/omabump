@@ -335,11 +335,15 @@ Panel {
   // The release notes of the row's newer version (n, or the row's button),
   // in the browser: a link Model.notesUrl checked, which the checker built
   // from apps.json and the release's tag, never from a feed's document.
+  // Closes the panel once the browser has it; a link no handler took says
+  // so in the row's second line instead.
   function openNotes(app) {
     var url = Model.notesUrl(app)
     if (url === "") return
-    Qt.openUrlExternally(url)
-    root.close()
+    if (Qt.openUrlExternally(url)) {
+      setActionNote(app.pkg, null)
+      root.close()
+    } else setActionNote(app.pkg, Model.notesFailedNote(app))
   }
 
   function setActionNote(pkg, note) {
@@ -1205,6 +1209,9 @@ Panel {
     readonly property bool switchable: Model.switchable(app) && !updatable
     readonly property string buildStep: Model.buildStep(app, checker.buildAhead, root.buildExplained)
     readonly property bool hasNotes: Model.notesUrl(app) !== ""
+    // The text buttons the row shows: Update, Build now, Switch.
+    readonly property int textButtons: !showAction ? 0
+      : (updatable ? 1 : 0) + (buildStep !== "" ? 1 : 0) + (switchable ? 1 : 0)
     readonly property bool showAction: hasCursor && (updatable || switchable || buildStep !== "")
     readonly property bool muted: Model.isMuted(checker.mutedApps, app)
     readonly property bool quiet: Model.isQuiet(checker.mutedApps, checker.skippedVersions, app)
@@ -1409,10 +1416,10 @@ Panel {
       }
 
       // The release notes of the newer version, in the browser. Not beside
-      // both Update and Build now, which leave the name no room: n and the
-      // row's card have them there.
+      // two of Update, Build now and Switch, which leave the name no room:
+      // n and the row's card have them there.
       PanelActionButton {
-        visible: appRow.hasCursor && appRow.hasNotes && !(appRow.showAction && appRow.updatable && appRow.buildStep !== "")
+        visible: appRow.hasCursor && appRow.hasNotes && appRow.textButtons < 2
         Layout.alignment: Qt.AlignVCenter
         iconText: "󰧮"
         foreground: root.dim

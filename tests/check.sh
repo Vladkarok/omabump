@@ -772,7 +772,7 @@ same "--local: the new row in table order" 'loc-a loc-b loc-held loc-gone loc-ne
 # switchRoute, and without repoVersion and 0.2.0's fields; a row this
 # release writes has them too.
 same "--local: the new row has every field a check writes" \
-  "$(jq -c '.apps[0] | keys + ["section", "switchRoute", "repoVersion", "vendorVersion", "ahead", "buildable", "buildNote", "buildNoteFrom", "noteParts", "buildNoteParts", "repoFailed", "releaseNotes", "releaseNotesVersion"] | sort' \
+  "$(jq -c '.apps[0] | keys + ["section", "switchRoute", "repoVersion", "vendorVersion", "ahead", "buildable", "buildNote", "buildNoteFrom", "noteParts", "buildNoteParts", "repoFailed", "releaseNotes", "releaseNotesVersion", "releaseNotesChangelog"] | sort' \
     "$run_dir/fixture.json")" "$(loc_row loc-new 'keys | tojson')"
 same "--local: and its route's section and switch (indicator)" "desktop false" "$(loc_row loc-new '"\(.section) \(.switchRoute)"')"
 
@@ -1929,56 +1929,75 @@ rm -rf "$run_dir/nosudo" "$run_dir/foreign" "$run_state/status.json" "$run_dir/c
 
 # A row links to the release notes of its newest version when that is the
 # feed's: a github-release feed's release page by the tag github.com named
-# (served as rn/latest), releaseNotes with {version} filled in, or nothing.
-# A feed that fails keeps the last check's link while the version stays.
+# (served as rn/latest), releaseNotes with {version} filled in (without it,
+# a changelog), or nothing. A github-release feed that fails keeps the last
+# check's link to its release page while the version stays.
 rn_served=$run_dir/rn
 mkdir -p "$rn_served"
 jq -n '[{pkg: "rn-gh", label: "Rn Gh", source: "indicator", feed: {type: "github-release", repo: "o/rn"}},
   {pkg: "rn-tpl", label: "Rn Tpl", source: "indicator", releaseNotes: "https://ex.com/rn/{version}?a=1&b=2",
    feed: {type: "command", command: "echo 2.0+1"}},
-  {pkg: "rn-none", label: "Rn None", source: "indicator", feed: {type: "command", command: "echo 3.0"}}]' \
+  {pkg: "rn-none", label: "Rn None", source: "indicator", feed: {type: "command", command: "echo 3.0"}},
+  {pkg: "rn-gt", label: "Rn Gt", source: "indicator", releaseNotes: "https://ex.com/gt/{version}",
+   feed: {type: "github-release", repo: "o/rn"}},
+  {pkg: "rn-chg", label: "Rn Chg", source: "indicator", releaseNotes: "https://ex.com/changelog",
+   feed: {type: "command", command: "echo 4.0"}}]' \
   >"$run_dir/config/omarchy/omabump/apps.json"
-loc_pkgs 'rn-gh 1.0-1' 'rn-tpl 1.0-1' 'rn-none 1.0-1'
+loc_pkgs 'rn-gh 1.0-1' 'rn-tpl 1.0-1' 'rn-none 1.0-1' 'rn-gt 1.0-1' 'rn-chg 1.0-1'
 rn_run() {
   env "${run_env[@]}" OMABUMP_TEST_PKGS="$run_dir/pkgs" OMABUMP_TEST_SERVED="$rn_served" \
     timeout -k 5 120 "$root/bin/omabump-check" --no-notify >/dev/null 2>"$run_dir/rn.err"
 }
 rn_rows() {
-  run_status '[.apps[] | select(.pkg | startswith("rn-")) | "\(.pkg) \(.latest) \(.stale) \(.releaseNotes) \(.releaseNotesVersion)"] | join("|")'
+  run_status '[.apps[] | select(.pkg | startswith("rn-")) | "\(.pkg) \(.latest) \(.stale) \(.releaseNotes) \(.releaseNotesVersion) \(.releaseNotesChangelog)"] | join("|")'
 }
 run_settings ', "showMise": "false"'
 rm -f "$run_state/status.json"
 echo '302 https://github.com/o/rn/releases/tag/v2.0' >"$rn_served/latest"
 rn_run
-same "release notes: the github release's page by its tag, releaseNotes filled in, none without either" \
-  'rn-gh 2.0 false https://github.com/o/rn/releases/tag/v2.0 2.0|rn-tpl 2.0+1 false https://ex.com/rn/2.0%2B1?a=1&b=2 2.0+1|rn-none 3.0 false  ' \
+same "release notes: the github release's page by its tag, releaseNotes filled in or a changelog, none without either" \
+  'rn-gh 2.0 false https://github.com/o/rn/releases/tag/v2.0 2.0 false|rn-tpl 2.0+1 false https://ex.com/rn/2.0%2B1?a=1&b=2 2.0+1 false|rn-none 3.0 false   false|rn-gt 2.0 false https://ex.com/gt/2.0 2.0 false|rn-chg 4.0 false https://ex.com/changelog 4.0 true' \
   "$(rn_rows)"
 rm -f "$rn_served/latest"
 rn_run
-same "release notes: a github feed that fails keeps the last link for its last known version" \
-  'rn-gh 2.0 true https://github.com/o/rn/releases/tag/v2.0 2.0' "$(rn_rows | cut -d'|' -f1)"
+same "release notes: a github feed that fails keeps the last link for its last known version, a releaseNotes its own" \
+  'rn-gh 2.0 true https://github.com/o/rn/releases/tag/v2.0 2.0 false|rn-gt 2.0 true https://ex.com/gt/2.0 2.0 false' \
+  "$(rn_rows | cut -d'|' -f1,4)"
 echo '302 https://github.com/o/rn/releases/tag/2.1' >"$rn_served/latest"
 rn_run
-same "release notes: a new release, its own tag (no v)" 'rn-gh 2.1 false https://github.com/o/rn/releases/tag/2.1 2.1' \
+same "release notes: a new release, its own tag (no v)" 'rn-gh 2.1 false https://github.com/o/rn/releases/tag/2.1 2.1 false' \
   "$(rn_rows | cut -d'|' -f1)"
 # The tag a feed names is the release's link only for the version it is:
 # one the feed refuses (no version) leaves the row without a new link.
 echo '302 https://github.com/o/rn/releases/tag/v2.2%3Cb%3E' >"$rn_served/latest"
 rn_run
 same "release notes: a tag that is no version: the feed fails, the last link stays for its version" \
-  'rn-gh 2.1 true https://github.com/o/rn/releases/tag/2.1 2.1' "$(rn_rows | cut -d'|' -f1)"
+  'rn-gh 2.1 true https://github.com/o/rn/releases/tag/2.1 2.1 false' "$(rn_rows | cut -d'|' -f1)"
+# While the feed fails, releaseNotes null is unset (the last release page
+# stays), and a releaseNotes since removed takes its link with it.
+cp "$run_dir/config/omarchy/omabump/apps.json" "$run_dir/rn-on.json"
+jq '(.[] | select(.pkg == "rn-gh")).releaseNotes = null | (.[] | select(.pkg == "rn-gt")) |= del(.releaseNotes)' \
+  "$run_dir/rn-on.json" >"$run_dir/config/omarchy/omabump/apps.json"
+rn_run
+same "release notes: releaseNotes null keeps the release page, a removed releaseNotes no link of it" \
+  'rn-gh 2.1 true https://github.com/o/rn/releases/tag/2.1 2.1 false|rn-gt 2.1 true   false' "$(rn_rows | cut -d'|' -f1,4)"
+mv "$run_dir/rn-on.json" "$run_dir/config/omarchy/omabump/apps.json"
 # Turned off in apps.json while the feed fails: no link carried over.
 jq '(.[] | select(.pkg == "rn-gh")) .releaseNotes = ""' "$run_dir/config/omarchy/omabump/apps.json" >"$run_dir/rn-off.json"
 cp "$run_dir/config/omarchy/omabump/apps.json" "$run_dir/rn-on.json"
 mv "$run_dir/rn-off.json" "$run_dir/config/omarchy/omabump/apps.json"
 rn_run
-same "release notes: releaseNotes \"\" drops the last link though the feed fails" 'rn-gh 2.1 true  ' "$(rn_rows | cut -d'|' -f1)"
+same "release notes: releaseNotes \"\" drops the last link though the feed fails" 'rn-gh 2.1 true   false' "$(rn_rows | cut -d'|' -f1)"
 mv "$run_dir/rn-on.json" "$run_dir/config/omarchy/omabump/apps.json"
 echo '302 https://github.com/o/rn/releases/tag/2.1' >"$rn_served/latest"
+# No link for a row without an update: installed at the newest version.
+loc_pkgs 'rn-gh 1.0-1' 'rn-tpl 2.0+1-1' 'rn-none 1.0-1' 'rn-gt 1.0-1' 'rn-chg 4.0-1'
 rn_run
+same "release notes: none for a row at its newest version" 'rn-tpl 2.0+1 false   false|rn-chg 4.0 false   false' \
+  "$(rn_rows | cut -d'|' -f2,5)"
 # Installed at the newest version since: the local refresh keeps the link,
 # which the panel shows only while the version is newer (Model.notesUrl).
-loc_pkgs 'rn-gh 2.1-1' 'rn-tpl 1.0-1' 'rn-none 1.0-1'
+loc_pkgs 'rn-gh 2.1-1' 'rn-tpl 1.0-1' 'rn-none 1.0-1' 'rn-gt 1.0-1' 'rn-chg 1.0-1'
 local_run
 same "release notes: the local refresh keeps the link of a row it rewrites" \
   'false|https://github.com/o/rn/releases/tag/2.1|2.1' \

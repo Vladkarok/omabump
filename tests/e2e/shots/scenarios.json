@@ -10,7 +10,8 @@
       "updateAvailable": true,
       "installable": true,
       "releaseNotes": "https://claude.com/changelog",
-      "releaseNotesVersion": "18.36010.1"
+      "releaseNotesVersion": "18.36010.1",
+      "releaseNotesChangelog": true
     }
   },
   {
@@ -24,7 +25,8 @@
       "updateAvailable": true,
       "installable": true,
       "releaseNotes": "https://claude.com/changelog",
-      "releaseNotesVersion": "18.36010.1"
+      "releaseNotesVersion": "18.36010.1",
+      "releaseNotesChangelog": true
     },
     "button": [
       1799,
@@ -55,7 +57,8 @@
         }
       ],
       "releaseNotes": "https://developers.openai.com/codex/changelog",
-      "releaseNotesVersion": "26.1201.41126"
+      "releaseNotesVersion": "26.1201.41126",
+      "releaseNotesChangelog": true
     }
   },
   {
@@ -82,7 +85,8 @@
         }
       ],
       "releaseNotes": "https://developers.openai.com/codex/changelog",
-      "releaseNotesVersion": "26.1201.41126"
+      "releaseNotesVersion": "26.1201.41126",
+      "releaseNotesChangelog": true
     }
   },
   {
@@ -101,7 +105,8 @@
       "ahead": true,
       "buildable": true,
       "releaseNotes": "https://developers.openai.com/codex/changelog",
-      "releaseNotesVersion": "26.1201.41126"
+      "releaseNotesVersion": "26.1201.41126",
+      "releaseNotesChangelog": true
     }
   },
   {
@@ -152,7 +157,8 @@
       "updateAvailable": true,
       "installable": true,
       "releaseNotes": "https://claude.com/changelog",
-      "releaseNotesVersion": "18.36010.1"
+      "releaseNotesVersion": "18.36010.1",
+      "releaseNotesChangelog": true
     }
   },
   {
@@ -172,7 +178,8 @@
       "installable": true,
       "skipped": true,
       "releaseNotes": "https://claude.com/changelog",
-      "releaseNotesVersion": "18.36010.1"
+      "releaseNotesVersion": "18.36010.1",
+      "releaseNotesChangelog": true
     }
   },
   {

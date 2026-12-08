@@ -795,8 +795,8 @@ function primaryAction(app) {
 
 // The rule for a release notes link the panel opens: notes_url_ok's in
 // bin/omabump-common (jq_name_rules), by the same expressions. https, a
-// host name of dotted labels whose last is no number, an optional port,
-// then a URL's plain characters only: no blank, control character, quote,
+// host name of dotted labels whose last is no number, an optional port
+// from 1 to 65535, then a URL's plain characters only: no blank, control character, quote,
 // backslash, < or >, no user part, and no % but an escape of two hex
 // digits that is not a control character, % or \.
 var notesUrlMax = 512
@@ -805,7 +805,9 @@ function notesUrlOk(url) {
     && /^https:\/\/[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+(?::[0-9]{1,5})?(?:[\/?#][A-Za-z0-9._~%!$&()*+,;=:@\/?#-]*)?$/.test(url)
     && !/^https:\/\/[^:\/?#]*\.(?:[0-9]+|0[Xx][0-9A-Fa-f]*)(?:[:\/?#]|$)/.test(url)
     && !/%(?![0-9A-Fa-f]{2})|%(?:[01][0-9A-Fa-f]|7[Ff]|25|5[Cc])/.test(url)
+    && notesPortOk(/^https:\/\/[^:\/?#]*:([0-9]+)/.exec(url))
 }
+function notesPortOk(port) { return !port || Number(port[1]) >= 1 && Number(port[1]) <= 65535 }
 
 // The link to the release notes of the row's newer version (n, or the
 // row's button), or "": the checker's releaseNotes while it is for the
@@ -818,6 +820,18 @@ function notesUrl(app) {
   if (version === "" || version !== String(app.latest || "") || !notesUrlOk(app.releaseNotes)) return ""
   return app.releaseNotes
 }
+
+// What the link opens, for the row's card and its button's: the newer
+// version's release notes, or, for a link to a changelog page rather than
+// one release's notes (the checker's releaseNotesChangelog), the
+// changelog.
+function notesText(tr, app) {
+  return app.releaseNotesChangelog === true ? say(tr, "row.changelogTip") : say(tr, "row.notesTip", [String(app.latest)])
+}
+
+// The row's note when the browser could not be asked to open the link
+// (Qt.openUrlExternally failed), as noteText reads it.
+function notesFailedNote(app) { return app ? { key: "row.notesFailed", args: [] } : null }
 
 // A fresh list puts the cursor on the first row with something to do (else
 // the first row), so Enter acts without an arrow key first.
@@ -1051,7 +1065,7 @@ function cardLines(tr, app, pkgsCommit) {
     lines.push(cardLine("b", commit !== "" ? say(tr, "tip.buildAt", [commit.substring(0, 7)]) : say(tr, "tip.build")))
   }
   if (switchOnly) lines.push(cardLine("w", say(tr, "tip.switch", [String(app.installedName), String(app.pkg)])))
-  if (notesUrl(app) !== "") lines.push(cardLine("n", say(tr, "row.notesTip", [String(app.latest)])))
+  if (notesUrl(app) !== "") lines.push(cardLine("n", notesText(tr, app)))
   if (ahead(app) && !buildable(app)) {
     var why = buildNoteText(tr, app, false)
     // A reason the note already gives, every clause of it, is not given
@@ -1105,7 +1119,7 @@ function skipCard(tr, skipped, app) {
     : say(tr, "row.skipTip", [String(app.latest)]))
 }
 function muteCard(tr, muted, app) { return buttonCard("m", say(tr, isMuted(muted, app) ? "row.unmuteTip" : "row.muteTip")) }
-function notesCard(tr, app) { return notesUrl(app) !== "" ? buttonCard("n", say(tr, "row.notesTip", [String(app.latest)])) : null }
+function notesCard(tr, app) { return notesUrl(app) !== "" ? buttonCard("n", notesText(tr, app)) : null }
 
 // Where the card goes (Panel.qml's SideTip), in the window's pixels (the
 // panel's window covers the screen): beside the panel's card on the side

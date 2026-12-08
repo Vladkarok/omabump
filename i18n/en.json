@@ -89,6 +89,8 @@
   "row.muteTip": "Mute: no badge, no notification",
   "row.unmuteTip": "Unmute",
   "row.notesTip": "Release notes for %1, in the browser",
+  "row.changelogTip": "Changelog, in the browser",
+  "row.notesFailed": "Could not open the browser",
   "row.skipped": "skipped",
   "row.skipRefused": "Cannot skip %1: not a version Omabump stores",
   "row.checkFailed": "Check failed: %1",

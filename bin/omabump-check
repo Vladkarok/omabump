@@ -792,7 +792,7 @@ while IFS=$'\x1f' read -r pkg source app facts; do
      ((.releaseNotes | strings) // ""), ((.releaseNotesVersion | strings) // "")]
     | map(tostring) | join("\u001f")')
   latest="" from="" note="" note_parts='[]' installable=false stale=false feed_read=false
-  release_notes="" release_notes_version=""
+  release_notes="" release_notes_version="" release_notes_changelog=false
   route_error="" feed_error="" mise_update=false request="" unchecked=false
   held=false omarchy_update=false self_updating=false unread=false repo_version="" vendor_version="" repo_failed=false
 
@@ -912,21 +912,16 @@ while IFS=$'\x1f' read -r pkg source app facts; do
   # updateAvailable and switchable, so the note holds only the rest.
   row_derive
 
-  # The release notes of the row's newest version when it is the feed's
-  # (release_notes_url). A github-release feed not read this time has no
-  # tag: the last check's link stays while it was for that version, unless
-  # apps.json names a releaseNotes (or "" for none) now.
-  if [[ $from == feed && -n $latest ]]; then
-    tag=""
+  # The release notes of the row's newer version, when it has one and it is
+  # the feed's (release_notes_url). A github-release feed not read this time
+  # names no tag: the last check's link for that version stands in.
+  if [[ $update == true && $from == feed && -n $latest ]]; then
+    tag="" prev=""
     [[ $feed_read == false || ! -s $tmp/tag ]] || tag=$(head -c 256 "$tmp/tag")
-    if release_notes=$(release_notes_url "$app" "$latest" "$tag"); then
-      release_notes_version=$latest
-    elif [[ $feed_read == false && -n $p_notes && $p_notes_version == "$latest" ]] \
-      && jq -e 'has("releaseNotes") | not' <<<"$app" >/dev/null 2>&1 \
-      && [[ $(jq -r '.feed.type // ""' <<<"$app") == github-release ]]; then
-      release_notes=$p_notes release_notes_version=$latest
-    else
-      release_notes=""
+    [[ $feed_read == true || $p_notes_version != "$latest" ]] || prev=$p_notes
+    if notes_line=$(release_notes_url "$app" "$latest" "$tag" "$prev"); then
+      release_notes=${notes_line#* } release_notes_version=$latest
+      [[ ${notes_line%% *} != changelog ]] || release_notes_changelog=true
     fi
   fi
 
