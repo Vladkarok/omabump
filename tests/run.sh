@@ -28,7 +28,9 @@ parts=(contract py self-switch model qml sudo-surface pin-watch apps-watch live-
 # bash or sh, or shellcheck's shell=bash for a sourced part.
 bash_files() {
   local f line
-  git -C "$root" ls-files -z | while IFS= read -r -d '' f; do
+  # safe.directory: CI's container runs as root on a checkout its runner
+  # user owns.
+  git -c safe.directory="$root" -C "$root" ls-files -z | while IFS= read -r -d '' f; do
     [[ -f $root/$f && ! -L $root/$f ]] || continue
     IFS= read -r line <"$root/$f" || [[ -n $line ]] || continue
     case $line in

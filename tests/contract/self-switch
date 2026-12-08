@@ -170,7 +170,10 @@ class Scenario:
 def git(*args, cwd=REPO, binary=False):
     env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
                GIT_AUTHOR_DATE="2026-01-01T00:00:00Z", GIT_COMMITTER_DATE="2026-01-01T00:00:00Z")
-    r = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-C", cwd] + list(args),
+    # safe.directory: CI's container runs as root on a checkout its runner
+    # user owns, and the global config that allows it is hidden here.
+    r = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "safe.directory=*",
+                        "-C", cwd] + list(args),
                        env=env, stdin=subprocess.DEVNULL, capture_output=True, check=True)
     return r.stdout if binary else r.stdout.decode()
 
