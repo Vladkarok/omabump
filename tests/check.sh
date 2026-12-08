@@ -176,14 +176,14 @@ same "mise_run: every other call gets the list" 'asdf,vfox,mine|ls' \
   "$( unset MISE_DISABLE_BACKENDS; mise_user_backends=mine MISE_DATA_DIR=$scratch/no-mise-data PATH=$scratch/setbin:$PATH real_mise_run ls)"
 mise_user_backends=""
 
-# --- notify and showMise from shell.json ---------------------------------------------
+# --- notify and showCli from shell.json ---------------------------------------------
 
 settings_of() { printf '{"plugins": [{"id": "io.github.vladkarok.omabump"%s}]}' "$1" >"$shell_json"; load_quiet 2>/dev/null; echo "$setting_notify|$setting_show_cli"; }
 same "load_quiet: booleans" 'true|false' "$(settings_of ', "notify": true, "showCli": false')"
 same "load_quiet: the strings omarchy bar set stores, in any case" 'false|true' "$(settings_of ', "notify": " False ", "showCli": "TRUE"')"
 same "load_quiet: anything else is unset" '|' "$(settings_of ', "notify": "maybe", "showCli": 1')"
-same "load_quiet: showMise, the old name, while showCli is absent" 'true|false|true' \
-  "$(settings_of ', "notify": true, "showMise": false')|$(settings_of ', "showMise": false, "showCli": true' | cut -d'|' -f2)"
+same "load_quiet: showMise, the name of showCli until 0.1.19, is not read" 'true|' \
+  "$(settings_of ', "notify": true, "showMise": false')"
 ba_of() { printf '{"plugins": [{"id": "io.github.vladkarok.omabump"%s}]}' "$1" >"$shell_json"; load_quiet 2>/dev/null; echo "$setting_build_ahead"; }
 same "load_quiet: buildAhead, unset unless it says" '|true|false' \
   "$(ba_of '')|$(ba_of ', "buildAhead": "true"')|$(ba_of ', "buildAhead": false')"
@@ -409,20 +409,20 @@ leftovers() {
     -printf '%f\n' 2>/dev/null
 }
 
-run_settings ', "showMise": "false"'
+run_settings ', "showCli": "false"'
 check_run; rc=$?
 same "a run: exit 0, runError empty, nothing left checking" '0||false|0' \
   "$rc|$(run_status '"\(.runError)|\(.checking)|\([.apps[] | select(.checking == true)] | length)"')"
-same "a run with no --no-mise flag honours showMise false in shell.json: mise never runs" '' "$(cat "$run_dir/mise.log")"
+same "a run with no --no-cli flag honours showCli false in shell.json: mise never runs" '' "$(cat "$run_dir/mise.log")"
 same "a run leaves no scratch files" '' "$(leftovers)"
 check "a run keeps its lock file: the leftover sweep spares it" test -e "$run_state/.check.lock"
 run_settings ''
 check_run
 same "without the setting the mise rows are checked, mise's settings read first, the inventory offline" \
   'settings ls --all --json|MISE_OFFLINE=1 ls --json' "$(head -2 "$run_dir/mise.log" | paste -sd'|')"
-run_settings ', "showMise": true'
-check_run --no-mise
-same "--no-mise wins over showMise true" '' "$(cat "$run_dir/mise.log")"
+run_settings ', "showCli": true'
+check_run --no-cli
+same "--no-cli wins over showCli true" '' "$(cat "$run_dir/mise.log")"
 
 # TERM while a command under its own timeout runs (mise here; git, curl
 # feeds go the same way): the trap must not wait for it.
@@ -491,19 +491,19 @@ rm -f "$run_dir/held" "$run_dir/go"
 ( exec 8>"$run_state/.check.lock" && flock 8 && echo held >"$run_dir/held" && appears "$run_dir/go" ) &
 holder=$!
 appears "$run_dir/held"
-run_settings ', "showMise": true'
+run_settings ', "showCli": true'
 : >"$run_dir/mise.log"
 env "${run_env[@]}" timeout -k 5 120 "$root/bin/omabump-check" --no-notify --wait >/dev/null 2>"$run_dir/wait.err" &
 waiter=$!
 appears "$run_dir/wait.err"
 check "--wait: still waiting while the lock is held" kill -0 "$waiter"
-run_settings ', "showMise": false'
+run_settings ', "showCli": false'
 echo go >"$run_dir/go"
 wait "$holder"
 wait "$waiter"; rc=$?
 same "--wait: says it waits, then runs once the lock is free" '0|Waiting for the running check to end...|false|' \
   "$rc|$(head -1 "$run_dir/wait.err")|$(run_status '"\(.checking)|\(.runError)"')"
-same "--wait: reads showMise once it holds the lock, not before its wait" '' "$(cat "$run_dir/mise.log")"
+same "--wait: reads showCli once it holds the lock, not before its wait" '' "$(cat "$run_dir/mise.log")"
 # A wait that gives up (a flock that always fails stands in for 11 minutes
 # of a held lock) exits 75 too, says so, and leaves status.json as it was.
 mkdir -p "$run_dir/busy"
@@ -569,7 +569,7 @@ rm -rf "$pcopy" "$run_dir/paths-state" "$run_dir/elsewhere.lck"
 # version from a command feed in the user's apps.json. The row says that
 # with installedName, switchable and updateAvailable; its note no longer
 # carries the switch clause the panel now writes.
-run_settings ', "showMise": "false"'
+run_settings ', "showCli": "false"'
 mkdir -p "$run_dir/config/omarchy/omabump"
 foo_app() {
   jq -cn --arg v "$1" '[{pkg: "foo-bin", label: "Foo", source: "vendor-pkg", installed: ["foo-bin", "foo-old"],
@@ -645,7 +645,7 @@ for f in "$run_cache/packages/foo-1.0.pkg.tar.zst.part" "$run_cache/packages/foo
 done
 touch -d '2 days ago' "$run_cache/packages/foo-1.0.pkg.tar.zst.part" "$run_cache/packages/foo-0.9.pkg.tar" \
   "$run_cache/scratch/tmp.Old1234567" "$run_cache/scratch/hook.tar"
-run_settings ', "showMise": "false"'
+run_settings ', "showCli": "false"'
 check_run
 same "a run removes day-old scratch files only" \
   '.feed.New123 .mise-select.New123 .mise.New123' "$(leftovers | sort | paste -sd' ')"
@@ -825,8 +825,8 @@ jq '.apps |= map(if .pkg | IN("loc-a", "mise:t", "self:omabump") then .icon = "a
   | .apps += [.apps[0] + {pkg: "loc-off", label: "Loc Off", icon: "assets/off.svg", iconLight: "assets/off-light.svg"}]' \
   "$run_dir/fixture.json" >"$run_state/status.json"
 loc_same
-local_run --no-mise; rc=$?
-same "--local: a mark apps.json dropped goes, a mise row's under --no-mise too" "0||||" \
+local_run --no-cli; rc=$?
+same "--local: a mark apps.json dropped goes, a mise row's under --no-cli too" "0||||" \
   "$rc|$(loc_row loc-a '"\(.icon)|\(.iconLight)"')|$(loc_row mise:t '"\(.icon)|\(.iconLight)"')"
 same "--local: Omabump's own row and a row outside the table keep their marks" \
   "assets/old.svg|assets/old-light.svg|assets/off.svg|assets/off-light.svg" \
@@ -888,8 +888,8 @@ same "--local: a mise version with a line break: its first line, no stray row" "
   "$rc|$(run_status '.apps | tojson' | md5sum)"
 loc_status
 loc_tools u=2.1 npm:k=1.6
-local_run --no-mise; rc=$?
-same "--local --no-mise: the mise rows stay as they were, and mise is never asked" \
+local_run --no-cli; rc=$?
+same "--local --no-cli: the mise rows stay as they were, and mise is never asked" \
   "0|$(jq -c '[.apps[] | select(.source == "mise")]' "$run_dir/fixture.json")|" \
   "$rc|$(run_status '[.apps[] | select(.source == "mise")] | tojson')|$(cat "$run_dir/mise.log")"
 
@@ -1071,9 +1071,9 @@ due_status() {
   jq -n --arg at "$(date -Iseconds -d "@$(( $(date +%s) + $1 ))")" --argjson more "${2:-"{}"}" '
     {schemaVersion: 1, checkedAt: $at, checking: false, startedAt: $at, inventoryAt: $at, runError: "", retry: false,
      omarchyPkgs: {commit: "", following: false, error: "", note: ""}, miseError: "",
-     apps: [{pkg: "claude-desktop", label: "Claude Desktop", source: "omarchy", error: ""}]} * $more' >"$run_state/status.json"
+     apps: [{pkg: "claude-desktop", label: "Claude Desktop", source: "repo", error: ""}]} * $more' >"$run_state/status.json"
 }
-due_failed='{"apps": [{"pkg": "claude-desktop", "source": "omarchy", "error": "the feed timed out"}]}'
+due_failed='{"apps": [{"pkg": "claude-desktop", "source": "repo", "error": "the feed timed out"}]}'
 # The check's exit, whether it called mise, and status.json's retry.
 due_run() {
   local rc
@@ -1110,11 +1110,11 @@ due_status -200 "$due_failed"
 same "--if-due: a failed check 200 s ago: its retry waits for 5 min" '76|none|false' "$(due_run)"
 due_status -300 '{"miseError": "mise failed"}'
 same "--if-due: a miseError: its retry" '0|ran|true' "$(due_run)"
-run_settings ', "showMise": "false"'
+run_settings ', "showCli": "false"'
 due_status -300 '{"miseError": "mise failed"}'
 same "--if-due: a miseError with Show CLI tools off: no retry" '76|none|false' "$(due_run)"
 run_settings ', "mutedApps": ["mise:t"]'
-due_status -300 '{"miseError": "mise failed", "apps": [{"pkg": "claude-desktop", "source": "omarchy", "error": ""},
+due_status -300 '{"miseError": "mise failed", "apps": [{"pkg": "claude-desktop", "source": "repo", "error": ""},
   {"pkg": "mise:t", "label": "T", "source": "mise", "error": ""}]}'
 same "--if-due: a miseError with every mise row muted: no retry" '76|none|false' "$(due_run)"
 run_settings ''
@@ -1245,7 +1245,7 @@ ai_row() { run_status ".apps[] | select(.pkg == \"t3code-bin\") | $1"; }
 ai_fields='"\(.installedName)|\(.installed)|\(.selfUpdating)|\(.installable)|\(.switchable)|\(.updateAvailable)|\(.unchecked)|\(.latest)|\(.versionFrom)|\(.error)|\(.note)"'
 ai_note="Updates itself: open T3 Code to update"
 
-run_settings ', "showMise": "false"'
+run_settings ', "showCli": "false"'
 rm -f "$run_state/status.json" "$run_state/notified.json"
 loc_pkgs ''
 ai_feed
@@ -1329,9 +1329,9 @@ run_settings ''
 ai_run
 same "an entry's section is its row's, whatever its route, and the CLI rows come after the desktop ones" 'repo|cli|true' \
   "$(ai_row '"\(.source)|\(.section)"')|$(run_status '[.apps[] | select(.section != "plugin") | .pkg] | last == "t3code-bin"')"
-ai_run --no-mise
-same "--no-mise leaves a CLI row of any route out of the check" '' "$(ai_row .pkg)"
-run_settings ', "showMise": "false"'
+ai_run --no-cli
+same "--no-cli leaves a CLI row of any route out of the check" '' "$(ai_row .pkg)"
+run_settings ', "showCli": "false"'
 ai_run
 same "and so does Show CLI tools turned off" '' "$(ai_row .pkg)"
 jq -cn '[{pkg: "t3code-bin", section: "tools", feed: {type: "command", command: "echo 0.1.1"}}]' \
@@ -1497,7 +1497,7 @@ np_note="Updates itself: run openclaw update"
 np_name='~/.openclaw/tools/node/lib/node_modules/openclaw'
 np_blocked="Update off: Omarchy moves OpenClaw to ~/.openclaw, where it updates itself: omarchy update, or omarchy-install-openclaw-cli --now"
 
-run_settings ', "showMise": "false"'
+run_settings ', "showCli": "false"'
 rm -f "$run_state/status.json" "$run_state/notified.json"
 loc_pkgs ''
 np_feed 2026.10.10
@@ -1579,8 +1579,8 @@ printf '%s|%s\n' "$2" "$3" >>"$OMABUMP_TEST_NOTIFY"
 EOF
 chmod +x "$run_dir/rpnotify/notify-send"
 jq -n '[{pkg: "rp-a", label: "Rp A", feed: "1.2"}, {pkg: "rp-b", label: "Rp B", feed: "2.0"}, {pkg: "rp-c", label: "Rp C", feed: "3.0"},
-  {pkg: "rp-x", label: "Rp X", feed: "1.0"}, {pkg: "om-a", label: "Om A", feed: "1.2", source: "omarchy"}]
-  | map({pkg, label, source: (.source // "repo"), feed: {type: "command", command: "echo \(.feed)"}})' \
+  {pkg: "rp-x", label: "Rp X", feed: "1.0"}, {pkg: "om-a", label: "Om A", feed: "1.2", source: "repo", build: true}]
+  | map({pkg, label, source: (.source // "repo"), build, feed: {type: "command", command: "echo \(.feed)"}})' \
   >"$run_dir/config/omarchy/omabump/apps.json"
 repo_db "$rp_served/omarchy.db" 'rp-a 1.2-1' 'rp-b 1.0-1' 'rp-c 3.0-2' 'rp-x 1.0-1' 'rp-x-debug 9.0-1' 'om-a 1.2-1'
 rp_same() { loc_pkgs 'rp-a 1.0-1' 'rp-b 1.0-1' 'rp-c 3.0-1' 'rp-x 1.0-1' 'om-a 1.0-1'; }
@@ -1601,7 +1601,7 @@ rp_notify() {
 rp_row() { run_status ".apps[] | select(.pkg == \"$1\") | $2"; }
 rp_fields='"\(.updateAvailable)|\(.installable)|\(.held)|\(.latest)|\(.versionFrom)|\(.error)|\(.note)|\(.repoVersion)"'
 
-run_settings ', "showMise": "false"'
+run_settings ', "showCli": "false"'
 rm -f "$run_state/status.json" "$run_state/notified.json"
 rp_same
 rp_run; rc=$?
@@ -1612,7 +1612,7 @@ same "repo: the vendor ahead of the repo: the update shows, held, no Update, and
 same "repo: and holdClause is that note's" "Not in Omarchy's repo yet" "$(rp_row rp-b .holdClause)"
 same "repo: a pkgrel only the repo has: Update, to its full version" 'true|true|false|3.0-2|repo|||3.0-2' "$(rp_row rp-c "$rp_fields")"
 same "repo: rp-x-debug is not taken for rp-x" 'false|false|false|1.0|feed|||1.0-1' "$(rp_row rp-x "$rp_fields")"
-same "repo: an omarchy entry of 0.1.19 is a repo row, which Build now may build" '1.2-1|true|false|repo' \
+same "repo: a repo entry with build true: switchRoute, not held" '1.2-1|true|false|repo' \
   "$(rp_row om-a '"\(.repoVersion)|\(.switchRoute)|\(.held)|\(.source)"')"
 same "repo: Switch on a repo row, in the desktop section unless apps.json says cli" 'true|desktop' \
   "$(rp_row rp-a '"\(.switchRoute)|\(.section)"')"
@@ -1917,7 +1917,7 @@ rp_run --local
 same "--local: a recipe's buildNote is kept until a check" 'true|false|Repo recipe has no upstream watch yet' \
   "$(rp_row bn-a '"\(.ahead)|\(.buildable)|\(.buildNote)"')"
 rm -rf "$bn_clone" "$run_dir/config/omarchy/omabump/pins.json" "$run_state/seen.json"
-run_settings ', "showMise": "false"'
+run_settings ', "showCli": "false"'
 same "repo: the runs leave no scratch files" '' "$(leftovers)"
 rm -rf "$rp_served" "$run_dir/rpnotify" "$run_dir/notify.log" "$run_dir/rp.err" "$run_dir/pkgs" "$run_state/notified.json"
 rm -f "$run_dir/config/omarchy/omabump/apps.json" "$run_state/status.json"
@@ -1979,7 +1979,7 @@ rn_run() {
 rn_rows() {
   run_status '[.apps[] | select(.pkg | startswith("rn-")) | "\(.pkg) \(.latest) \(.stale) \(.releaseNotes) \(.releaseNotesVersion) \(.releaseNotesChangelog)"] | join("|")'
 }
-run_settings ', "showMise": "false"'
+run_settings ', "showCli": "false"'
 rm -f "$run_state/status.json"
 echo '302 https://github.com/o/rn/releases/tag/v2.0' >"$rn_served/latest"
 rn_run

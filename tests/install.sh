@@ -32,7 +32,8 @@
 #   curl      serves files from a local directory, by the URL's last part
 #             (an epoch's %3A read as ":")
 #   pacman-conf  $STUB_REPO_SERVER as the [omarchy] repo's Server, or no
-#             such repo when that is unset; GPGDir as $STUB_DB/gnupg/
+#             such repo when that is unset; GPGDir as $STUB_DB/gnupg/; DBPath
+#             as $STUB_DBPATH, else $STUB_DB/ (the lock file the tests set)
 #   gpg       --verify -- <sig> <file>, batch, in pacman's
 #             GPGDir: when <sig> holds "signed:" and the file's sha256, a
 #             good signature by a trusted key (TRUST_FULLY); "untrusted:"
@@ -189,6 +190,7 @@ cat >"$istubs/pacman-conf" <<'EOF'
 #!/bin/bash
 echo "pacman-conf $*" >>"$STUB_LOG/calls"
 [[ $* != GPGDir ]] || { echo "$STUB_DB/gnupg/"; exit 0; }
+[[ $* != DBPath ]] || { echo "${STUB_DBPATH:-$STUB_DB/}"; exit 0; }
 [[ $* == "--repo omarchy Server" ]] || { echo "pacman-conf stub: unexpected $*" >&2; exit 99; }
 [[ ${STUB_REPO_SERVER:-} != broken ]] || { echo "error: config file /etc/pacman.d/private could not be read: Permission denied" >&2; exit 1; }
 [[ -n ${STUB_REPO_SERVER:-} ]] || { echo "error: repo 'omarchy' not configured" >&2; exit 1; }
@@ -393,14 +395,14 @@ cat >"$ihome/.config/omarchy/omabump/apps.json" <<'EOF'
   {"pkg": "testapp", "label": "Test App", "source": "vendor-pkg", "installed": ["testapp", "testapp-bin"],
    "feed": {"type": "latest-yml", "url": "https://example.invalid/latest.yml"},
    "vendorPkg": "https://example.invalid/testapp-{version}-1-x86_64.pkg.tar", "checksum": "feed", "configDir": "~/.config/TestApp"},
-  {"pkg": "testpkg", "label": "Test Pkg", "source": "omarchy", "installed": ["testpkg", "testpkg-bin"]},
-  {"pkg": "nocon", "label": "No Conflict", "source": "omarchy", "installed": ["nocon", "nocon-bin"]},
+  {"pkg": "testpkg", "label": "Test Pkg", "source": "repo", "build": true, "installed": ["testpkg", "testpkg-bin"]},
+  {"pkg": "nocon", "label": "No Conflict", "source": "repo", "build": true, "installed": ["nocon", "nocon-bin"]},
   {"pkg": "mise:testtool", "label": "Test Tool", "source": "mise", "tool": "testtool"},
-  {"pkg": "blockedapp", "label": "Blocked App", "source": "omarchy", "updateBlocked": "a known problem in its install script, see x#1"},
-  {"pkg": "selfapp", "label": "Self App", "source": "omarchy", "appImage": "~/.local/share/selfapp/Self.AppImage"},
-  {"pkg": "npmapp", "label": "Npm App", "source": "omarchy", "npmPackage": "~/.npmapp/lib/node_modules/npmapp",
+  {"pkg": "blockedapp", "label": "Blocked App", "source": "repo", "build": true, "updateBlocked": "a known problem in its install script, see x#1"},
+  {"pkg": "selfapp", "label": "Self App", "source": "repo", "build": true, "appImage": "~/.local/share/selfapp/Self.AppImage"},
+  {"pkg": "npmapp", "label": "Npm App", "source": "repo", "build": true, "npmPackage": "~/.npmapp/lib/node_modules/npmapp",
    "selfUpdate": "run npmapp update", "updateBlocked": "its package is the seed"},
-  {"pkg": "npmesc", "label": "Npm Esc", "source": "omarchy", "npmPackage": "~/.npmesc/lib/node_modules/npmesc",
+  {"pkg": "npmesc", "label": "Npm Esc", "source": "repo", "build": true, "npmPackage": "~/.npmesc/lib/node_modules/npmesc",
    "selfUpdate": "run \u001b]0;x\u0007npmesc update"},
   {"pkg": "indapp", "label": "Ind App", "source": "indicator"},
   {"pkg": "rpapp", "label": "Rp App", "source": "repo", "installed": ["rpapp", "rpapp-bin"]},
@@ -604,10 +606,12 @@ no_call "install --prepare (vendor): never calls sudo" 'sudo '
 same "install --prepare (vendor): the download is for the real run, not a stopped one" '' "$(grep -F 'the build and download files stay' <<<"$iout")"
 
 # Run as a command, the installer stages in /var/cache/omabump and reads
-# pacman's own lock file whatever the environment says.
+# pacman's own lock file, in the DBPath pacman-conf names, whatever the
+# environment says.
 fresh 'testapp 1.0.0-1'
 : >"$idb/db.lck"
-iout=$("${inst_env[@]}" OMABUMP_TEST_STAGING_DIR="$istaging" staging_dir="$istaging" staging_owner="$(id -u)" pacman_lock="$idb/db.lck" \
+mkdir -p "$it/confdb" && : >"$it/confdb/db.lck"
+iout=$("${inst_env[@]}" STUB_DBPATH="$it/confdb/" OMABUMP_TEST_STAGING_DIR="$istaging" staging_dir="$istaging" staging_owner="$(id -u)" pacman_lock="$idb/db.lck" \
   timeout 120 "$iplugin/bin/omabump-install" --prepare testapp </dev/null 2>&1)
 same "install --prepare, run as a command: succeeds" 0 "$?"
 # This machine's own /var/cache/omabump is read then: a run either stages
@@ -615,7 +619,9 @@ same "install --prepare, run as a command: succeeds" 0 "$?"
 check "install, run as a command: no environment variable moves the staging directory" \
   grep -qE "^(Would run: sudo pacman -U -- /var/cache/omabump/run\.X{10}/$vpkg \(|Would refuse: /var/cache/omabump, where packages are staged)" <<<"$iout"
 refuse "install, run as a command: nor pacman's lock file" grep -qF "$idb/db.lck" <<<"$iout"
-rm -f "$idb/db.lck"
+says "install, run as a command: pacman's lock file is the one in pacman-conf's DBPath" \
+  "Would refuse while pacman's lock file $it/confdb/db.lck is there"
+rm -rf "$idb/db.lck" "$it/confdb"
 
 # A paths.json in the plugin directory moves them: the contract tests'
 # seam (tests/contract). A run as a command then stages where it says, and
@@ -945,22 +951,6 @@ same "install, the staging directory not root's: the record stays for the Update
 STUB_PACMAN_U=no inst testapp
 same "install, once the staging directory is fine: the recorded copy goes first" "sudo $(rm_left "$vstaged")" "$(grep -m1 '^sudo ' "$ilog/calls")"
 
-# A copy 0.3.6 recorded directly in the staging directory: named with a
-# command only while that directory is root's alone.
-fresh 'testapp 1.0.0-1'
-mkdir -p "$ileft" "$istaging"
-: >"$istaging/old.pkg.tar"
-printf '%s\n' "$istaging/old.pkg.tar" >"$ileft/testapp"
-inst_env+=(STUB_STAGING_OWNER=$(( $(id -u) + 1 )))
-STUB_PACMAN_U=no inst testapp
-inst_env=("${inst_env[@]:0:${#inst_env[@]}-1}")
-no_call_out "install, a 0.3.6 copy, the staging directory not root's: no command offered for it" "sudo rm -f -- $istaging/old.pkg.tar"
-mkdir -p "$ileft"
-printf '%s\n' "$istaging/old.pkg.tar" >"$ileft/testapp"
-STUB_PACMAN_U=no inst testapp
-says "install, a 0.3.6 copy, the staging directory fine: named with its command" "remove it with: sudo rm -f -- $istaging/old.pkg.tar"
-rm -f "$istaging/old.pkg.tar"
-
 # Before anything else the route does: an Update that finds nothing newer
 # to install, so stages nothing, removes the copy all the same, before it
 # reads the feed.
@@ -1072,8 +1062,8 @@ same "install --prepare, a refused --switch: says it would refuse" \
 # The record is a file of yours: only a plain file name in a run directory
 # of the staging directory reaches sudo rm, with that directory. Not a
 # path outside it, one through "..", one nested deeper, a run directory
-# of another form, a hidden name, nor a copy older versions staged in the
-# staging directory itself; all of these are there.
+# of another form, a hidden name, nor a file directly in the staging
+# directory; all of these are there.
 fresh 'testapp 1.0.0-1'
 mkdir -p "$ileft" "$it/run.Else000001"
 : >"$it/victim"
@@ -1099,10 +1089,21 @@ done
 check "install, a record of paths that are no run's copy: the record goes" test ! -e "$ileft/testapp"
 check "install, a recorded copy whose name a shell reads: named with a quoted command, not removed" \
   grep -qF "remove it with: sudo rm -f -d -- $(printf %q "$istaging/run.Semi000001/x;id.pkg.tar") $istaging/run.Semi000001" <<<"$iout"
-says "install, a copy 0.3.6 recorded in the staging directory itself: named, with the command that removes it" \
-  "omabump: an older Omabump left a staged copy in $istaging/oldstyle.pkg.tar, which this one does not remove; remove it with: sudo rm -f -- $istaging/oldstyle.pkg.tar"
-same "install, a record of paths that are no run's copy: no other line is named as an older copy" 1 "$(grep -c 'an older Omabump left' <<<"$iout")"
+refuse "install, a record of paths that are no run's copy: a file directly in the staging directory is not named" \
+  grep -qF "$istaging/oldstyle.pkg.tar" <<<"$iout"
 rm -rf "$it/victim" "$it/run.Else000001"
+
+# Such a copy gone, its run directory left: named all the same, with the
+# command that removes what is there.
+fresh 'testapp 1.0.0-1'
+mkdir -p "$ileft"
+vgone=$(left_copy run.Semi000002 'y;id.pkg.tar')
+rm -f "$vgone"
+printf '%s\n' "$vgone" >"$ileft/testapp"
+STUB_PACMAN_U=no inst testapp
+check "install, a recorded copy whose name a shell reads, gone, its directory left: named with the quoted command" \
+  grep -qF "remove it with: sudo rm -f -d -- $(printf %q "$vgone") $istaging/run.Semi000002" <<<"$iout"
+rm -rf "$istaging/run.Semi000002"
 
 fresh 'testapp 1.0.0-1'
 STUB_PACMAN_U=hookfail inst testapp

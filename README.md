@@ -128,7 +128,7 @@ The scripted equivalent:
 omarchy bar set io.github.vladkarok.omabump <key> <value> --json
 ```
 
-with the keys `refreshIntervalSec` (seconds), `showCli`, `barIconOnlyWithUpdates`, `notify` and `buildAhead`. Without `--json` the value is stored as a string; `"true"` and `"false"` are read as booleans. `showCli` was `showMise` until 0.1.19: a `showMise` in your `shell.json` still counts while `showCli` is absent, and the panel's next settings write stores `showCli` and drops it.
+with the keys `refreshIntervalSec` (seconds), `showCli`, `barIconOnlyWithUpdates`, `notify` and `buildAhead`. Without `--json` the value is stored as a string; `"true"` and `"false"` are read as booleans.
 
 ### Notifications
 
@@ -254,8 +254,6 @@ A package of Omarchy's repo takes `"source": "repo"`. Its newest version is then
   "feed": { "type": "github-release", "repo": "owner/my-agent" } }
 ```
 
-An entry from before 0.2.0 with `"source": "omarchy"` still works: it is read as `repo` with `"build": true`, unless the entry sets `build` itself.
-
 Every field, and every kind of feed, is in the [apps.json reference](docs/internals.md#appsjson-fields).
 
 ## Updating Omabump
@@ -276,7 +274,7 @@ That leaves the cache (the omarchy-pkgs clone, downloaded recipe sources, any fa
 rm -rf ~/.cache/omabump
 rm -rf ~/.local/state/omarchy/plugins/io.github.vladkarok.omabump
 rm -rf ~/.config/omarchy/omabump   # only if you created overrides
-sudo rm -rf /var/cache/omabump     # the staging directory: empty unless a staged package failed its check or a stopped run left one (in a run.* directory, or directly in it from 0.3.6 and older)
+sudo rm -rf /var/cache/omabump     # the staging directory: empty unless a staged package failed its check or a stopped run left one (in a run.* directory)
 ```
 
 Packages Omabump installed stay installed; pacman manages them like any other. Build dependencies that Build now's `makepkg -s` installed stay too, marked as dependencies, also after a failed or declined build: `pacman -Qdtq` lists the packages nothing needs, every orphan and not only Omabump's; check the list, then remove the ones you want with `sudo pacman -Rns <package>...`.

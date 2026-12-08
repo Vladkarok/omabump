@@ -1,0 +1,36 @@
+{
+  "about": "a recorded copy whose name Omabump does not stage, while the staging directory is not root's: named, quoted, with why and no command, and dropped from the record",
+  "run": {"cmd": "install", "args": ["ct-repo"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "installed": {"ct-repo": "1.0-1"},
+    "packages": {"ct-repo-1.2": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "1.2-1"}}},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-repo", "version": "1.2-1", "package": "ct-repo-1.2"}]
+    },
+    "paths": {"stagingOwner": 4242},
+    "files": {
+      "$STAGING": {"dir": true, "mode": "0755"},
+      "$STAGING/run.Semi000001": {"dir": true, "mode": "0755"},
+      "$STAGING/run.Semi000001/x;id.pkg.tar": "",
+      "$CACHE/staged-left/ct-repo": "$STAGING/run.Semi000001/x;id.pkg.tar\n"
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {
+        "regex": "^omabump: a stopped run recorded a staged copy whose name this Omabump does not remove: \\$STAGING/run\\.<RUN>/x\\\\;id\\.pkg\\.tar; \\$STAGING is owned by uid [0-9]+, not by root, so root removes nothing there\\. Look at it, and remove it by hand if it is a staged copy$"
+      },
+      {"notContains": "remove it with: sudo rm"}
+    ],
+    "calls": [{"filter": "^sudo ", "count": 0}],
+    "files": [
+      {"path": "$STAGING/run.Semi000001/x;id.pkg.tar", "exists": true},
+      {"path": "$CACHE/staged-left", "entries": []},
+      {"path": "$ROOT/world/installed", "lines": ["ct-repo 1.0-1"]}
+    ]
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "about": "paths.json's pacmanLock wins over pacman-conf's DBPath: a db.lck in that DBPath does not stop the install",
+  "run": {"cmd": "install", "args": ["ct-repo"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "installed": {"ct-repo": "1.0-1"},
+    "packages": {"ct-repo-1.2": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "1.2-1"}}},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-repo", "version": "1.2-1", "package": "ct-repo-1.2"}]
+    },
+    "dbPath": "$SYS/conf-db/",
+    "files": {
+      "$SYS/conf-db": {"dir": true},
+      "$SYS/conf-db/db.lck": ""
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [{"lastLine": "Restart CT Repo to use 1.2-1."}],
+    "calls": [{"has": "sudo pacman -U -- $STAGING/run.<RUN>/ct-repo-1.2-1-x86_64.pkg.tar.zst"}],
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-repo 1.2-1"]},
+      {"path": "$STAGING", "entries": []}
+    ]
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "about": "--no-mise, the old name of --no-cli, is gone: exit 2 with the usage, nothing written",
+  "run": {"cmd": "check", "args": ["--no-mise"]},
+  "world": {},
+  "expect": {
+    "exit": 2,
+    "stderr": [{"regex": "^usage: omabump-check "}, {"notContains": "--no-mise"}],
+    "status": null,
+    "calls": [{"filter": "^(curl|pacman|pacman-conf|mise) |^git (?!config )", "count": 0}]
+  }
+}

@@ -73,9 +73,12 @@ source "$here/omabump-common"
 # where drop_orphan_link looks. omabump-common sets them, whatever the
 # environment says, and a run reads the plugin's paths.json, when it has
 # one, before anything else (paths_load, in install_setup): no environment
-# variable moves them. Only the tests, which source this file (see the
-# end), set their own afterwards, in a plugin copy with no paths.json (a
-# run's paths_load would apply one over them).
+# variable moves them. pacman_lock and pacman_local_dir, unless paths.json
+# names them, are in the DBPath the pacman-conf on PATH names, as pacman
+# finds its own (pacman_paths, called where they are needed). Only the
+# tests, which source this file (see the end), set their own afterwards,
+# in a plugin copy with no paths.json (a run's paths_load would apply one
+# over them).
 # A run directory's name, and a staged package file's: letters, digits and
 # what pacman file names hold (an epoch's colon included), nothing a shell
 # reads.
@@ -232,7 +235,7 @@ rule_ask() {
 # whose copy or run directory is still there, one per line. The record is a
 # file of yours, so only $staging_dir/run.<10 letters or digits>/<a plain
 # file name> counts, the form stage_and_install makes; other lines do not,
-# nor does a copy older versions staged in $staging_dir itself.
+# nor does a file directly in $staging_dir.
 staged_left_copies() {
   local p d f lines=()
   [[ -f $staged_left ]] || return 0
@@ -245,16 +248,19 @@ staged_left_copies() {
   done
 }
 
-# The command that removes the staged copy $1 and then its run directory.
-# rm -d removes a directory only when it is empty: nothing else in it, and
-# nothing outside it, can go.
 # Refuses a package file name root would not stage (staging_name_re):
-# before a download, and again before staging.
+# before a download, and again before staging. Scratch files the run made
+# so far, $2 on, go first: the refusal ends it.
 pkg_file_ok() {
-  [[ $1 =~ $staging_name_re ]] || refuse "the package file name $(printf %q "$1") holds characters Omabump does not stage (letters, digits and @._+:~- only); nothing was staged"
+  [[ $1 =~ $staging_name_re ]] && return 0
+  (( $# < 2 )) || rm -f -- "${@:2}"
+  refuse "the package file name $(printf %q "$1") holds characters Omabump does not stage (letters, digits and @._+:~- only); nothing was staged"
 }
 
-# Quoted for a shell, as it is printed for you to paste.
+# The command that removes the staged copy $1 and then its run directory,
+# quoted for a shell, as it is printed for you to paste. rm -d removes a
+# directory only when it is empty: nothing else in it, and nothing outside
+# it, can go.
 unstage_cmd() { printf 'sudo rm -f -d -- %q %q\n' "$1" "${1%/*}"; }
 
 # Where the recorded copy $1 is not in directories root alone can change
@@ -276,29 +282,30 @@ staged_copy_unsafe() {
 # there, a pacman may be reading a copy, so the copies stay recorded. Only
 # what staged_left_copies names, in directories root alone can change
 # (staged_copy_unsafe), reaches sudo rm, the copy and then its run
-# directory (unstage_cmd); other lines, and copies already gone with their
-# directory, are dropped. A copy in an unsafe place is named without a
-# command: while $staging_dir itself is the unsafe one (no Update stages
-# then either) it stays recorded, for the Update after it is fixed; one
-# whose run directory is unsafe is dropped, not being a copy this Omabump
-# can tell it staged. A copy that cannot go is named and stays recorded. A
-# copy 0.3.6 or older recorded directly in $staging_dir is named once, with
-# the command that removes it, and dropped: no sudo runs on a line of that
-# form.
+# directory (unstage_cmd); other lines (a file directly in $staging_dir
+# among them), and copies already gone with their directory, are dropped.
+# A copy in an unsafe place is named without a command: while
+# $staging_dir itself is the unsafe one (no Update stages then either) it
+# stays recorded, for the Update after it is fixed; one whose run
+# directory is unsafe is dropped, not being a copy this Omabump can tell
+# it staged. A copy that cannot go is named and stays recorded. A recorded
+# copy whose name staging_name_re refuses is never removed: while it or
+# its run directory is there, it is named and dropped, with the command
+# that removes them when both directories are safe, else with why there
+# is none.
 clear_staged_left() {
   local p bad lines=() keep=()
   [[ -f $staged_left ]] || return 0
+  pacman_paths
   mapfile -t lines <"$staged_left"
-  # A command is offered only for a $staging_dir root alone can change.
-  root_dir_why_not "$staging_dir" >/dev/null || lines=()
   for p in "${lines[@]}"; do
-    [[ ${p%/*} == "$staging_dir" && ${p##*/} == [!.]* && -f $p && ! -L $p ]] || continue
-    echo "omabump: an older Omabump left a staged copy in $(printf %q "$p"), which this one does not remove; remove it with: sudo rm -f -- $(printf %q "$p")" >&2
-  done
-  for p in "${lines[@]}"; do
-    [[ ${p%/*/*} == "$staging_dir" && ${p%/*} =~ /run\.[A-Za-z0-9]{10}$ && ! ${p##*/} =~ $staging_name_re && ${p##*/} == [!.]* && -f $p && ! -L $p ]] || continue
-    ! staged_copy_unsafe "$p" >/dev/null || continue
-    echo "omabump: a stopped run recorded a staged copy whose name this Omabump does not remove: $(printf %q "$p"); remove it with: $(unstage_cmd "$p")" >&2
+    [[ ${p%/*/*} == "$staging_dir" && ${p%/*} =~ /run\.[A-Za-z0-9]{10}$ && ! ${p##*/} =~ $staging_name_re && ${p##*/} == [!.]* ]] || continue
+    if bad=$(staged_copy_unsafe "$p"); then
+      [[ -e $p || -L $p ]] || continue
+      echo "omabump: a stopped run recorded a staged copy whose name this Omabump does not remove: $(printf %q "$p"); $bad, so root removes nothing there. Look at it, and remove it by hand if it is a staged copy" >&2
+    elif [[ -e $p || -L $p || -e ${p%/*} ]]; then
+      echo "omabump: a stopped run recorded a staged copy whose name this Omabump does not remove: $(printf %q "$p"); remove it with: $(unstage_cmd "$p")" >&2
+    fi
   done
   mapfile -t lines < <(staged_left_copies)
   for p in "${lines[@]}"; do
@@ -315,8 +322,12 @@ clear_staged_left() {
       keep+=("$p")
     elif (( prepare )); then
       echo "Would run: $(unstage_cmd "$p") (the staged copy a stopped run left, then its directory)"
-    # -k: this sudo neither uses nor leaves a cached credential, so the
-    # recipe code and downloads that come next cannot run sudo on it.
+    # -k: this sudo ignores a cached credential and caches none of its own,
+    # so it adds nothing the recipe code and downloads that come next could
+    # reuse. It does not remove one cached before the run (a sudo you ran in
+    # this terminal shortly before): sudo -k with a command leaves that
+    # alone, and only sudo_forget, once the run's own sudo calls are done, or
+    # sudo's own timeout drops it.
     elif run_unlocked sudo -k rm -f -d -- "$p" "${p%/*}"; then
       echo "Removed the staged copy a stopped run left: $p"
     else
@@ -418,12 +429,13 @@ elif [[ -r $HOME/.makepkg.conf ]]; then
 fi
 unset c
 # makepkg -s asks sudo for build dependencies before the build runs the
-# recipe's code: -k, so that sudo neither uses nor leaves a cached
-# credential that code could reuse. A sudo of yours gets -k too; doas, run0
-# and other values stay as you set them, as does makepkg's own choice when
-# there is no sudo. A plain string is one word to makepkg, as an array of
-# one is; -k goes right after sudo unless it is there already (sudo takes
-# it twice).
+# recipe's code: -k, so that this sudo ignores a cached credential and
+# caches none of its own for that code to reuse (one you cached before the
+# run stays: -k with a command does not remove it). A sudo of yours gets
+# -k too; doas, run0 and other values stay as you set them, as does
+# makepkg's own choice when there is no sudo. A plain string is one word
+# to makepkg, as an array of one is; -k goes right after sudo unless it is
+# there already (sudo takes it twice).
 if [[ -n ${PACMAN_AUTH-} && $(declare -p PACMAN_AUTH) != "declare -a"* ]]; then
   PACMAN_AUTH=("$PACMAN_AUTH")
 fi
@@ -698,6 +710,7 @@ show_switch() {
   else
     echo "$pkg's recipe has no install script."
   fi
+  pacman_paths
   old=$pacman_local_dir/$installed_name-$installed/install
   if [[ -f $old ]]; then
     echo "--- $installed_name's install script, its remove hooks run as root:"
@@ -822,6 +835,7 @@ guard_again() {
 }
 stage_and_install() {
   local file=$1 expect=$2 algo=${3:-} want=${4:-} sig=${5:-} run staged got line now rc=0 locked
+  pacman_paths
   locked="pacman's lock file $pacman_lock is there: a pacman is running, or one ended without removing it"
   pkg_file_ok "${file##*/}"
   if (( prepare )); then
@@ -998,6 +1012,10 @@ build_and_install() {
   done
   [[ -n $match ]] || die "makepkg would not produce $want $target_version: ${files[*]}"
   echo "Package file: $match"
+  # The name is known here, from makepkg reading the recipe (its arch
+  # among it), and not before: a name Omabump would not stage ends the run
+  # now, not after a build that can take many minutes.
+  pkg_file_ok "${match##*/}"
   if (( prepare )); then
     if replaces_other; then show_switch "$(recipe_install "$want")" "$PWD"; fi
     echo "After the build:"
@@ -1012,7 +1030,8 @@ build_and_install() {
 
   started=1
   # -s installs missing build dependencies with sudo -k pacman -S --asdeps
-  # (-k from write_download_policy: nothing cached for the build's code);
+  # (-k from write_download_policy: it caches no credential of its own for
+  # the build's code, though one cached before the run stays);
   # without --noconfirm pacman asks for those too. Signed sources are
   # verified against the recipe's own keys alone (build_keyring).
   mkpkg -sfC
@@ -1207,7 +1226,7 @@ install_vendor_pkg() {
   fi
   url=$(vendor_pkg_url "$app" "$latest") || { rm -f "$feed_file"; refuse "the vendor publishes no https $pkg package for $(uname -m)"; }
   echo "Vendor package: $url"
-  pkg_file_ok "${url##*/}"
+  pkg_file_ok "${url##*/}" "$feed_file"
   sum=$(vendor_checksum "$app" "$url" "$latest" "$feed_file") || { rm -f "$feed_file"; refuse "no published checksum for ${url##*/}; not downloading"; }
   rm -f "$feed_file"
   read -r algo want <<<"$sum"
@@ -1594,7 +1613,8 @@ omabump_install() {
 
 # tests/install.sh sources this file, which runs nothing, with stub
 # commands first on PATH, then sets staging_dir, staging_owner, pacman_lock
-# and bin_dir to its own directories and uid and calls omabump_install, install_setup or single
+# and bin_dir to its own directories and uid (its pacman-conf names the
+# same DBPath) and calls omabump_install, install_setup or single
 # functions; tests/contract runs it as a command, from a copy of the plugin
 # with a paths.json. Run as a command, the run starts here; the exit means nothing
 # after this line is read, whatever the file holds by then.

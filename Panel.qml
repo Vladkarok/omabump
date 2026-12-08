@@ -261,7 +261,7 @@ Panel {
     setSettings(changes)
   }
 
-  function settingOn(row) { return Model.settingValue(root.settings, row.key, row.fallback) }
+  function settingOn(row) { return Model.boolSetting(root.settings, row.key, row.fallback) }
 
   function activateSetting() {
     if (settingIndex === settingsLayout.intervalRow) {

@@ -1,0 +1,26 @@
+{
+  "about": "an apps.json entry with \"source\": \"omarchy\", the route of 0.1.19 and before, is dropped and named like any unknown source, not read as repo",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {"pkg": "ct-old", "label": "CT Old", "source": "omarchy"},
+      {"pkg": "ct-desk", "label": "CT Desk", "source": "repo"}
+    ],
+    "installed": {"ct-old": "1.0-1", "ct-desk": "1.0-1"},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-old", "version": "1.1-1"}, {"name": "ct-desk", "version": "1.1-1"}]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stderr": [
+      {"regex": "^ignoring app \"ct-old\": .*a source other than repo, vendor-pkg, mise or indicator, "}
+    ],
+    "status": [
+      {"row": "ct-old", "absent": true},
+      {"row": "ct-desk", "fields": {"source": "repo", "latest": "1.1-1"}}
+    ]
+  }
+}

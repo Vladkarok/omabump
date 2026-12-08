@@ -324,7 +324,7 @@ class World:
         self.wfile("calls.log", "")
         self.wfile("arch", w.get("arch", "x86_64") + "\n")
         self.wfile("gpgdir", os.path.join(self.sys, "etc", "pacman.d", "gnupg") + "/\n")
-        self.wfile("dbpath", self.pkgdb + "/\n")
+        self.wfile("dbpath", self.expand(w.get("dbPath", self.pkgdb + "/")) + "\n")
         self.wfile("installed", "".join(f"{n} {v}\n" for n, v in w.get("installed", {}).items()))
         self.wfile("native", "".join(n + "\n" for n in w.get("native", [])))
         self.wfile("foreign", "".join(n + "\n" for n in w.get("foreign", [])))

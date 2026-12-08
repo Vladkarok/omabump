@@ -210,6 +210,45 @@ rmdir "$scratch/plugin-paths.json"
 same "paths_load: refuses a file over 64 KiB, unread" "1|omabump: P: larger than 65536 bytes; not running" \
   "$( paths_file=$scratch/plugin-paths.json; out=$(paths_load 2>&1); echo "$?|${out//$paths_file/P}")"
 rm -f "$scratch/plugin-paths.json"
+
+# pacman_paths: pacman's lock file and local database from pacman-conf's
+# DBPath (the stub prints $T_DBPATH; "fail" exits 1 with nothing), held to
+# paths.json's rule, the default's otherwise, and paths.json's own
+# pacmanLock and pacmanLocalDir first.
+mkdir -p "$scratch/dbpathbin"
+cat >"$scratch/dbpathbin/pacman-conf" <<'EOF'
+#!/bin/bash
+echo "$*" >>"$T_DBPATH_LOG"
+[[ $* == DBPath ]] || exit 99
+[[ $T_DBPATH != fail ]] || exit 1
+printf '%s\n' "$T_DBPATH"
+EOF
+chmod +x "$scratch/dbpathbin/pacman-conf"
+paths_twice() { pacman_paths; pacman_paths; }
+# lock_of <DBPath answer> [<paths.json text>]: "<lock>|<local dir>|<asks>"
+# after pacman_paths, called twice.
+lock_of() (
+  paths_file=$scratch/plugin-paths.json
+  rm -f "$paths_file" "$scratch/dbpath.log"
+  [[ -z ${2-} ]] || printf '%s' "$2" >"$paths_file"
+  paths_load 2>/dev/null
+  T_DBPATH=$1 T_DBPATH_LOG=$scratch/dbpath.log PATH=$scratch/dbpathbin:$PATH paths_twice
+  echo "$pacman_lock|$pacman_local_dir|$(cat "$scratch/dbpath.log" 2>/dev/null | wc -l)"
+)
+same "pacman_paths: db.lck and local/ in pacman-conf's DBPath, asked once" '/t/db/db.lck|/t/db/local|1' "$(lock_of /t/db/)"
+same "pacman_paths: a DBPath without its trailing slash" '/t/db/db.lck|/t/db/local|1' "$(lock_of /t/db)"
+for bad in fail '' 't/db/' '/t/../etc/' '/t//db/' '/t/./db/' ' /t/db/' $'/t/d\tb/' '/'; do
+  same "pacman_paths: DBPath $(printf %q "$bad"): the default's" '/var/lib/pacman/db.lck|/var/lib/pacman/local|1' "$(lock_of "$bad")"
+done
+same "pacman_paths: a refused DBPath: paths.json's pacmanDbPath" '/t/def/db.lck|/t/def/local|1' \
+  "$(lock_of 't/db/' '{"pacmanDbPath": "/t/def/"}')"
+same "pacman_paths: paths.json's pacmanLock wins, the local dir from DBPath" '/t/l/db.lck|/t/db/local|1' \
+  "$(lock_of /t/db/ '{"pacmanLock": "/t/l/db.lck"}')"
+same "pacman_paths: paths.json's pacmanLocalDir wins, the lock from DBPath" '/t/db/db.lck|/t/loc|1' \
+  "$(lock_of /t/db/ '{"pacmanLocalDir": "/t/loc/"}')"
+same "pacman_paths: both in paths.json: pacman-conf is not asked" '/t/l/db.lck|/t/loc|0' \
+  "$(lock_of /t/db/ '{"pacmanLock": "/t/l/db.lck", "pacmanLocalDir": "/t/loc"}')"
+rm -f "$scratch/plugin-paths.json" "$scratch/dbpath.log"
 check "paths_load: the installer reads paths.json" grep -qx '  paths_load || exit 1' "$root/bin/omabump-install"
 check "paths_load: the checker reads paths.json" grep -qx 'paths_load || exit 1' "$root/bin/omabump-check"
 
@@ -345,16 +384,16 @@ same "apps_table: a user file that is not an array is ignored" 'a b c' "$(apps_t
 cat >"$user_apps" <<'EOF'
 [
   {"pkg": "a", "appImage": ""},
-  {"pkg": "ai-ok", "source": "omarchy", "appImage": "~/.local/share/x/X-1_2+3.AppImage"},
+  {"pkg": "ai-ok", "source": "repo", "appImage": "~/.local/share/x/X-1_2+3.AppImage"},
   {"pkg": "ai-none", "source": "indicator", "appImage": null},
-  {"pkg": "ai-empty", "source": "omarchy", "appImage": ""},
-  {"pkg": "ai-false", "source": "omarchy", "appImage": false},
+  {"pkg": "ai-empty", "source": "repo", "appImage": ""},
+  {"pkg": "ai-false", "source": "repo", "appImage": false},
   {"pkg": "mise:ai-empty", "source": "mise", "tool": "ai-empty", "appImage": ""},
-  {"pkg": "ai-up", "source": "omarchy", "appImage": "~/../x/X.AppImage"},
-  {"pkg": "ai-abs", "source": "omarchy", "appImage": "/home/u/X.AppImage"},
-  {"pkg": "ai-user", "source": "omarchy", "appImage": "~root/X.AppImage"},
-  {"pkg": "ai-blank", "source": "omarchy", "appImage": "~/a b/X.AppImage"},
-  {"pkg": "ai-dot", "source": "omarchy", "appImage": "~/./X.AppImage"},
+  {"pkg": "ai-up", "source": "repo", "appImage": "~/../x/X.AppImage"},
+  {"pkg": "ai-abs", "source": "repo", "appImage": "/home/u/X.AppImage"},
+  {"pkg": "ai-user", "source": "repo", "appImage": "~root/X.AppImage"},
+  {"pkg": "ai-blank", "source": "repo", "appImage": "~/a b/X.AppImage"},
+  {"pkg": "ai-dot", "source": "repo", "appImage": "~/./X.AppImage"},
   {"pkg": "ai-num", "source": "vendor-pkg", "appImage": 5},
   {"pkg": "mise:ai", "source": "mise", "tool": "ai", "appImage": "~/X.AppImage"}
 ]
@@ -369,15 +408,15 @@ same "apps_table: each entry with another appImage is named on stderr, and says 
 # is text of at most 100 characters.
 jq -n --arg long "$(printf 'a%.0s' {1..101})" --arg most "$(printf 'a%.0s' {1..100})" '[
   {pkg: "a", npmPackage: ""},
-  {pkg: "np-ok", source: "omarchy", npmPackage: "~/.openclaw/tools/node/lib/node_modules/openclaw", selfUpdate: "run openclaw update"},
+  {pkg: "np-ok", source: "repo", npmPackage: "~/.openclaw/tools/node/lib/node_modules/openclaw", selfUpdate: "run openclaw update"},
   {pkg: "np-null", source: "indicator", npmPackage: null},
-  {pkg: "np-up", source: "omarchy", npmPackage: "~/../x"},
-  {pkg: "np-abs", source: "omarchy", npmPackage: "/home/u/x"},
-  {pkg: "np-num", source: "omarchy", npmPackage: 5},
+  {pkg: "np-up", source: "repo", npmPackage: "~/../x"},
+  {pkg: "np-abs", source: "repo", npmPackage: "/home/u/x"},
+  {pkg: "np-num", source: "repo", npmPackage: 5},
   {pkg: "mise:np", source: "mise", tool: "np", npmPackage: "~/x"},
-  {pkg: "su-most", source: "omarchy", selfUpdate: $most},
-  {pkg: "su-long", source: "omarchy", selfUpdate: $long},
-  {pkg: "su-num", source: "omarchy", selfUpdate: 5}
+  {pkg: "su-most", source: "repo", selfUpdate: $most},
+  {pkg: "su-long", source: "repo", selfUpdate: $long},
+  {pkg: "su-num", source: "repo", selfUpdate: 5}
 ]' >"$user_apps"
 same "apps_table: an npmPackage is a ~/ path as an appImage is, and a selfUpdate is short text" \
   'a b c np-ok np-null su-most' "$(apps_table 2>/dev/null | jq -r 'map(.pkg) | join(" ")')"
@@ -403,13 +442,13 @@ same "home_path_ok: the paths it takes" 'true true true true false false false f
 # a script that leaves a mark if anything runs it.
 ai_home=$scratch/ai-home ai_bin=$scratch/ai-bin
 mkdir -p "$ai_home/apps" "$ai_bin"
-ai_app='{"pkg": "x", "source": "omarchy", "appImage": "~/apps/X.AppImage"}'
+ai_app='{"pkg": "x", "source": "repo", "appImage": "~/apps/X.AppImage"}'
 printf '#!/bin/sh\n: >"%s/ai-ran"\n' "$scratch" >"$ai_home/apps/X.AppImage"
 chmod +x "$ai_home/apps/X.AppImage"
 same "appimage_file: a regular file of yours, under HOME" "$ai_home/apps/X.AppImage" "$(HOME=$ai_home appimage_file "$ai_app")"
-refuse "appimage_file: an app without appImage" appimage_file '{"pkg": "x", "source": "omarchy"}'
-refuse "appimage_file: nor with appImage \"\"" appimage_file '{"pkg": "x", "source": "omarchy", "appImage": ""}'
-refuse "appimage_file: nor with appImage false" appimage_file '{"pkg": "x", "source": "omarchy", "appImage": false}'
+refuse "appimage_file: an app without appImage" appimage_file '{"pkg": "x", "source": "repo"}'
+refuse "appimage_file: nor with appImage \"\"" appimage_file '{"pkg": "x", "source": "repo", "appImage": ""}'
+refuse "appimage_file: nor with appImage false" appimage_file '{"pkg": "x", "source": "repo", "appImage": false}'
 same "appimage_file: a path the rules refuse" '' "$(HOME=$ai_home appimage_file '{"appImage": "~/apps/../apps/X.AppImage"}')"
 mv "$ai_home/apps/X.AppImage" "$ai_home/apps/real"
 ln -s real "$ai_home/apps/X.AppImage"
@@ -465,14 +504,14 @@ same "appimage_installed: the appImage as apps.json writes it, and the version" 
 # shellcheck disable=SC2088 # the path as apps.json writes it
 check "self_updating_name: the path installed_app gives" self_updating_name '~/apps/X.AppImage'
 refuse "self_updating_name: never a package or mise name" self_updating_name x-bin
-same "installed_app: an app installed as its AppImage" 'omarchy ~/apps/X.AppImage 0.1.0' \
+same "installed_app: an app installed as its AppImage" 'repo ~/apps/X.AppImage 0.1.0' \
   "$(pacman() { return 1; }; PATH=$ai_bin:$PATH HOME=$ai_home installed_app "$ai_app")"
-same "installed_app: its package wins" 'omarchy x 1.0-1' \
+same "installed_app: its package wins" 'repo x 1.0-1' \
   "$(pacman() { [[ $3 == x ]] && echo 'x 1.0-1'; }; PATH=$ai_bin:$PATH HOME=$ai_home installed_app "$ai_app")"
 same "installed_app: no package and no AppImage, not installed" 'not installed' \
   "$(pacman() { return 1; }; HOME=$scratch/no-such-home installed_app "$ai_app" || echo 'not installed')"
 same "installed_app: an appImage of \"\" names no file" 'not installed' \
-  "$(pacman() { return 1; }; PATH=$ai_bin:$PATH HOME=$ai_home installed_app '{"pkg": "x", "source": "omarchy", "appImage": ""}' || echo 'not installed')"
+  "$(pacman() { return 1; }; PATH=$ai_bin:$PATH HOME=$ai_home installed_app '{"pkg": "x", "source": "repo", "appImage": ""}' || echo 'not installed')"
 ai_version $'[Desktop Entry]\n' >/dev/null
 # shellcheck disable=SC2088 # the path as apps.json writes it
 same "appimage_installed: a version it cannot read is empty" '~/apps/X.AppImage |' \
@@ -511,7 +550,7 @@ mkdir -p "$np_dir"
 ln -s node-v24 "$ai_home/claw/tools/node"
 printf '#!/bin/sh\n: >"%s/np-ran"\n' "$scratch" >"$np_dir/claw.mjs"
 chmod +x "$np_dir/claw.mjs"
-np_app='{"pkg": "x", "source": "omarchy", "npmPackage": "~/claw/tools/node/lib/node_modules/claw", "appImage": "~/apps/X.AppImage"}'
+np_app='{"pkg": "x", "source": "repo", "npmPackage": "~/claw/tools/node/lib/node_modules/claw", "appImage": "~/apps/X.AppImage"}'
 # np_put <package.json text>: the package.json the app's copy has.
 np_put() { printf '%s' "$1" >"$np_dir/package.json"; }
 np_put '{"name": "claw", "version": "2026.10.9", "bin": {"claw": "claw.mjs"}}'
@@ -527,9 +566,9 @@ np_put '{"version": "2026.10.9"}'
 # shellcheck disable=SC2088 # the path as apps.json writes it
 same "npm_package_installed: the npmPackage as apps.json writes it, and the version" \
   '~/claw/tools/node/lib/node_modules/claw 2026.10.9' "$(HOME=$ai_home npm_package_installed "$np_app")"
-refuse "npm_package_installed: an app without npmPackage" npm_package_installed '{"pkg": "x", "source": "omarchy"}'
+refuse "npm_package_installed: an app without npmPackage" npm_package_installed '{"pkg": "x", "source": "repo"}'
 same "npm_package_installed: nor with npmPackage \"\"" '' \
-  "$(HOME=$ai_home npm_package_installed '{"pkg": "x", "source": "omarchy", "npmPackage": ""}')"
+  "$(HOME=$ai_home npm_package_installed '{"pkg": "x", "source": "repo", "npmPackage": ""}')"
 same "npm_package_installed: a path the rules refuse" '' \
   "$(HOME=$ai_home npm_package_installed '{"npmPackage": "~/claw/../claw/tools/node/lib/node_modules/claw"}')"
 same "npm_package_installed: the text test is no rule: a mention elsewhere is read as JSON" '' \
@@ -553,13 +592,13 @@ same "npm_package_installed: a version it cannot read is empty" '~/claw/tools/no
 np_put '{"version": "2026.10.9"}'
 # shellcheck disable=SC2088 # the path as apps.json writes it
 check "self_updating_name: the npmPackage path installed_app gives" self_updating_name '~/claw/tools/node/lib/node_modules/claw'
-same "installed_app: an app installed as its npm package" 'omarchy ~/claw/tools/node/lib/node_modules/claw 2026.10.9' \
+same "installed_app: an app installed as its npm package" 'repo ~/claw/tools/node/lib/node_modules/claw 2026.10.9' \
   "$(pacman() { return 1; }; PATH=$ai_bin:$PATH HOME=$ai_home installed_app "$np_app")"
 same "installed_app: the npm package wins over the package, its seed, and over the AppImage" \
-  'omarchy ~/claw/tools/node/lib/node_modules/claw 2026.10.9' \
+  'repo ~/claw/tools/node/lib/node_modules/claw 2026.10.9' \
   "$(pacman() { [[ $3 == x ]] && echo 'x 1.0-1'; }; PATH=$ai_bin:$PATH HOME=$ai_home installed_app "$np_app")"
 rm "$np_dir/package.json"
-same "installed_app: without its package.json, the package again" 'omarchy x 1.0-1' \
+same "installed_app: without its package.json, the package again" 'repo x 1.0-1' \
   "$(pacman() { [[ $3 == x ]] && echo 'x 1.0-1'; }; PATH=$ai_bin:$PATH HOME=$ai_home installed_app "$np_app")"
 same "self_update_text: the app's selfUpdate" 'run claw update' \
   "$(self_update_text '{"pkg": "x", "selfUpdate": "run claw update"}' X)"
@@ -584,14 +623,15 @@ same "apps_table: a user entry with source self, an unknown or no source is drop
 jq -nc --arg routes "${route_names[*]}" '$routes | split(" ") | map({pkg: "r-\(.)", source: .})' >"$user_apps"
 same "apps_table: every route of route_table but self comes from apps.json" "repo vendor-pkg indicator mise" \
   "$(apps_table 2>/dev/null | jq -r '[.[] | select(.pkg | startswith("r-")) | .source] | join(" ")')"
-# The omarchy source of 0.1.19 reads as repo with build true, silently; a
-# build the entry gives itself stays. A build that is no boolean is refused.
-printf '%s' '[{"pkg": "o1", "source": "omarchy"}, {"pkg": "o2", "source": "omarchy", "build": false},
+# The omarchy source of 0.1.19 and before is gone: an entry with it is
+# dropped and named, as any unknown source is. A build the entry gives
+# itself stays; a build that is no boolean is refused.
+printf '%s' '[{"pkg": "o1", "source": "omarchy"}, {"pkg": "o2", "source": "repo", "build": false},
   {"pkg": "o3", "source": "repo", "build": "yes"}, {"pkg": "o4", "source": "repo", "build": true}]' >"$user_apps"
-same "apps_table: source omarchy reads as repo with build true, a build of its own kept, a non-boolean build refused" \
-  'o1 repo true|o2 repo false|o4 repo true|1' \
-  "$(apps_table 2>"$scratch/at.err" | jq -r '[.[] | select(.pkg | test("^o[0-9]$")) | "\(.pkg) \(.source) \(.build)"] | join("|")')|$(grep -c '"o3"' "$scratch/at.err")"
-same "apps_table: the omarchy source says nothing on stderr" '' "$(grep -E '"o[124]"' "$scratch/at.err")"
+same "apps_table: source omarchy dropped, a build of its own kept, a non-boolean build refused" \
+  'o2 repo false|o4 repo true|1|1' \
+  "$(apps_table 2>"$scratch/at.err" | jq -r '[.[] | select(.pkg | test("^o[0-9]$")) | "\(.pkg) \(.source) \(.build)"] | join("|")')|$(grep -c '"o3"' "$scratch/at.err")|$(grep -c '^ignoring app "o1": .*a source other than repo, vendor-pkg, mise or indicator,' "$scratch/at.err")"
+same "apps_table: the entries it keeps say nothing on stderr" '' "$(grep -E '"o[24]"' "$scratch/at.err")"
 load_table 2>/dev/null
 check "build_allowed: a repo entry with build true" build_allowed "$(app_json o4)"
 refuse "build_allowed: not with build false" build_allowed "$(app_json o2)"
@@ -1108,8 +1148,8 @@ refuse "skip_over: repo, a skipped epoch version does not end at once" skip_over
 check "skip_over: repo, a newer full version ends it" skip_over repo true 1:2.0-2 1:2.0-1 1:1.9-1
 skipped_json='{"grok-bot": "0.66.0"}'
 same "skip_ended: the skip's version once it is over" '0.66.0|' \
-  "$(skip_ended '{"pkg": "grok-bot", "source": "omarchy", "updateAvailable": true, "latest": "0.67", "installed": "0.65-1"}')|$(
-    skip_ended '{"pkg": "grok-bot", "source": "omarchy", "updateAvailable": true, "latest": "0.66", "installed": "0.65-1"}')"
+  "$(skip_ended '{"pkg": "grok-bot", "source": "repo", "updateAvailable": true, "latest": "0.67", "installed": "0.65-1"}')|$(
+    skip_ended '{"pkg": "grok-bot", "source": "repo", "updateAvailable": true, "latest": "0.66", "installed": "0.65-1"}')"
 skipped_json='{}'
 same "skip: the skipped version is recorded, not notified" record "$(announce_action omarchy true '' true 0.66.0 '')"
 same "skip: a newer release than the skipped one is notified once" send "$(announce_action omarchy true '' false 0.67.0 0.66.0)"
@@ -1619,9 +1659,9 @@ same "status_field: nothing from another schemaVersion, a missing row or a numbe
 # runs, the last run's rows it has not read yet, marked checking.
 st_write() {
   local status_file=$st_file run_tmp=$scratch
-  echo '{"schemaVersion": 1, "inventoryAt": "then", "apps": [{"pkg": "mise:m", "source": "mise"}, {"pkg": "x", "source": "omarchy"}]}' \
+  echo '{"schemaVersion": 1, "inventoryAt": "then", "apps": [{"pkg": "mise:m", "source": "mise"}, {"pkg": "x", "source": "repo"}]}' \
     >"$scratch/status-prev.json"
-  printf '%s\n' '{"pkg": "self:omabump", "source": "self"}' '{"pkg": "y", "source": "omarchy"}' \
+  printf '%s\n' '{"pkg": "self:omabump", "source": "self"}' '{"pkg": "y", "source": "repo"}' \
     | status_write_check "$1" at started 1 "" commit "" "" "" "$scratch/status-prev.json" '["x", "y", "mise:m"]'
   jq -c '[.schemaVersion, .checking, .inventoryAt, .retry, .omarchyPkgs.commit, [.apps[] | "\(.pkg)\(if .checking then "*" else "" end)"]]' "$status_file"
 }
@@ -1950,8 +1990,8 @@ same "every CLI package of apps.json is on the repo route, with the 8 desktop ap
 same "apps.json: the entries Build now may build" \
   'amp-cli antigravity-cli claude-code claude-desktop crush-bin devin-cli freebuff github-copilot-cli grok-bot grok-cli hermes-desktop kimi-code lmstudio-bin oh-my-pi openai-codex openai-codex-desktop openclaw openrouter-ori perplexity pi-coding-agent qwen-code t3code-bin' \
   "$(jq -r '[.[] | select(.build == true) | .pkg] | sort | join(" ")' "$root/apps.json")"
-same "apps.json: no entry still on the omarchy route, no build on another route" '[]' \
-  "$(jq -c '[.[] | select(.source == "omarchy" or (.build == true and .source != "repo")) | .pkg]' "$root/apps.json")"
+same "apps.json: no build on a route other than repo" '[]' \
+  "$(jq -c '[.[] | select(.build == true and .source != "repo") | .pkg]' "$root/apps.json")"
 same "apps.json: the feeds read from omarchy-pkgs' master are gone" '[]' \
   "$(jq -c '[.[] | select(.pkg | IN("cursor-cli", "muse-code", "deepseek-dsh")) | select(has("feed")) | .pkg]' "$root/apps.json")"
 same "apps.json: no feed reads omarchy-pkgs" '[]' \

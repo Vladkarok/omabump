@@ -1,0 +1,33 @@
+{
+  "about": "no pacmanLock in paths.json: pacman's lock file is db.lck in pacman-conf's DBPath, and while it is there nothing is staged",
+  "run": {"cmd": "install", "args": ["ct-repo"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "installed": {"ct-repo": "1.0-1"},
+    "packages": {"ct-repo-1.2": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "1.2-1"}}},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-repo", "version": "1.2-1", "package": "ct-repo-1.2"}]
+    },
+    "pathsJson": "{\"stagingDir\": \"$STAGING\", \"stagingOwner\": $UID, \"binDir\": \"$BIN\", \"pacmanDbPath\": \"$SYS/fallback-db/\", \"pacmanGpgDir\": \"$SYS/etc/pacman.d/gnupg\"}",
+    "dbPath": "$SYS/conf-db/",
+    "files": {
+      "$SYS/conf-db": {"dir": true},
+      "$SYS/conf-db/db.lck": ""
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {
+        "contains": "omabump: pacman's lock file $SYS/conf-db/db.lck is there: a pacman is running, or one ended without removing it. Not staging ct-repo-1.2-1-x86_64.pkg.tar.zst"
+      }
+    ],
+    "calls": [{"filter": "^sudo ", "count": 0}, {"has": "pacman-conf DBPath"}],
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-repo 1.0-1"]},
+      {"path": "$STAGING", "exists": false}
+    ]
+  }
+}

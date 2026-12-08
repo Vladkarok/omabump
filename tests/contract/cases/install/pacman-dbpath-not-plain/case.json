@@ -1,0 +1,33 @@
+{
+  "about": "pacman-conf's DBPath with a .. component: pacman's lock file is the default DBPath's (pacmanDbPath), and while it is there nothing is staged",
+  "run": {"cmd": "install", "args": ["ct-repo"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "installed": {"ct-repo": "1.0-1"},
+    "packages": {"ct-repo-1.2": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "1.2-1"}}},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-repo", "version": "1.2-1", "package": "ct-repo-1.2"}]
+    },
+    "pathsJson": "{\"stagingDir\": \"$STAGING\", \"stagingOwner\": $UID, \"binDir\": \"$BIN\", \"pacmanDbPath\": \"$SYS/fallback-db/\", \"pacmanGpgDir\": \"$SYS/etc/pacman.d/gnupg\"}",
+    "dbPath": "$SYS/conf-db/../other/",
+    "files": {
+      "$SYS/fallback-db": {"dir": true},
+      "$SYS/fallback-db/db.lck": ""
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {
+        "contains": "omabump: pacman's lock file $SYS/fallback-db/db.lck is there: a pacman is running, or one ended without removing it."
+      }
+    ],
+    "calls": [{"filter": "^sudo ", "count": 0}],
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-repo 1.0-1"]},
+      {"path": "$STAGING", "exists": false}
+    ]
+  }
+}

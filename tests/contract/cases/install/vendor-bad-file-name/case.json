@@ -1,5 +1,5 @@
 {
-  "about": "a vendor package URL whose file name holds %2B: refused before the download, no sudo",
+  "about": "a vendor package URL whose file name holds %2B: refused before the download, no sudo, no scratch copy of the feed left",
   "run": {"cmd": "install", "args": ["ct-vendor"], "stdin": "y\n"},
   "world": {
     "settings": {"showCli": false},
@@ -45,6 +45,9 @@
       }
     ],
     "calls": [{"filter": "^sudo ", "count": 0}, {"filter": "%2B1-x86_64\\.pkg\\.tar", "count": 0}],
-    "files": [{"path": "$ROOT/world/installed", "lines": ["ct-vendor 1.0.0-1"]}]
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-vendor 1.0.0-1"]},
+      {"path": "$CACHE", "glob": "$CACHE/.feed.*", "count": 0}
+    ]
   }
 }

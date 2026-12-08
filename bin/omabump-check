@@ -26,9 +26,7 @@
 #   omabump-check --if-due --interval SEC [--no-notify] [--no-cli]
 #   omabump-check --local [--no-cli]
 #
-# --no-cli leaves the CLI section out (Show CLI tools off); --no-mise, its
-# name until 0.1.19, still works, for a caller of then, and can go once
-# none is left.
+# --no-cli leaves the CLI section out (Show CLI tools off).
 #
 # --wait runs after a check already in progress instead of leaving it to
 # that one: the installer's refresh needs a check that starts after its
@@ -78,7 +76,7 @@ notify="" with_cli="" wait_lock=0 local_run=0 retry=0 if_due=0 interval=""
 while (( $# )); do
   case $1 in
     --no-notify) notify=0 ;;
-    --no-cli|--no-mise) with_cli=0 ;;
+    --no-cli) with_cli=0 ;;
     --wait) wait_lock=1 ;;
     --local) local_run=1 ;;
     --retry) retry=1 ;;
@@ -379,15 +377,10 @@ local_refresh() {
 # read the database half way through one: a package being replaced reads as
 # uninstalled, its row would go, and the next run would bring it back as
 # new and ask for a check it does not need. pacman_lock is where it looks:
-# the lock file in pacman-conf's DBPath, or the one a paths.json names.
-(( paths_lock_given )) || pacman_lock=""
+# the lock file in pacman-conf's DBPath, or the one a paths.json names
+# (pacman_paths).
 pacman_busy() {
-  local db=""
-  if [[ -z $pacman_lock ]]; then
-    read -r db < <(pacman-conf DBPath 2>/dev/null </dev/null) || true
-    db=${db:-$pacman_db_path}
-    pacman_lock=${db%/}/db.lck
-  fi
+  pacman_paths
   [[ -e $pacman_lock ]]
 }
 

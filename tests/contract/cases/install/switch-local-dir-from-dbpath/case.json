@@ -1,0 +1,46 @@
+{
+  "about": "--switch with no pacmanLocalDir in paths.json: the old package's install script is read from local/ in pacman-conf's DBPath",
+  "run": {"cmd": "install", "args": ["--switch", "ct-repo"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-repo",
+        "label": "CT Repo",
+        "source": "repo",
+        "installed": ["ct-repo", "ct-repo-bin"]
+      }
+    ],
+    "installed": {"ct-repo-bin": "1.2-1"},
+    "packages": {
+      "ct-repo-1.2": {
+        "pkginfo": {"pkgname": "ct-repo", "pkgver": "1.2-1", "conflict": ["ct-repo-bin"]}
+      }
+    },
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-repo", "version": "1.2-1", "package": "ct-repo-1.2"}]
+    },
+    "pathsJson": "{\"stagingDir\": \"$STAGING\", \"stagingOwner\": $UID, \"binDir\": \"$BIN\", \"pacmanDbPath\": \"$SYS/fallback-db/\", \"pacmanGpgDir\": \"$SYS/etc/pacman.d/gnupg\"}",
+    "dbPath": "$SYS/conf-db/",
+    "files": {
+      "$SYS/conf-db": {"dir": true},
+      "$SYS/conf-db/local": {"dir": true},
+      "$SYS/conf-db/local/ct-repo-bin-1.2-1": {"dir": true},
+      "$SYS/conf-db/local/ct-repo-bin-1.2-1/install": "pre_remove() { echo old remove hook; }\n"
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {
+        "contains": "--- ct-repo-bin's install script, its remove hooks run as root:\npre_remove() { echo old remove hook; }\n---\n"
+      },
+      {"lastLine": "Restart CT Repo to use 1.2-1."}
+    ],
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-repo 1.2-1"]},
+      {"path": "$STAGING", "entries": []}
+    ]
+  }
+}

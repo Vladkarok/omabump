@@ -90,11 +90,12 @@ user_pins=${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/omabump/pins.json
 #
 # The places outside your home the scripts act on or read: where Update
 # stages a package for pacman (staging_dir, which must be owned by
-# staging_owner, root), pacman's lock file (pacman_lock; the checker
-# reads DBPath from pacman-conf instead, unless paths.json names one),
-# where drop_orphan_link looks (bin_dir), where a switch reads the old
-# package's install script (pacman_local_dir), and the database and keyring
+# staging_owner, root), pacman's lock file (pacman_lock), where
+# drop_orphan_link looks (bin_dir), where a switch reads the old package's
+# install script (pacman_local_dir), and the database and keyring
 # directories when pacman-conf names none (pacman_db_path, pacman_gpg_dir).
+# pacman_lock and pacman_local_dir are the ones in pacman-conf's DBPath
+# (pacman_paths) unless paths.json names them.
 # These are the paths. paths_load replaces them with a paths.json in the
 # plugin directory, which the shipped plugin does not have: the contract
 # tests (tests/contract) write one into their copy of the plugin, so that a
@@ -105,16 +106,24 @@ user_pins=${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/omabump/pins.json
 staging_dir=/var/cache/omabump staging_owner=0 pacman_lock=/var/lib/pacman/db.lck bin_dir=/usr/bin
 pacman_local_dir=/var/lib/pacman/local pacman_db_path=/var/lib/pacman/ pacman_gpg_dir=/etc/pacman.d/gnupg
 paths_file=$plugin_dir/paths.json
-# 1 once paths_load set pacman_lock from the file: the checker then looks
-# there, not where pacman-conf's DBPath says.
-paths_lock_given=0
+# 1 once paths_load set pacman_lock or pacman_local_dir from the file:
+# pacman_paths then leaves that one as the file says, not where
+# pacman-conf's DBPath puts it.
+paths_lock_given=0 paths_local_given=0
 paths_max_bytes=65536
+
+# A plain absolute path: it starts with /, has no empty, . or .. component
+# (a trailing slash aside) and no control character, and is at most 4096
+# characters long.
+root_path_ok() {
+  [[ $1 == /?* && ${#1} -le 4096 && $1 != *//* && $1 != *[[:cntrl:]]* ]] \
+    && [[ /${1%/}/ != */./* && /${1%/}/ != */../* ]]
+}
 
 # Reads paths_file when there is one, strictly: a regular file, not a link,
 # of at most paths_max_bytes, holding one JSON object whose keys are all
-# known; each path a string that is absolute and plain (no empty, . or ..
-# component, no control character, at most 4096 characters; pacman's lock
-# file with no trailing slash), stagingOwner a
+# known; each path a string that is absolute and plain (root_path_ok;
+# pacman's lock file with no trailing slash), stagingOwner a
 # whole number from 0 to 4294967294. Sets the variables above from it, or
 # fails, setting nothing, with why on stderr: a run refuses to go on with
 # root paths it cannot read. No file is no change.
@@ -143,8 +152,7 @@ paths_load() {
   else
     while IFS=$'\t' read -r key value; do
       [[ -n $key ]] || continue
-      if [[ $key != stagingOwner ]] && { [[ $value != /?* || ${#value} -gt 4096 || $value == *//* ]] \
-          || [[ /${value%/}/ == */./* || /${value%/}/ == */../* ]] || [[ $key == pacmanLock && $value == */ ]]; }; then
+      if [[ $key != stagingOwner ]] && { ! root_path_ok "$value" || [[ $key == pacmanLock && $value == */ ]]; }; then
         why="$key is not a plain absolute path"
         break
       fi
@@ -162,11 +170,31 @@ paths_load() {
       stagingOwner) staging_owner=$value ;;
       pacmanLock) pacman_lock=$value paths_lock_given=1 ;;
       binDir) bin_dir=${value%/} ;;
-      pacmanLocalDir) pacman_local_dir=${value%/} ;;
+      pacmanLocalDir) pacman_local_dir=${value%/} paths_local_given=1 ;;
       pacmanDbPath) pacman_db_path=$value ;;
       pacmanGpgDir) pacman_gpg_dir=$value ;;
     esac
   done
+}
+
+# Sets pacman_lock and pacman_local_dir to db.lck and local/ in the DBPath
+# pacman-conf names, where pacman itself takes its lock and keeps what is
+# installed, unless paths.json named them (paths_lock_given,
+# paths_local_given). The lock file decides whether a pacman is running,
+# before anything is staged for sudo pacman -U or a recorded copy goes with
+# sudo rm, so the answer is held to the rule paths.json's paths are held to
+# (root_path_ok): one that breaks it, or none, is pacman_db_path. Asks
+# pacman-conf once a run, the first time it is called.
+pacman_paths_read=0
+pacman_paths() {
+  local db=""
+  (( ! pacman_paths_read )) || return 0
+  pacman_paths_read=1
+  (( ! paths_lock_given || ! paths_local_given )) || return 0
+  IFS= read -r db < <(run_unlocked timeout 10 pacman-conf DBPath 2>/dev/null </dev/null) || true
+  root_path_ok "$db" || db=$pacman_db_path
+  (( paths_lock_given )) || pacman_lock=${db%/}/db.lck
+  (( paths_local_given )) || pacman_local_dir=${db%/}/local
 }
 
 # --- text in the user's language -------------------------------------------------
@@ -392,10 +420,6 @@ skip_version_ok() {
 # setting_show_cli and setting_build_ahead are "true" or "false" as the
 # widget reads them (a boolean, or the string "true" or "false" in any
 # case, as `omarchy bar set` without --json stores it), else empty.
-# showCli was showMise until 0.1.19: the old key counts while the new one
-# is absent (Model.settingValue reads it the same way), and the panel's
-# next settings write stores the new key; the old one can go once no
-# shell.json written before 0.2.0 is left to read.
 shell_json=$HOME/.config/omarchy/shell.json
 muted_json='[]' skipped_json='{}' setting_notify="" setting_show_cli="" setting_build_ahead=""
 quiet_max=200
@@ -412,7 +436,7 @@ load_quiet() {
     [(.bar?.layout? | objects | (.left, .center, .right) | arrays | .[]), (.plugins? | arrays | .[])]
     | map(objects | select(.id == $id))[0] // {}
     | {muted: [.mutedApps | arrays | .[] | strings], skipped: [.skippedVersions | objects | to_entries[] | select(.value | type == "string")],
-       notify: (first(.notify | flag) // ""), showCli: (first(.showCli | flag) // first(.showMise | flag) // ""),
+       notify: (first(.notify | flag) // ""), showCli: (first(.showCli | flag) // ""),
        buildAhead: (first(.buildAhead | flag) // "")}
     | (if (.muted | length) > $max or (.skipped | length) > $max then "more than \($max) muted or skipped entries; using the first \($max)" else "" end) as $cap
     | {muted: .muted[:$max], skipped: .skipped[:$max], cap: $cap, notify, showCli, buildAhead}' 2>/dev/null) \
@@ -674,11 +698,7 @@ jq_apps_merge='
 
 # The app table: the shipped one, with the user's file merged over it by pkg.
 # A user entry adds an app or overrides fields of a shipped one; "disabled":
-# true hides it. "source": "omarchy", the route that built every Omarchy
-# app until 0.1.19, reads as "repo" with "build": true (unless the entry
-# says build itself): Update takes the repo's package, and Build now the
-# recipe. A shim for users' files of 0.1.19 and before; it can go once
-# such files are not expected any more. Shipped order comes first, user additions after. An entry
+# true hides it. Shipped order comes first, user additions after. An entry
 # whose feed the user's file set carries "_userFeed": true (never taken from
 # either file), which feed_version requires for a command feed. An entry
 # whose pkg, installed names, tool names, appImage, npmPackage, updateBlocked,
@@ -702,11 +722,10 @@ apps_table() {
   merged=$(jq -c --slurpfile user "$user" "$jq_apps_merge"'
     ($user[0] // [] | map(select(type == "object"))) as $u
     | apps_merge($u)
-    | [.order[] as $p | .by[$p] | select(.disabled != true)
-       | if .source == "omarchy" then .source = "repo" | (if has("build") then . else .build = true end) else . end]' \
+    | [.order[] as $p | .by[$p] | select(.disabled != true)]' \
     "$shipped_apps") || return 1
   jq -r --argjson max "$app_entry_max" "$jq_name_rules"' .[]
-    | if entry_ok | not then "ignoring app \(.pkg | tojson): a pkg, installed or tool name with characters Omabump does not accept, an appImage or npmPackage that is not a ~/ path Omabump accepts, an updateBlocked or selfUpdate too long, a source other than repo, vendor-pkg, mise or indicator (omarchy reads as repo), a build that is not true or false, a section other than desktop or cli, or a releaseNotes that is not an https link Omabump accepts"
+    | if entry_ok | not then "ignoring app \(.pkg | tojson): a pkg, installed or tool name with characters Omabump does not accept, an appImage or npmPackage that is not a ~/ path Omabump accepts, an updateBlocked or selfUpdate too long, a source other than repo, vendor-pkg, mise or indicator, a build that is not true or false, a section other than desktop or cli, or a releaseNotes that is not an https link Omabump accepts"
       elif (tojson | utf8bytelength) > $max then "ignoring app \(.pkg | tojson): its entry is larger than \($max) bytes"
       else empty end' <<<"$merged" >&2
   jq -c --argjson max "$app_entry_max" "$jq_name_rules"' map(select(entry_ok and (tojson | utf8bytelength) <= $max))' <<<"$merged"

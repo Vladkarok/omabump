@@ -64,9 +64,9 @@ pw_pin=$(git -C "$pw/up" rev-parse HEAD)
 printf '{"omarchyPkgs": {"commit": "%s", "ref": "refs/heads/master"}}\n' "$pw_pin" >"$pw/plugin/pins.json"
 cat >"$pw/plugin/apps.json" <<'EOF'
 [
-  {"pkg": "app", "source": "omarchy"},
-  {"pkg": "pinned", "source": "omarchy"},
-  {"pkg": "hooked", "source": "omarchy"},
+  {"pkg": "app", "source": "repo", "build": true},
+  {"pkg": "pinned", "source": "repo", "build": true},
+  {"pkg": "hooked", "source": "repo", "build": true},
   {"pkg": "watched", "source": "repo", "build": true},
   {"pkg": "nobuild", "source": "repo"},
   {"pkg": "mise:x", "source": "mise", "tool": "x"}

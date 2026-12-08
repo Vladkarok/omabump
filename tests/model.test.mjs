@@ -238,6 +238,9 @@ test("settingsEntry: the whole entry, id first, changes merged, dead skips dropp
   same(m.settingsEntry("w", { skippedVersions: { "claude-desktop": "1.2.0" } }, { mutedApps: ["a"] }, [update],
     { "claude-desktop": "1.2.0" }), { id: "w", skippedVersions: { "claude-desktop": "1.2.0" }, mutedApps: ["a"] })
   same(m.settingsEntry("w", { showCli: true }, { mutedApps: ["a"] }, [update], {}), { id: "w", showCli: true, mutedApps: ["a"] })
+  // showMise, the old name of showCli, is no setting now: kept as any key,
+  // never moved to showCli.
+  same(m.settingsEntry("w", { showMise: false }, { notify: true }, [update], {}), { id: "w", showMise: false, notify: true })
   same(m.settingsEntry("w", {}, { skippedVersions: { "claude-desktop": "1.1.0" } }, [update], {}),
     { id: "w", skippedVersions: { "claude-desktop": "1.1.0" } })
 })
@@ -308,7 +311,7 @@ test("parseStatus: the fields the widget reads", () => {
 })
 
 test("parseStatus: Show CLI tools off hides the CLI section, a pacman package in it included", () => {
-  const apps = [row({}), row({ pkg: "mise:x", source: "mise" }), row({ pkg: "claude-code", source: "omarchy", section: "cli" })]
+  const apps = [row({}), row({ pkg: "mise:x", source: "mise" }), row({ pkg: "claude-code", source: "repo", section: "cli" })]
   const pkgs = (show) => m.parseStatus(JSON.stringify({ schemaVersion: 1, apps }), show).apps.map((a) => a.pkg)
   same([pkgs(true).length, pkgs(false)], [3, [row({}).pkg]])
 })
@@ -698,9 +701,9 @@ test("buildStep: Build now runs with the setting on; off, it explains first, the
   same(m.primaryAction(ahead), "")
 })
 
-test("settingValue: showCli, its old name showMise standing in while it is absent; buildAhead off by default", () => {
+test("showCli on by default, showMise (its name until 0.1.19) not read; buildAhead off by default", () => {
   same([m.showCli({}), m.showCli({ showMise: false }), m.showCli({ showMise: "false", showCli: true }), m.showCli({ showCli: "FALSE" }),
-    m.buildAhead({}), m.buildAhead({ buildAhead: "true" }), m.buildAhead({ buildAhead: 1 })], [true, false, true, false, false, true, false])
+    m.buildAhead({}), m.buildAhead({ buildAhead: "true" }), m.buildAhead({ buildAhead: 1 })], [true, true, true, false, false, true, false])
 })
 
 test("skipToggled: a repo row's full version, with a pkgrel or an epoch, can be skipped", () => {
