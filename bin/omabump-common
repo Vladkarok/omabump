@@ -1916,19 +1916,22 @@ vendor_ahead() {
 # pacman trusts a package. pacman-key --verify cannot say so: pacman 7.1.0
 # tests the trust in a PIPESTATUS an earlier test has already reset, so a
 # good signature by a key that is in the keyring but not trusted passes.
-# This runs gpg exactly as pacman-key does (its keyring: pacman-conf's
-# GPGDir, /etc/pacman.d/gnupg when it names none), and takes only its
-# status lines: exit 0, a GOODSIG, a VALIDSIG and a TRUST_FULLY or
-# TRUST_ULTIMATE, and no signature by an expired or revoked key, nor one
-# that has expired itself, which gpg may still pass with exit 0 and
-# pacman (gpgme) refuses. An armored signature is refused, as pacman-key
-# refuses one. Sets sig_signer to the signer, its user ID and the primary
-# key's fingerprint, VALIDSIG's last field (terminal-safe), for the run to
-# show; on a failure gpg's own words go to
-# stderr, terminal-safe, and sig_error says why.
+# This runs gpg in pacman's keyring (pacman-conf's GPGDir,
+# /etc/pacman.d/gnupg when it names none), batch, with -- before the
+# files, and takes only its status lines, read per signature: each runs
+# from its NEWSIG to the next. It needs exit 0, no BADSIG, ERRSIG, EXPSIG,
+# EXPKEYSIG or REVKEYSIG anywhere (gpg may exit 0 on an expired or revoked
+# one, which pacman's gpgme refuses), and one signature with all of a
+# GOODSIG, a VALIDSIG of class 00 (a signature over the file's own bytes:
+# 01 is over canonical text, 02 a standalone one that does not cover the
+# file at all) and a TRUST_FULLY or TRUST_ULTIMATE. An armored signature
+# is refused, as pacman-key refuses one. Sets sig_signer to that
+# signature's signer, its user ID and the primary key's fingerprint
+# (VALIDSIG's last field), terminal-safe, for the run to show; on a failure
+# gpg's own words go to stderr, terminal-safe, and sig_error says why.
 sig_signer="" sig_error=""
 package_signature_ok() {
-  local sig=$1 file=$2 dir="" out err rc=0 uid fpr
+  local sig=$1 file=$2 dir="" out err rc=0 verdict uid fpr
   sig_signer="" sig_error=""
   read -r dir < <(run_unlocked timeout 10 pacman-conf GPGDir 2>/dev/null </dev/null) || true
   dir=${dir:-/etc/pacman.d/gnupg}
@@ -1942,28 +1945,48 @@ package_signature_ok() {
   fi
   mkdir -p "$cache_dir"
   err=$(mktemp "${run_tmp:-$cache_dir}/.gpg.XXXXXX")
-  out=$(run_unlocked timeout -k 5 60 gpg --homedir "$dir" --no-permission-warning --status-fd 1 --verify "$sig" "$file" 2>"$err" </dev/null) || rc=$?
+  out=$(run_unlocked timeout -k 5 60 gpg --homedir "$dir" --batch --no-tty --no-permission-warning --status-fd 1 \
+    --verify -- "$sig" "$file" 2>"$err" </dev/null) || rc=$?
+  # One line: bad, none, class <class>, untrusted, or good with the good
+  # signature's fingerprint and user ID, tab-separated.
+  verdict=$(awk '
+    function done_sig() {
+      if (good && valid && class == "00" && trusted && !found) { found = 1; ffpr = fpr; fuid = uid }
+      if (good && valid) { seen = 1; if (class != "00") other = class; else if (!trusted) untrusted = 1 }
+      good = valid = trusted = 0; class = fpr = uid = ""
+    }
+    $1 != "[GNUPG:]" { next }
+    $2 == "NEWSIG" { done_sig(); next }
+    $2 ~ /^(BADSIG|ERRSIG|EXPSIG|EXPKEYSIG|REVKEYSIG)$/ { bad = 1 }
+    $2 == "GOODSIG" { good = 1; uid = $0; sub(/^\[GNUPG:\] GOODSIG [^ ]* ?/, "", uid) }
+    $2 == "VALIDSIG" { valid = 1; class = $11; fpr = ($12 != "" ? $12 : $3) }
+    $0 ~ /^\[GNUPG:\] TRUST_(FULLY|ULTIMATE)( .*)?$/ { trusted = 1 }
+    END {
+      done_sig()
+      if (bad) print "bad"
+      else if (found) printf "good\t%s\t%s\n", ffpr, fuid
+      else if (!seen) print "none"
+      else if (other != "" && !untrusted) print "class " other
+      else print "untrusted"
+    }' <<<"$out")
   if (( rc )); then
     sig_error="gpg exited $rc: it is not a good signature from a key in pacman's keyring"
-  elif grep -qE '^\[GNUPG:\] (EXPSIG|EXPKEYSIG|REVKEYSIG|BADSIG|ERRSIG) ' <<<"$out"; then
-    sig_error="gpg found a signature that has expired, or is by an expired or revoked key"
-  elif ! grep -q '^\[GNUPG:\] GOODSIG ' <<<"$out" || ! grep -q '^\[GNUPG:\] VALIDSIG ' <<<"$out"; then
+  elif [[ $verdict == bad ]]; then
+    sig_error="gpg found a signature that is bad, has expired, or is by an expired or revoked key"
+  elif [[ $verdict == none ]]; then
     sig_error="gpg found no valid signature"
+  elif [[ $verdict == class* ]]; then
+    sig_error="the signature is of class ${verdict#class }, not a signature over the file's bytes (class 00)"
+  elif [[ $verdict == untrusted ]]; then
+    sig_error="the signature is good, but its key is not one pacman's keyring trusts"
   fi
   if [[ -n $sig_error ]]; then
     term_safe <"$err" >&2
     rm -f "$err"
     return 1
   fi
-  if ! grep -qE '^\[GNUPG:\] TRUST_(FULLY|ULTIMATE)( .*)?$' <<<"$out"; then
-    term_safe <"$err" >&2
-    rm -f "$err"
-    sig_error="the signature is good, but its key is not one pacman's keyring trusts"
-    return 1
-  fi
   rm -f "$err"
-  uid=$(sed -n 's/^\[GNUPG:\] GOODSIG [0-9A-Fa-f]* //p' <<<"$out" | head -n1)
-  fpr=$(awk '$1 == "[GNUPG:]" && $2 == "VALIDSIG" { print ($12 != "" ? $12 : $3); exit }' <<<"$out")
+  IFS=$'\t' read -r _ fpr uid <<<"$verdict"
   sig_signer=$(printf '%s' "${uid:+$uid, }key $fpr" | term_safe | tr '\t\n' '  ')
 }
 

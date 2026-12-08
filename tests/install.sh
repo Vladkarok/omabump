@@ -33,7 +33,7 @@
 #             (an epoch's %3A read as ":")
 #   pacman-conf  $STUB_REPO_SERVER as the [omarchy] repo's Server, or no
 #             such repo when that is unset; GPGDir as $STUB_DB/gnupg/
-#   gpg       --verify <sig> <file> as pacman-key runs it, in pacman's
+#   gpg       --verify -- <sig> <file>, batch, in pacman's
 #             GPGDir: when <sig> holds "signed:" and the file's sha256, a
 #             good signature by a trusted key (TRUST_FULLY); "untrusted:"
 #             and the sha256, a good one by a key the keyring does not
@@ -195,9 +195,9 @@ EOF
 cat >"$istubs/gpg" <<'EOF'
 #!/bin/bash
 echo "gpg $*" >>"$STUB_LOG/calls"
-[[ $# == 8 && "${*:1:6}" == "--homedir $STUB_DB/gnupg/ --no-permission-warning --status-fd 1 --verify" ]] \
+[[ $# == 11 && "${*:1:9}" == "--homedir $STUB_DB/gnupg/ --batch --no-tty --no-permission-warning --status-fd 1 --verify --" ]] \
   || { echo "gpg stub: unexpected $*" >&2; exit 99; }
-sig=$7 file=$8 sum="" kind=bad
+sig=${10} file=${11} sum="" kind=bad
 [[ -f $file ]] && sum=$(sha256sum <"$file" | cut -d' ' -f1)
 [[ -f $sig && -n $sum && $(<"$sig") == "signed:$sum" ]] && kind=good
 [[ -f $sig && -n $sum && $(<"$sig") == "untrusted:$sum" ]] && kind=untrusted
@@ -1693,9 +1693,9 @@ same "install (repo): a success" 0 "$irc"
 says "install (repo): the sha256 is checked" 'sha256 matches.'
 says "install (repo): the signature is verified, and its signer named" \
   'Signature: good, by Omarchy <pkgs@omarchy.org>, key 40DFB630FF42BCFFB047046CF0134EE680CAC571'
-calls "install (repo): by gpg in pacman's keyring, as pacman-key runs it, on the downloaded file" \
-  "gpg --homedir $idb/gnupg/ --no-permission-warning --status-fd 1 --verify $rp_cache/$rpf.sig $rp_cache/$rpf"
-calls "install (repo): and on the staged copy" "gpg --homedir $idb/gnupg/ --no-permission-warning --status-fd 1 --verify $rp_cache/$rpf.sig $rstaged"
+calls "install (repo): by gpg in pacman's keyring, batch, on the downloaded file" \
+  "gpg --homedir $idb/gnupg/ --batch --no-tty --no-permission-warning --status-fd 1 --verify -- $rp_cache/$rpf.sig $rp_cache/$rpf"
+calls "install (repo): and on the staged copy" "gpg --homedir $idb/gnupg/ --batch --no-tty --no-permission-warning --status-fd 1 --verify -- $rp_cache/$rpf.sig $rstaged"
 same "install (repo): the staged copy's signature is checked before pacman -U" 'gpg|pacman -U' \
   "$(grep -E "^(sudo pacman -U|gpg .*$istaging/)" "$ilog/calls" | sed 's/^gpg .*/gpg/; s/^sudo //; s/ --.*//' | paste -sd'|')"
 says "install (repo): the staged copy is checked" "Staged copy checked: $rstaged"
