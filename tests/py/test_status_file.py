@@ -1,6 +1,6 @@
 """omabump.state: status.json written, read and checked in one place
 (status_load, Status, the two writers), and the field the
-installer reads of it (status_field, install.Run.panel_row). tests/run.sh's
+installer reads of it (InstalledNow.panel_row). tests/run.sh's
 status.json group; tests/py/test_rules_state.py holds row_order,
 check_failed and run_recent."""
 
@@ -9,7 +9,8 @@ import os
 import types
 import unittest
 
-from omabump import install, state
+from omabump import state
+from omabump.installed_now import InstalledNow
 from unit_helpers import Scratch, make_app
 
 ST_OK = {"schemaVersion": 1, "apps": [{"pkg": "a", "latest": "1"}, {"pkg": "b"}]}
@@ -57,14 +58,13 @@ class Load(Scratch):
 
 
 class Field(Scratch):
-    """status_field, as the installer reads a field of its row."""
+    """A field of the app's row, as the installer reads it
+    (installed_now.InstalledNow.panel_row)."""
 
     def field(self, doc, pkg, name):
         path = self.put("status.json", doc)
-        run = install.Run(types.SimpleNamespace(plugin_dir="/nonexistent", status_file=path),
-                          types.SimpleNamespace(base=""))
-        run.pkg = pkg
-        return run.panel_row(name)
+        now = InstalledNow(types.SimpleNamespace(status_file=path), None, pkg, "repo", pkg, "1")
+        return now.panel_row(name)
 
     def test_a_string_field_a_flag_as_text(self):
         doc = {"schemaVersion": 1, "apps": [{"pkg": "a", "latest": "1", "updateAvailable": True, "held": False}]}

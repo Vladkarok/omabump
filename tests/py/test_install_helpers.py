@@ -21,7 +21,7 @@ from unittest import mock
 
 from omabump import env as envmod
 from unit_helpers import make_app
-from omabump import install, pkgs, route_build, route_vendor, settings, signature, staging
+from omabump import output, pkgs, route_build, route_vendor, settings, signature, staging, switch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DEFAULT_PATHS = ("/var/cache/omabump", "0", "/var/lib/pacman/db.lck", "/usr/bin", "/var/lib/pacman/local",
@@ -1001,29 +1001,22 @@ class InstallReaders(unittest.TestCase):
                  ("Provides        :\n", "Provides", []),
                  ("", "Provides", []))
         for info, field, want in cases:
-            self.assertEqual(install.qi_names(field, info), want, (field, info))
+            self.assertEqual(switch.qi_names(field, info), want, (field, info))
 
     def test_srcinfo_values(self):
         srcinfo = ("pkgbase = app\n\tpkgver = 1.0\n\tconflicts = old-app\n\tconflicts_x86_64 = old-x86>=1\n"
                    "\tconflicts_aarch64 = old-arm\n\tprovides = app-bin=1.0\n\tconflictsx = no\n"
                    "pkgname = app\n\tconflicts = sub-old\n conflicts = not-a-tab\n")
-        self.assertEqual(install.srcinfo_values(srcinfo, "conflicts(_x86_64)?"), ["old-app", "old-x86", "sub-old"])
-        self.assertEqual(install.srcinfo_values(srcinfo, "provides(_x86_64)?"), ["app-bin"])
-        self.assertEqual(install.srcinfo_values(srcinfo, "conflicts(_[a-z0-9_]*)?"),
+        self.assertEqual(switch.srcinfo_values(srcinfo, "conflicts(_x86_64)?"), ["old-app", "old-x86", "sub-old"])
+        self.assertEqual(switch.srcinfo_values(srcinfo, "provides(_x86_64)?"), ["app-bin"])
+        self.assertEqual(switch.srcinfo_values(srcinfo, "conflicts(_[a-z0-9_]*)?"),
                          ["old-app", "old-x86", "old-arm", "sub-old"])
 
     def test_one_line(self):
         for text, want in (("Plain", "Plain"), ("a\tb\nc", "a b c"), ("x  \n\n", "x"), ("\x1b[1mBold", "^[[1mBold"),
                            ("a\xc2\x9bb".encode("latin-1").decode("utf-8"), "a?b"), ("cr\r\nlf", "cr lf"),
                            ("\x07bell\x7f", "bell"), ("é ", "é"), ("", "")):
-            self.assertEqual(install.one_line(text + "\n"), want, repr(text))
-
-    def test_first_line(self):
-        self.assertEqual(install.first_line("a\nb\n"), "a")
-        self.assertEqual(install.first_line("a"), "a")
-        self.assertEqual(install.first_line(""), "")
-        self.assertEqual(install.first_line("\nb"), "")
-        self.assertEqual(install.first_line("a\r\nb"), "a\r")
+            self.assertEqual(output.one_line(text + "\n"), want, repr(text))
 
 
 # --- the self route -----------------------------------------------------------

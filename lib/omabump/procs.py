@@ -14,11 +14,15 @@ them close-on-exec).
 fg() runs a command in the terminal's foreground instead, with the
 installer's stdin, stdout and stderr: pacman's prompt, sudo's password,
 makepkg's and curl's output. stop_on_signals() is how the installer ends
-on TERM, INT and HUP: it raises Signalled, as bash ends a script that
-traps only EXIT, and lets a Ctrl-C that a foreground command survived pass
-as bash does (see stop_on_signals).
+on TERM, INT and HUP: the one handler raises Signalled, so that the run's
+with blocks unwind and clean up as they do for any other end, and lets a
+Ctrl-C that a foreground command survived pass as bash does (see
+stop_on_signals). Once a run's end is set (ending()), a second signal is
+ignored: it cannot cut that cleanup short or change how the run ends.
 """
 
+import contextlib
+import locale
 import os
 import selectors
 import signal
@@ -33,7 +37,6 @@ _running = set()
 def _lc_all():
     """The locale children run in: C.UTF-8 when the system has it (`locale -a`,
     which counts locale-archive and glibc's built-in one too), else C."""
-    import locale
     old = locale.setlocale(locale.LC_CTYPE)
     try:
         locale.setlocale(locale.LC_CTYPE, "C.UTF-8")
@@ -118,13 +121,13 @@ def run(argv, *, timeout=None, kill_after=10, group=None, env=None, cwd=None, st
     if stdin is not None:
         stdin_arg = subprocess.PIPE
     if inherit:
-        _flush()
+        flush()
         out_arg = err_arg = None
     else:
         out_arg = stdout_file if stdout_file is not None else subprocess.PIPE
         err_arg = subprocess.PIPE if capture_err else subprocess.DEVNULL
         if pass_err:
-            _flush()
+            flush()
             err_arg = None
     try:
         proc = subprocess.Popen(
@@ -300,9 +303,12 @@ class Signalled(BaseException):
 
 _foreground = None
 _int_pending = False
+_armed = False
 
 
-def _flush():
+def flush():
+    """stdout and stderr written out, before a command or raw bytes write
+    to the same terminal."""
     for f in (sys.stdout, sys.stderr):
         try:
             f.flush()
@@ -318,15 +324,15 @@ def fg(argv, *, stdin=None, stdout=None, stderr=None, env=None, cwd=None):
     is not there. A Ctrl-C meanwhile ends the run only when the command
     itself died of it (stop_on_signals)."""
     global spawned, _foreground, _int_pending
-    _flush()
+    flush()
     try:
         proc = subprocess.Popen(argv, stdin=stdin, stdout=stdout, stderr=stderr,
                                 env=env if env is not None else base_env(), cwd=cwd, close_fds=True)
     except FileNotFoundError:
-        sys.stderr.write(f"omabump: {argv[0]}: command not found\n")
+        _say(f"omabump: {argv[0]}: command not found")
         return 127
     except PermissionError:
-        sys.stderr.write(f"omabump: {argv[0]}: Permission denied\n")
+        _say(f"omabump: {argv[0]}: Permission denied")
         return 126
     spawned += 1
     _foreground = proc
@@ -338,8 +344,32 @@ def fg(argv, *, stdin=None, stdout=None, stderr=None, env=None, cwd=None):
     if _int_pending:
         _int_pending = False
         if rc == -signal.SIGINT:
-            raise Signalled(signal.SIGINT)
+            _stop(signal.SIGINT)
     return 128 - rc if rc < 0 else rc
+
+
+def _say(line):
+    """A line on stderr, lost when the terminal can no longer take it."""
+    try:
+        sys.stderr.write(line + "\n")
+    except OSError:
+        pass
+
+
+_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+
+
+def _stop(signum):
+    ending()
+    raise Signalled(signum)
+
+
+def _on_signal(signum, frame):
+    global _int_pending
+    if signum == signal.SIGINT and _foreground is not None:
+        _int_pending = True
+        return
+    _stop(signum)
 
 
 def stop_on_signals():
@@ -349,26 +379,44 @@ def stop_on_signals():
     too, but while a command runs in the foreground (fg) it waits for it,
     as bash does: the terminal sent the command the same Ctrl-C, and the
     run ends only when the command died of it, not when it handled it and
-    ended on its own."""
-    def stop(signum, frame):
-        global _int_pending
-        if signum == signal.SIGINT and _foreground is not None:
-            _int_pending = True
-            return
-        raise Signalled(signum)
-    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-        signal.signal(sig, stop)
+    ended on its own. Raising sets the run's end (ending)."""
+    global _armed
+    _armed = True
+    for sig in _SIGNALS:
+        signal.signal(sig, _on_signal)
 
 
 def ignore_signals():
-    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+    for sig in _SIGNALS:
         signal.signal(sig, signal.SIG_IGN)
+
+
+def ending():
+    """The run's end is set (a signal, or an exit): from here TERM, INT
+    and HUP are ignored, so that the cleanup on its way out runs whole.
+    Only after stop_on_signals: a process that never armed them keeps its
+    own."""
+    if _armed:
+        ignore_signals()
+
+
+@contextlib.contextmanager
+def signals_held():
+    """For a step that must not be cut short (Omabump's own merge and its
+    validation): TERM, INT and HUP are noted, not raised, in the list the
+    block gets. When the block completes they raise again; when it ends
+    early, the run's end is set already and they stay as they are."""
+    held = []
+    for sig in _SIGNALS:
+        signal.signal(sig, lambda signum, frame: held.append(signum))
+    yield held
+    stop_on_signals()
 
 
 def die_of(signum):
     """Ends this process by the signal, as bash does once its EXIT trap
     has run: the caller sees the command killed by it."""
-    _flush()
+    flush()
     signal.signal(signum, signal.SIG_DFL)
     signal.pthread_sigmask(signal.SIG_UNBLOCK, [signum])
     os.kill(os.getpid(), signum)

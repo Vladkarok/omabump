@@ -99,7 +99,7 @@ class Refusals(unittest.TestCase):
         with the facts a run with argv gathers before each phase."""
         env = Env(plugin_dir=self.plugin)
         run = install.Run(env, load_pins(env.shipped_pins, env.user_pins, lambda line: None))
-        run.args(list(argv))
+        run.req = install.parse_args(list(argv), run.io)
         run.find_app()
         run.settings = install.load_quiet(env.shell_json, lambda line: None)
         why = run.refusal_copy()

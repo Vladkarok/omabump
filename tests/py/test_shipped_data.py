@@ -7,7 +7,7 @@ import re
 import stat
 import unittest
 
-from omabump import apps, check, feeds, mise, text
+from omabump import apps, feeds, mise, text
 from unit_helpers import ROOT, make_app
 
 # Since Omarchy's migration 1795441383 each agent is a package of the

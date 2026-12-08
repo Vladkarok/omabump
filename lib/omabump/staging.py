@@ -14,24 +14,26 @@ The copy is checked again (its digest, its signature on the repo route,
 pacman -Qp's name and full version, who owns its files) before pacman, and
 pacman asks before it installs. Once pacman is done the copy goes, then its
 directory (rm -d: only when empty), whether it installed or not; so does a
-copy a stopped run leaves (the run's on_exit, or, when it could not, or
-sudo or pacman was still running, the next Update: clear_staged_left). A
-copy that fails its digest or version check stays, and the message says
-where. Nothing is staged while pacman's lock file is there.
+copy a stopped run leaves (StagedCopy, on the run's way out, or, when it
+could not, or sudo or pacman was still running, the next Update:
+clear_staged_left). A copy that fails its digest or version check stays,
+and the message says where. Nothing is staged while pacman's lock file is
+there.
 
 Every root command is privileged's; the guards they rely on are here.
 """
 
-import hashlib
+import contextlib
 import os
 import re
 import secrets
 import stat
 import string
 import unicodedata
-import time
 
-from . import privileged, procs
+from . import privileged, procs, switch
+from .pkgcache import file_digest
+from .signature import package_signature
 from .text import term_safe
 
 RUN_RE = re.compile(r"run\.[A-Za-z0-9]{10}")
@@ -96,41 +98,6 @@ def unstage_cmd(staged):
     """The command that removes the staged copy, then its run directory,
     quoted for a shell, as it is printed for you to paste."""
     return f"sudo rm -f -d -- {shell_quote(staged)} {shell_quote(_parent(staged))}"
-
-
-def rm_f(*paths):
-    """rm -f: each file, when it is there."""
-    for p in paths:
-        try:
-            os.unlink(p)
-        except (FileNotFoundError, IsADirectoryError):
-            pass
-
-
-def remove_old_files(directory, days=7):
-    """find DIR -mindepth 1 -maxdepth 1 -type f -mtime +days -delete: how
-    many it removed."""
-    n = 0
-    now = time.time()
-    try:
-        names = os.listdir(directory)
-    except OSError:
-        return 0
-    for name in names:
-        p = os.path.join(directory, name)
-        try:
-            st = os.lstat(p)
-        except OSError:
-            continue
-        if not (st.st_mode & 0o170000 == 0o100000):
-            continue
-        if int((now - st.st_mtime) // 86400) > days:
-            try:
-                os.unlink(p)
-                n += 1
-            except OSError:
-                pass
-    return n
 
 
 def _parent(p):
@@ -246,38 +213,40 @@ def clear_staged_left(run):
         if bad is not None:
             if not _exists(p):
                 continue
-            run.err(f"omabump: a stopped run recorded a staged copy whose name this Omabump does not remove: "
-                    f"{shell_quote(p)}; {bad[0]} {bad[1]}, so root removes nothing there. Look at it, and remove "
-                    "it by hand if it is a staged copy")
+            run.io.err(f"omabump: a stopped run recorded a staged copy whose name this Omabump does not remove: "
+                       f"{shell_quote(p)}; {bad[0]} {bad[1]}, so root removes nothing there. Look at it, and remove "
+                       "it by hand if it is a staged copy")
         elif _exists(p) or os.path.exists(_parent(p)):
-            run.err(f"omabump: a stopped run recorded a staged copy whose name this Omabump does not remove: "
-                    f"{shell_quote(p)}; remove it with: {unstage_cmd(p)}")
+            run.io.err(f"omabump: a stopped run recorded a staged copy whose name this Omabump does not remove: "
+                       f"{shell_quote(p)}; remove it with: {unstage_cmd(p)}")
     keep = []
     for p in staged_left_copies(run):
         bad = staged_copy_unsafe(run, p)
         if bad is not None:
-            run.err(f"omabump: not removing {p}, which a stopped run recorded as its staged copy: {bad[0]} {bad[1]}, "
-                    "so root removes nothing there. Look at it, and remove it by hand if it is a staged copy")
+            run.io.err(f"omabump: not removing {p}, which a stopped run recorded as its staged copy: {bad[0]} "
+                       f"{bad[1]}, so root removes nothing there. Look at it, and remove it by hand if it is a staged "
+                       "copy")
             if bad[0] == env.staging_dir:
                 keep.append(p)
             continue
         if os.path.exists(env.pacman_lock):
-            run.err(f"omabump: pacman's lock file {env.pacman_lock} is there, so a pacman may be reading the staged "
-                    f"copy a stopped run left; it stays in {p}. Once pacman has ended, remove it with: "
-                    f"{unstage_cmd(p)} (the next Update of {run.label} removes it too)")
+            run.io.err(f"omabump: pacman's lock file {env.pacman_lock} is there, so a pacman may be reading the staged "
+                       f"copy a stopped run left; it stays in {p}. Once pacman has ended, remove it with: "
+                       f"{unstage_cmd(p)} (the next Update of {run.label} removes it too)")
             keep.append(p)
-        elif run.prepare:
-            run.out(f"Would run: {unstage_cmd(p)} (the staged copy a stopped run left, then its directory)")
+        elif run.req.prepare:
+            run.io.out(f"Would run: {unstage_cmd(p)} (the staged copy a stopped run left, then its directory)")
         # -k: this sudo neither uses a cached credential nor caches one of
         # its own, so it adds nothing the recipe code and downloads that
         # come next could reuse. One cached before the run stays (sudo -k
         # with a command leaves it) until forget, or sudo's own timeout.
         elif privileged.unstage_recorded(p) == 0:
-            run.out(f"Removed the staged copy a stopped run left: {p}")
+            run.io.out(f"Removed the staged copy a stopped run left: {p}")
         else:
-            run.err(f"omabump: could not remove the staged copy a stopped run left; remove it with: {unstage_cmd(p)}")
+            run.io.err(f"omabump: could not remove the staged copy a stopped run left; remove it with: "
+                       f"{unstage_cmd(p)}")
             keep.append(p)
-    if run.prepare:
+    if run.req.prepare:
         return
     if keep:
         with open(run.staged_left, "w", encoding="utf-8", errors="surrogateescape") as f:
@@ -311,37 +280,27 @@ def staging_parent(run):
     env = run.env
     d = env.staging_dir
     if not _exists(d):
-        if run.prepare:
-            run.out(f"Would run: sudo install -d -o root -g root -m 0755 -- {d}")
+        if run.req.prepare:
+            run.io.out(f"Would run: sudo install -d -o root -g root -m 0755 -- {d}")
             return
-        run.sudo_used = True
+        run.sudo.cached = True
         if privileged.make_staging_dir(d) != 0:
-            run.die(f"could not make {d}; nothing was staged")
+            run.io.die(f"could not make {d}; nothing was staged")
     why = root_dir_why_not(d, env.staging_owner)
     if why is None:
         return
     if why.startswith("cannot be read"):
-        run.die(f"{d}, where packages are staged for pacman, {why}; nothing was staged")
-    run.refuse(f"{d}, where packages are staged for pacman, {why}; nothing was staged. Remove it with: "
-               f"sudo rm -rf -- {d} ({run.action} makes it again, root's)")
+        run.io.die(f"{d}, where packages are staged for pacman, {why}; nothing was staged")
+    run.io.refuse(f"{d}, where packages are staged for pacman, {why}; nothing was staged. Remove it with: "
+                  f"sudo rm -rf -- {d} ({run.req.action} makes it again, root's)")
 
 
 def pkg_file_ok(run, name):
     """Refuses a package file name root would not stage."""
     if NAME_RE.fullmatch(name):
         return
-    run.refuse(f"the package file name {shell_quote(name)} holds characters Omabump does not stage "
-               "(letters, digits and @._+:~- only); nothing was staged")
-
-
-def file_digest(algo, path):
-    h = hashlib.new(algo)
-    with open(path, "rb") as f:
-        while True:
-            chunk = f.read(1 << 20)
-            if not chunk:
-                return h.hexdigest()
-            h.update(chunk)
+    run.io.refuse(f"the package file name {shell_quote(name)} holds characters Omabump does not stage "
+                  "(letters, digits and @._+:~- only); nothing was staged")
 
 
 def foreign_owners(path):
@@ -374,30 +333,94 @@ def foreign_owners(path):
     return [term_safe(b) for b in bad]
 
 
-def require_root_owners(run, path, line, where, staged=None):
+def require_root_owners(run, path, line, where, copy=None):
     """Refuses the package path ("<name> <full version>" line) when
     foreign_owners finds an entry it does not take; where says where the
-    package stays. staged, when given, is a copy to remove first."""
+    package stays. copy, when given, is the StagedCopy to remove first."""
     owners = foreign_owners(path)
     if owners == []:
         return
-    if staged:
-        unstage(run, staged)
+    if copy is not None:
+        copy.remove()
     if owners is None:
-        run.die(f"could not list the files of {path} to check who owns them; not installing")
+        run.io.die(f"could not list the files of {path} to check who owns them; not installing")
     listed = "\n  ".join(owners)
-    run.refuse(f"{line} has files that pacman would install with an owner other than root:\n  {listed}\n"
-               "On this machine those IDs can belong to another account, which could then replace the files. "
-               f"Not installing (omarchy-pkgs refuses such packages too); {where}")
+    run.io.refuse(f"{line} has files that pacman would install with an owner other than root:\n  {listed}\n"
+                  "On this machine those IDs can belong to another account, which could then replace the files. "
+                  f"Not installing (omarchy-pkgs refuses such packages too); {where}")
 
 
-def unstage(run, staged):
-    """Removes the staged copy, then its run directory. What cannot go is
-    named, not fatal: pacman has finished either way."""
-    if privileged.unstage(staged) != 0:
-        run.err(f"omabump: could not remove the staged copy and its directory; remove them with: "
-                f"{unstage_cmd(staged)}")
-    run.staged_copy = ""
+class StagedCopy:
+    """This run's root-owned copy of the package, from the moment its name
+    is picked, as a with block. However the block ends (a check that
+    fails, Ctrl-C, TERM, the terminal closing), a copy still the run's
+    goes with sudo -n; when root may still be at it (root), or sudo -n
+    cannot (the terminal is gone, and with it the password sudo kept for
+    it), it is recorded for the next Update to remove instead. The removal
+    and the record come first and the message last."""
+
+    def __init__(self, run, path):
+        self.run, self.path = run, path
+        self.ours = True
+        # "sudo" while sudo makes the run directory or copies the package
+        # (it may be asking for the password), "pacman" while pacman may
+        # read the copy; "" while root is not at it.
+        self.root_at = ""
+
+    @contextlib.contextmanager
+    def root(self, what):
+        """Marks root at work on the copy for the block (what: "sudo" or
+        "pacman"); a run that ends inside leaves it marked."""
+        self.root_at = what
+        yield
+        self.root_at = ""
+
+    def disown(self):
+        """The copy is not the run's to remove: a run directory it did not
+        make, or a copy that failed its check, kept and named."""
+        self.ours = False
+
+    def remove(self):
+        """Removes the copy, then its run directory. What cannot go is
+        named, not fatal: pacman has finished either way."""
+        if privileged.unstage(self.path) != 0:
+            self.run.io.err(f"omabump: could not remove the staged copy and its directory; remove them with: "
+                            f"{unstage_cmd(self.path)}")
+        self.ours = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if self.ours:
+            self._left_behind()
+
+    def _left_behind(self):
+        """The run ends with its copy (or its run directory) maybe still
+        there: removed with sudo -n, or recorded and named."""
+        procs.ending()
+        run, copy = self.run, self.path
+        left = ""
+        if os.path.exists(copy) or os.path.exists(_parent(copy)):
+            if self.root_at == "pacman" or privileged.unstage_unattended(copy) != 0:
+                left = copy
+        elif self.root_at == "sudo":
+            left = copy
+        if not left:
+            return
+        later = f" (the next Update of {run.label} removes it too)" if record_left(run, left) else ""
+        cmd = unstage_cmd(left)
+        if self.root_at == "pacman":
+            run.io.err(f"omabump: pacman may still be reading the staged copy, so it stays in {left}; once pacman "
+                       f"has ended, remove it with: {cmd}{later}")
+        elif not os.path.exists(left) and self.root_at == "sudo":
+            run.io.err(f"omabump: sudo was still making the staging directory {_parent(left)} or copying the "
+                       f"package to {left}, so they may appear there; once sudo has ended, remove them with: "
+                       f"{cmd}{later}")
+        elif not os.path.exists(left):
+            run.io.err(f"omabump: the staging directory {_parent(left)} stays; remove it with: {cmd}{later}")
+        else:
+            run.io.err(f"omabump: the staged copy stays in {left}; remove it with: {cmd}{later}")
 
 
 def _open_regular(path):
@@ -416,120 +439,136 @@ def _open_regular(path):
     return fd, ""
 
 
+@contextlib.contextmanager
+def _opened(run, file):
+    """The verified file, opened as you for root to read (_open_regular),
+    for the block; the run dies when it is no regular file."""
+    src, why = _open_regular(file)
+    if src is None:
+        run.io.die(f"cannot open {file}" if why == "cannot open" else f"{file} is not a regular file; not installing")
+    try:
+        yield src
+    finally:
+        os.close(src)
+
+
 def run_dir_name(staging_dir):
     return f"{staging_dir}/run.{''.join(secrets.choice(_ALNUM) for _ in range(10))}"
 
 
-def stage_and_install(run, file, expect, algo="", want="", sig=""):
+def stage_and_install(run, file, expect, algo="", want="", sig="", hint=""):
     """Stages the verified file (expect is its "<name> <full version>"),
     checks the copy and has pacman install it. algo and want, when given,
     are the digest the copy must have; sig, a detached signature the copy
-    must carry (signature.package_signature), the signed file itself. With
-    --prepare it prints the commands and calls no sudo."""
-    from .signature import package_signature
+    must carry (signature.package_signature), the signed file itself; hint,
+    a line to add when pacman fails. With --prepare it prints the commands
+    and calls no sudo."""
     env = run.env
     env.pacman_paths()
     locked = (f"pacman's lock file {env.pacman_lock} is there: a pacman is running, or one ended without "
               "removing it")
     name = file.rsplit("/", 1)[-1]
     pkg_file_ok(run, name)
-    if run.prepare:
+    if run.req.prepare:
         rdir = f"{env.staging_dir}/run.XXXXXXXXXX"
         staged = f"{rdir}/{name}"
         if os.path.exists(env.pacman_lock):
-            run.out(f"Would refuse while {locked}")
+            run.io.out(f"Would refuse while {locked}")
         staging_parent(run)
-        run.out(f"Would run: sudo mkdir -m 0755 -- {rdir} (this run's own directory, the X's random)",
-                f"Would run: sudo install -o root -g root -m 0644 /dev/stdin {staged} <{file}")
+        run.io.out(f"Would run: sudo mkdir -m 0755 -- {rdir} (this run's own directory, the X's random)",
+                   f"Would run: sudo install -o root -g root -m 0644 /dev/stdin {staged} <{file}")
         if algo:
-            run.out(f"Would check: {algo}sum of {staged} is {want}")
+            run.io.out(f"Would check: {algo}sum of {staged} is {want}")
         if sig:
-            run.out(f"Would check: gpg --verify {sig} {staged} (pacman's keyring) finds a good signature by a key "
-                    "pacman trusts")
-        run.out(f"Would check: pacman -Qp {staged} is {expect}",
-                f"Would check: every file in {staged} is owned by root, in group root, tty, ftp or games",
-                f"Would run: sudo pacman -U -- {staged} (pacman asks before it installs)",
-                f"Would run: {unstage_cmd(staged)} (the copy, then its directory, whether pacman installed it or not)")
+            run.io.out(f"Would check: gpg --verify {sig} {staged} (pacman's keyring) finds a good signature by a "
+                       "key pacman trusts")
+        run.io.out(f"Would check: pacman -Qp {staged} is {expect}",
+                   f"Would check: every file in {staged} is owned by root, in group root, tty, ftp or games",
+                   f"Would run: sudo pacman -U -- {staged} (pacman asks before it installs)",
+                   f"Would run: {unstage_cmd(staged)} (the copy, then its directory, whether pacman installed it "
+                   "or not)")
         return
     if os.path.exists(env.pacman_lock):
-        run.die(f"{locked}. Not staging {name}; run {run.action} again once no pacman runs (if none does, the "
-                f"lock file is stale: sudo rm {env.pacman_lock})")
+        run.io.die(f"{locked}. Not staging {name}; run {run.req.action} again once no pacman runs (if none does, "
+                   f"the lock file is stale: sudo rm {env.pacman_lock})")
     version = expect.split(" ", 1)[1]
     # What is installed may have moved since the file was checked (a build
     # takes minutes, sudo may wait for a password): both names again.
-    run.guard_again(version, "not installing")
+    run.now.check(version, "not installing")
     # Opened here, as you, and root only writes what it reads.
-    src, why = _open_regular(file)
-    if src is None:
-        run.die(f"cannot open {file}" if why == "cannot open" else f"{file} is not a regular file; not installing")
-    try:
+    with _opened(run, file) as src:
         staging_parent(run)
         # The name is picked here, as you, so that a run stopped while
         # sudo mkdir asks for the password can record it. Root makes the
         # directory, and mkdir fails on a name that is there already.
         rdir = run_dir_name(env.staging_dir)
         staged = f"{rdir}/{name}"
-        # From here on_exit removes the copy and its directory if the run
-        # ends early, or records the copy while sudo mkdir or sudo install
-        # runs; one that fails its check is kept and named instead.
-        run.staged_copy, run.staging_running = staged, True
-        run.sudo_used = True
-        if privileged.make_run_dir(rdir) != 0:
-            # A directory this run did not make is not its to remove.
-            run.staged_copy = ""
-            run.die(f"could not make the staging directory {rdir}; nothing was staged")
-        rc = privileged.copy_to_stage(src, staged)
-        run.staging_running = False
-    finally:
-        os.close(src)
-    if rc != 0:
-        run.die(f"could not copy {file} to {staged}")
+        with StagedCopy(run, staged) as copy:
+            with copy.root("sudo"):
+                run.sudo.cached = True
+                if privileged.make_run_dir(rdir) != 0:
+                    # A directory this run did not make is not its to remove.
+                    copy.disown()
+                    run.io.die(f"could not make the staging directory {rdir}; nothing was staged")
+                rc = privileged.copy_to_stage(src, staged)
+            if rc != 0:
+                run.io.die(f"could not copy {file} to {staged}")
+            _check_copy(run, copy, file, expect, algo, want, sig)
+            # Once more, with the password answered and the copy checked:
+            # pacman takes its lock next.
+            why = run.now.why_not(version)
+            if why is not None:
+                copy.remove()
+                run.now.moved(why, f"removed {staged}, not installing")
+            # pacman asks "Proceed with installation?": that prompt is where
+            # you can still stop. A run that ends meanwhile leaves the copy
+            # to pacman.
+            with copy.root("pacman"):
+                rc = privileged.pacman_install(staged)
+            # pacman fails when you answer n, and also when a hook or
+            # install script fails after the package went in: what is
+            # installed now tells them apart.
+            now = expect if rc == 0 else run.now.package(expect.split(" ", 1)[0]) or ""
+            copy.remove()
+    if now == expect:
+        if rc != 0:
+            run.io.err(f"omabump: warning: pacman reported an error, but {expect} is installed; read pacman's output "
+                       "above for the hook or install script that failed")
+        switch.confirm_replaced(run, expect)
+        return
+    if hint:
+        run.io.err(f"omabump: {hint}")
+    run.io.die(f"pacman did not install {expect} (you answered no, or it failed above). The verified package stays "
+               f"in {file} for a retry")
+
+
+def _check_copy(run, copy, file, expect, algo, want, sig):
+    """The staged copy checked again before pacman: its digest, its
+    signature, pacman -Qp's name and version, its owners. A copy that
+    fails is kept and named, except one with a bad signature or a foreign
+    owner, which goes."""
+    staged = copy.path
     if algo:
         try:
             got = file_digest(algo, staged)
         except OSError:
             got = ""
         if got != want:
-            run.staged_copy = ""
-            run.die(f"{algo} of the staged copy is {got}, expected {want}; not installing (the copy stays in {staged})")
+            copy.disown()
+            run.io.die(f"{algo} of the staged copy is {got}, expected {want}; not installing (the copy stays in "
+                       f"{staged})")
     if sig:
-        v = package_signature(sig, staged, env.pacman_gpg_dir)
+        v = package_signature(sig, staged, run.env.pacman_gpg_dir)
         if not v.ok:
-            unstage(run, staged)
-            run.die(f"the staged copy's signature did not verify ({v.error}); removed {staged}, not installing")
+            copy.remove()
+            run.io.die(f"the staged copy's signature did not verify ({v.error}); removed {staged}, not installing")
     r = procs.run(["pacman", "-Qp", "--", staged], pass_err=True)
     if r.rc != 0:
-        run.staged_copy = ""
-        run.die(f"cannot read {staged}; not installing (the copy stays there)")
+        copy.disown()
+        run.io.die(f"cannot read {staged}; not installing (the copy stays there)")
     line = r.text.rstrip("\n")
     if line != expect:
-        run.staged_copy = ""
-        run.die(f"the staged copy is '{line}', expected '{expect}'; not installing (the copy stays in {staged})")
-    require_root_owners(run, staged, expect, f"the package stays in {file}", staged)
-    run.out(f"Staged copy checked: {staged}")
-    # Once more, with the password answered and the copy checked: pacman
-    # takes its lock next.
-    run.guard_again(version, f"removed {staged}, not installing", staged)
-    # pacman asks "Proceed with installation?": that prompt is where you
-    # can still stop. A run that ends meanwhile leaves the copy to pacman.
-    run.pacman_running = True
-    rc = privileged.pacman_install(staged)
-    run.pacman_running = False
-    if rc == 0:
-        unstage(run, staged)
-        run.confirm_replaced(expect)
-        return
-    # pacman fails when you answer n, and also when a hook or install
-    # script fails after the package went in: what is installed now tells
-    # them apart.
-    now = run.installed_package(expect.split(" ", 1)[0]) or ""
-    unstage(run, staged)
-    if now == expect:
-        run.err(f"omabump: warning: pacman reported an error, but {expect} is installed; read pacman's output above "
-                "for the hook or install script that failed")
-        run.confirm_replaced(expect)
-        return
-    if run.pacman_hint:
-        run.err(f"omabump: {run.pacman_hint}")
-    run.die(f"pacman did not install {expect} (you answered no, or it failed above). The verified package stays in "
-            f"{file} for a retry")
+        copy.disown()
+        run.io.die(f"the staged copy is '{line}', expected '{expect}'; not installing (the copy stays in {staged})")
+    require_root_owners(run, staged, expect, f"the package stays in {file}", copy)
+    run.io.out(f"Staged copy checked: {staged}")

@@ -3,6 +3,8 @@ from GitHub (feeds.Net.latest_tag through a github-release feed), and
 its Update (env.self_git_managed, route_self.plan, origin_ok and
 self_git). tests/run.sh's Omabump's own row group."""
 
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -12,7 +14,7 @@ import types
 import unittest
 from unittest import mock
 
-from omabump import apps, env as envmod, feeds, installed, pkgs, procs, route_self
+from omabump import apps, env as envmod, feeds, install, installed, output, pkgs, procs, route_self
 from unit_helpers import ROOT, Scratch, ServedNet, git_env, quiet_stderr, tgit
 
 REPO = "vladkarok/omabump"
@@ -207,7 +209,8 @@ class Plan(Scratch):
         tgit("-C", self.clone, "reset", "-q", "--hard", "v0.1.0")
         self.work = work
         self.errs = []
-        self.run = types.SimpleNamespace(env=types.SimpleNamespace(plugin_dir=self.clone), err=self.errs.append)
+        self.run = types.SimpleNamespace(env=types.SimpleNamespace(plugin_dir=self.clone),
+                                         io=types.SimpleNamespace(err=self.errs.append))
 
     def plan(self, version):
         with quiet_stderr():
@@ -284,15 +287,20 @@ class SelfGit(unittest.TestCase):
             self.assertEqual(kw["env"][k], v)
 
 
-class Rollback(unittest.TestCase):
-    """self_undo with a signal sent by the installer to itself between the
-    reset and git clean, no command running: the bash test's own kill,
-    which no contract case can time (their stop fires as git clean's stub
-    starts, install/self-int-clean and self-hup-clean)."""
+class SavedSignals(unittest.TestCase):
+    """The test process's TERM, INT and HUP put back after each test."""
 
     def setUp(self):
         saved = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
         self.addCleanup(lambda: [signal.signal(s, h) for s, h in saved.items()])
+        self.addCleanup(setattr, procs, "_armed", False)
+
+
+class Rollback(SavedSignals):
+    """self_undo with a signal sent by the installer to itself between the
+    reset and git clean, no command running: the bash test's own kill,
+    which no contract case can time (their stop fires as git clean's stub
+    starts, install/self-int-clean and self-hup-clean)."""
 
     def undo(self, sig):
         calls, said = [], []
@@ -309,10 +317,10 @@ class Rollback(unittest.TestCase):
         def die(msg):
             said.append(msg)
             raise Died
-        run = types.SimpleNamespace(env=types.SimpleNamespace(plugin_dir="/p"), self_before="a" * 40, die=die)
+        run = types.SimpleNamespace(env=types.SimpleNamespace(plugin_dir="/p"), io=types.SimpleNamespace(die=die))
         procs.stop_on_signals()
         with mock.patch.object(route_self, "_held_git", held), self.assertRaises(Died):
-            route_self.self_undo(run, "the new version failed validation")
+            route_self.self_undo(run, "a" * 40, "the new version failed validation")
         return calls, said
 
     def test_a_signal_between_the_reset_and_git_clean_waits_for_both(self):
@@ -322,6 +330,46 @@ class Rollback(unittest.TestCase):
                 self.assertEqual(calls, ["reset", "clean"])
                 self.assertEqual(said, ["the new version failed validation; rolled back to aaaaaaaaaaaa, "
                                         "the old version is still installed"])
+
+
+class Signals(SavedSignals):
+    """How the installer's signals end a run (procs.stop_on_signals): a
+    signal raises Signalled once and sets the run's end, so that a second
+    one cannot cut its cleanup short; one held during a step that must not
+    be cut short (signals_held) is noted, not raised."""
+
+    def test_the_first_signal_raises_and_the_next_are_ignored(self):
+        procs.stop_on_signals()
+        with self.assertRaises(procs.Signalled) as cm:
+            os.kill(os.getpid(), signal.SIGTERM)
+        self.assertEqual(cm.exception.signum, signal.SIGTERM)
+        self.assertEqual([signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)],
+                         [signal.SIG_IGN] * 3)
+
+    def test_an_exit_sets_the_end_too(self):
+        procs.stop_on_signals()
+        with self.assertRaises(output.Stop), contextlib.redirect_stderr(io.StringIO()):
+            output.Output().die("no")
+        self.assertEqual(signal.getsignal(signal.SIGHUP), signal.SIG_IGN)
+
+    def test_held_signals_are_noted_and_raise_again_once_the_step_completes(self):
+        procs.stop_on_signals()
+        with procs.signals_held() as held:
+            os.kill(os.getpid(), signal.SIGHUP)
+            os.kill(os.getpid(), signal.SIGINT)
+        self.assertEqual(held, [signal.SIGHUP, signal.SIGINT])
+        with self.assertRaises(procs.Signalled):
+            os.kill(os.getpid(), signal.SIGINT)
+
+    def test_a_cleanup_failing_under_a_signal_still_ends_by_it(self):
+        try:
+            try:
+                raise procs.Signalled(signal.SIGHUP)
+            except procs.Signalled:
+                raise OSError("the terminal is gone")
+        except OSError as e:
+            self.assertEqual(install._signal_under(e), signal.SIGHUP)
+        self.assertIsNone(install._signal_under(OSError("alone")))
 
 
 if __name__ == "__main__":

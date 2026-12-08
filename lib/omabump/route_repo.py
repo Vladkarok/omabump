@@ -17,7 +17,8 @@ itself: pacman.conf's LocalFileSigLevel is Optional. No code from
 omarchy-pkgs runs, and its clone is not touched.
 """
 
-from . import staging
+from . import pkgcache, staging, switch
+from .output import AlreadyInstalled
 from .pkgs import REPO_TOOLS, tools_find, tools_line
 from .rules import switch_target_ok
 from .signature import package_signature
@@ -31,10 +32,10 @@ def require_tools(run, tools, what):
     if not line:
         return
     first, rest = line.split(";", 1)
-    run.err(f"omabump: {what} needs tools that are missing.")
-    run.err(first)
-    run.err(f"Install them with:{rest}")
-    run.exit(1)
+    run.io.err(f"omabump: {what} needs tools that are missing.")
+    run.io.err(first)
+    run.io.err(f"Install them with:{rest}")
+    run.io.exit(1)
 
 
 def install(run):
@@ -43,32 +44,33 @@ def install(run):
     repo's version is not newer than the installed one. With --switch it
     installs the repo's package over one installed under another name, at
     the same or a newer version, the conflict read from the verified
-    package."""
+    package. Returns the full version installed."""
     require_tools(run, REPO_TOOLS, "Update from Omarchy's repo")
-    run.out("Reading Omarchy's repo database...")
+    run.io.out("Reading Omarchy's repo database...")
     repo = run.repo
     if not repo.load(run.net, run.net.arch):
         if repo.state == "none":
-            run.refuse(f"{repo.error}, so there is no package to install {run.label} from")
-        run.die(repo.error)
+            run.io.refuse(f"{repo.error}, so there is no package to install {run.label} from")
+        run.io.die(repo.error)
     found = repo.lookup(run.pkg)
     if found is None:
-        run.refuse(f"Omarchy's repo has no {run.pkg} package")
+        run.io.refuse(f"Omarchy's repo has no {run.pkg} package")
     version, file, sha = found
-    run.out(f"Omarchy's repo ({repo.server}) has {run.pkg} {version}")
-    if run.switch:
+    run.io.out(f"Omarchy's repo ({repo.server}) has {run.pkg} {version}")
+    if run.req.switch:
         if run.installed and not switch_target_ok(run.installed, version):
-            run.refuse(f"{version} is older than the installed {run.installed_name} {run.installed}; nothing to do")
+            run.io.refuse(f"{version} is older than the installed {run.installed_name} {run.installed}; nothing to do")
     elif run.installed and not newer(version, run.installed):
         # The vendor ahead of the repo, which usually catches up soon; or a
         # repo version the last check saw that the repo no longer has.
         said, hint = "the vendor's feed shows", "It usually follows within the hour."
-        if run.panel_row("versionFrom") == "repo":
+        if run.now.panel_row("versionFrom") == "repo":
             said, hint = "the repo had at the last check", ""
         if run.app.build_allowed:
-            hint = (hint + " " if hint else "") + "Build now (b in the panel) builds it from Omarchy's recipe meanwhile."
-        run.nothing_newer(run.installed, f"Omarchy's repo has {version}", said, hint)
-    _install_file(run, version, file, sha)
+            hint = (hint + " " if hint else "") + ("Build now (b in the panel) builds it from Omarchy's recipe "
+                                                   "meanwhile.")
+        run.now.nothing_newer(run.installed, f"Omarchy's repo has {version}", said, hint)
+    return _install_file(run, version, file, sha)
 
 
 def _install_file(run, version, name, sha):
@@ -81,84 +83,87 @@ def _install_file(run, version, name, sha):
     # characters; only an epoch's ":" is percent-encoded.
     url = f"{run.repo.server}/{name.replace(':', '%3A')}"
     expect = f"{pkg} {version}"
-    run.out(f"Package: {url}", f"sha256 in the repo's database: {sha}")
-    if run.prepare:
-        run.out(f"Would download: {url} to {file}, and its signature {url}.sig to {sig}",
-                f"Would check: sha256sum of {file} is {sha}",
-                f"Would check: gpg --verify {sig} {file} (pacman's keyring) finds a good signature by a key pacman "
-                "trusts",
-                f"Would check: pacman -Qp {file} is {expect}, newer than the installed {run.installed or 'nothing'}",
-                f"Would check: every file in {file} is owned by root, in group root, tty, ftp or games")
-        if run.replaces_other():
-            run.out(f"Would check: {pkg} or {run.installed_name} declares a conflict with the other, and show their "
-                    "install scripts")
+    run.io.out(f"Package: {url}", f"sha256 in the repo's database: {sha}")
+    if run.req.prepare:
+        run.io.out(f"Would download: {url} to {file}, and its signature {url}.sig to {sig}",
+                   f"Would check: sha256sum of {file} is {sha}",
+                   f"Would check: gpg --verify {sig} {file} (pacman's keyring) finds a good signature by a key pacman "
+                   "trusts",
+                   f"Would check: pacman -Qp {file} is {expect}, newer than the installed {run.installed or 'nothing'}",
+                   f"Would check: every file in {file} is owned by root, in group root, tty, ftp or games")
+        if run.now.replaces_other:
+            run.io.out(f"Would check: {pkg} or {run.installed_name} declares a conflict with the other, and show their "
+                       "install scripts")
         staging.stage_and_install(run, file, expect, "sha256", sha, sig)
-        run.prepare_stop("Prepared: stopping before the download.")
-    run.started = True
+        run.io.prepare_stop("Prepared: stopping before the download.")
+    with pkgcache.Leftovers(run.io, env.cache_dir) as files:
+        _download_and_install(run, files, url, file, sig, name, expect, version, sha)
+        files.done()
+    return version
+
+
+def _download_and_install(run, files, url, file, sig, name, expect, version, sha):
+    """The package and its signature into the cache, checked, staged and
+    installed. files is the run's Leftovers: a bad download goes, and the
+    run says nothing stays."""
+    pkg = run.pkg
     if _digest(file) == sha:
-        run.out(f"Using the download from an earlier run: {file}")
+        run.io.out(f"Using the download from an earlier run: {file}")
     else:
-        _rm(file)
-        if not run.download(url, file):
-            run.die(f"could not download {url}")
+        pkgcache.rm_f(file)
+        if not pkgcache.download(url, file):
+            run.io.die(f"could not download {url}")
     # The signature comes fresh each time; a few hundred bytes.
-    _rm(sig)
-    if not run.download(url + ".sig", sig, max_time=30, max_size="8M"):
-        run.die(f"could not download {url}.sig")
+    pkgcache.rm_f(sig)
+    if not pkgcache.download(url + ".sig", sig, max_time=30, max_size="8M"):
+        run.io.die(f"could not download {url}.sig")
     got = _digest(file)
     if got != sha:
-        _rm(file, sig)
-        run.started = False
-        run.die(f"sha256 of the download is {got}, Omarchy's repo database lists {sha}; removed the file, not "
-                "installing")
-    run.out("sha256 matches.")
+        pkgcache.rm_f(file, sig)
+        files.done()
+        run.io.die(f"sha256 of the download is {got}, Omarchy's repo database lists {sha}; removed the file, not "
+                   "installing")
+    run.io.out("sha256 matches.")
     # Before sudo, so a bad file never asks for a password; the staged copy
     # is checked again.
-    v = package_signature(sig, file, env.pacman_gpg_dir)
+    v = package_signature(sig, file, run.env.pacman_gpg_dir)
     if not v.ok:
-        _rm(file, sig)
-        run.started = False
-        run.die(f"the signature of {name} did not verify ({v.error}). Removed the download, not installing")
-    run.out(f"Signature: good, by {v.signer}")
-    line = run.package_line(file)
+        pkgcache.rm_f(file, sig)
+        files.done()
+        run.io.die(f"the signature of {name} did not verify ({v.error}). Removed the download, not installing")
+    run.io.out(f"Signature: good, by {v.signer}")
+    line = pkgcache.package_line(file)
     if line is None:
-        run.die(f"cannot read {file}")
+        run.io.die(f"cannot read {file}")
     if line != expect:
-        run.die(f"the package is '{line}', and Omarchy's repo database names '{expect}'; not installing")
-    msg = run.guard_version(version)
+        run.io.die(f"the package is '{line}', and Omarchy's repo database names '{expect}'; not installing")
+    msg = run.now.why_not(version)
     if msg:
         # omarchy update may have installed the same package meanwhile.
-        have = run.installed_now()
-        if not run.switch and run.panel_reached(have):
-            _rm(file, sig)
-            run.started = False
-            run.already_installed(have)
-        run.refuse(f"Omarchy's repo package: {msg}; not installing")
+        have = run.now.version()
+        if not run.req.switch and run.now.panel_reached(have):
+            pkgcache.rm_f(file, sig)
+            files.done()
+            raise AlreadyInstalled(have)
+        run.io.refuse(f"Omarchy's repo package: {msg}; not installing")
     staging.require_root_owners(run, file, line, f"the download stays in {file}")
-    run.out(f"Package file: {file} ({line})")
-    run.show_switch(file)
-    run.pacman_hint = ("if pacman stopped on a dependency, run omarchy update: it updates the rest of the system with "
-                       "Omarchy's repo")
-    staging.stage_and_install(run, file, line, "sha256", sha, sig)
-    run.sudo_forget()
-    run.pacman_hint = ""
-    now = run.installed_package(pkg)
+    run.io.out(f"Package file: {file} ({line})")
+    switch.show(run, file)
+    staging.stage_and_install(run, file, line, "sha256", sha, sig,
+                              hint="if pacman stopped on a dependency, run omarchy update: it updates the rest of "
+                                   "the system with Omarchy's repo")
+    run.sudo.forget()
+    now = run.now.package(pkg)
     if now is None:
-        run.die(f"pacman -Q {pkg} finds nothing after the install")
+        run.io.die(f"pacman -Q {pkg} finds nothing after the install")
     if now != expect:
-        run.die(f"pacman -Q says '{now}', expected '{expect}'")
-    run.out(f"Installed {now}.")
-    run.clean_after_install(file, sig)
-    run.started = False
-    run.target_version = version
+        run.io.die(f"pacman -Q says '{now}', expected '{expect}'")
+    run.io.out(f"Installed {now}.")
+    pkgcache.clean_after_install(run.io, file, sig)
 
 
 def _digest(path):
     try:
-        return staging.file_digest("sha256", path)
+        return pkgcache.file_digest("sha256", path)
     except OSError:
         return ""
-
-
-def _rm(*paths):
-    staging.rm_f(*paths)
