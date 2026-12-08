@@ -1,0 +1,80 @@
+"""omabump.settings and omabump.apps: shell.json's settings, pins.json and
+the app table."""
+
+import json
+import os
+import tempfile
+import unittest
+
+from omabump import apps, settings
+
+
+class Scratch(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.lines = []
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def put(self, name, value):
+        path = os.path.join(self.dir.name, name)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(value if isinstance(value, str) else json.dumps(value))
+        return path
+
+
+class Quiet(Scratch):
+    def test_entry_from_the_bar_layout(self):
+        path = self.put("shell.json", {"bar": {"layout": {"right": [
+            {"id": "io.github.vladkarok.omabump", "mutedApps": ["b-app", "a-app", "Bad Id"],
+             "skippedVersions": {"c-app": "1.0", "d-app": "bad version"}, "notify": " FALSE ", "showCli": True}]}}})
+        s = settings.load_quiet(path, self.lines.append)
+        self.assertEqual(s.muted, ["a-app", "b-app"])
+        self.assertEqual(s.skipped, {"c-app": "1.0"})
+        self.assertEqual((s.notify, s.show_cli, s.build_ahead), ("false", "true", ""))
+        self.assertEqual(self.lines, ['ignoring muted id "Bad Id"', 'ignoring skipped entry "d-app=bad version"'])
+
+    def test_not_json(self):
+        path = self.put("shell.json", "{")
+        s = settings.load_quiet(path, self.lines.append)
+        self.assertEqual(s.muted, [])
+        self.assertEqual(self.lines, [f"ignoring {path}: not JSON"])
+
+
+class Pins(Scratch):
+    def test_shipped_pin(self):
+        shipped = self.put("pins.json", {"omarchyPkgs": {"commit": "a" * 40, "ref": "refs/heads/master"}})
+        p = settings.load_pins(shipped, os.path.join(self.dir.name, "none.json"), self.lines.append)
+        self.assertEqual((p.base, p.follow, p.error), ("a" * 40, False, ""))
+
+    def test_user_follow(self):
+        shipped = self.put("pins.json", {"omarchyPkgs": {"commit": "a" * 40}})
+        user = self.put("user.json", {"omarchyPkgs": {"follow": "master"}})
+        p = settings.load_pins(shipped, user, self.lines.append)
+        self.assertTrue(p.follow)
+
+    def test_user_file_not_an_object(self):
+        shipped = self.put("pins.json", {"omarchyPkgs": {"commit": "a" * 40}})
+        user = self.put("user.json", "[1]")
+        settings.load_pins(shipped, user, self.lines.append)
+        self.assertEqual(self.lines, [f"ignoring {user}: not a JSON object"])
+
+
+class Table(Scratch):
+    def test_user_entries_merge_by_pkg(self):
+        shipped = self.put("apps.json", [{"pkg": "a-app", "label": "A", "source": "repo"},
+                                         {"pkg": "b-app", "label": "B", "source": "repo"}])
+        user = self.put("user.json", [{"pkg": "a-app", "label": "Mine"}, {"pkg": "b-app", "disabled": True},
+                                      {"pkg": "c-app", "source": "nope"}])
+        table = apps.apps_table(shipped, user, self.lines.append)
+        self.assertEqual([(a["pkg"], a.get("label")) for a in table], [("a-app", "Mine")])
+        self.assertEqual(len(self.lines), 1)
+        self.assertIn('"c-app"', self.lines[0])
+
+    def test_routes(self):
+        self.assertTrue(apps.route("repo", "newest", "repo"))
+        self.assertFalse(apps.route("nope", "newest", "repo"))
+        self.assertEqual(apps.route_section({"source": "mise"}), "cli")
+        self.assertEqual(apps.route_section({"source": "repo", "section": "cli"}), "cli")
+        self.assertEqual(apps.route_rank({"source": "self"}), 2)
