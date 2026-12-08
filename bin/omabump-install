@@ -69,14 +69,16 @@ source "$here/omabump-common"
 
 # pacman -U reads the package from a root-owned copy in a directory of the
 # run's own under staging_dir, which must be owned by staging_owner, root
-# (stage_and_install), a running pacman holds pacman_lock (in pacman-conf's
-# DBPath: pacman_paths, called where it is needed), and bin_dir is where
-# drop_orphan_link looks. omabump-common sets them, whatever the
+# (stage_and_install), a running pacman holds pacman_lock, and bin_dir is
+# where drop_orphan_link looks. omabump-common sets them, whatever the
 # environment says, and a run reads the plugin's paths.json, when it has
 # one, before anything else (paths_load, in install_setup): no environment
-# variable moves them. Only the tests, which source this file (see the
-# end), set their own afterwards, in a plugin copy with no paths.json (a
-# run's paths_load would apply one over them).
+# variable moves them. pacman_lock and pacman_local_dir, unless paths.json
+# names them, are in the DBPath the pacman-conf on PATH names, as pacman
+# finds its own (pacman_paths, called where they are needed). Only the
+# tests, which source this file (see the end), set their own afterwards,
+# in a plugin copy with no paths.json (a run's paths_load would apply one
+# over them).
 # A run directory's name, and a staged package file's: letters, digits and
 # what pacman file names hold (an epoch's colon included), nothing a shell
 # reads.

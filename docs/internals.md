@@ -465,7 +465,7 @@ When the limit runs out, GitHub answers 403 or 429 until the hour is over. Omabu
 How your own `~/.config/omarchy/omabump/apps.json` is merged over the shipped one, with an example, is in the README's [Adding an app](../README.md#adding-an-app). An entry larger than 64 KiB, after the merge, is dropped with a line on stderr. The fields:
 
 - `pkg`: the package name in Omarchy's repo (also the omarchy-pkgs recipe's name), or the package name the vendor's package installs as. Any unique id for mise entries (`mise:<name>`).
-- `source`: `repo`, `vendor-pkg`, `mise` or `indicator`; an entry with any other source (`self` is Omabump's own row) is dropped. That includes `omarchy`, the source of 0.1.19 and before: such an entry is dropped with a line on stderr like any other; give it `"source": "repo"` and `"build": true`.
+- `source`: `repo`, `vendor-pkg`, `mise` or `indicator`; an entry with any other source (`self` is Omabump's own row) is dropped. That includes `omarchy`, the source of 0.1.19 and before: such an entry is dropped with a line on stderr like any other, a shipped app your entry overrides with it included; give it `"source": "repo"` and `"build": true`.
 - `build` (optional, `repo` entries): `true` lets Build now build the entry's recipe in omarchy-pkgs. It must be a boolean: any other value drops the entry with a line on stderr. Without it the row is never buildable, and its note says `Not in Omarchy's repo yet`.
 - `installed` (optional): package names to look for with `pacman -Q`, default `[pkg]`.
 - `section` (optional, not for mise): `"cli"` lists a pacman package among the CLI tools, which Show CLI tools hides with the mise rows; `"desktop"` is the default. An entry with any other value is dropped.

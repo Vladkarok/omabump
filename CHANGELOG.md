@@ -15,7 +15,7 @@ Removed
 
 - `omabump-check --no-mise`, the name of `--no-cli` until 0.1.19. It is now a usage error (exit 2); use `--no-cli`.
 - The `showMise` setting, the name of `showCli` until 0.1.19. A `showMise` in `shell.json` no longer counts for Show CLI tools, and the panel no longer moves it to `showCli` on its next settings write; set `showCli` instead.
-- `"source": "omarchy"` in your `apps.json`, the route of 0.1.19 and before, which was read as `repo` with `"build": true`. Such an entry is now dropped with a line on stderr, as any unknown source is; give it `"source": "repo"` and `"build": true`.
+- `"source": "omarchy"` in your `apps.json`, the route of 0.1.19 and before, which was read as `repo` with `"build": true`. Such an entry is now dropped with a line on stderr, as any unknown source is; give it `"source": "repo"` and `"build": true`. This holds for an entry of yours that overrides a shipped app too: with `"source": "omarchy"` in it, that app's row goes from the panel until you change or remove the source.
 - The handling of staged copies 0.3.6 and older recorded directly in `/var/cache/omabump`: Update no longer names such a copy with a command to remove it, and drops the line from the record like any other line that is not a run directory's copy. `sudo rm -rf /var/cache/omabump` (README, Remove) removes one that is left.
 
 ## 0.3.9 (2026-12-08)
