@@ -243,5 +243,54 @@ class PacmanAuth(unittest.TestCase):
         self.assertEqual(self.auth("PACMAN_AUTH=(run0 --background=)"), "run0 --background=")
 
 
+class BuildKeyring(unittest.TestCase):
+    def test_a_keyring_name_taken_is_not_this_runs(self):
+        # Another run's keyring under the same name: refused as not made,
+        # which tells Build now not to remove it on the way out.
+        from omabump.signature import KeyError_, KeyringNotMade, recipe_keyring
+        with tempfile.TemporaryDirectory() as d:
+            home = os.path.join(d, "gnupg.abcdef")
+            os.mkdir(home, 0o700)
+            with open(os.path.join(home, "pubring.kbx"), "w") as f:
+                f.write("theirs")
+            with self.assertRaises(KeyringNotMade) as cm:
+                recipe_keyring(None, "0" * 40, "app", home, [])
+            self.assertIsInstance(cm.exception, KeyError_)
+            self.assertTrue(os.path.exists(os.path.join(home, "pubring.kbx")))
+
+
+class HungUpTerminal(unittest.TestCase):
+    def test_a_line_the_terminal_cannot_take_is_lost_and_the_run_goes_on(self):
+        import errno
+        import sys
+
+        class Dead:
+            def write(self, _):
+                raise OSError(errno.EIO, "Input/output error")
+            flush = write
+
+        saved = sys.stdout, sys.stderr
+        sys.stdout = sys.stderr = Dead()
+        try:
+            Run.out(None, "a", "b")
+            Run.err(None, "c")
+        finally:
+            sys.stdout, sys.stderr = saved
+
+
+class Usage(unittest.TestCase):
+    # bash's ${1:?usage} exits 1 with the shell's own error (DIFFS.md).
+    def test_no_package_after_the_options(self):
+        import contextlib
+        from omabump.install import USAGE, Stop
+        for argv in (["--prepare", "--switch"], [], ["--build", ""]):
+            run = Run.__new__(Run)
+            run.prepare = run.switch = run.build = False
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), self.assertRaises(Stop) as cm:
+                Run.args(run, argv)
+            self.assertEqual((cm.exception.code, err.getvalue()), (2, USAGE + "\n"), argv)
+
+
 if __name__ == "__main__":
     unittest.main()

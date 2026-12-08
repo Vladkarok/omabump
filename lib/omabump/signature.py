@@ -170,6 +170,11 @@ class KeyError_(Exception):
     """Why a recipe's keys cannot make its keyring; the run refuses."""
 
 
+class KeyringNotMade(KeyError_):
+    """The keyring home could not be made, so it is not this run's to remove:
+    a directory of that name may be another run's keyring."""
+
+
 def recipe_fingerprints(text):
     """The fingerprints PKGBUILD text lists in validpgpkeys, upper case,
     from every assignment (= and +=): parsed, never sourced. A mention of
@@ -225,11 +230,11 @@ def recipe_keyring(clone, rev, recipe, home, fprs):
     sync or a hook may have touched), whose one primary key must be that
     fingerprint exactly; and the keyring must end up holding those keys
     and no other. With none it is empty. Raises KeyError_ with why; the
-    caller removes home either way (keyring_drop)."""
+    caller removes home (keyring_drop), unless it is KeyringNotMade."""
     try:
         os.mkdir(home, 0o700)
     except OSError:
-        raise KeyError_(f"could not make the keyring {home}")
+        raise KeyringNotMade(f"could not make the keyring {home}")
     with open(os.path.join(home, "gpg.conf"), "w") as f:
         f.write("no-auto-key-retrieve\nno-auto-key-locate\n")
     for fpr in fprs:

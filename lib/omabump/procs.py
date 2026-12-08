@@ -145,6 +145,14 @@ def run(argv, *, timeout=None, kill_after=10, group=None, env=None, cwd=None, st
     spawned += 1
     entry = (proc, group)
     _running.add(entry)
+    # Both mains run with SIGPIPE at its default, so that a closed stdout
+    # ends them as it ends a shell command. A command that exits (or is
+    # stopped) before it has read all of its input would then kill this
+    # process on the next write, with no message and no cleanup; while the
+    # input goes in, the write gets EPIPE instead.
+    old_pipe = None
+    if proc.stdin is not None:
+        old_pipe = signal.signal(signal.SIGPIPE, signal.SIG_IGN)
     try:
         return _collect(proc, group, timeout, kill_after, stdin, limit)
     except BaseException:
@@ -158,6 +166,8 @@ def run(argv, *, timeout=None, kill_after=10, group=None, env=None, cwd=None, st
                     f.close()
                 except OSError:
                     pass
+        if old_pipe is not None:
+            signal.signal(signal.SIGPIPE, old_pipe)
 
 
 def _collect(proc, group, timeout, kill_after, stdin, limit):
@@ -182,6 +192,18 @@ def _collect(proc, group, timeout, kill_after, stdin, limit):
     deadline = time.monotonic() + timeout if timeout is not None else None
     timed_out = killed = False
     kill_at = None
+
+    def drop_input():
+        # The command was stopped: what it has not read stays unread.
+        nonlocal pending
+        if pending is not None and len(pending):
+            pending = pending[len(pending):]
+            sel.unregister(proc.stdin)
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+
     while sel.get_map():
         # On every pass, not only when the pipes are quiet: a command that
         # keeps printing is stopped on time too, as timeout(1) stops it.
@@ -189,6 +211,7 @@ def _collect(proc, group, timeout, kill_after, stdin, limit):
         if deadline is not None and not timed_out and now >= deadline:
             timed_out = True
             _signal(proc, group, signal.SIGTERM)
+            drop_input()
             kill_at = now + kill_after if kill_after is not None else None
         elif kill_at is not None and now >= kill_at:
             killed = True
@@ -202,6 +225,8 @@ def _collect(proc, group, timeout, kill_after, stdin, limit):
         events = sel.select(wait)
         for key, _ in events:
             if key.data is None:
+                if not len(pending):
+                    continue  # dropped by drop_input in this same pass
                 try:
                     n = os.write(key.fd, pending[:65536])
                 except BlockingIOError:
@@ -226,6 +251,7 @@ def _collect(proc, group, timeout, kill_after, stdin, limit):
                     over = True
                     out.append(chunk)
                     _signal(proc, group, signal.SIGTERM)
+                    drop_input()
                     sel.unregister(key.fileobj)
                     continue
             key.data.append(chunk)

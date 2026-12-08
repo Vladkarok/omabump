@@ -18,7 +18,7 @@ from .feeds import FeedError, feed_version
 from .pkgs import missing_tools, recipe_blocker_text
 from .rules import row_newer, vendor_ahead
 from .settings import load_quiet
-from .signature import KeyError_, keyring_drop, recipe_fingerprints, recipe_keyring
+from .signature import KeyError_, KeyringNotMade, keyring_drop, recipe_fingerprints, recipe_keyring
 from .state import _name
 from .text import pkg_name_ok, term_safe_bytes, upstream_part, version_ok
 from .vercmp import newer
@@ -195,6 +195,8 @@ def build_recipe(run):
     try:
         recipe_keyring(clone, base, pkg, run.build_keyring, fprs)
     except KeyError_ as e:
+        if isinstance(e, KeyringNotMade):
+            run.build_keyring = ""
         run.refuse(str(e) or f"could not make the keyring for the {pkg} recipe; not building")
     if fprs:
         run.out(f"Signed sources are verified with the recipe's own keys only: {' '.join(fprs)}")

@@ -131,18 +131,30 @@ class Run:
 
     # --- what the run says ---------------------------------------------------
 
+    # A line the terminal can no longer take (EIO once it has hung up) is
+    # lost, as bash's echo loses it, and the run goes on: on its way out it
+    # still has records to write and copies to remove.
     def out(self, *lines):
         for line in lines:
-            sys.stdout.write(line + "\n")
+            try:
+                sys.stdout.write(line + "\n")
+            except OSError:
+                pass
 
     def err(self, line):
-        sys.stderr.write(line + "\n")
+        try:
+            sys.stderr.write(line + "\n")
+        except OSError:
+            pass
 
     def write_raw(self, data):
         """Bytes to stdout as they are (made terminal-safe by the caller)."""
-        sys.stdout.flush()
-        sys.stdout.buffer.write(data)
-        sys.stdout.buffer.flush()
+        try:
+            sys.stdout.flush()
+            sys.stdout.buffer.write(data)
+            sys.stdout.buffer.flush()
+        except OSError:
+            pass
 
     def exit(self, code):
         raise Stop(code)
@@ -794,8 +806,11 @@ def main(argv):
     except procs.Signalled as e:
         signum = e.signum
     except Exception:
-        traceback.print_exc()
         rc = 1
+        try:
+            traceback.print_exc()
+        except OSError:
+            pass
     # The run's end is set: a second signal while it winds up does not
     # change it.
     procs.ignore_signals()
@@ -805,7 +820,12 @@ def main(argv):
         # The self route's rollback ends the run with its own status.
         rc, signum = e.code, None
     except Exception:
-        traceback.print_exc()
+        # The terminal may be gone (a HUP): stderr fails too, and the run
+        # must still die of its signal.
+        try:
+            traceback.print_exc()
+        except OSError:
+            pass
     if signum is not None:
         procs.die_of(signum)
     return rc

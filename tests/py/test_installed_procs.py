@@ -2,6 +2,8 @@
 commands run under a deadline."""
 
 import os
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -67,6 +69,30 @@ class Procs(unittest.TestCase):
     def test_limit(self):
         r = procs.run(["sh", "-c", "head -c 100000 /dev/zero"], limit=1000)
         self.assertNotEqual(r.rc, 0)
+
+    def _with_sigpipe(self, body):
+        # As the mains run: SIGPIPE at its default, which kills on EPIPE.
+        lib = os.path.dirname(os.path.dirname(os.path.abspath(procs.__file__)))
+        code = ("import signal, sys\n"
+                f"sys.path.insert(0, {lib!r})\n"
+                "signal.signal(signal.SIGPIPE, signal.SIG_DFL)\n"
+                "from omabump import procs\n" + body +
+                "print(r.rc, signal.getsignal(signal.SIGPIPE) == signal.SIG_DFL)\n")
+        p = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, timeout=60,
+                           stdin=subprocess.DEVNULL)
+        return p.returncode, p.stdout.decode().split()
+
+    def test_input_unread_by_a_command_that_exits(self):
+        rc, out = self._with_sigpipe('r = procs.run(["sh", "-c", "head -c 1 >/dev/null; exit 3"], stdin=b"x" * 4000000)\n')
+        self.assertEqual((rc, out), (0, ["3", "True"]))
+
+    def test_input_unread_by_a_command_stopped_at_its_limit(self):
+        rc, out = self._with_sigpipe(
+            'r = procs.run(["sh", "-c", "head -c 1 >/dev/null; head -c 100000 /dev/zero; sleep 5"],'
+            ' stdin=b"x" * 4000000, limit=1000, timeout=20)\n')
+        self.assertEqual(rc, 0)
+        self.assertNotEqual(out[0], "0")
+        self.assertEqual(out[1], "True")
 
     def test_missing_command(self):
         r = procs.run(["omabump-no-such-command"], timeout=5)
