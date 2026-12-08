@@ -11,6 +11,10 @@ Fixed
 - `tests/verify-review`: Neon standing in for a refused Codex overwrote Codex's log, and `VERIFY_REVIEWER=both` ran only Neon when the filter refused Codex. Each reviewer now has its own findings and log file, and `both` runs both and fails when either did not review.
 - A vendor package refused for its file name (a URL with `%2B` in it) left the feed's scratch copy, `~/.cache/omabump/.feed.XXXXXX`, behind.
 
+Removed
+
+- `omabump-check --no-mise`, the name of `--no-cli` until 0.1.19. It is now a usage error (exit 2); use `--no-cli`.
+
 ## 0.3.9 (2026-12-08)
 
 Fixed

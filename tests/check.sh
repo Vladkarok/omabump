@@ -413,7 +413,7 @@ run_settings ', "showMise": "false"'
 check_run; rc=$?
 same "a run: exit 0, runError empty, nothing left checking" '0||false|0' \
   "$rc|$(run_status '"\(.runError)|\(.checking)|\([.apps[] | select(.checking == true)] | length)"')"
-same "a run with no --no-mise flag honours showMise false in shell.json: mise never runs" '' "$(cat "$run_dir/mise.log")"
+same "a run with no --no-cli flag honours showMise false in shell.json: mise never runs" '' "$(cat "$run_dir/mise.log")"
 same "a run leaves no scratch files" '' "$(leftovers)"
 check "a run keeps its lock file: the leftover sweep spares it" test -e "$run_state/.check.lock"
 run_settings ''
@@ -421,8 +421,8 @@ check_run
 same "without the setting the mise rows are checked, mise's settings read first, the inventory offline" \
   'settings ls --all --json|MISE_OFFLINE=1 ls --json' "$(head -2 "$run_dir/mise.log" | paste -sd'|')"
 run_settings ', "showMise": true'
-check_run --no-mise
-same "--no-mise wins over showMise true" '' "$(cat "$run_dir/mise.log")"
+check_run --no-cli
+same "--no-cli wins over showMise true" '' "$(cat "$run_dir/mise.log")"
 
 # TERM while a command under its own timeout runs (mise here; git, curl
 # feeds go the same way): the trap must not wait for it.
@@ -825,8 +825,8 @@ jq '.apps |= map(if .pkg | IN("loc-a", "mise:t", "self:omabump") then .icon = "a
   | .apps += [.apps[0] + {pkg: "loc-off", label: "Loc Off", icon: "assets/off.svg", iconLight: "assets/off-light.svg"}]' \
   "$run_dir/fixture.json" >"$run_state/status.json"
 loc_same
-local_run --no-mise; rc=$?
-same "--local: a mark apps.json dropped goes, a mise row's under --no-mise too" "0||||" \
+local_run --no-cli; rc=$?
+same "--local: a mark apps.json dropped goes, a mise row's under --no-cli too" "0||||" \
   "$rc|$(loc_row loc-a '"\(.icon)|\(.iconLight)"')|$(loc_row mise:t '"\(.icon)|\(.iconLight)"')"
 same "--local: Omabump's own row and a row outside the table keep their marks" \
   "assets/old.svg|assets/old-light.svg|assets/off.svg|assets/off-light.svg" \
@@ -888,8 +888,8 @@ same "--local: a mise version with a line break: its first line, no stray row" "
   "$rc|$(run_status '.apps | tojson' | md5sum)"
 loc_status
 loc_tools u=2.1 npm:k=1.6
-local_run --no-mise; rc=$?
-same "--local --no-mise: the mise rows stay as they were, and mise is never asked" \
+local_run --no-cli; rc=$?
+same "--local --no-cli: the mise rows stay as they were, and mise is never asked" \
   "0|$(jq -c '[.apps[] | select(.source == "mise")]' "$run_dir/fixture.json")|" \
   "$rc|$(run_status '[.apps[] | select(.source == "mise")] | tojson')|$(cat "$run_dir/mise.log")"
 
@@ -1329,8 +1329,8 @@ run_settings ''
 ai_run
 same "an entry's section is its row's, whatever its route, and the CLI rows come after the desktop ones" 'repo|cli|true' \
   "$(ai_row '"\(.source)|\(.section)"')|$(run_status '[.apps[] | select(.section != "plugin") | .pkg] | last == "t3code-bin"')"
-ai_run --no-mise
-same "--no-mise leaves a CLI row of any route out of the check" '' "$(ai_row .pkg)"
+ai_run --no-cli
+same "--no-cli leaves a CLI row of any route out of the check" '' "$(ai_row .pkg)"
 run_settings ', "showMise": "false"'
 ai_run
 same "and so does Show CLI tools turned off" '' "$(ai_row .pkg)"

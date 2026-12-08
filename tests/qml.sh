@@ -168,7 +168,7 @@ PACMAN
   # tests/model.test.mjs's checkCommand). The widget's own wait
   # (Model.lockWaitSec) lasts as long as the checker's, and both outlast a
   # check: its deadline and the KILL after it.
-  rc=$(proto_flock "$check_script" --no-notify --no-mise --wait)
+  rc=$(proto_flock "$check_script" --no-notify --no-cli --wait)
   same "--wait, the lock held past its wait: exits Model.lockBusyExit" "$busy_exit" "$rc"
   same "Model.lockWaitSec is as long as the checker's --wait" "$lock_wait" "$(flock_waits 9)"
   check "and a check under Model.checkCommand's deadline ends before that wait gives up" \
