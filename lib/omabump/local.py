@@ -17,8 +17,7 @@ from .text import clean_text
 
 
 def _t(v):
-    """A field as the bash reads it back: `.x // "" | tostring`, its first
-    line."""
+    """A field as text: `.x // "" | tostring`, its first line."""
     return jqlike.tostring(v if jqlike.truthy(v) else "").split("\n", 1)[0]
 
 

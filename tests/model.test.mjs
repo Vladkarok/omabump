@@ -135,7 +135,7 @@ test("skippedVersions: a list or a string is nothing", () => {
 
 const update = row({ pkg: "claude-desktop", label: "Claude", installed: "1.0.0-1", latest: "1.1.0", updateAvailable: true })
 // A row with a newer version and the link to its release notes, as
-// release_notes_url in bin/omabump-common writes it.
+// release_notes_url in lib/omabump/feeds.py writes it.
 const noted = row({ pkg: "crush-bin", label: "Crush", installed: "0.104.0-1", latest: "0.105.0", updateAvailable: true,
   releaseNotes: "https://github.com/charmbracelet/crush/releases/tag/v0.105.0", releaseNotesVersion: "0.105.0" })
 const miseUpdate = row({ pkg: "mise:claude", label: "Claude Code", source: "mise", installed: "2.0.0", latest: "2.0.1", versionFrom: "mise", updateAvailable: true })

@@ -264,8 +264,8 @@ class Checker:
             if os.path.getsize(env.attempt_file) > 0:
                 with open(env.attempt_file, "rb") as f:
                     line = f.read().decode("utf-8", "surrogateescape")
-                from .text import bash_read
-                attempt_s, attempt_retry = bash_read(line, 2)
+                from .text import read_fields
+                attempt_s, attempt_retry = read_fields(line, 2)
         except OSError:
             pass
         if not (re.fullmatch(r"[0-9]{1,12}", attempt_s) and re.fullmatch(r"[01]", attempt_retry)

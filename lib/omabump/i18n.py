@@ -1,6 +1,5 @@
-"""Notes as parts and notifications in the user's language (the text in
-the user's language section of omabump-common: say, part, parts_cat,
-say_parts)."""
+"""Notes as parts and notifications in the user's language: say, part,
+parts_cat and say_parts."""
 
 import os
 import re

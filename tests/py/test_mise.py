@@ -1,4 +1,4 @@
-"""omabump.mise: mise's answers read as omabump-common reads them."""
+"""omabump.mise: how mise's answers are read."""
 
 import unittest
 

@@ -22,7 +22,7 @@ Item {
   property bool settingsReady: false
 
   readonly property string home: Quickshell.env("HOME") || ""
-  // state_dir in bin/omabump-common.
+  // Env.state_dir in lib/omabump/env.py.
   readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || home + "/.local/state")
     + "/omarchy/plugins/io.github.vladkarok.omabump"
   readonly property string statusPath: stateDir + "/status.json"

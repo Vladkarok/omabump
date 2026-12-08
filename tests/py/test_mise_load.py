@@ -28,7 +28,7 @@ INVENTORY = ('{"a":[{"version":"1.0","installed":true,"active":true}],'
 
 
 class StubMise(mise.Mise):
-    """mise answering as the bash suite's stub: a and b on aqua (b only
+    """mise answering as a stub: a and b on aqua (b only
     inactive), c through asdf, d not installed, e on http. Knobs: fail_ls,
     fail_backend, no_ubi, bad_backend, fail_outdated, fail_bump,
     fail_silent, fail_fetch."""

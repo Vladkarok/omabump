@@ -1,5 +1,5 @@
 """Where things are: the plugin, its state and cache, the user's files,
-and the root paths of paths.json (omabump-common's root paths section)."""
+and the root paths of paths.json (docs/sudo-surface.md)."""
 
 import os
 import stat
@@ -18,8 +18,8 @@ def _env(name, default):
 
 
 class Env:
-    """The paths one run works with, from the environment as the bash
-    scripts read it, and the plugin directory this package sits in."""
+    """The paths one run works with, from the environment (HOME and the
+    XDG directories), and the plugin directory this package sits in."""
 
     def __init__(self, plugin_dir=None):
         if plugin_dir is None:

@@ -1,4 +1,4 @@
-"""omabump.text: the names, versions and text rules of omabump-common."""
+"""omabump.text: the rules names, versions and text are held to."""
 
 import unittest
 
@@ -45,8 +45,8 @@ class Text(unittest.TestCase):
         self.assertEqual(text.clean_text("a\x1b[31m<b>&\x7f\n"), "a[31m‹b›＆")
 
     def test_bash_read(self):
-        self.assertEqual(text.bash_read("  mise  ct-tool 1.0 extra \nnext", 3), ["mise", "ct-tool", "1.0 extra"])
-        self.assertEqual(text.bash_read("one", 3), ["one", "", ""])
+        self.assertEqual(text.read_fields("  mise  ct-tool 1.0 extra \nnext", 3), ["mise", "ct-tool", "1.0 extra"])
+        self.assertEqual(text.read_fields("one", 3), ["one", "", ""])
 
     def test_upper_first(self):
         self.assertEqual(text.upper_first("pinned to 1"), "Pinned to 1")

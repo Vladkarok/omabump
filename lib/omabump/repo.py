@@ -75,8 +75,8 @@ def db_entries(text, arch):
     flush()
     taken = []
     for name, version, file, sum_ in out:
-        # The bash reads each line with IFS=tab: a field holding a tab
-        # splits there, and entry_ok refuses what that leaves.
+        # A field holding a tab splits there, as the database's own
+        # tab-separated lines do, and entry_ok refuses what that leaves.
         fields = [f for f in "\t".join((name, version, file, sum_)).split("\t") if f != ""]
         if len(fields) < 4:
             fields += [""] * (4 - len(fields))

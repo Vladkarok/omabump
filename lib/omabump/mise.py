@@ -1,9 +1,9 @@
 """mise: the inventory (mise ls), the tools on the backends Omabump asks
-about, and mise outdated (mise_load, mise_row in omabump-common).
+about, and mise outdated (Mise.load), and a mise row (Mise.row).
 
 Every call runs in $HOME with asdf, vfox and every installed plugin
 disabled as backends, no release-age cooldown, and mise's versions host
-and install counter off, as omabump-common's mise_run runs it.
+and install counter off (Mise.run).
 """
 
 import os

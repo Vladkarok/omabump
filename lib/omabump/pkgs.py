@@ -1,6 +1,6 @@
 """The tools a route needs, the omarchy-pkgs clone (its lock, its fetch and
 the recipes read from it with git show), and the release-age hold
-(seen_since, build_hold_*), as omabump-common has them."""
+(seen_since, build_hold_*)."""
 
 import fcntl
 import os
@@ -120,7 +120,7 @@ class Clone:
 
     def take_lock(self, wait=0.0):
         """The clone's lock, waiting up to wait seconds for it. A lock that
-        cannot be opened reads as busy, as bash's failed `exec 8>` makes
+        cannot be opened reads as busy, as a failed `exec 8>` makes
         its flock fail."""
         try:
             os.makedirs(self.env.cache_dir, exist_ok=True)
@@ -287,8 +287,8 @@ class Clone:
 
 def jqlike_read2(line):
     """`read -r key value` with the default IFS."""
-    from .text import bash_read
-    return bash_read(line, 2)
+    from .text import read_fields
+    return read_fields(line, 2)
 
 
 def jq_e(text, test):

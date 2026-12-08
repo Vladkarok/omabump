@@ -1,6 +1,5 @@
-"""status.json and the other state files (the status.json section of
-omabump-common): status_load, status_row, row_order, check_failed,
-run_recent, the two writers, and save_json."""
+"""status.json and the other state files: status_load, status_row,
+row_order, check_failed, run_recent, the two writers, and save_json."""
 
 import os
 import re

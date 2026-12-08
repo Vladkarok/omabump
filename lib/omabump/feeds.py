@@ -1,7 +1,7 @@
 """Version feeds (feed_version) and release notes links
 (release_notes_url).
 
-Every download is curl's, as bin/omabump-common's fetch runs it: HTTPS
+Every download is curl's (Net.fetch): HTTPS
 only, redirects included, a connect and a total time limit and a size
 limit. Feeds are data: nothing fetched is run. A command feed is the
 user's own code, accepted only from the user's apps.json.
@@ -22,8 +22,8 @@ _REPO = re.compile(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+")
 
 
 class FeedError(Exception):
-    """A feed that gave no version; the message is what the bash feed
-    printed on stderr (one or more lines)."""
+    """A feed that gave no version; the message says why (one or more
+    lines)."""
 
 
 class Net:
@@ -46,8 +46,7 @@ class Net:
         return procs.run(argv, group=False, capture_err=False, stdout_file=stdout_file)
 
     def get(self, url):
-        """fetch -fsSL url: (rc, body as bash holds it: trailing newlines
-        dropped)."""
+        """fetch -fsSL url: (rc, body with its trailing newlines dropped)."""
         r = self.fetch(["-fsSL", url])
         return r.rc, jqlike.subst(r.text)
 
@@ -191,9 +190,8 @@ def apt_newest(index, want):
 
 def regex_first(pattern, body):
     """regex_first: the first capture group of a Python regex over the page
-    (and over it with \\" read as "). None where the bash one's python
-    fails (a bad pattern, or a match of a pattern without a group); "" for
-    no match."""
+    (and over it with \\" read as "). None for a bad pattern, or a match
+    of a pattern without a group; "" for no match."""
     try:
         rx = re.compile(pattern)
         for text in (body, body.replace('\\"', '"')):

@@ -1,12 +1,12 @@
 """JSON as jq reads and writes it.
 
-The bash checker reads and writes every JSON file through jq 1.8, and some
-of what it writes depends on jq's own rules: a number keeps the text of its
-literal (1.10 stays 1.10, 1e2 is 1E+2, as decNumber writes it), a string
-escapes DEL and the C0 controls as \\u00XX, `jq -r` prints a string raw and
-anything else as indented JSON, `jq -s` reads every document of a file. These
-helpers keep those rules, so that a file the Python checker writes compares
-equal, value for value, with the bash one's.
+The state files (status.json, notified.json, seen.json) and the panel's
+reads of them follow jq 1.8's rules, which the checker had when it was a
+bash script: a number keeps the text of its literal (1.10 stays 1.10, 1e2
+is 1E+2, as decNumber writes it), a string escapes DEL and the C0 controls
+as \\u00XX, `jq -r` prints a string raw and anything else as indented JSON,
+`jq -s` reads every document of a file. These helpers keep those rules, so
+a file reads and writes the same from one release to the next.
 
 A number is read as a Decimal, whatever its literal: Decimal's string is
 decNumber's (the General Decimal Arithmetic spec), which is what jq prints.

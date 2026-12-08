@@ -272,7 +272,6 @@ class HungUpTerminal(unittest.TestCase):
 
 
 class Usage(unittest.TestCase):
-    # The bash installer's ${1:?usage} exited 1 with the shell's own error.
     def test_no_package_after_the_options(self):
         import contextlib
         from omabump.install import USAGE, Stop

@@ -1,9 +1,7 @@
-"""Names, versions and text, by the rules bin/omabump-common holds them to.
-
-Each function here is one of omabump-common's tests (pkg_name_ok,
-version_ok, clean_text, ...), with the same answer. bash runs them in the
-C.UTF-8 locale, so a character class means its ASCII letters and a length
-counts characters.
+"""Names, versions and text, and the rules they are held to (pkg_name_ok,
+version_ok, clean_text, ...). A character class means its ASCII letters,
+as in the C.UTF-8 locale the outside programs run in, and a length counts
+characters.
 """
 
 import re
@@ -175,14 +173,7 @@ def notes_ok(v):
     return isinstance(v, str) and notes_url_ok(v.replace("{version}", "0"))
 
 
-def bash_split(line):
-    """`read -r a b c` with the default IFS: fields split on runs of
-    blanks, the last one the rest with its outer blanks gone. As a list of
-    every word; callers take what they need with bash_read."""
-    return line.split()
-
-
-def bash_read(line, n):
+def read_fields(line, n):
     """`read -r v1 .. vn <<<line` with the default IFS: the first line,
     the first n-1 words, then the rest of it."""
     line = line.split("\n", 1)[0]
