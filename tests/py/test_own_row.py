@@ -6,11 +6,12 @@ self_git). tests/run.sh's Omabump's own row group."""
 import json
 import os
 import shutil
+import signal
 import types
 import unittest
 from unittest import mock
 
-from omabump import apps, env as envmod, feeds, installed, pkgs, route_self
+from omabump import apps, env as envmod, feeds, installed, pkgs, procs, route_self
 from unit_helpers import ROOT, Scratch, ServedNet, git_env, quiet_stderr, tgit
 
 REPO = "vladkarok/omabump"
@@ -278,6 +279,46 @@ class SelfGit(unittest.TestCase):
         self.assertEqual((kw["timeout"], kw["kill_after"]), (120, 10))
         for k, v in (("GIT_NO_REPLACE_OBJECTS", "1"), ("GIT_ALLOW_PROTOCOL", "https"), ("GIT_TERMINAL_PROMPT", "0")):
             self.assertEqual(kw["env"][k], v)
+
+
+class Rollback(unittest.TestCase):
+    """self_undo with a signal sent by the installer to itself between the
+    reset and git clean, no command running: the bash test's own kill,
+    which no contract case can time (their stop fires as git clean's stub
+    starts, install/self-int-clean and self-hup-clean)."""
+
+    def setUp(self):
+        saved = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+        self.addCleanup(lambda: [signal.signal(s, h) for s, h in saved.items()])
+
+    def undo(self, sig):
+        calls, said = [], []
+
+        def held(run, *args):
+            calls.append(args[0])
+            if args[0] == "reset":
+                os.kill(os.getpid(), sig)
+            return 0
+
+        class Died(Exception):
+            pass
+
+        def die(msg):
+            said.append(msg)
+            raise Died
+        run = types.SimpleNamespace(env=types.SimpleNamespace(plugin_dir="/p"), self_before="a" * 40, die=die)
+        procs.stop_on_signals()
+        with mock.patch.object(route_self, "_held_git", held), self.assertRaises(Died):
+            route_self.self_undo(run, "the new version failed validation")
+        return calls, said
+
+    def test_a_signal_between_the_reset_and_git_clean_waits_for_both(self):
+        for sig in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+            with self.subTest(sig=sig.name):
+                calls, said = self.undo(sig)
+                self.assertEqual(calls, ["reset", "clean"])
+                self.assertEqual(said, ["the new version failed validation; rolled back to aaaaaaaaaaaa, "
+                                        "the old version is still installed"])
 
 
 if __name__ == "__main__":
