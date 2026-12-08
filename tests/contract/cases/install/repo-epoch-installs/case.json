@@ -1,0 +1,99 @@
+{
+  "about": "an epoch's file: its colon percent-encoded in the URL of the package and its signature, staged by its own name; a kept package older than a week goes after a success, a recent one stays",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "ct-repo"
+    ],
+    "stdin": "y\n"
+  },
+  "world": {
+    "settings": {
+      "showCli": false
+    },
+    "apps": [
+      {
+        "pkg": "ct-repo",
+        "label": "CT Repo",
+        "source": "repo",
+        "installed": [
+          "ct-repo",
+          "ct-repo-bin"
+        ]
+      }
+    ],
+    "installed": {
+      "ct-repo": "1:1.0-1"
+    },
+    "packages": {
+      "ct-repo-e": {
+        "pkginfo": {
+          "pkgname": "ct-repo",
+          "pkgver": "1:2.0-1"
+        }
+      }
+    },
+    "repo": {
+      "server": "https://pkgs.example/edge/x86_64",
+      "packages": [
+        {
+          "name": "ct-repo",
+          "version": "1:2.0-1",
+          "package": "ct-repo-e"
+        }
+      ]
+    },
+    "files": {
+      "$CACHE/packages/old-1.0-1-x86_64.pkg.tar.zst": {
+        "text": "",
+        "mtimeDaysAgo": 9
+      },
+      "$CACHE/packages/kept-1.0-1-x86_64.pkg.tar.zst": {
+        "text": "",
+        "mtimeDaysAgo": 2
+      }
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {
+        "contains": "Removed 1 package file(s) older than a week from"
+      },
+      {
+        "lastLine": "Restart CT Repo to use 1:2.0-1."
+      }
+    ],
+    "calls": [
+      {
+        "has": "curl * https://pkgs.example/edge/x86_64/ct-repo-1%3A2.0-1-x86_64.pkg.tar.zst"
+      },
+      {
+        "has": "curl * https://pkgs.example/edge/x86_64/ct-repo-1%3A2.0-1-x86_64.pkg.tar.zst.sig"
+      },
+      {
+        "has": "sudo pacman -U -- $STAGING/run.<RUN>/ct-repo-1:2.0-1-x86_64.pkg.tar.zst"
+      }
+    ],
+    "files": [
+      {
+        "path": "$ROOT/world/installed",
+        "lines": [
+          "ct-repo 1:2.0-1"
+        ]
+      },
+      {
+        "path": "$CACHE/packages/old-1.0-1-x86_64.pkg.tar.zst",
+        "exists": false
+      },
+      {
+        "path": "$CACHE/packages/kept-1.0-1-x86_64.pkg.tar.zst",
+        "exists": true
+      },
+      {
+        "path": "$STAGING",
+        "entries": []
+      }
+    ]
+  }
+}

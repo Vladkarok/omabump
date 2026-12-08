@@ -1,0 +1,91 @@
+{
+  "about": "Build now while the repo answers without the package: the window Build now is for, the recipe built and installed",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "--build",
+      "ct-repo"
+    ],
+    "stdin": "y\n"
+  },
+  "world": {
+    "settings": {
+      "showCli": false,
+      "buildAhead": true
+    },
+    "apps": [
+      {
+        "pkg": "ct-repo",
+        "label": "CT Repo",
+        "source": "repo",
+        "installed": [
+          "ct-repo",
+          "ct-repo-bin"
+        ],
+        "build": true
+      }
+    ],
+    "installed": {
+      "ct-repo": "1.0.0-1"
+    },
+    "repo": {
+      "server": "https://pkgs.example/edge/x86_64",
+      "packages": [
+        {
+          "name": "other-pkg",
+          "version": "2.0.0-1",
+          "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+        }
+      ]
+    },
+    "status": {
+      "schemaVersion": 1,
+      "apps": [
+        {
+          "pkg": "ct-repo",
+          "installed": "1.0.0-1",
+          "latest": "2.0.0",
+          "installable": true,
+          "updateAvailable": true,
+          "vendorVersion": "2.0.0"
+        }
+      ]
+    },
+    "realGit": true,
+    "gitRepos": {
+      "$CACHE/omarchy-pkgs": {
+        "origin": "https://github.com/omacom/omarchy-pkgs.git",
+        "pin": true,
+        "files": {
+          "bin/sync-upstream": {
+            "text": "#!/bin/bash\n# Moves the recipe to the release 2.0.0.\nsed -i \"s/^pkgver=.*/pkgver=2.0.0/\" \"pkgbuilds/$1/PKGBUILD\"\n",
+            "mode": "0755"
+          },
+          "pkgbuilds/ct-repo/.omarchy/package.json": "{\"upstream\": {\"type\": \"github\"}}\n",
+          "pkgbuilds/ct-repo/PKGBUILD": "pkgname=ct-repo\npkgver=1.0.0\npkgrel=1\narch=(x86_64)\n"
+        }
+      }
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {
+        "lastLine": "Restart CT Repo to use 2.0.0-1."
+      }
+    ],
+    "calls": [
+      {
+        "has": "makepkg * -sfC*"
+      }
+    ],
+    "files": [
+      {
+        "path": "$ROOT/world/installed",
+        "lines": [
+          "ct-repo 2.0.0-1"
+        ]
+      }
+    ]
+  }
+}

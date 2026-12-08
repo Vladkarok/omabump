@@ -1,0 +1,86 @@
+{
+  "about": "Update of a row installed under another name, the repo's package declaring the conflict: pacman replaces the old package",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "ct-repo"
+    ],
+    "stdin": "y\n"
+  },
+  "world": {
+    "settings": {
+      "showCli": false
+    },
+    "apps": [
+      {
+        "pkg": "ct-repo",
+        "label": "CT Repo",
+        "source": "repo",
+        "installed": [
+          "ct-repo",
+          "ct-repo-bin"
+        ]
+      }
+    ],
+    "installed": {
+      "ct-repo-bin": "1.0.0-1"
+    },
+    "packages": {
+      "ct-repo-2": {
+        "pkginfo": {
+          "pkgname": "ct-repo",
+          "pkgver": "2.0.0-1",
+          "conflict": [
+            "ct-repo-bin"
+          ]
+        }
+      }
+    },
+    "repo": {
+      "server": "https://pkgs.example/edge/x86_64",
+      "packages": [
+        {
+          "name": "ct-repo",
+          "version": "2.0.0-1",
+          "package": "ct-repo-2"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {
+        "contains": "pacman will ask to remove ct-repo-bin for ct-repo (declared conflict); answer y to switch.\n"
+      },
+      {
+        "lastLine": "Restart CT Repo to use 2.0.0-1."
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^sudo ",
+        "equals": [
+          "sudo install -d -o root -g root -m 0755 -- $STAGING",
+          "sudo mkdir -m 0755 -- $STAGING/run.<RUN>",
+          "sudo install -o root -g root -m 0644 /dev/stdin $STAGING/run.<RUN>/ct-repo-2.0.0-1-x86_64.pkg.tar.zst",
+          "sudo pacman -U -- $STAGING/run.<RUN>/ct-repo-2.0.0-1-x86_64.pkg.tar.zst",
+          "sudo rm -f -d -- $STAGING/run.<RUN>/ct-repo-2.0.0-1-x86_64.pkg.tar.zst $STAGING/run.<RUN>",
+          "sudo -k"
+        ]
+      }
+    ],
+    "files": [
+      {
+        "path": "$ROOT/world/installed",
+        "lines": [
+          "ct-repo 2.0.0-1"
+        ]
+      },
+      {
+        "path": "$STAGING",
+        "entries": []
+      }
+    ]
+  }
+}

@@ -1,0 +1,86 @@
+{
+  "about": "Update on a row Build now may build, the repo newer than what is installed but behind the vendor: the repo's package, nothing built",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "ct-repo"
+    ],
+    "stdin": "y\n"
+  },
+  "world": {
+    "settings": {
+      "showCli": false
+    },
+    "apps": [
+      {
+        "pkg": "ct-repo",
+        "label": "CT Repo",
+        "source": "repo",
+        "installed": [
+          "ct-repo",
+          "ct-repo-bin"
+        ],
+        "build": true
+      }
+    ],
+    "installed": {
+      "ct-repo": "1.0.0-1"
+    },
+    "packages": {
+      "ct-repo-15": {
+        "pkginfo": {
+          "pkgname": "ct-repo",
+          "pkgver": "1.5.0-1"
+        }
+      }
+    },
+    "repo": {
+      "server": "https://pkgs.example/edge/x86_64",
+      "packages": [
+        {
+          "name": "ct-repo",
+          "version": "1.5.0-1",
+          "package": "ct-repo-15"
+        }
+      ]
+    },
+    "status": {
+      "schemaVersion": 1,
+      "apps": [
+        {
+          "pkg": "ct-repo",
+          "installed": "1.0.0-1",
+          "latest": "2.0.0",
+          "installable": true,
+          "updateAvailable": true
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {
+        "lastLine": "Restart CT Repo to use 1.5.0-1."
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^makepkg ",
+        "count": 0
+      },
+      {
+        "filter": "^git (?!config )",
+        "count": 0
+      }
+    ],
+    "files": [
+      {
+        "path": "$ROOT/world/installed",
+        "lines": [
+          "ct-repo 1.5.0-1"
+        ]
+      }
+    ]
+  }
+}

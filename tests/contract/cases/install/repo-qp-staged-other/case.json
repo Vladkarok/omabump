@@ -1,0 +1,84 @@
+{
+  "about": "a staged copy whose digest and signature match but pacman -Qp reads as another version: refused before pacman, the copy kept and named",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "ct-repo"
+    ],
+    "stdin": "y\n"
+  },
+  "world": {
+    "settings": {
+      "showCli": false
+    },
+    "apps": [
+      {
+        "pkg": "ct-repo",
+        "label": "CT Repo",
+        "source": "repo",
+        "installed": [
+          "ct-repo",
+          "ct-repo-bin"
+        ]
+      }
+    ],
+    "installed": {
+      "ct-repo": "1.0.0-1"
+    },
+    "packages": {
+      "ct-repo-2": {
+        "pkginfo": {
+          "pkgname": "ct-repo",
+          "pkgver": "2.0.0-1"
+        }
+      }
+    },
+    "repo": {
+      "server": "https://pkgs.example/edge/x86_64",
+      "packages": [
+        {
+          "name": "ct-repo",
+          "version": "2.0.0-1",
+          "package": "ct-repo-2"
+        }
+      ]
+    },
+    "qpStaged": "ct-repo 2.0.0-2"
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {
+        "contains": "omabump: the staged copy is 'ct-repo 2.0.0-2', expected 'ct-repo 2.0.0-1'; not installing (the copy stays in $STAGING/run.<RUN>/ct-repo-2.0.0-1-x86_64.pkg.tar.zst)\n"
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^sudo ",
+        "equals": [
+          "sudo install -d -o root -g root -m 0755 -- $STAGING",
+          "sudo mkdir -m 0755 -- $STAGING/run.<RUN>",
+          "sudo install -o root -g root -m 0644 /dev/stdin $STAGING/run.<RUN>/ct-repo-2.0.0-1-x86_64.pkg.tar.zst",
+          "sudo -k"
+        ]
+      },
+      {
+        "filter": "^pacman -U",
+        "count": 0
+      }
+    ],
+    "files": [
+      {
+        "path": "$ROOT/world/installed",
+        "lines": [
+          "ct-repo 1.0.0-1"
+        ]
+      },
+      {
+        "path": "$STAGING/run.*/ct-repo-2.0.0-1-x86_64.pkg.tar.zst",
+        "glob": "$STAGING/run.*/ct-repo-2.0.0-1-x86_64.pkg.tar.zst",
+        "count": 1
+      }
+    ]
+  }
+}

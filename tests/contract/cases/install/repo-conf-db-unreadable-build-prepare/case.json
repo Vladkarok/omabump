@@ -1,0 +1,85 @@
+{
+  "about": "--prepare Build now while the repo's database cannot be read: refused (Omarchy may have the release signed already), saying why; nothing built, the clone untouched",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "--prepare",
+      "--build",
+      "ct-repo"
+    ]
+  },
+  "world": {
+    "settings": {
+      "showCli": false,
+      "buildAhead": true
+    },
+    "apps": [
+      {
+        "pkg": "ct-repo",
+        "label": "CT Repo",
+        "source": "repo",
+        "installed": [
+          "ct-repo",
+          "ct-repo-bin"
+        ],
+        "build": true
+      }
+    ],
+    "installed": {
+      "ct-repo": "1.0.0-1"
+    },
+    "repo": {
+      "server": "https://pkgs.example/edge/x86_64",
+      "packages": [],
+      "db": false
+    },
+    "status": {
+      "schemaVersion": 1,
+      "apps": [
+        {
+          "pkg": "ct-repo",
+          "installed": "1.0.0-1",
+          "latest": "2.0.0",
+          "installable": true,
+          "updateAvailable": true,
+          "vendorVersion": "2.0.0"
+        }
+      ]
+    },
+    "http": {
+      "https://pkgs.example/edge/x86_64/omarchy.db": {
+        "status": 404
+      }
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {
+        "lastLine": "Would refuse: could not fetch Omarchy's repo database from https://pkgs.example/edge/x86_64 (curl exit 22), so Omabump cannot tell whether Omarchy's repo already has CT Repo 2.0.0, signed; try Build now again once the repo answers"
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^makepkg ",
+        "count": 0
+      },
+      {
+        "filter": "^git (?!config )",
+        "count": 0
+      },
+      {
+        "filter": "^sudo ",
+        "count": 0
+      }
+    ],
+    "files": [
+      {
+        "path": "$ROOT/world/installed",
+        "lines": [
+          "ct-repo 1.0.0-1"
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,76 @@
+{
+  "about": "Build now while the repo's database cannot be read and the vendor's newest release is not known: refused the same way",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "--build",
+      "ct-repo"
+    ],
+    "stdin": "y\n"
+  },
+  "world": {
+    "settings": {
+      "showCli": false,
+      "buildAhead": true
+    },
+    "apps": [
+      {
+        "pkg": "ct-repo",
+        "label": "CT Repo",
+        "source": "repo",
+        "installed": [
+          "ct-repo",
+          "ct-repo-bin"
+        ],
+        "build": true
+      }
+    ],
+    "installed": {
+      "ct-repo": "1.0.0-1"
+    },
+    "repo": {
+      "server": "https://pkgs.example/edge/x86_64",
+      "packages": [],
+      "db": false
+    },
+    "status": {
+      "schemaVersion": 1,
+      "apps": [
+        {
+          "pkg": "ct-repo",
+          "installed": "1.0.0-1",
+          "latest": "1.0.0-1",
+          "installable": true,
+          "updateAvailable": false
+        }
+      ]
+    },
+    "http": {
+      "https://pkgs.example/edge/x86_64/omarchy.db": {
+        "status": 404
+      }
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {
+        "lastLine": "omabump: could not fetch Omarchy's repo database from https://pkgs.example/edge/x86_64 (curl exit 22), so Omabump cannot tell whether Omarchy's repo already has CT Repo's newest release, signed; try Build now again once the repo answers"
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^makepkg ",
+        "count": 0
+      },
+      {
+        "filter": "^git (?!config )",
+        "count": 0
+      },
+      {
+        "filter": "^sudo ",
+        "count": 0
+      }
+    ]
+  }
+}

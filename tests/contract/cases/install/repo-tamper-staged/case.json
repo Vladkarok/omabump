@@ -1,0 +1,95 @@
+{
+  "about": "the staged copy changed once written: its sha256 is checked again and refuses it before its signature and pacman, the copy kept and named",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "ct-repo"
+    ],
+    "stdin": "y\n"
+  },
+  "world": {
+    "settings": {
+      "showCli": false
+    },
+    "apps": [
+      {
+        "pkg": "ct-repo",
+        "label": "CT Repo",
+        "source": "repo",
+        "installed": [
+          "ct-repo",
+          "ct-repo-bin"
+        ]
+      }
+    ],
+    "installed": {
+      "ct-repo": "1.0.0-1"
+    },
+    "packages": {
+      "ct-repo-2": {
+        "pkginfo": {
+          "pkgname": "ct-repo",
+          "pkgver": "2.0.0-1"
+        }
+      }
+    },
+    "repo": {
+      "server": "https://pkgs.example/edge/x86_64",
+      "packages": [
+        {
+          "name": "ct-repo",
+          "version": "2.0.0-1",
+          "package": "ct-repo-2"
+        }
+      ]
+    },
+    "sudo": {
+      "tamper": true
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stdout": [
+      {
+        "contains": "Signature: good, by Omarchy"
+      }
+    ],
+    "stderr": [
+      {
+        "contains": "omabump: sha256 of the staged copy is 9d8b0a2ac265aa73d3accfc03863021a1cfb02a3d0cbb97e7c98aa55d3279588, expected e768696d7041fb770dc40474c2a23f3fc51840b091a76b8dba33f2734e7be44b; not installing (the copy stays in $STAGING/run.<RUN>/ct-repo-2.0.0-1-x86_64.pkg.tar.zst)\n"
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^sudo ",
+        "equals": [
+          "sudo install -d -o root -g root -m 0755 -- $STAGING",
+          "sudo mkdir -m 0755 -- $STAGING/run.<RUN>",
+          "sudo install -o root -g root -m 0644 /dev/stdin $STAGING/run.<RUN>/ct-repo-2.0.0-1-x86_64.pkg.tar.zst",
+          "sudo -k"
+        ]
+      },
+      {
+        "filter": "^pacman -U",
+        "count": 0
+      },
+      {
+        "filter": "^gpg .*\\$STAGING/",
+        "count": 0
+      }
+    ],
+    "files": [
+      {
+        "path": "$ROOT/world/installed",
+        "lines": [
+          "ct-repo 1.0.0-1"
+        ]
+      },
+      {
+        "path": "$STAGING/run.*/ct-repo-2.0.0-1-x86_64.pkg.tar.zst",
+        "glob": "$STAGING/run.*/ct-repo-2.0.0-1-x86_64.pkg.tar.zst",
+        "count": 1
+      }
+    ]
+  }
+}
