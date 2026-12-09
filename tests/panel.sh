@@ -77,6 +77,8 @@ STUB
   until_runs() { local _; for _ in {1..200}; do (( $(runs | wc -l) >= $1 )) && return; sleep 0.05; done; }
   # plan <kind> <step...>: the next runs of that kind.
   plan() { local kind=$1; shift; printf '%s\n' "$@" >>"$stub/$kind"; }
+  # until_idle: waits up to 10 s for the panel to show no check.
+  until_idle() { local _; for _ in {1..100}; do [[ $(qs_call checking) == false ]] && return; sleep 0.1; done; }
 
   # The first poll's run asks whether a check is due; it leaves on the lock
   # (another bar's check) while the panel opens: a local refresh follows.
@@ -97,7 +99,7 @@ STUB
   : >"$stub/log"
   qs_call refresh >/dev/null
   until_runs 1
-  sleep 0.3
+  until_idle
   same "panel: Refresh runs a check" "check --no-notify" "$(runs)"
   same "panel: an IPC refresh right after it is throttled" "throttled" "$(qs_call ipcRefresh)"
 
@@ -113,12 +115,12 @@ STUB
   same "panel: Refresh during it runs one more after it" "check --no-notify --no-cli" "$(runs | sed -n 2p)"
 
   # A failed check says so; a file of an older schema gets a check at once.
+  until_idle
   : >"$stub/log"
-  sleep 0.3
   plan check "exit 3"
   echo '{"schemaVersion": 1, "apps": []}' >"$state_dir/status.json"
   until_runs 1
-  sleep 0.3
+  until_idle
   same "panel: a status.json of an older schema gets a check at once" "check --no-notify --no-cli" "$(runs)"
   # Without a translator, the error is its outcome's word.
   same "panel: that check failed, and the panel says so" "failed" "$(qs_call error)"

@@ -121,18 +121,20 @@ Item {
     localProcess.running = true
   }
 
-  // The settings as they are now: once at the start, then on each change.
+  // The settings as they are now: once at the start, then after each
+  // change, once the bindings it sets off have settled (Panel.qml sets
+  // settingsReady from the same signal that moves settings).
   function sendSettings() {
     send("settings", { ready: settingsReady, showCli: showCli, notify: notify, intervalSec: refreshIntervalSec })
   }
   Component.onCompleted: sendSettings()
-  onSettingsReadyChanged: sendSettings()
-  onNotifyChanged: sendSettings()
-  onRefreshIntervalSecChanged: sendSettings()
+  onSettingsReadyChanged: Qt.callLater(sendSettings)
+  onNotifyChanged: Qt.callLater(sendSettings)
+  onRefreshIntervalSecChanged: Qt.callLater(sendSettings)
   // The rows read again: the CLI section shows or hides at once.
   onShowCliChanged: {
     parse(statusFile.text())
-    sendSettings()
+    Qt.callLater(sendSettings)
   }
 
   // Refresh (click, r, a middle or right click on the bar icon).

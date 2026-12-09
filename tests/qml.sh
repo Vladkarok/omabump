@@ -254,7 +254,7 @@ same "Main.qml's settings event has every field the scheduler reads of it" "$sch
   "$(grep -oE '[A-Za-z]+:' <<<"$main_settings" | tr -d : | sort -u | paste -sd' ')"
 unsent=""
 while read -r prop; do
-  grep -A3 "^  on${prop^}Changed:" "$root/Main.qml" | grep -q 'sendSettings()' || unsent+=" $prop"
+  grep -A3 "^  on${prop^}Changed:" "$root/Main.qml" | grep -q 'Qt.callLater(sendSettings)' || unsent+=" $prop"
 done < <(grep -oE ': [A-Za-z]+' <<<"$main_settings" | sed 's/^: //')
 same "and sends it again when any of them changes" "" "${unsent# }"
 check "and once at the start" grep -q '^  Component.onCompleted: sendSettings()$' "$root/Main.qml"

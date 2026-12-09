@@ -9,8 +9,8 @@
 #
 #   bash tests/part.sh <part>
 #
-# Bash only for the parts that are still bash (model, qml): their checks
-# are lines of shell around node, jq and the checker.
+# Bash only for the parts that are still bash (model, qml, panel): their checks
+# are lines of shell around node, jq, quickshell and the checker.
 set -uo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)

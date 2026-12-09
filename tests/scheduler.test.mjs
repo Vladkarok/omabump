@@ -302,6 +302,14 @@ test("local: a request while one runs gets one more after it", () => {
   started().play(["localTick", "local", "+5m localTick", "-", "local exit 0", "local", "local exit 0", "-"])
 })
 
+test("local: asked for while one runs and a check is under way: the check, which read before, does not answer it", () => {
+  started().play(["localTick", "local", "refresh", "check wait", "said started", "-", "+5m localTick", "-",
+    "exit 0", "-", "local exit 0", "local"])
+  // Asked for before the check was under way: the check answers it.
+  started().play(["localTick", "local", "refresh", "check wait", "+5m localTick", "-", "said started", "-",
+    "exit 0", "-", "local exit 0", "-"])
+})
+
 test("local: exit 80 or 81 asks for a full check, which runs at once with no wait", () => {
   started().play(["localTick", "local", "local exit 80", "check", "exit 0", "-"])
   started().play(["localTick", "local", "local exit 81", "check", "exit 75", "-"])
