@@ -437,22 +437,35 @@ function emptyStatus(older) {
     inventoryMs: 0, pkgsFollowing: false, pkgsNoteParts: [], runError: "" }
 }
 
-// A row's view as view.row_view writes it, each field it lacks, or holds
-// as another type, at its empty value: a damaged or hand-made file shows
-// a row with nothing to say, never an update or a failure it does not have.
+// What each field of a row's view holds (VIEW_TYPES in
+// lib/omabump/view.py, which tests/qml.sh holds this to): "string",
+// "text" (a string or a part, worded by partText), "bool", "list" or
+// "object".
+var viewTypes = {
+  label: "string", section: "string", listed: "bool", icon: "string", iconLight: "string", installed: "text",
+  latest: "string", newer: "string", checking: "bool", stale: "bool", unchecked: "bool", error: "string",
+  skipped: "bool", skipOver: "string", line: "list", actions: "list", tips: "object", notes: "string",
+  card: "object"
+}
+// Each field's value when the view lacks it, or holds it as another type:
+// a damaged or hand-made file shows a row with nothing to say, never an
+// update or a failure it does not have.
 var emptyView = {
   label: "", section: "desktop", listed: false, icon: "", iconLight: "", installed: "", latest: "", newer: "",
   checking: false, stale: false, unchecked: false, error: "", skipped: false, skipOver: "", line: [], actions: [],
   tips: {}, notes: "", card: { versions: [], lines: [] }
 }
+function isObject(x) { return !!x && typeof x === "object" && !Array.isArray(x) }
+function viewValueOk(type, value) {
+  if (type === "text") return typeof value === "string" || isObject(value) && typeof value.key === "string"
+  if (type === "list") return Array.isArray(value)
+  if (type === "object") return isObject(value)
+  return typeof value === (type === "bool" ? "boolean" : "string")
+}
 function viewOf(v) {
   var out = {}
-  for (var key in emptyView) {
-    var empty = emptyView[key], value = v[key]
-    var same = Array.isArray(empty) ? Array.isArray(value)
-      : typeof value === typeof empty && value !== null && Array.isArray(value) === Array.isArray(empty)
-    out[key] = same ? value : JSON.parse(JSON.stringify(empty))
-  }
+  for (var key in viewTypes)
+    out[key] = viewValueOk(viewTypes[key], v[key]) ? v[key] : JSON.parse(JSON.stringify(emptyView[key]))
   return out
 }
 

@@ -133,7 +133,7 @@ A row:
 | `releaseNotes`, `releaseNotesVersion`, `releaseNotesChangelog` | the link to the release notes of the version `releaseNotesVersion`, and whether it is a changelog page of every release rather than that version's notes; without one the first two are empty and `releaseNotesChangelog` is false (see [Release notes](#release-notes)) |
 | `view` | what the panel shows of the row, below |
 
-A row's `view`. A text is a string, or a part `{key, args}` the panel words in the user's language; a list of parts reads as its clauses joined by `; ` (see [Languages](#languages)).
+A row's `view`. A text is a string, or a part `{key, args}` the panel words in the user's language; a list of parts reads as its clauses joined by `; ` (see [Languages](#languages)). Which fields may hold a part is `view.VIEW_TYPES` (the panel's `Model.viewTypes`, held to it by `tests/qml.sh`; `tests/py/test_view.py` checks every view it makes against it); the panel reads a field it cannot use as empty (`Model.emptyView`).
 
 | Field | Meaning |
 |---|---|

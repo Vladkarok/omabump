@@ -253,6 +253,14 @@ check "and reads some" grep -q 'app\.newer' "$root/Model.js"
 if command -v node >/dev/null 2>&1; then
   same "Model.emptyView has every field of a row's view, and no other" "$(grep -vx pkg <<<"$view_fields" | paste -sd' ')" \
     "$(model_value emptyView | jq -r 'keys | sort | join(" ")')"
+  # Each field read as the type the checker writes it (view.VIEW_TYPES,
+  # which tests/py/test_view.py holds every view it makes to): a field
+  # that may hold a part is read as one, never blanked.
+  view_types=$(python3 -I -c 'import json, sys; sys.path.insert(0, sys.argv[1]); from omabump import view
+print(json.dumps(view.VIEW_TYPES, sort_keys=True, separators=(",", ":")))' "$root/lib" </dev/null)
+  same "Model.viewTypes is view.VIEW_TYPES" "$view_types" "$(model_value viewTypes | jq -cS .)"
+  same "and every field of a row's view has its type" "$(grep -vx pkg <<<"$view_fields" | paste -sd' ')" \
+    "$(jq -r 'keys | sort | join(" ")' <<<"$view_types")"
 fi
 refuse "Model.js compares no versions" grep -qiE 'vercmp\(|rpmvercmp' "$root/Model.js"
 refuse "Model.js reads no note by its words" grep -qE 'holdNote|Build now from |indexOf\("All current' "$root/Model.js"

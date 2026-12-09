@@ -399,6 +399,16 @@ test("parseStatus: a view field missing or of another type reads as empty, so it
   same([m.updateCount(apps, [], {}), m.quietCount(apps, [], {}), m.errorCount(apps, []), m.latestTone(null, false)], [0, 0, 0, "plain"])
 })
 
+test("parseStatus: installed may be a part (a self-updating copy's unknown version), worded, not blanked", () => {
+  const unknown = P("row.versionUnknown")
+  const text = JSON.stringify({ schemaVersion: m.schemaVersion, apps: [
+    { pkg: "a", view: { installed: unknown } }, { pkg: "b", view: { installed: { args: [] } } },
+    { pkg: "c", view: { installed: "1.0" } }] })
+  const apps = m.parseStatus(text, true).apps
+  same(apps.map(a => a.installed), [unknown, "", "1.0"])
+  same(apps.map(a => m.installedText(tr, a)), ["version unknown", "", "1.0"])
+})
+
 test("parseStatus: no inventoryAt, or one that is no time, is 0", () => {
   same([statusFile([]), statusFile([], { inventoryAt: "" }), statusFile([], { inventoryAt: "soon" })]
     .map(text => m.parseStatus(text, true).inventoryMs), [0, 0, 0])

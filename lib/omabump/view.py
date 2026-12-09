@@ -254,6 +254,20 @@ def _short(p):
     return p
 
 
+# Each field of a view and what it holds: "string", "text" (a string or
+# one part), "bool", "list" (line: parts; actions: strings) or "object"
+# (tips: each a part; card). The panel reads each field by this table
+# (Model.viewTypes, which tests/qml.sh holds to it), so a field that comes
+# to hold a part must say so here; tests/py/test_view.py checks every view
+# it makes against it.
+VIEW_TYPES = {
+    "label": "string", "section": "string", "listed": "bool", "icon": "string", "iconLight": "string",
+    "installed": "text", "latest": "string", "newer": "string", "checking": "bool", "stale": "bool",
+    "unchecked": "bool", "error": "string", "skipped": "bool", "skipOver": "string", "line": "list",
+    "actions": "list", "tips": "object", "notes": "string", "card": "object",
+}
+
+
 def row_view(row, pkgs_commit=""):
     """The view of a status.json row (a dict of its facts), the panel's
     whole reading of it. pkgs_commit is the omarchy-pkgs commit Build now

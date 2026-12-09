@@ -33,8 +33,33 @@ def facts(**fields):
 
 
 def v(base=None, **fields):
-    """The view of a row of base's facts and these."""
-    return view.row_view(facts(**{**(base or {}), **fields}))
+    """The view of a row of base's facts and these, each of its fields of
+    the type view.VIEW_TYPES gives it."""
+    return typed(view.row_view(facts(**{**(base or {}), **fields})))
+
+
+def _is_part(x):
+    return isinstance(x, dict) and isinstance(x.get("key"), str) and isinstance(x.get("args"), list)
+
+
+_TYPE_OK = {
+    "string": lambda x: isinstance(x, str),
+    "text": lambda x: isinstance(x, str) or _is_part(x),
+    "bool": lambda x: isinstance(x, bool),
+    "list": lambda x: isinstance(x, list),
+    "object": lambda x: isinstance(x, dict),
+}
+
+
+def typed(row_view):
+    """row_view, once every field it has is one VIEW_TYPES names, of the
+    type it gives: what the panel reads it by (Model.viewTypes)."""
+    if sorted(row_view) != sorted(view.VIEW_TYPES):
+        raise AssertionError(f"view fields {sorted(row_view)} are not VIEW_TYPES' {sorted(view.VIEW_TYPES)}")
+    for key, kind in view.VIEW_TYPES.items():
+        if not _TYPE_OK[kind](row_view[key]):
+            raise AssertionError(f"view field {key} is {row_view[key]!r}, not of type {kind}")
+    return row_view
 
 
 def say(text):
@@ -194,7 +219,7 @@ class Card(unittest.TestCase):
                        latest="4.1.3", updateAvailable=True, error="feed answered 503", stale=True)
 
     def test_the_owners_rows(self):
-        self.assertEqual(card(view.row_view(facts(**self.CODEX), "cc0fd12b5248adb797b090d2b111c4d46d124c75")),
+        self.assertEqual(card(typed(view.row_view(facts(**self.CODEX), "cc0fd12b5248adb797b090d2b111c4d46d124c75"))),
                          ["Installed 26.1123.101703-1 (dim)", "Omarchy's repo 26.1123.101703-1 (plain)",
                           "Vendor 26.1201.41126 (warning) *", "Not in Omarchy's repo yet",
                           "b Build now: builds it from Omarchy's recipe (cc0fd12). Not signed by Omarchy"])
