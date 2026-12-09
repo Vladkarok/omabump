@@ -11,6 +11,7 @@ import unittest
 from unittest import mock
 
 from omabump import env as envmod, pkgs, settings
+from omabump.i18n import english
 from unit_helpers import Scratch, git_env, tgit, tz
 
 NOW = 1767225600  # 2026-01-01 00:00 UTC
@@ -133,7 +134,8 @@ class Hold(Scratch):
         with open(self.env.seen_file, "w") as f:
             json.dump({"r-app": {"version": "1.2", "at": NOW - seen_ago}}, f)
         with tz("UTC"):
-            return pkgs.build_hold(self.env, "r-app", "1.2", age, NOW, None)
+            parts = pkgs.build_hold(self.env, "r-app", "1.2", age, NOW, None)
+            return english(parts), parts
 
     def test_the_recipe_holds_the_release_until_when_build_now_waits(self):
         self.assertEqual(self.hold(86400, 0), ("omarchy-pkgs holds new releases for 24 h, Build now from Jan 2 00:00",
@@ -148,7 +150,7 @@ class Hold(Scratch):
     def test_no_window_nothing(self):
         self.assertEqual(self.hold(0, 0), ("", []))
         os.unlink(self.env.seen_file)
-        self.assertEqual(pkgs.build_hold(self.env, "r-app", "1.2", 0, NOW, None), ("", []))
+        self.assertEqual(pkgs.build_hold(self.env, "r-app", "1.2", 0, NOW, None), [])
         self.assertFalse(os.path.exists(self.env.seen_file), "no window records no sighting")
 
 

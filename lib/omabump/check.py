@@ -309,7 +309,7 @@ class Checker:
         at = state.now_iso() if phase == state.DONE else self.previous_at
         r = self.recipes
         pkgs = state.OmarchyPkgs(commit=r.commit, following=self.pins.follow, error=clean_text(r.error),
-                                 note=clean_text(r.note), note_parts=r.note_parts)
+                                 note_parts=r.note_parts)
         ok = state.write_check(
             self.env.status_file, self.tmp, self.rows, phase=phase, at=at, started=self.started, retry=self.o.retry,
             run_error=clean_text(why), pkgs=pkgs, mise_error=self.mise_note, previous=self.previous,
@@ -357,7 +357,7 @@ class Fresh:
 
     def mise(self, row, stored):
         m = self.mise_.row(row.installed_name, row.installed)
-        answer = dict(note=m["note"], note_parts=m["note_parts"], route_ok=m["route_ok"], unchecked=m["unchecked"])
+        answer = dict(note_parts=m["note_parts"], route_ok=m["route_ok"], unchecked=m["unchecked"])
         if m["feed_error"]:
             # The last known version, and mise's offer of it while the
             # same version is installed.
@@ -380,19 +380,18 @@ class Fresh:
             db.load(self.net, self.net.arch)
         found = db.lookup(row.pkg)
         version = found[0] if found else ""
-        why, why_parts = "", []
+        why = []
         if db.state == "none":
-            why, why_parts = db.error, db.error_parts
+            why = db.error_parts
         elif db.state == "ready" and not version:
-            why, why_parts = repo_has_no(row.pkg)
-        return RepoReading(vendor, version, db.state not in ("none", "ready"), why, why_parts, row.stale,
-                           row.feed_error)
+            why = repo_has_no(row.pkg)
+        return RepoReading(vendor, version, db.state not in ("none", "ready"), why, row.stale, row.feed_error)
 
     def recipe(self, row, stored):
-        if (self.build_ahead and row.app.build_allowed and not row.blocked and not self.here.build_tools()[0]
+        if (self.build_ahead and row.app.build_allowed and not row.blocked and not self.here.build_tools()
                 and vendor_ahead(row.installed, row.repo_version, row.vendor_version, row.repo_failed)):
             return self.recipes.why_not(row.pkg, row.vendor_version, self.now)
-        return "", []
+        return []
 
 
 def main(argv):

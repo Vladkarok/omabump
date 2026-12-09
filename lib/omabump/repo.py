@@ -5,7 +5,7 @@ from it."""
 import re
 
 from . import procs
-from .i18n import part
+from .i18n import english, part
 from .text import full_version_ok, pkg_name_ok
 
 REPO_NAME = "omarchy"
@@ -88,17 +88,17 @@ def db_entries(text, arch):
     return taken
 
 
-# Why a row has no repo version though the repo was read: (clause, parts).
+# Why a row has no repo version though the repo was read, as a note.
 def no_repo():
-    return f"No [{REPO_NAME}] repo in pacman.conf", part("note.noRepo", REPO_NAME)
+    return part("note.noRepo", REPO_NAME)
 
 
 def no_https_server():
-    return f"No https Server for [{REPO_NAME}] in pacman.conf", part("note.noHttpsServer", REPO_NAME)
+    return part("note.noHttpsServer", REPO_NAME)
 
 
 def repo_has_no(pkg):
-    return f"Omarchy's repo has no {pkg}", part("note.repoHasNo", pkg)
+    return part("note.repoHasNo", pkg)
 
 
 _WHY = {"note.noRepo": lambda pkg: no_repo(), "note.noHttpsServer": lambda pkg: no_https_server(),
@@ -107,18 +107,17 @@ _WHY = {"note.noRepo": lambda pkg: no_repo(), "note.noHttpsServer": lambda pkg: 
 
 def why_again(note_parts, pkg):
     """Why a row of pkg had no repo version, from its note's parts as a
-    check left them (the last clause that says so): (clause, parts), ("",
-    []) for none."""
+    check left them (the last clause that says so), [] for none."""
     for p in reversed(note_parts):
         if p["key"] in _WHY:
             return _WHY[p["key"]](pkg)
-    return "", []
+    return []
 
 
 class Repo:
-    """repo_load's answer: state ready, none or failed; server; error and
-    error_parts; entries name -> (version, file, sha256), or None for a name
-    listed twice."""
+    """repo_load's answer: state ready, none or failed; server; error (in
+    English, error_parts' words when it has them); entries name ->
+    (version, file, sha256), or None for a name listed twice."""
 
     def __init__(self):
         self.state = ""
@@ -148,7 +147,8 @@ class Repo:
             return 2
         servers = r.line
         if not servers:
-            self.error, self.error_parts = no_repo()
+            self.error_parts = no_repo()
+            self.error = english(self.error_parts)
             return 1
         for line in servers.split("\n"):
             if line.endswith("/"):
@@ -156,7 +156,8 @@ class Repo:
             if _SERVER.fullmatch(line) and ".." not in line:
                 self.server = line
                 return 0
-        self.error, self.error_parts = no_https_server()
+        self.error_parts = no_https_server()
+        self.error = english(self.error_parts)
         return 1
 
     def load(self, net, arch):

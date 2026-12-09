@@ -22,8 +22,8 @@ from typing import Protocol, runtime_checkable
 from . import procs
 from .apps import App, route
 from .feeds import release_notes_url
-from .i18n import NOT_CHECKED
-from .rules import apply_blocked, build_why, row_derive, row_quiet, update_blocked
+from .i18n import NOT_CHECKED, english
+from .rules import HOLD_CLAUSE, apply_blocked, build_why, row_derive, row_quiet, update_blocked
 from .text import clean_text
 from .tools import missing_tools, repo_missing
 
@@ -32,7 +32,8 @@ from .tools import missing_tools, repo_missing
 class Row:
     """One row's facts, as the route read them and the rules derive them.
     from_ is where latest came from (feed, repo, mise); a parts field is
-    its note's clauses (i18n.part), [] for none. route_ok is whether the
+    a note's clauses (i18n.part), [] for none, the one form a note takes
+    until Row.to_json words it in English. route_ok is whether the
     route can install here at all; installable whether Update can install
     a newer version now (on a repo row, the repo's), as status.json says."""
     pkg: str
@@ -59,14 +60,11 @@ class Row:
     muted: bool = False
     quiet: bool = False
     error: str = ""
-    note: str = ""
     skip_ended: str = ""
     blocked: str = ""
-    hold_clause: str = ""
     note_parts: list = dataclasses.field(default_factory=list)
     repo_version: str = ""
     vendor_version: str = ""
-    build_note: str = ""
     build_note_from: str = ""
     build_note_parts: list = dataclasses.field(default_factory=list)
     release_notes: str = ""
@@ -79,9 +77,7 @@ class Row:
     route_error: str = ""
     repo_new: bool = False
     route_ok: bool = False
-    repo_why: str = ""
     repo_why_parts: list = dataclasses.field(default_factory=list)
-    build_reason: str = ""
     build_from: str = ""
     build_reason_parts: list = dataclasses.field(default_factory=list)
 
@@ -92,31 +88,38 @@ class Row:
         return route(self.source).newest == "repo" and not self.self_updating
 
     def to_json(self):
-        """The row as status.json holds it (state.StatusRow)."""
+        """The row as status.json holds it: every field of ROW_FIELDS but
+        checking (state.write_check marks that). A field is the Row's of
+        that name, a text through clean_text, unless the table below gives
+        it: the app's, the route's, the release notes link only whole, and
+        each note in English, worded from its parts (i18n.english)."""
         notes, notes_version, changelog = self.release_notes, self.release_notes_version, self.release_notes_changelog
         if not (notes and notes_version):
             notes = notes_version = ""
         if not (notes and changelog):
             changelog = False
         app = self.app
-        return {
-            "pkg": self.pkg, "label": clean_text(self.label), "source": self.source,
-            "installedName": clean_text(self.installed_name), "installed": clean_text(self.installed),
-            "latest": clean_text(self.latest), "versionFrom": self.from_,
-            "updateAvailable": self.update, "installable": self.installable, "error": clean_text(self.error),
-            "note": clean_text(self.note), "stale": self.stale, "switchable": self.switchable,
-            "skipped": self.skipped, "skipEnded": self.skip_ended, "unchecked": self.unchecked,
-            "held": self.held, "omarchyUpdate": self.omarchy_update, "blocked": self.blocked != "",
-            "selfUpdating": self.self_updating, "icon": app.icon, "iconLight": app.icon_light,
-            "holdClause": clean_text(self.hold_clause), "unread": self.unread,
-            "section": app.section, "switchRoute": route(self.source).switch,
-            "repoVersion": clean_text(self.repo_version), "vendorVersion": clean_text(self.vendor_version),
-            "ahead": self.ahead, "buildable": self.buildable, "buildNote": clean_text(self.build_note),
-            "buildNoteFrom": self.build_note_from, "noteParts": self.note_parts,
-            "buildNoteParts": self.build_note_parts,
-            "repoFailed": self.repo_failed, "releaseNotes": notes, "releaseNotesVersion": clean_text(notes_version),
-            "releaseNotesChangelog": changelog,
+        given = {
+            "section": app.section, "switch_route": route(self.source).switch, "icon": app.icon,
+            "icon_light": app.icon_light, "version_from": self.from_, "blocked": self.blocked != "",
+            "note": clean_text(english(self.note_parts)), "build_note": clean_text(english(self.build_note_parts)),
+            "hold_clause": clean_text(english(HOLD_CLAUSE)) if self.held else "",
+            "release_notes": notes, "release_notes_version": clean_text(notes_version),
+            "release_notes_changelog": changelog,
         }
+        # The Row's fields by name, its lists copies; the app is left out
+        # (asdict would copy it whole), and getattr by a name read from a
+        # table is what tests/sudo-surface.py refuses.
+        facts = dataclasses.asdict(dataclasses.replace(self, app=None))
+        out = {}
+        for name, (key, kind) in ROW_FIELDS.items():
+            if name == "checking":
+                continue
+            if name in given:
+                out[key] = given[name]
+            else:
+                out[key] = clean_text(facts[name]) if kind is str else facts[name]
+        return out
 
 
 # --- a stored row ----------------------------------------------------------------------
@@ -137,9 +140,9 @@ class Stored:
     """A row of status.json as the checker reads it, and the one list of a
     row's fields: each field here is one of the file's, named in camelCase
     (or by its "json" metadata), of its type: a text (str), a flag (bool)
-    or a list of parts (list). Row.to_json writes these fields,
-    state.StatusRow types them with the row's view, and docs/internals.md
-    lists them: tests/py/test_rows.py holds all three to them.
+    or a list of parts (list). Row.to_json writes these fields and
+    docs/internals.md lists them: tests/py/test_rows.py holds both to
+    them.
 
     Each is read once: a text as its first line ("" when it is no text), a
     flag True only when it is true, a list of parts without what is no
@@ -247,13 +250,13 @@ class Here:
         return self.has("7z")
 
     def repo_tools(self):
-        """(line, parts) of what the repo route lacks, ("", []) for none."""
+        """The note (parts) of what the repo route lacks, [] for none."""
         if self._repo_tools is None:
             self._repo_tools = repo_missing()
         return self._repo_tools
 
     def build_tools(self):
-        """(line, parts) of what building a recipe lacks."""
+        """The note (parts) of what building a recipe lacks, [] for none."""
         if self._build_tools is None:
             self._build_tools = missing_tools()
         return self._build_tools
@@ -292,10 +295,9 @@ class Newest:
 @dataclasses.dataclass(frozen=True)
 class MiseNewest(Newest):
     """A mise row's newest version, with what only mise says of it: a note
-    and its parts (a pin, a request held back, a check skipped), whether
+    (note_parts: a pin, a request held back, a check skipped), whether
     Update can install it (route_ok), whether mise offers it (mise_update)
     and whether it was asked at all (unchecked)."""
-    note: str = ""
     note_parts: list = dataclasses.field(default_factory=list)
     route_ok: bool = False
     mise_update: bool = False
@@ -306,14 +308,13 @@ class MiseNewest(Newest):
 class RepoReading:
     """A repo row's versions in Omarchy's repo and the vendor's: the repo's
     (repo_version, "" when it has none), whether the repo could not be read
-    (repo_failed), why it has none (repo_why, repo_why_parts), and the
+    (repo_failed), why it has none (repo_why_parts, a note), and the
     vendor's newest (vendor_version). stale and feed_error are the row's
     once this reading is taken: the check's leave what its feed reading
     said, the local refresh's are the stored row's."""
     vendor_version: str = ""
     repo_version: str = ""
     repo_failed: bool = False
-    repo_why: str = ""
     repo_why_parts: list = dataclasses.field(default_factory=list)
     stale: bool = False
     feed_error: str = ""
@@ -338,9 +339,9 @@ class Readings(Protocol):
     def repo(self, row: Row, stored: Stored) -> RepoReading:
         """A repo row's versions, after its newest (feed) reading."""
 
-    def recipe(self, row: Row, stored: Stored) -> tuple[str, list]:
-        """(clause, parts): why Omarchy's recipe cannot build the vendor's
-        release, ("", []) for no reason known."""
+    def recipe(self, row: Row, stored: Stored) -> list:
+        """Why Omarchy's recipe cannot build the vendor's release, as a
+        note (parts), [] for no reason known."""
 
 
 def _take(row, reading):
@@ -373,9 +374,7 @@ def derive(app, got, stored: Stored, readings: Readings, settings):
         _take(row, readings.newest(row, stored))
     if row.repo_route:
         _take(row, readings.repo(row, stored))
-        recipe_why, recipe_parts = readings.recipe(row, stored)
-        tools_line, tools_parts = here.build_tools()
-        build_why(row, app.build_allowed, row.blocked, tools_line, recipe_why, tools_parts, recipe_parts)
+        build_why(row, app.build_allowed, row.blocked, here.build_tools(), readings.recipe(row, stored))
     row_derive(row, settings, here.has_7z, readings.repo_error)
     _release_notes(row, stored)
     row.error = error_text(row.route_error, row.feed_error)
@@ -412,7 +411,7 @@ def not_checked(row, settings):
     row.update = row.installable = row.switchable = row.held = row.omarchy_update = False
     row.ahead = row.buildable = False
     row.unchecked = row.unread = True
-    row.note, row.note_parts = "Not checked yet", NOT_CHECKED
-    row.hold_clause = row.build_note = row.build_note_from = ""
+    row.note_parts = NOT_CHECKED
+    row.build_note_from = ""
     row.build_note_parts = []
     row_quiet(row, settings, row.update, row.latest, row.installed)

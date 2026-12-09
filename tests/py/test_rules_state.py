@@ -30,8 +30,8 @@ class Repo(unittest.TestCase):
 
     def test_vendor_ahead_holds(self):
         r = repo_row("1.0-1", "1.0-1", "1.2")
-        self.assertEqual((r.ahead, r.held, r.update, r.installable, r.note), (True, True, True, False,
-                                                                               "Not in Omarchy's repo yet"))
+        self.assertEqual((r.ahead, r.held, r.update, r.installable, r.note_parts),
+                         (True, True, True, False, [{"key": "note.notInRepo", "args": []}]))
 
     def test_repo_failed_is_never_ahead(self):
         r = repo_row("1.0-1", "", "1.2", repo_failed=True)
@@ -109,7 +109,7 @@ class Failures(unittest.TestCase):
         me = SimpleNamespace(
             env=SimpleNamespace(status_file="/nonexistent/status.json"), tmp="/nonexistent", rows=[],
             o=SimpleNamespace(retry=False), mise_note="", previous=state.Status(), order=[],
-            recipes=SimpleNamespace(commit="", error="", note="", note_parts=[]), pins=SimpleNamespace(follow=False),
+            recipes=SimpleNamespace(commit="", error="", note_parts=[]), pins=SimpleNamespace(follow=False),
             previous_at="", started="")
         with mock.patch.object(state, "write_check", return_value=False):
             with self.assertRaises(check.Exit) as e:

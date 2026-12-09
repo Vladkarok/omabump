@@ -146,13 +146,12 @@ class Kept:
         return Newest(stored.latest, stored.version_from, stored.stale, stored.error)
 
     def repo(self, row, stored):
-        why, why_parts = "", []
+        why = []
         if not stored.repo_version and not stored.repo_failed:
-            why, why_parts = repo.why_again(stored.note_parts, row.pkg)
-        return RepoReading(stored.vendor, stored.repo_version, stored.repo_failed, why, why_parts, stored.stale,
-                           stored.error)
+            why = repo.why_again(stored.note_parts, row.pkg)
+        return RepoReading(stored.vendor, stored.repo_version, stored.repo_failed, why, stored.stale, stored.error)
 
     def recipe(self, row, stored):
         if stored.build_note_from == "recipe":
-            return stored.build_note, stored.build_note_parts
-        return "", []
+            return stored.build_note_parts
+        return []

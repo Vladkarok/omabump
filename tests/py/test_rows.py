@@ -7,15 +7,17 @@ vendor_ahead) and build_why. tests/py/test_local.py derives rows from what
 the last check stored; tests/py/test_rules_state.py holds a few repo rows
 and the skips; tests/py/test_quiet_skips.py the rest of the skips."""
 
+import glob
 import json
 import os
 import re
 import typing
 import unittest
 
-from omabump import apps, check, local, mise, row, rules, state
+from omabump import apps, check, local, mise, pkgs, row, rules
+from omabump.i18n import english, part
 from omabump.settings import Settings
-from unit_helpers import ROOT, FakeHere, Given, make_app
+from unit_helpers import ROOT, FakeHere, Given, make_app, tz
 
 # A vendor package and its checksum, so the vendor route can install.
 R_ENTRY = {"pkg": "r-app", "label": "R <App>", "icon": "assets/r.svg", "build": True,
@@ -56,7 +58,7 @@ class Readings(unittest.TestCase):
         app = make_app({**R_ENTRY, "source": "repo"})
         r = row.Row(app.pkg, app.source, app, app.label)
         stored = row.Stored.read({"pkg": app.pkg, "latest": "2", "versionFrom": "feed", "repoVersion": "1"})
-        mise_answer = {"latest": "2", "from": "mise", "note": "", "note_parts": [], "route_ok": True,
+        mise_answer = {"latest": "2", "from": "mise", "note_parts": [], "route_ok": True,
                        "mise_update": True, "feed_error": "", "unchecked": False}
         for adapter in (local.Kept(FakeHere()), Given(latest="2", mise=mise_answer)):
             for name in ("mise", "newest", "repo", "recipe"):
@@ -68,15 +70,17 @@ class Readings(unittest.TestCase):
 class RowSchema(unittest.TestCase):
     """row.Stored is the one list of a status.json row's fields
     (row.ROW_FIELDS): Row.to_json writes those fields, each of its type,
-    Stored.read reads back what it wrote, state.StatusRow types them, and
-    docs/internals.md lists them."""
+    Stored.read reads back what it wrote, and docs/internals.md lists
+    them."""
     FILE = {key: kind for key, kind in row.ROW_FIELDS.values()}
 
     def rows(self):
-        mise_answer = {"latest": "2", "from": "mise", "note": "Pinned to 1, 2 exists", "note_parts": [{"key": "k"}],
+        mise_answer = {"latest": "2", "from": "mise", "note_parts": part("note.misePinned", "1", "2"),
                        "route_ok": False, "mise_update": False, "feed_error": "", "unchecked": False}
         for source in ("repo", "vendor-pkg", "indicator"):
             yield source, derived(source, "r-app", "1.0-1", "2.0", repo_version="1.5-1", tag="v2.0")
+        yield "held, no Build now", derived("repo", "r-app", "1.5-1", "2.0", repo_version="1.5-1",
+                                            recipe=pkgs.recipe_blocker_parts("build.noRecipe", "r-app"))
         yield "feed error", derived("vendor-pkg", "r-app", "1.0-1", "", feed_error="offline")
         app = make_app({"pkg": "mise:t", "label": "T", "source": "mise", "section": "cli"})
         yield "mise", row.derive(app, ("t", "1"), NO_STORED, Given(mise=mise_answer), Settings()).to_json()
@@ -94,14 +98,53 @@ class RowSchema(unittest.TestCase):
                 self.assertEqual({key: getattr(stored, attr) for attr, (key, _) in row.ROW_FIELDS.items()},
                                  {**r, "checking": False})
 
-    def test_status_row_types_the_fields_and_the_view(self):
-        self.assertEqual(typing.get_type_hints(state.StatusRow), {**self.FILE, "view": dict})
+    def test_each_note_in_english_is_its_parts_worded_in_english(self):
+        for name, r in self.rows():
+            with self.subTest(name):
+                self.assertEqual((r["note"], r["buildNote"], r["holdClause"]),
+                                 (english(r["noteParts"]), english(r["buildNoteParts"]),
+                                  "Not in Omarchy's repo yet" if r["held"] else ""))
+        held = dict(self.rows())["held, no Build now"]
+        self.assertEqual((held["note"], held["buildNote"]),
+                         ("Not in Omarchy's repo yet", "No r-app recipe in omarchy-pkgs"))
 
     def test_docs_list_the_fields_and_the_view(self):
         with open(os.path.join(ROOT, "docs", "internals.md"), encoding="utf-8") as f:
             table = f.read().split("\nA row:\n", 1)[1].split("\n\n", 1)[0]
         listed = re.findall(r"`(\w+)`", "\n".join(line.split(" | ", 1)[0] for line in table.splitlines()))
         self.assertEqual(sorted(listed), sorted([*self.FILE, "view"]))
+
+
+class ContractNotes(unittest.TestCase):
+    """What the contract cases expect of every note they pin in English
+    and as parts (a row's note and buildNote, omarchyPkgs' note) agrees:
+    the English is the parts worded by i18n/en.json, what the panel shows.
+    A world's stored rows are left out: they may hold an older checker's
+    notes."""
+
+    def notes(self, o, at):
+        if isinstance(o, dict):
+            for text, parts in (("note", "noteParts"), ("buildNote", "buildNoteParts")):
+                if isinstance(o.get(parts), list) and text in o:
+                    yield at, o[text], o[parts]
+            for k, v in o.items():
+                yield from self.notes(v, f"{at}/{k}")
+        elif isinstance(o, list):
+            for i, v in enumerate(o):
+                yield from self.notes(v, f"{at}[{i}]")
+
+    def test_each_english_note_is_its_parts_in_english(self):
+        seen = 0
+        cases = os.path.join(ROOT, "tests", "contract", "cases")
+        for case in sorted(glob.glob(os.path.join(cases, "*", "*", "case.json"))):
+            with open(case, encoding="utf-8") as f:
+                expect = json.load(f).get("expect", {})
+            for at, text, parts in self.notes(expect, os.path.relpath(os.path.dirname(case), cases)):
+                seen += 1
+                with self.subTest(at), tz("UTC"):
+                    # A date as the cases' runs word it (TZ=UTC).
+                    self.assertEqual(text, english(parts))
+        self.assertGreater(seen, 30)
 
 
 class Versions(unittest.TestCase):
@@ -167,14 +210,15 @@ class UpdateBlocked(unittest.TestCase):
 
     def test_apply_blocked_turns_update_off_and_says_why_first(self):
         r = row.Row("a", "repo", make_app({}), "A")
-        r.route_ok, r.note, r.note_parts, r.blocked = True, "a note", [], "a known problem"
+        r.route_ok, r.note_parts, r.blocked = True, part("note.noChecksum"), "a known problem"
         rules.apply_blocked(r)
-        self.assertEqual((r.route_ok, r.note), (False, "Update off: a known problem; a note"))
-        self.assertEqual(r.note_parts, [{"key": "note.updateOff", "args": ["a known problem"]}])
+        self.assertEqual(r.route_ok, False)
+        self.assertEqual(r.note_parts, [{"key": "note.updateOff", "args": ["a known problem"]},
+                                        {"key": "note.noChecksum", "args": []}])
         r = row.Row("a", "repo", make_app({}), "A")
         r.route_ok = True
         rules.apply_blocked(r)
-        self.assertEqual((r.route_ok, r.note), (True, ""))
+        self.assertEqual((r.route_ok, r.note_parts), (True, []))
 
     def test_a_derived_row_with_update_off(self):
         got = derived("vendor-pkg", "r-app", "1.0-1", "1.2", app={"updateBlocked": "a known problem"})
@@ -183,14 +227,14 @@ class UpdateBlocked(unittest.TestCase):
 
 
 class Row(unittest.TestCase):
-    WHOLE = ('{"pkg":"r-app","label":"R ‹App›","source":"vendor-pkg","installedName":"r-app","installed":"1.0-1",'
-             '"latest":"1.2","versionFrom":"feed","updateAvailable":true,"installable":true,"error":"",'
-             '"note":"","stale":false,"switchable":false,"skipped":false,"skipEnded":"",'
-             '"unchecked":false,"held":false,"omarchyUpdate":false,"blocked":false,"selfUpdating":false,'
-             '"icon":"assets/r.svg","iconLight":"","holdClause":"","unread":false,"section":"desktop",'
-             '"switchRoute":true,"repoVersion":"","vendorVersion":"","ahead":false,"buildable":false,"buildNote":"",'
-             '"buildNoteFrom":"","noteParts":[],"buildNoteParts":[],"repoFailed":false,"releaseNotes":"",'
-             '"releaseNotesVersion":"","releaseNotesChangelog":false}')
+    WHOLE = ('{"pkg":"r-app","label":"R ‹App›","source":"vendor-pkg","section":"desktop","installedName":"r-app",'
+             '"installed":"1.0-1","latest":"1.2","versionFrom":"feed","repoVersion":"","vendorVersion":"",'
+             '"buildNote":"","buildNoteFrom":"","holdClause":"","note":"","error":"","skipEnded":"",'
+             '"icon":"assets/r.svg","iconLight":"","releaseNotes":"","releaseNotesVersion":"","noteParts":[],'
+             '"buildNoteParts":[],"switchRoute":true,"repoFailed":false,"updateAvailable":true,"installable":true,'
+             '"ahead":false,"buildable":false,"held":false,"switchable":false,"stale":false,"unchecked":false,'
+             '"unread":false,"skipped":false,"blocked":false,"omarchyUpdate":false,"selfUpdating":false,'
+             '"releaseNotesChangelog":false}')
 
     def test_a_vendor_row_with_an_update_the_whole_row(self):
         got = derived("vendor-pkg", "r-app", "1.0-1", "1.2")
@@ -307,10 +351,10 @@ class CanInstall(unittest.TestCase):
         self.assertEqual((got.installable, got.update), (True, True))
         got = row.derive(own, ("omabump", "0.5.1"), NO_STORED, Given(FakeHere(own_clone=False), latest="0.5.2"),
                          Settings())
-        self.assertEqual((got.installable, got.note), (False, "Local checkout, update it with git"))
+        self.assertEqual((got.installable, english(got.note_parts)), (False, "Local checkout, update it with git"))
 
     def test_mise_answers_with_its_newest_version(self):
-        answer = {"latest": "1.1", "from": "mise", "note": "", "note_parts": [], "route_ok": True,
+        answer = {"latest": "1.1", "from": "mise", "note_parts": [], "route_ok": True,
                   "mise_update": True, "feed_error": "", "unchecked": False}
         app = make_app({"pkg": "mise:t", "source": "mise", "tool": "t"})
         got = row.derive(app, ("t", "1.0"), NO_STORED, Given(mise=answer), Settings())
@@ -318,16 +362,21 @@ class CanInstall(unittest.TestCase):
 
 
 class BuildWhy(unittest.TestCase):
+    MISSING = part("note.missing", "makepkg")
+    RECIPE = part("build.noWatch")
+
     def why(self, may_build, blocked, missing, recipe):
         r = row.Row("r-app", "repo", make_app({}), "R")
-        rules.build_why(r, may_build, blocked, missing, recipe, [], [])
-        return r.build_reason, r.build_from
+        rules.build_why(r, may_build, blocked, missing, recipe)
+        return english(r.build_reason_parts), r.build_from
 
     def test_in_order_no_build_update_off_tools_the_recipe(self):
-        got = [self.why(False, "x", "m", "held"), self.why(True, "x", "m", "held"), self.why(True, "", "m", "held"),
-               self.why(True, "", "", "held"), self.why(True, "", "", "")]
-        self.assertEqual(got, [("Not in Omarchy's repo yet", "entry"), ("Update off: x", "off"), ("m", "tools"),
-                               ("held", "recipe"), ("", "")])
+        m, h = self.MISSING, self.RECIPE
+        got = [self.why(False, "x", m, h), self.why(True, "x", m, h), self.why(True, "", m, h),
+               self.why(True, "", [], h), self.why(True, "", [], [])]
+        self.assertEqual(got, [("Not in Omarchy's repo yet", "entry"), ("Update off: x", "off"),
+                               ("Missing: makepkg", "tools"), ("Repo recipe has no upstream watch yet", "recipe"),
+                               ("", "")])
 
 
 class MiseLadder(unittest.TestCase):
@@ -341,7 +390,7 @@ class MiseLadder(unittest.TestCase):
             m.fetch_failed = {"t": fetch_failed}
         r = m.row("t", have)
         return "|".join([r["state"], r["latest"], str(r["route_ok"]).lower(), str(r["mise_update"]).lower(),
-                         r["request"], r["note"], r["feed_error"]])
+                         r["request"], english(r["note_parts"]), r["feed_error"]])
 
     def test_the_ladder(self):
         self.assertEqual(self.state({}, {}, "1.0", safe={}),
@@ -364,7 +413,7 @@ RD_ALL = ("updateAvailable", "installable", "held", "latest", "versionFrom", "st
 
 
 def repo_derived(installed, vendor, feed_error, repo_state, repo_version, update_off=False, name="r-app",
-                 build_reason=""):
+                 build_reason=()):
     """A check's repo row (row.derive), with the vendor's version as the
     feed gave it (none: no feed), or with a feed error the last check's,
     and Omarchy's repo as given."""
@@ -385,7 +434,7 @@ class RepoRow(unittest.TestCase):
          ("1.0-1", "1.2", "", "ready", "1.0-1"),
          "true|false|true|1.2|feed|false||Not in Omarchy's repo yet|Not in Omarchy's repo yet|1.0-1|true|true||false"),
         ("ahead, Build now cannot run: not buildable, and why",
-         ("1.0-1", "1.2", "", "ready", "1.0-1", False, "r-app", "Missing: makepkg"),
+         ("1.0-1", "1.2", "", "ready", "1.0-1", False, "r-app", part("note.missing", "makepkg")),
          "true|false|true|1.2|feed|false||Not in Omarchy's repo yet|Not in Omarchy's repo yet|1.0-1|true|false|"
          "Missing: makepkg|false"),
         ("a pkgrel the repo has: Update to the repo's full version", ("1.2-1", "1.2", "", "ready", "1.2-2"),

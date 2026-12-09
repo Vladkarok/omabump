@@ -1,5 +1,6 @@
 """Notes as parts and notifications in the user's language: say, part,
-parts_cat and say_parts."""
+parts_cat, say_parts, and english, which words a note's parts as
+status.json's English fields and the terminal have them."""
 
 import os
 import re
@@ -12,6 +13,8 @@ from .text import SPACE, clean_text
 I18N_MAX_BYTES = 262144
 _CODE = re.compile(r"[a-z]{2,3}(-[A-Za-z]{2})?")
 _HOLE = re.compile(r"%([0-9]+)")
+# The plugin's own catalogs, beside lib/.
+I18N_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))), "i18n")
 
 NOT_CHECKED = [{"key": "note.notChecked", "args": []}]
 
@@ -69,9 +72,10 @@ def fill(s, args):
 
 class Catalog:
     """The strings say reads: the language's over its base language's
-    over English's, loaded on first use."""
+    over English's, loaded on first use. Without a language file, English
+    alone."""
 
-    def __init__(self, i18n_dir, language_file):
+    def __init__(self, i18n_dir, language_file=None):
         self.i18n_dir = i18n_dir
         self.language_file = language_file
         self._strings = None
@@ -79,7 +83,7 @@ class Catalog:
     @property
     def strings(self):
         if self._strings is None:
-            code = language(self.language_file)
+            code = "en" if self.language_file is None else language(self.language_file)
             base = code.split("-", 1)[0]
             s = dict(catalog(self.i18n_dir, "en"))
             if base != code and base != "en":
@@ -96,17 +100,42 @@ class Catalog:
     def say_parts(self, parts):
         """The note in the language, its clauses joined by "; ". An
         argument is a string, {date: epoch seconds} or {parts: [...]}, a
-        whole note (as the rows' views have them, lib/omabump/view.py)."""
+        whole note (as the rows' views have them, lib/omabump/view.py). A
+        clause that is no object is left out, and args that are no list
+        read as none (a note read back from a status.json written by
+        hand)."""
         out = []
         for p in parts:
+            if not isinstance(p, dict):
+                continue
             k = p.get("key")
+            given = p.get("args")
             args = []
-            for a in p.get("args") or []:
+            for a in given if isinstance(given, list) else []:
                 if isinstance(a, dict) and isinstance(a.get("parts"), list):
                     args.append(self.say_parts(a["parts"]))
                 elif isinstance(a, dict):
-                    args.append(time.strftime("%b %-d %H:%M", time.localtime(int(a.get("date")))))
+                    args.append(_date(a.get("date")))
                 else:
                     args.append(a)
             out.append(fill(self.strings.get(k, k) if isinstance(k, str) else jsonio.compact(k), args))
         return "; ".join(out)
+
+
+def _date(at):
+    """A {date} argument (epoch seconds) as a note words it, "" for one
+    that is no time."""
+    try:
+        return time.strftime("%b %-d %H:%M", time.localtime(int(at)))
+    except (TypeError, ValueError, OverflowError, OSError):
+        return ""
+
+
+_ENGLISH = Catalog(I18N_DIR)
+
+
+def english(parts):
+    """A note's parts worded in English (i18n/en.json): status.json's
+    English fields (note, buildNote, holdClause, omarchyPkgs.note) and
+    what the terminal says of a note."""
+    return _ENGLISH.say_parts(parts)

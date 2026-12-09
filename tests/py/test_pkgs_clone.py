@@ -13,6 +13,7 @@ from unittest import mock
 
 from omabump import env as envmod
 from omabump import pkgs, settings
+from omabump.i18n import english
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -92,9 +93,9 @@ class BloblessClone(unittest.TestCase):
 
     def test_what_needs_no_blob_still_answers(self):
         self.assertEqual(self.clone.blocker(self.rev, "baz"), ("build.noRecipe", ""))
-        self.assertEqual(pkgs.recipe_blocker_text("build.noRecipe", "baz"), "No baz recipe in omarchy-pkgs")
+        self.assertEqual(english(pkgs.recipe_blocker_parts("build.noRecipe", "baz")), "No baz recipe in omarchy-pkgs")
         self.assertEqual(self.clone.blocker(self.rev, "bar"), ("build.noWatch", ""))
-        self.assertEqual(pkgs.recipe_blocker_text("build.noWatch", "bar"), "Repo recipe has no upstream watch yet")
+        self.assertEqual(english(pkgs.recipe_blocker_parts("build.noWatch", "bar")), "Repo recipe has no upstream watch yet")
 
     def test_once_the_blob_is_here_it_reads(self):
         self.fetch_blobs()

@@ -3,6 +3,7 @@
 import unittest
 
 from omabump import mise
+from omabump.i18n import english
 from unit_helpers import make_app
 
 
@@ -40,11 +41,11 @@ class Rows(unittest.TestCase):
 
     def test_pinned(self):
         r = self.mise(bump={"x": {"latest": "2.0", "requested": "1"}}).row("x", "1.0")
-        self.assertEqual((r["state"], r["note"]), ("pinned", "Pinned to 1, 2.0 exists"))
+        self.assertEqual((r["state"], english(r["note_parts"])), ("pinned", "Pinned to 1, 2.0 exists"))
 
     def test_held_by_settings(self):
         r = self.mise(bump={"x": {"bump": "2.0", "requested": "latest"}}).row("x", "1.0")
-        self.assertEqual(r["note"], "Held back by your mise settings, 2.0 exists")
+        self.assertEqual(english(r["note_parts"]), "Held back by your mise settings, 2.0 exists")
 
     def test_current(self):
         r = self.mise().row("x", "1.0")
@@ -52,7 +53,7 @@ class Rows(unittest.TestCase):
 
     def test_unchecked(self):
         r = self.mise().row("core:y", "1.0")
-        self.assertEqual((r["state"], r["note"]), ("unchecked", "Update check skipped: core backend"))
+        self.assertEqual((r["state"], english(r["note_parts"])), ("unchecked", "Update check skipped: core backend"))
 
     def test_errors_come_first(self):
         r = self.mise(error="mise outdated failed: x", outdated={"x": {"latest": "1.1"}}).row("x", "1.0")

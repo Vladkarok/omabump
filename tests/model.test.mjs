@@ -776,12 +776,13 @@ test("heroMeta: Settings, Checking…, or the state and what quiet rows hold bac
     m.heroMeta(tr, summary({ appCount: 0 }), false, "")], ["Settings", "Checking…", "All current (+1 muted/skipped)", "Not checked yet", ""])
 })
 
-test("summaryText: the full count for the tooltip and IPC status", () => {
+test("tooltipText: the full count, as IPC status says it too", () => {
   same([summary({ updateCount: 2, waitingCount: 1, errorCount: 1, staleCount: 1, uncheckedCount: 1, quietCount: 1 }),
     summary({ checkFailed: true, errorCount: 1 }), summary({ errorCount: 2 }), summary({ uncheckedCount: 1 }),
-    summary({ mutedErrorCount: 1 }), summary({ checkedAt: "" }), summary({ appCount: 0 })].map(s => m.summaryText(tr, s)), [
-    "2 updates, 1 newer without an install path, check failed for 1 app, last known for 1 app, 1 unchecked (+1 muted/skipped)",
-    "check failed", "check failed for 2 apps", "All checked current, 1 unchecked", "All current (check failed for 1 muted app)", "", ""])
+    summary({ mutedErrorCount: 1 })].map(s => m.tooltipText(tr, s)), [
+    "Omabump: 2 updates, 1 newer without an install path, check failed for 1 app, last known for 1 app, 1 unchecked (+1 muted/skipped)",
+    "Omabump: check failed", "Omabump: check failed for 2 apps", "Omabump: All checked current, 1 unchecked",
+    "Omabump up to date (check failed for 1 muted app)"])
 })
 
 test("followingText: the footer line", () => {
@@ -795,12 +796,12 @@ test("tooltipText: the bar icon's tooltip and IPC status", () => {
     "Omabump up to date", "Omabump up to date (+1 muted/skipped)", "Omabump: 1 update", "Omabump: not checked yet",
     "Omabump: none installed", "Omabump up to date\nomarchy-pkgs: following master (unpinned)"])
 })
-test("heroState and summaryText: updates, then ahead of the repo", () => {
+test("heroState and tooltipText: updates, then ahead of the repo", () => {
   const s = { checking: false, checkFailed: false, checkedAt: "x", appCount: 3, updateCount: 2, aheadCount: 1, waitingCount: 0,
     quietCount: 0, errorCount: 0, mutedErrorCount: 0, uncheckedCount: 0, staleCount: 0, pkgsFollowing: false }
-  same([m.heroState(tr, s, "").text, m.heroState(tr, Object.assign({}, s, { updateCount: 0 }), "").text, m.summaryText(tr, s),
+  same([m.heroState(tr, s, "").text, m.heroState(tr, Object.assign({}, s, { updateCount: 0 }), "").text, m.tooltipText(tr, s),
     m.tooltipText(tr, Object.assign({}, s, { updateCount: 0 }))],
-    ["2 updates · 1 ahead of the repo", "1 ahead of the repo", "2 updates, 1 ahead of the repo", "Omabump: 1 ahead of the repo"])
+    ["2 updates · 1 ahead of the repo", "1 ahead of the repo", "Omabump: 2 updates, 1 ahead of the repo", "Omabump: 1 ahead of the repo"])
 })
 
 // --- the catalogs ------------------------------------------------------------------
@@ -912,7 +913,7 @@ test("uk: counts take the plural form of the count (1, 2, 5, 11, 21)", () => {
     ["перевірено 1 день тому", "перевірено 2 дні тому", "перевірено 5 днів тому", "перевірено 11 днів тому", "перевірено 21 день тому"])
   same([1, 2, 5, 21].map(n => m.heroState(uk, summary({ updateCount: n }), "").text),
     ["1 оновлення", "2 оновлення", "5 оновлень", "21 оновлення"])
-  same([1, 2, 5, 21].map(n => m.summaryText(uk, summary({ errorCount: n }))),
+  same([1, 2, 5, 21].map(n => m.summary(uk, summary({ errorCount: n })).text),
     ["перевірка не вдалася для 1 програми", "перевірка не вдалася для 2 програм", "перевірка не вдалася для 5 програм",
       "перевірка не вдалася для 21 програми"])
 })

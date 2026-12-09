@@ -9,7 +9,7 @@ An entry of the app table: the shipped `apps.json` with the user's `~/.config/om
 _Avoid_: entry (fine for the JSON object), package
 
 **Row**:
-One app as the last check found it on this machine: an element of status.json's `apps` and one line of the panel. An app that is not installed has no row. Owner: `row.py` (`Row`, `Stored` reads a stored one and is the one list of a row's fields, `derive` makes one from its readings, `Row.to_json` writes it), `rules.py` (`row_derive`, the rules), `state.py` (`StatusRow`) stores it.
+One app as the last check found it on this machine: an element of status.json's `apps` and one line of the panel. An app that is not installed has no row. Owner: `row.py` (`Row`, `Stored` reads a stored one and is the one list of a row's fields, `derive` makes one from its readings, `Row.to_json` writes it), `rules.py` (`row_derive`, the rules), `state.py` stores it.
 _Avoid_: item, app (in Python, `App` is the table entry; see ambiguities)
 
 **Row id**:
@@ -160,7 +160,7 @@ A row's `view`: everything the panel shows of the row (label, section, versions,
 status.json's top-level `schemaVersion`, 2 since rows carry views. A file of 1 holds the same facts and counts as no check for the panel, `--if-due` and `--local`. Fields are added within a version, never removed or renamed. Owner: `state.py` (`STATUS_SCHEMA`), `Model.js` (`schemaVersion`).
 
 **Note**:
-A row's exceptions in English (`note`, `buildNote`, `omarchyPkgs.note`), for terminals, tests and older panels. The panel reads only its parts.
+A row's exceptions (`noteParts`, `buildNoteParts`, `omarchyPkgs.noteParts`), made only as parts and written in English beside them (`note`, `buildNote`, `omarchyPkgs.note`), worded from the parts by `en.json`, for terminals, tests and older panels. The panel reads only the parts. Owner: `i18n.py` (`english`), `row.py` (`Row.to_json`).
 
 **Part**:
 One clause of a note or a view text as `{key, args}`, a key of `i18n/en.json`, which the panel and notifications word in the user's language. Owner: `i18n.py` (`part`), `Model.js` (`partText`).

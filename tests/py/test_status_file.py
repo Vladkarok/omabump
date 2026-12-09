@@ -56,9 +56,12 @@ class Load(Scratch):
         self.assertEqual(Stored.read(status.row("b")).latest, "")
 
     def test_the_fields_read_back_as_written(self):
+        # omarchyPkgs' note is written as its parts in English.
+        busy = "The omarchy-pkgs clone is busy with an update; Build now reads its recipe when asked"
         doc = {"schemaVersion": 2, "checkedAt": "c", "checking": False, "startedAt": "s", "inventoryAt": "i",
                "runError": "", "retry": True, "omarchyPkgs": {"commit": "abc", "following": True, "error": "",
-                                                              "note": "n", "noteParts": [{"key": "k", "args": []}]},
+                                                              "note": busy,
+                                                              "noteParts": [{"key": "note.pkgsBusy", "args": []}]},
                "miseError": "m", "apps": [{"pkg": "a"}]}
         written = state.Status.from_json(doc).to_json()
         # With what the panel reads beside the facts (tests/py/test_view.py).

@@ -4,9 +4,9 @@ the two writers, and save_json.
 
 status.json is read here into a Status once, and written here from one;
 the rest of the checker and the installer work on its attributes. Rows are
-kept as dicts (StatusRow) of their facts: a check carries the last check's
-rows over as they are while it runs, and the local refresh changes a few
-fields of each, so a row passes through without being rebuilt. Every
+kept as dicts of their facts (row.ROW_FIELDS): a check carries the last
+check's rows over as they are while it runs, and the local refresh changes
+a few fields of each, so a row passes through without being rebuilt. Every
 write adds what the panel reads, made from those facts (view.py): each
 row's view and the check's failures."""
 
@@ -15,9 +15,10 @@ import datetime
 import os
 import secrets
 import string
-from typing import TypedDict
 
 from . import apps, jsonio, view
+from .i18n import english
+from .text import clean_text
 
 # 2 since the panel reads each row's view. A file of 1 (0.5.1 and before)
 # holds the same facts without the views: the checker and the installer
@@ -35,63 +36,17 @@ _ALNUM = string.ascii_letters + string.digits
 RUNNING, DONE, STOPPED = "running", "done", "stopped"
 
 
-class StatusRow(TypedDict, total=False):
-    """One row of status.json, typed: the fields row.Stored defines (the one
-    list of them, row.ROW_FIELDS, which tests/py/test_rows.py holds this
-    to) and the view every write adds."""
-    pkg: str
-    label: str
-    source: str
-    section: str
-    switchRoute: bool
-    installedName: str
-    installed: str
-    latest: str
-    versionFrom: str
-    repoVersion: str
-    repoFailed: bool
-    vendorVersion: str
-    updateAvailable: bool
-    installable: bool
-    ahead: bool
-    buildable: bool
-    buildNote: str
-    buildNoteFrom: str
-    held: bool
-    holdClause: str
-    note: str
-    error: str
-    noteParts: list
-    buildNoteParts: list
-    switchable: bool
-    stale: bool
-    unchecked: bool
-    unread: bool
-    skipped: bool
-    skipEnded: str
-    blocked: bool
-    omarchyUpdate: bool
-    selfUpdating: bool
-    icon: str
-    iconLight: str
-    releaseNotes: str
-    releaseNotesVersion: str
-    releaseNotesChangelog: bool
-    checking: bool
-    view: dict
-
-
 def _text(v):
     return v if isinstance(v, str) else ""
 
 
 @dataclasses.dataclass
 class OmarchyPkgs:
-    """status.json's omarchyPkgs: the omarchy-pkgs pin the check used."""
+    """status.json's omarchyPkgs: the omarchy-pkgs pin the check used. Its
+    note is note_parts, written in English too (i18n.english)."""
     commit: str = ""
     following: bool = False
     error: str = ""
-    note: str = ""
     note_parts: list = dataclasses.field(default_factory=list)
 
     @classmethod
@@ -102,11 +57,11 @@ class OmarchyPkgs:
             return cls()
         parts = v.get("noteParts")
         return cls(commit=_text(v.get("commit")), following=v.get("following") is True, error=_text(v.get("error")),
-                   note=_text(v.get("note")), note_parts=parts if isinstance(parts, list) else [])
+                   note_parts=parts if isinstance(parts, list) else [])
 
     def to_json(self):
-        return {"commit": self.commit, "following": self.following, "error": self.error, "note": self.note,
-                "noteParts": self.note_parts}
+        return {"commit": self.commit, "following": self.following, "error": self.error,
+                "note": clean_text(english(self.note_parts)), "noteParts": self.note_parts}
 
 
 @dataclasses.dataclass
@@ -120,7 +75,7 @@ class Status:
     retry: bool = False
     omarchy_pkgs: OmarchyPkgs = dataclasses.field(default_factory=OmarchyPkgs)
     mise_error: str = ""
-    apps: list[StatusRow] = dataclasses.field(default_factory=list)
+    apps: list[dict] = dataclasses.field(default_factory=list)
     # The file's schemaVersion; to_json writes STATUS_SCHEMA whatever it is.
     schema: int = STATUS_SCHEMA
 
@@ -152,7 +107,7 @@ class Status:
                 "retry": self.retry, "omarchyPkgs": self.omarchy_pkgs.to_json(), "miseError": self.mise_error,
                 "failures": failures(self), "apps": apps}
 
-    def row(self, pkg) -> StatusRow:
+    def row(self, pkg) -> dict:
         """The row of pkg, {} when there is none."""
         return next((r for r in self.apps if r["pkg"] == pkg), {})
 
