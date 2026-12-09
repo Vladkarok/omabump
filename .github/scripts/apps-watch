@@ -1,25 +1,30 @@
 #!/usr/bin/env -S python3 -I
-"""Compares the agent list in Omarchy's bin/omarchy-install-ai-cli (the
-`case "$agent" in` block, lines like "claude) package=claude-code ;;") with
-apps.json, and prints, as Markdown:
+"""Compares Omarchy's AI app lists and omarchy-pkgs recipes with apps.json,
+and prints, as Markdown:
 
-  - every package Omarchy installs that no apps.json entry has as its pkg
-    (news: Omabump does not list it);
-  - beside those, for information, every CLI entry of apps.json (section
-    "cli", source not mise) whose pkg Omarchy's list does not name. Such
-    entries alone are no news.
+  - CLI agents in bin/omarchy-install-ai-cli (lines like
+    "claude) package=claude-code ;;") that no apps.json entry has as its pkg;
+  - desktop AI apps in default/omarchy/omarchy-menu.jsonc
+    ("install.ai.desktop.<slug>") whose package or self-updating copy is not
+    covered by apps.json;
+  - non-repo entries in apps.json (indicator, vendor-pkg) whose package now
+    has a recipe under omacom/omarchy-pkgs pkgbuilds/ (meaning Omarchy now
+    ships it in [omarchy] and apps.json can move it to the repo route).
 
-The file is read as text and never sourced or run; only lines of exactly
-that shape count. A file with no such line is news too: Omarchy's list has
-moved or changed shape.
+Every file is read as text and never sourced or run; only lines of those
+shapes count. A file with no matching lines is news too: Omarchy's list or
+menu has moved or changed shape.
 
 Prints nothing and exits 0 when there is nothing to report. Exits 3 with the
 report on stdout when there is (as pin-watch does). Anything else is an
 error. Used by .github/workflows/apps-watch.yml; runs the same from a
 terminal.
 
-The file comes from the default branch of omacom/omarchy through gh, or from
-the file APPS_WATCH_SOURCE names; APPS_WATCH_APPS names another apps.json.
+Files come from the default branches of omacom/omarchy and omacom/omarchy-pkgs
+through gh, or from the files APPS_WATCH_SOURCE, APPS_WATCH_MENU and
+APPS_WATCH_PKGBUILDS name; APPS_WATCH_APPS names another apps.json. When
+APPS_WATCH_SOURCE is set without APPS_WATCH_MENU / APPS_WATCH_PKGBUILDS, only
+the supplied local inputs are checked (no network).
 """
 
 import json
@@ -29,12 +34,18 @@ import subprocess
 import sys
 
 REPO = "omacom/omarchy"
+PKGS_REPO = "omacom/omarchy-pkgs"
 PATH = "bin/omarchy-install-ai-cli"
+MENU_PATH = "default/omarchy/omarchy-menu.jsonc"
 PLUGIN_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 # "agent) package=name ;;" lines, as text: agent and package of lowercase
 # letters, digits and + . _ - only. Anything else is left out, unrun.
 _S = r"[ \t\v\f\r]*"
 MAP_LINE = re.compile(rf"{_S}([a-z0-9+._-]+)\){_S}package=([a-z0-9+._-]+){_S};;{_S}")
+DESKTOP_KEY = re.compile(r'"install\.ai\.desktop\.([a-z0-9-]+)"\s*:\s*\{')
+PKG_PRESENT = re.compile(r'omarchy-pkg-present\s+([a-z0-9+._-]+)')
+HOME_FILE = re.compile(r'\$HOME/([A-Za-z0-9._/@+-]+)')
+PKG_NAME = re.compile(r"[a-z0-9+._-]+")
 BRANCH = re.compile(r"[A-Za-z0-9._/-]+")
 
 
@@ -67,25 +78,62 @@ def read_apps(path):
     return apps
 
 
-def read_source():
-    """The file's text, and where it came from."""
-    path = os.environ.get("APPS_WATCH_SOURCE")
-    if path:
-        try:
-            with open(path, "rb") as f:
-                return f.read(), path
-        except OSError:
-            raise Error(f"cannot read {path}") from None
-    out = gh("api", f"repos/{REPO}", "--jq", ".default_branch")
+def default_branch(repo):
+    out = gh("api", f"repos/{repo}", "--jq", ".default_branch")
     if out is None:
-        raise Error(f"cannot read {REPO}'s default branch")
+        raise Error(f"cannot read {repo}'s default branch")
     branch = out.decode(errors="replace").rstrip("\n")
     if not BRANCH.fullmatch(branch) or ".." in branch:
         raise Error(f"bad default branch '{branch}'")
-    text = gh("api", "-H", "Accept: application/vnd.github.raw+json", f"repos/{REPO}/contents/{PATH}?ref={branch}")
+    return branch
+
+
+def read_repo_file(repo, branch, path):
+    text = gh("api", "-H", "Accept: application/vnd.github.raw+json", f"repos/{repo}/contents/{path}?ref={branch}")
     if text is None:
-        raise Error(f"cannot read {PATH} on {branch}")
-    return text, f"{REPO}@{branch}"
+        raise Error(f"cannot read {path} on {branch}")
+    return text, f"{repo}@{branch}"
+
+
+def read_local(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read(), path
+    except OSError:
+        raise Error(f"cannot read {path}") from None
+
+
+def read_source(branch=None):
+    """The CLI installer's text, and where it came from."""
+    path = os.environ.get("APPS_WATCH_SOURCE")
+    if path:
+        return read_local(path)
+    return read_repo_file(REPO, branch or default_branch(REPO), PATH)
+
+
+def read_menu(branch=None):
+    """The Omarchy menu jsonc text, and where it came from."""
+    path = os.environ.get("APPS_WATCH_MENU")
+    if path:
+        return read_local(path)
+    return read_repo_file(REPO, branch or default_branch(REPO), MENU_PATH)
+
+
+def read_pkgbuilds():
+    """Set of recipe directory names in omacom/omarchy-pkgs pkgbuilds/, and origin."""
+    path = os.environ.get("APPS_WATCH_PKGBUILDS")
+    if path:
+        data, origin = read_local(path)
+        names = {line.strip() for line in data.decode(errors="replace").splitlines() if PKG_NAME.fullmatch(line.strip())}
+        return names, origin
+    branch = default_branch(PKGS_REPO)
+    out = gh("api", f"repos/{PKGS_REPO}/contents/pkgbuilds?ref={branch}", "--jq", '.[] | select(.type == "dir") | .name')
+    if out is None:
+        raise Error(f"cannot list pkgbuilds/ on {PKGS_REPO}@{branch}")
+    names = {line.strip() for line in out.decode(errors="replace").splitlines() if PKG_NAME.fullmatch(line.strip())}
+    if not names:
+        raise Error(f"no recipe directories found in {PKGS_REPO}@{branch} pkgbuilds/")
+    return names, f"{PKGS_REPO}@{branch}"
 
 
 def pkg(entry):
@@ -96,8 +144,25 @@ def pkg(entry):
     return v if isinstance(v, str) else json.dumps(v)
 
 
-def report(source, origin, apps):
-    """The report, or "" when there is no news."""
+def known_names(apps):
+    """All package names and ~/ appImage paths covered by apps.json."""
+    names = set()
+    app_images = set()
+    for a in apps:
+        p = pkg(a)
+        if p is not None:
+            names.add(p)
+        inst = a.get("installed")
+        if isinstance(inst, list):
+            names.update(x for x in inst if isinstance(x, str))
+        ai = a.get("appImage")
+        if isinstance(ai, str) and ai:
+            app_images.add(ai)
+    return names, app_images
+
+
+def report_cli(source, origin, apps):
+    """CLI agent diff against bin/omarchy-install-ai-cli, or "" when clean."""
     agents = [m.groups() for m in map(MAP_LINE.fullmatch, source.decode(errors="replace").split("\n")) if m]
     if not agents:
         return ("## Omarchy's list has moved or changed shape\n\n"
@@ -124,10 +189,88 @@ def report(source, origin, apps):
     return "".join(out)
 
 
+def report_desktop(menu, origin, apps):
+    """Desktop AI app diff against omarchy-menu.jsonc, or "" when clean."""
+    entries = []
+    for line in menu.decode(errors="replace").split("\n"):
+        m = DESKTOP_KEY.search(line)
+        if not m:
+            continue
+        slug = m.group(1)
+        pm = PKG_PRESENT.search(line)
+        hm = HOME_FILE.search(line)
+        entries.append((slug, pm.group(1) if pm else None, hm.group(1) if hm else None))
+    if not entries:
+        return ("## Omarchy's desktop AI menu has moved or changed shape\n\n"
+                f"No `install.ai.desktop.*` entries were found in `{MENU_PATH}` ({origin}). Check where Omarchy "
+                "lists its desktop AI apps now, and teach `.github/scripts/apps-watch` that.\n")
+    have, app_images = known_names(apps)
+    missing = []
+    for slug, p, rel in entries:
+        if p is not None:
+            if p not in have:
+                missing.append(f"- `{p}` (menu: `install.ai.desktop.{slug}`)\n")
+        elif rel is not None:
+            home_rel = f"~/{rel}"
+            # Matches either an explicit appImage path (e.g. ~/.local/share/t3code/T3-Code.AppImage)
+            # or a package named after its directory under .local/share/ (e.g. herdr-app).
+            parts = rel.split("/")
+            dir_pkg = parts[2] if len(parts) >= 3 and parts[:2] == [".local", "share"] else ""
+            if home_rel not in app_images and (not dir_pkg or dir_pkg not in have):
+                missing.append(f"- `{home_rel}` (menu: `install.ai.desktop.{slug}`)\n")
+        else:
+            missing.append(f"- `install.ai.desktop.{slug}` (unrecognized install check in menu)\n")
+    if not missing:
+        return ""
+    return (f"## Omarchy's desktop AI menu has apps missing from apps.json\n\n"
+            f"Compared `{MENU_PATH}` ({origin}) with `apps.json`.\n\n"
+            f"### In Omarchy's AI Desktop menu, not in apps.json\n\n" + "".join(missing))
+
+
+def report_promoted(pkgbuilds, origin, apps):
+    """Non-repo apps.json entries whose package now has an omarchy-pkgs recipe."""
+    promoted = []
+    for a in apps:
+        src = a.get("source")
+        if src in ("repo", "mise"):
+            continue
+        p = pkg(a)
+        inst = a.get("installed")
+        candidates = ([p] if p is not None else []) + ([x for x in inst if isinstance(x, str)] if isinstance(inst, list) else [])
+        hits = sorted({c for c in candidates if c in pkgbuilds})
+        if hits:
+            promoted.append(f"- `{p}` (currently `source: \"{src}\"`; recipe in `{origin}`: {', '.join(f'`{h}`' for h in hits)})\n")
+    if not promoted:
+        return ""
+    return (f"## Non-repo entries in apps.json now packaged in omarchy-pkgs\n\n"
+            f"Compared non-`repo` entries in `apps.json` with `{origin}` `pkgbuilds/`.\n\n"
+            + "".join(promoted))
+
+
+def report(source, origin, apps):
+    """Backward-compatible wrapper for CLI report."""
+    return report_cli(source, origin, apps)
+
+
 def main():
     try:
         apps = read_apps(os.environ.get("APPS_WATCH_APPS") or os.path.join(PLUGIN_DIR, "apps.json"))
-        text = report(*read_source(), apps)
+        local_only = any(os.environ.get(k) for k in ("APPS_WATCH_SOURCE", "APPS_WATCH_MENU", "APPS_WATCH_PKGBUILDS"))
+        sections = []
+        omarchy_branch = None if local_only else default_branch(REPO)
+        if not local_only or os.environ.get("APPS_WATCH_SOURCE"):
+            s = report_cli(*read_source(omarchy_branch), apps)
+            if s:
+                sections.append(s)
+        if not local_only or os.environ.get("APPS_WATCH_MENU"):
+            s = report_desktop(*read_menu(omarchy_branch), apps)
+            if s:
+                sections.append(s)
+        if not local_only or os.environ.get("APPS_WATCH_PKGBUILDS"):
+            s = report_promoted(*read_pkgbuilds(), apps)
+            if s:
+                sections.append(s)
+        text = "\n".join(sections)
     except Error as e:
         print(f"apps-watch: {e}", file=sys.stderr)
         return 1

@@ -15,6 +15,8 @@ class AppsWatch(Checks):
         os.makedirs(self.dir, exist_ok=True)
         self.apps = os.path.join(self.dir, "apps.json")
         self.source = os.path.join(self.dir, "source")
+        self.menu = os.path.join(self.dir, "menu.jsonc")
+        self.pkgbuilds = os.path.join(self.dir, "pkgbuilds")
 
     def write(self, path, text):
         with open(path, "w") as f:
@@ -23,8 +25,10 @@ class AppsWatch(Checks):
     def write_apps(self, apps):
         self.write(self.apps, json.dumps(apps))
 
-    def watch(self):
-        return run([SCRIPT], env={"APPS_WATCH_SOURCE": self.source, "APPS_WATCH_APPS": self.apps}, cwd=self.dir)
+    def watch(self, **extra_env):
+        env = {"APPS_WATCH_SOURCE": self.source, "APPS_WATCH_APPS": self.apps}
+        env.update(extra_env)
+        return run([SCRIPT], env=env, cwd=self.dir)
 
     def test_watch(self):
         apps = [{"pkg": "claude-code", "source": "repo", "section": "cli"},
@@ -86,3 +90,46 @@ class AppsWatch(Checks):
         self.write_apps(apps)
         r = self.watch()
         self.same("apps-watch: the good file again: no news", (0, ""), (r.rc, r.out))
+
+    def test_desktop_menu_and_promoted_recipes(self):
+        apps = [
+            {"pkg": "claude-code", "source": "repo", "section": "cli"},
+            {"pkg": "claude-desktop", "source": "repo"},
+            {"pkg": "t3code-bin", "source": "repo", "appImage": "~/.local/share/t3code/T3-Code.AppImage"},
+            {"pkg": "herdr-app", "source": "repo"},
+            {"pkg": "antigravity", "source": "indicator", "installed": ["antigravity", "antigravity-appimage"]},
+            {"pkg": "zcode", "source": "vendor-pkg"},
+            {"pkg": "mise:foo", "source": "mise", "section": "cli", "tool": "foo"},
+        ]
+        self.write_apps(apps)
+        self.write(self.source, "  claude) package=claude-code ;;\n")
+        menu = (
+            '  "install.ai.desktop.claude": {"disabled":"omarchy-pkg-present claude-desktop"},\n'
+            '  "install.ai.desktop.t3-code": {"disabled":"[[ -f \\"$HOME/.local/share/t3code/T3-Code.AppImage\\" ]]"},\n'
+            '  "install.ai.desktop.herdr": {"disabled":"[[ -f \\"$HOME/.local/share/herdr-app/herdr-app\\" ]]"},\n'
+        )
+        self.write(self.menu, menu)
+        self.write(self.pkgbuilds, "claude-desktop\nherdr-app\nt3code-bin\n")
+        r = self.watch(APPS_WATCH_MENU=self.menu, APPS_WATCH_PKGBUILDS=self.pkgbuilds)
+        self.same("apps-watch: desktop menu and pkgbuilds in sync is no news", (0, ""), (r.rc, r.out))
+
+        # A new desktop app appears in Omarchy's menu.
+        self.write(self.menu, menu + '  "install.ai.desktop.amp": {"disabled":"omarchy-pkg-present amp-desktop-bin"},\n')
+        r = self.watch(APPS_WATCH_MENU=self.menu, APPS_WATCH_PKGBUILDS=self.pkgbuilds)
+        self.same("apps-watch: a missing desktop app is news", 3, r.rc)
+        self.check("apps-watch: desktop report names the missing package", "`amp-desktop-bin`" in r.out, r.out)
+
+        # An indicator entry now has a recipe in omarchy-pkgs.
+        self.write(self.menu, menu)
+        self.write(self.pkgbuilds, "claude-desktop\nantigravity\n")
+        r = self.watch(APPS_WATCH_MENU=self.menu, APPS_WATCH_PKGBUILDS=self.pkgbuilds)
+        self.same("apps-watch: an indicator now in omarchy-pkgs is news", 3, r.rc)
+        self.check("apps-watch: promoted report names antigravity", "`antigravity`" in r.out, r.out)
+        self.refuse("apps-watch: mise or repo entries are not reported as promoted", "mise:foo" in r.out, r.out)
+
+        # Menu moved or changed shape (no install.ai.desktop.* entries).
+        self.write(self.menu, '{"install.other": {}}\n')
+        self.write(self.pkgbuilds, "claude-desktop\n")
+        r = self.watch(APPS_WATCH_MENU=self.menu, APPS_WATCH_PKGBUILDS=self.pkgbuilds)
+        self.same("apps-watch: menu with no desktop AI entries is news", 3, r.rc)
+        self.check("apps-watch: says desktop menu moved or changed shape", "moved or changed shape" in r.out, r.out)
