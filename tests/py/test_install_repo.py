@@ -22,11 +22,8 @@ class FakeNow(InstalledNow):
         self.have = have
         self.row = Stored.read(panel or {})
 
-    def package(self, *names):
-        for name in names:
-            if name in self.have:
-                return f"{name} {self.have[name]}"
-        return None
+    def package(self, name):
+        return f"{name} {self.have[name]}" if name in self.have else None
 
     def panel(self):
         return self.row

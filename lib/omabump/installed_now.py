@@ -15,16 +15,19 @@ from .text import term_safe
 from .vercmp import newer
 
 
+def asked(env, name):
+    """"<name> <full version>" of name as pacman has it installed, asked
+    now, by its path; None when it is not. Only the exact name counts."""
+    r = procs.run([f"{env.tool_dir}/pacman", "-Q", "--", name], capture_err=False, env=procs.tool_env())
+    return r.line if r.rc == 0 and r.line.split(" ", 1)[0] == name else None
+
+
 class AskedNow(Installed):
     """installed_from as the installer reads it: pacman asked per name, at
     the moment, never a listing kept from earlier in the run."""
 
     def pacman_line(self, name):
-        r = procs.run([f"{self.env.tool_dir}/pacman", "-Q", "--", name], capture_err=False, env=procs.tool_env())
-        if r.rc != 0:
-            return None
-        line = r.line
-        return line if line.split(" ", 1)[0] == name else None
+        return asked(self.env, name)
 
 
 class InstalledNow:
@@ -40,19 +43,9 @@ class InstalledNow:
         # The panel's version, as panel_reached last read it.
         self.shown = ""
 
-    def package(self, *names):
-        """"<name> <full version>" of the first of names pacman has
-        installed, asked now; None when none is. Only exact names count."""
-        for name in names:
-            if not name:
-                continue
-            r = procs.run([f"{self.env.tool_dir}/pacman", "-Q", "--", name], capture_err=False, env=procs.tool_env())
-            if r.rc != 0:
-                continue
-            line = r.line
-            if line.split(" ", 1)[0] == name:
-                return line
-        return None
+    def package(self, name):
+        """asked, of name; None for no name."""
+        return asked(self.env, name) if name else None
 
     @property
     def replaces_other(self):
