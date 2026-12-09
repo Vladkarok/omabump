@@ -1,5 +1,5 @@
 {
-  "about": "no paths.json: --prepare stages in /var/cache/omabump and reads pacman's lock in pacman-conf's DBPath, whatever the environment says",
+  "about": "a paths.json naming only toolDir (the stubs; with none at all the run would reach /usr/bin's pacman): --prepare stages in /var/cache/omabump and reads pacman's lock in pacman-conf's DBPath, whatever the environment says",
   "run": {
     "cmd": "install",
     "args": ["--prepare", "ct-vendor"],
@@ -40,7 +40,7 @@
       },
       "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar": {"package": "ct-vendor-2"}
     },
-    "pathsJson": null,
+    "pathsJson": "{\"toolDir\": \"$TOOLS\"}",
     "dbPath": "$SYS/confdb/",
     "files": {"$SYS/confdb/db.lck": "", "$ROOT/envdb/db.lck": ""}
   },

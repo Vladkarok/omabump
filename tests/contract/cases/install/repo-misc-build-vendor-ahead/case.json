@@ -91,7 +91,7 @@
     "calls": [
       {
         "filter": "^makepkg ",
-        "has": "makepkg * -sfC*"
+        "has": "makepkg * -fC*"
       },
       {
         "hasNot": "*ct-repo-1.5.0-1*"

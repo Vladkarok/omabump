@@ -1,0 +1,72 @@
+{
+  "about": "Update of a shipped repo app your apps.json gives the vendor-pkg source: your entry ignored and said so, the vendor's package never downloaded, the repo's installed",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "opencode"
+    ],
+    "stdin": "y\n"
+  },
+  "world": {
+    "settings": {
+      "showCli": false
+    },
+    "apps": [
+      {
+        "pkg": "opencode",
+        "source": "vendor-pkg",
+        "feed": {
+          "type": "latest-yml",
+          "url": "https://vendor.example/oc/latest.yml"
+        },
+        "vendorPkg": "https://vendor.example/oc/opencode-{version}-1-x86_64.pkg.tar",
+        "checksum": "feed"
+      }
+    ],
+    "installed": {
+      "opencode": "1.0-1"
+    },
+    "packages": {
+      "oc-1.2": {
+        "pkginfo": {
+          "pkgname": "opencode",
+          "pkgver": "1.2-1"
+        }
+      }
+    },
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [
+        {
+          "name": "opencode",
+          "version": "1.2-1",
+          "package": "oc-1.2"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stderr": [
+      {
+        "contains": "ignoring your apps.json entry for \"opencode\": it changes the source Omabump ships, Omarchy's repo with its signed package, from \"repo\" to \"vendor-pkg\"; Omabump keeps its own entry (add yours under a pkg Omabump does not ship)\n"
+      }
+    ],
+    "calls": [
+      {
+        "hasNot": "curl * https://vendor.example/*"
+      },
+      {
+        "has": "sudo pacman -U -- $STAGING/run.<RUN>/opencode-1.2-1-x86_64.pkg.tar.zst"
+      }
+    ],
+    "files": [
+      {
+        "path": "$ROOT/world/installed",
+        "lines": [
+          "opencode 1.2-1"
+        ]
+      }
+    ]
+  }
+}

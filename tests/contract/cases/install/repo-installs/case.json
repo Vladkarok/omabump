@@ -29,7 +29,7 @@
         "equals": [
           "sudo install -d -o root -g root -m 0755 -- $STAGING",
           "sudo mkdir -m 0755 -- $STAGING/run.<RUN>",
-          "sudo install -o root -g root -m 0644 /dev/stdin $STAGING/run.<RUN>/ct-repo-1.2-1-x86_64.pkg.tar.zst",
+          "sudo install -o root -g root -m 0644 -- /dev/stdin $STAGING/run.<RUN>/ct-repo-1.2-1-x86_64.pkg.tar.zst",
           "sudo pacman -U -- $STAGING/run.<RUN>/ct-repo-1.2-1-x86_64.pkg.tar.zst",
           "sudo rm -f -d -- $STAGING/run.<RUN>/ct-repo-1.2-1-x86_64.pkg.tar.zst $STAGING/run.<RUN>",
           "sudo -k"
@@ -40,9 +40,9 @@
           "curl * -fsSL https://pkgs.example/stable/x86_64/omarchy.db",
           "curl * -o $CACHE/packages/ct-repo-1.2-1-x86_64.pkg.tar.zst.part https://pkgs.example/stable/x86_64/ct-repo-1.2-1-x86_64.pkg.tar.zst",
           "curl * -o $CACHE/packages/ct-repo-1.2-1-x86_64.pkg.tar.zst.sig.part https://pkgs.example/stable/x86_64/ct-repo-1.2-1-x86_64.pkg.tar.zst.sig",
-          "gpg --homedir $SYS/etc/pacman.d/gnupg/ --batch --no-tty --no-permission-warning --status-fd 1 --verify -- $CACHE/packages/ct-repo-1.2-1-x86_64.pkg.tar.zst.sig $CACHE/packages/ct-repo-1.2-1-x86_64.pkg.tar.zst",
-          "sudo install -o root -g root -m 0644 /dev/stdin $STAGING/run.<RUN>/ct-repo-1.2-1-x86_64.pkg.tar.zst",
-          "gpg --homedir $SYS/etc/pacman.d/gnupg/ --batch --no-tty --no-permission-warning --status-fd 1 --verify -- $CACHE/packages/ct-repo-1.2-1-x86_64.pkg.tar.zst.sig $STAGING/run.<RUN>/ct-repo-1.2-1-x86_64.pkg.tar.zst",
+          "gpg --homedir $SYS/etc/pacman.d/gnupg --batch --no-tty --no-permission-warning --status-fd 1 --verify -- $CACHE/packages/ct-repo-1.2-1-x86_64.pkg.tar.zst.sig $CACHE/packages/ct-repo-1.2-1-x86_64.pkg.tar.zst",
+          "sudo install -o root -g root -m 0644 -- /dev/stdin $STAGING/run.<RUN>/ct-repo-1.2-1-x86_64.pkg.tar.zst",
+          "gpg --homedir $SYS/etc/pacman.d/gnupg --batch --no-tty --no-permission-warning --status-fd 1 --verify -- $CACHE/packages/ct-repo-1.2-1-x86_64.pkg.tar.zst.sig $STAGING/run.<RUN>/ct-repo-1.2-1-x86_64.pkg.tar.zst",
           "sudo pacman -U -- $STAGING/run.<RUN>/ct-repo-1.2-1-x86_64.pkg.tar.zst",
           "sudo rm -f -d -- *",
           "sudo -k"

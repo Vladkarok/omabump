@@ -81,7 +81,7 @@ sha256sum sha512sum sha1sum md5sum base64 od xxd hexdump
 gzip zstd xz bzip2 tar file kill
 """.split()
 
-PLACEHOLDER_ORDER = ["STAGING", "PKGDB", "BIN", "SYS", "PLUGIN", "STATE", "CACHE", "CONFIG", "HOME", "ROOT", "BOOTID"]
+PLACEHOLDER_ORDER = ["STAGING", "PKGDB", "BIN", "TOOLS", "SYS", "PLUGIN", "STATE", "CACHE", "CONFIG", "HOME", "ROOT", "BOOTID"]
 # This boot's id ($BOOTID), as the checker's check-run record names it;
 # where it cannot be read, a case that names it fails on its own.
 try:
@@ -148,6 +148,7 @@ class World:
         self.case = case
         self.plugin_src = plugin_src
         self.root = scratch
+        self.pin_rules = []
         self.home = os.path.join(scratch, "home")
         self.config = os.path.join(self.home, ".config")
         self.plugin = os.path.join(self.config, "omarchy", "plugins", PLUGIN_ID)
@@ -159,6 +160,10 @@ class World:
         self.bin = os.path.join(self.sys, "usr", "bin")
         self.stubs = os.path.join(scratch, "stubs")
         self.hostbin = os.path.join(scratch, "hostbin")
+        # paths.json's toolDir: where the run finds pacman, pacman-conf, gpg
+        # and bsdtar by path while sudo may have a credential cached (the
+        # stubs, and the host's bsdtar).
+        self.tools = os.path.join(scratch, "tools")
         self.world = os.path.join(scratch, "world")
         self.uid = os.getuid()
         self.packages = {}  # fixture id -> bytes
@@ -176,7 +181,7 @@ class World:
         return {"STAGING": self.staging, "PKGDB": self.pkgdb, "BIN": self.bin, "SYS": self.sys,
                 "PLUGIN": self.plugin, "STATE": self.state, "CACHE": self.cache,
                 "CONFIG": self.config, "HOME": self.home, "ROOT": self.root, "UID": str(self.uid),
-                "SELFVER": self.selfver, "BOOTID": BOOT_ID}
+                "SELFVER": self.selfver, "BOOTID": BOOT_ID, "TOOLS": self.tools}
 
     def expand(self, value):
         """$NAME placeholders in a case's strings, recursively."""
@@ -184,7 +189,7 @@ class World:
             ph = self.ph()
             value = re.sub(r"\$NOW(?:-(\d+))?\b", lambda m: time.strftime(
                 "%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(self.now - int(m.group(1) or 0))), value)
-            return re.sub(r"\$(STAGING|PKGDB|BIN|SYS|PLUGIN|STATE|CACHE|CONFIG|HOME|ROOT|UID|SELFVER|BOOTID)\b",
+            return re.sub(r"\$(STAGING|PKGDB|BIN|TOOLS|SYS|PLUGIN|STATE|CACHE|CONFIG|HOME|ROOT|UID|SELFVER|BOOTID)\b",
                           lambda m: ph[m.group(1)], value)
         if isinstance(value, list):
             return [self.expand(v) for v in value]
@@ -219,7 +224,7 @@ class World:
         w = self.case.spec.get("world", {})
         for d in (self.home, self.config, self.cache, self.sys, self.pkgdb,
                   os.path.join(self.pkgdb, "local"), os.path.join(self.sys, "etc", "pacman.d", "gnupg"),
-                  self.bin, self.stubs, self.hostbin, self.world, os.path.join(self.root, "tmp")):
+                  self.bin, self.stubs, self.hostbin, self.tools, self.world, os.path.join(self.root, "tmp")):
             os.makedirs(d, exist_ok=True)
         with open(os.path.join(self.root, "case-id"), "w") as f:
             f.write(self.case.id + "\n")
@@ -231,6 +236,11 @@ class World:
         self.write_config(w)
         self.write_files(w.get("files", {}))
         self.make_git_repos(w.get("gitRepos", {}))
+        if self.pin_rules:
+            # The pinned clones' fetch rules, known only now.
+            shutil.rmtree(os.path.join(self.world, "rules", "git"), ignore_errors=True)
+            self.write_rules({"git": self.expand(w.get("commands", {})).get("git", [])},
+                             real_git=bool(w.get("realGit")), names=("git",))
 
     def copy_plugin(self):
         ignore = shutil.ignore_patterns(".git", ".tests", ".claude", "tests", "docs", "paths.json", "__pycache__")
@@ -246,8 +256,11 @@ class World:
         paths = {"stagingDir": self.staging, "stagingOwner": self.uid,
                  "pacmanLock": os.path.join(self.pkgdb, "db.lck"), "binDir": self.bin,
                  "pacmanLocalDir": os.path.join(self.pkgdb, "local"), "pacmanDbPath": self.pkgdb + "/",
-                 "pacmanGpgDir": os.path.join(self.sys, "etc", "pacman.d", "gnupg")}
+                 "pacmanGpgDir": os.path.join(self.sys, "etc", "pacman.d", "gnupg"), "toolDir": self.tools}
         paths.update(self.expand(w.get("paths", {})))
+        # A key given as null is left out (an older installer refuses one
+        # it does not know).
+        paths = {k: v for k, v in paths.items() if v is not None}
         with open(target, "w", encoding="utf-8") as f:
             json.dump(paths, f, indent=1)
 
@@ -314,6 +327,14 @@ class World:
                 with open(os.path.join(self.stubs, "vercmp"), "w") as f:
                     f.write('#!/bin/bash\nexec python3 -I "$(dirname "$0")/vercmp.py" "$@"\n')
                 os.chmod(os.path.join(self.stubs, "vercmp"), 0o755)
+        # The tool directory: copies of the stubs (they find their world
+        # next to their own directory) and a link to the host's bsdtar.
+        shutil.copy(os.path.join(STUBS, "_lib.sh"), os.path.join(self.tools, "_lib.sh"))
+        for name in ("pacman", "pacman-conf", "gpg"):
+            if os.path.exists(os.path.join(self.stubs, name)):
+                shutil.copy(os.path.join(self.stubs, name), os.path.join(self.tools, name))
+        if os.path.lexists(os.path.join(self.hostbin, "bsdtar")):
+            os.symlink(os.readlink(os.path.join(self.hostbin, "bsdtar")), os.path.join(self.tools, "bsdtar"))
 
     def host_git(self):
         git = shutil.which("git", path=os.environ.get("PATH", "/usr/bin:/bin"))
@@ -364,9 +385,39 @@ class World:
                     g("tag", c["tag"])
             if spec.get("head"):
                 g("reset", "-q", "--hard", spec["head"])
+            if spec.get("gitConfig"):
+                # Lines added to the repository's own .git/config, as code
+                # that ran as you could leave there.
+                with open(os.path.join(path, ".git", "config"), "a", encoding="utf-8") as f:
+                    f.write(self.expand(spec["gitConfig"]))
             if spec.get("pin"):
                 head = subprocess.run(git + ["rev-parse", "HEAD"], env=env, check=True, capture_output=True,
                                       text=True, stdin=subprocess.DEVNULL).stdout.strip()
+                # Origin, a bare repository in the scratch directory: its
+                # master is the pin, unless the case says it is not
+                # ("onOrigin": false; then a commit of its own). A fetch of
+                # master into the clone's tracking ref fetches from it.
+                origin = os.path.join(self.root, f"origin.{len(self.pin_rules)}.git")
+                subprocess.run([self.host_git(), "init", "-q", "--bare", origin], env=env, check=True,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+                if spec.get("onOrigin", True):
+                    g("push", "-q", origin, "HEAD:refs/heads/master")
+                else:
+                    og = [self.host_git(), "-c", "user.name=t", "-c", "user.email=t@example.com", "-C", origin]
+                    tree = subprocess.run(og + ["hash-object", "-t", "tree", "-w", "--stdin"], env=env, check=True,
+                                          capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout.strip()
+                    other = subprocess.run(og + ["commit-tree", "-m", "elsewhere", tree], env=env, check=True,
+                                           capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout.strip()
+                    subprocess.run(og + ["update-ref", "refs/heads/master", other], env=env, check=True,
+                                   stdin=subprocess.DEVNULL)
+                # The clone's tracking ref as a last fetch left it: the
+                # pin when it is on origin, unless the case says otherwise
+                # ("trackedLocally", a ref code running as you could move).
+                if spec.get("trackedLocally", spec.get("onOrigin", True)):
+                    g("update-ref", "refs/remotes/origin/master", head)
+                track = "+refs/heads/master:refs/remotes/origin/master"
+                self.pin_rules.append({"glob": f"-C {path} fetch * origin -- {track}",
+                                       "realArgs": ["-C", path, "fetch", "-q", "--no-tags", origin, "--", track]})
                 self.put(os.path.join(self.config, "omarchy", "omabump", "pins.json"),
                          json.dumps({"omarchyPkgs": {"commit": head}}))
 
@@ -395,6 +446,9 @@ class World:
         self.wfile("owners", "".join(f"{p}\t{o}\n" for p, o in owners.items()))
         if "pacmanU" in w:
             self.wfile("pacman-u", w["pacmanU"])
+        if "pacmanS" in w:
+            self.wfile("pacman-s", w["pacmanS"])
+        self.wfile("sync", "".join(f"{n} {v}\n" for n, v in w.get("sync", {}).items()))
         sudo = w.get("sudo", {})
         if sudo.get("n"):
             self.wfile("sudo-n", sudo["n"])
@@ -498,9 +552,13 @@ class World:
             if key in spec:
                 self.wfile(os.path.join(d, key), str(spec[key]))
 
-    def write_rules(self, commands, real_git=False):
-        for name in RULE_STUBS:
+    def write_rules(self, commands, real_git=False, names=RULE_STUBS):
+        for name in names:
             rules = list(commands.get(name, []))
+            if name == "git":
+                # After the case's own: a fetch of a pinned clone's master
+                # from its origin in the scratch directory.
+                rules += self.pin_rules
             if name == "git" and real_git and not rules:
                 continue  # the host's git answers every call
             base = os.path.join("rules", name)

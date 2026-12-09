@@ -1,0 +1,82 @@
+{
+  "about": "--prepare --build with build dependencies missing: says the pacman -S it would run, runs no sudo",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "--prepare",
+      "--build",
+      "ct-build"
+    ]
+  },
+  "world": {
+    "settings": {
+      "showCli": false,
+      "buildAhead": true
+    },
+    "apps": [
+      {
+        "pkg": "ct-build",
+        "label": "CT Build",
+        "source": "repo",
+        "build": true,
+        "feed": {
+          "type": "github-release",
+          "repo": "ct-org/ct-build"
+        }
+      }
+    ],
+    "installed": {
+      "ct-build": "1.0.0-1",
+      "glibc": "2.40-1"
+    },
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [
+        {
+          "name": "ct-build",
+          "version": "1.0.0-1"
+        }
+      ]
+    },
+    "http": {
+      "https://github.com/ct-org/ct-build/releases/latest": {
+        "status": 302,
+        "redirect": "https://github.com/ct-org/ct-build/releases/tag/v2.0.0"
+      }
+    },
+    "realGit": true,
+    "gitRepos": {
+      "$CACHE/omarchy-pkgs": {
+        "origin": "https://github.com/omacom/omarchy-pkgs.git",
+        "pin": true,
+        "files": {
+          "bin/sync-upstream": {
+            "text": "#!/bin/bash\n# Moves the recipe to the release 2.0.0.\nsed -i \"s/^pkgver=.*/pkgver=2.0.0/\" \"pkgbuilds/$1/PKGBUILD\"\n",
+            "mode": "0755"
+          },
+          "pkgbuilds/ct-build/.omarchy/package.json": "{\"upstream\": {\"type\": \"github\"}}\n",
+          "pkgbuilds/ct-build/PKGBUILD": "pkgname=ct-build\npkgver=1.0.0\npkgrel=1\narch=(x86_64)\ninstall=$pkgname.install\ndepends=(ct-dep glibc)\nmakedepends=('ct-mk>=1.0')\n",
+          "pkgbuilds/ct-build/ct-build.install": "post_install() { echo \"ct-build recipe hook\"; }\n"
+        }
+      }
+    },
+    "sync": {
+      "ct-dep": "1.0-1",
+      "ct-mk": "2.0-1"
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {
+        "contains": "Would run: sudo -k pacman -S --asdeps --needed -- ct-dep ct-mk\\>=1.0 (the build dependencies missing from this system; pacman asks before it installs)\n"
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^sudo ",
+        "count": 0
+      }
+    ]
+  }
+}

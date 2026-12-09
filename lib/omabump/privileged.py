@@ -1,9 +1,11 @@
 """Every command the installer runs as root, one function each.
 
-Nothing else in lib/omabump runs sudo, or makepkg with an option that makes
-makepkg run sudo itself: tests/sudo-surface.py holds the package to that,
-and docs/sudo-surface.md lists each function here with the guard its
-callers keep. A caller passes only paths it has checked as that page says;
+Nothing else in lib/omabump runs sudo, and nothing at all runs makepkg
+with an option that makes makepkg run sudo itself (-s, -i, -r): Build now
+installs a recipe's missing build dependencies here, before makepkg runs,
+and makepkg builds with none of them. tests/sudo-surface.py holds the
+package to that, and docs/sudo-surface.md lists each function here with
+the guard its callers keep. A caller passes only paths it has checked as that page says;
 these functions check nothing themselves, so that each guard is read in
 one place, next to what it guards.
 
@@ -29,7 +31,7 @@ def make_run_dir(run_dir):
 def copy_to_stage(src_fd, staged):
     """Root's copy, staged, of what root reads from src_fd: a file this run
     opened as you and checked to be a regular file."""
-    return procs.fg(["sudo", "install", "-o", "root", "-g", "root", "-m", "0644", "/dev/stdin", staged],
+    return procs.fg(["sudo", "install", "-o", "root", "-g", "root", "-m", "0644", "--", "/dev/stdin", staged],
                     stdin=src_fd)
 
 
@@ -66,11 +68,12 @@ def forget():
                     stderr=procs.DEVNULL)
 
 
-def makepkg_build(config, recipe_dir, env):
-    """makepkg -sfC under the configuration the installer wrote: -s has
-    makepkg run its PACMAN_AUTH (sudo -k) pacman -S --asdeps for missing
-    build dependencies, which pacman asks before it installs."""
-    return procs.fg(["makepkg", "--config", config, "-sfC"], env=env, cwd=recipe_dir)
+def install_build_deps(deps):
+    """pacman -S --asdeps --needed of a recipe's missing build dependencies,
+    from the repos pacman.conf names, as makepkg -s would; pacman asks
+    before it installs. -k: this sudo neither uses a cached credential nor
+    caches one, so the recipe's code that runs next finds none of its."""
+    return procs.fg(["sudo", "-k", "pacman", "-S", "--asdeps", "--needed", "--", *deps])
 
 
 def _parent(path):

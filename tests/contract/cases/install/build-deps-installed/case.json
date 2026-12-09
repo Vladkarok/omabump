@@ -1,0 +1,120 @@
+{
+  "about": "Build now with build dependencies missing: pacman -T finds them as you, sudo -k pacman -S --asdeps --needed installs them as a step of its own, shown first, then makepkg -fC builds (never -s)",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "--build",
+      "ct-build"
+    ],
+    "stdin": "y\ny\n"
+  },
+  "world": {
+    "settings": {
+      "showCli": false,
+      "buildAhead": true
+    },
+    "apps": [
+      {
+        "pkg": "ct-build",
+        "label": "CT Build",
+        "source": "repo",
+        "build": true,
+        "feed": {
+          "type": "github-release",
+          "repo": "ct-org/ct-build"
+        }
+      }
+    ],
+    "installed": {
+      "ct-build": "1.0.0-1",
+      "glibc": "2.40-1"
+    },
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [
+        {
+          "name": "ct-build",
+          "version": "1.0.0-1"
+        }
+      ]
+    },
+    "http": {
+      "https://github.com/ct-org/ct-build/releases/latest": {
+        "status": 302,
+        "redirect": "https://github.com/ct-org/ct-build/releases/tag/v2.0.0"
+      }
+    },
+    "realGit": true,
+    "gitRepos": {
+      "$CACHE/omarchy-pkgs": {
+        "origin": "https://github.com/omacom/omarchy-pkgs.git",
+        "pin": true,
+        "files": {
+          "bin/sync-upstream": {
+            "text": "#!/bin/bash\n# Moves the recipe to the release 2.0.0.\nsed -i \"s/^pkgver=.*/pkgver=2.0.0/\" \"pkgbuilds/$1/PKGBUILD\"\n",
+            "mode": "0755"
+          },
+          "pkgbuilds/ct-build/.omarchy/package.json": "{\"upstream\": {\"type\": \"github\"}}\n",
+          "pkgbuilds/ct-build/PKGBUILD": "pkgname=ct-build\npkgver=1.0.0\npkgrel=1\narch=(x86_64)\ninstall=$pkgname.install\ndepends=(ct-dep glibc)\nmakedepends=('ct-mk>=1.0')\n",
+          "pkgbuilds/ct-build/ct-build.install": "post_install() { echo \"ct-build recipe hook\"; }\n"
+        }
+      }
+    },
+    "sync": {
+      "ct-dep": "1.0-1",
+      "ct-mk": "2.0-1"
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {
+        "contains": "Build dependencies missing from this system: ct-dep ct-mk>=1.0\nInstalling them from your repos before makepkg builds, as makepkg -s would: sudo -k pacman -S --asdeps --needed -- ct-dep ct-mk\\>=1.0\n"
+      },
+      {
+        "lastLine": "Restart CT Build to use 2.0.0-1."
+      }
+    ],
+    "calls": [
+      {
+        "inOrder": [
+          "pacman -T -- ct-dep glibc ct-mk>=1.0",
+          "sudo -k pacman -S --asdeps --needed -- ct-dep ct-mk>=1.0",
+          "makepkg --config $CACHE/makepkg.conf -fC",
+          "sudo pacman -U -- $STAGING/run.<RUN>/ct-build-2.0.0-1-x86_64.pkg.tar"
+        ]
+      },
+      {
+        "filter": "^sudo ",
+        "equals": [
+          "sudo -k pacman -S --asdeps --needed -- ct-dep ct-mk>=1.0",
+          "sudo install -d -o root -g root -m 0755 -- $STAGING",
+          "sudo mkdir -m 0755 -- $STAGING/run.<RUN>",
+          "sudo install -o root -g root -m 0644 -- /dev/stdin $STAGING/run.<RUN>/ct-build-2.0.0-1-x86_64.pkg.tar",
+          "sudo pacman -U -- $STAGING/run.<RUN>/ct-build-2.0.0-1-x86_64.pkg.tar",
+          "sudo rm -f -d -- $STAGING/run.<RUN>/ct-build-2.0.0-1-x86_64.pkg.tar $STAGING/run.<RUN>",
+          "sudo -k"
+        ]
+      },
+      {
+        "filter": "^makepkg ",
+        "hasNot": "* -s*"
+      }
+    ],
+    "files": [
+      {
+        "path": "$ROOT/world/installed",
+        "lines": [
+          "glibc 2.40-1",
+          "ct-dep 1.0-1",
+          "ct-mk 2.0-1",
+          "ct-build 2.0.0-1"
+        ]
+      },
+      {
+        "path": "$STAGING",
+        "entries": []
+      }
+    ]
+  }
+}

@@ -459,7 +459,7 @@ def derive(app, got, stored: Stored, readings: Readings, settings):
                       and not (row.update and row.installable) and switch_target_ok(row.installed, target))
     row_quiet(row, settings, row.update, row.latest, row.installed)
     _release_notes(row, stored)
-    row.error = error_text(row.route_error, row.feed_error)
+    row.error = error_text(app.table_error, row.route_error, row.feed_error)
     return row
 
 

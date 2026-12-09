@@ -24,6 +24,7 @@ Every root command is privileged's; the guards they rely on are here.
 """
 
 import contextlib
+import errno
 import os
 import re
 import secrets
@@ -32,6 +33,7 @@ import string
 import unicodedata
 
 from . import privileged, procs, switch
+from .output import Stop
 from .pkgcache import file_digest
 from .signature import package_signature
 from .text import term_safe
@@ -134,14 +136,67 @@ def root_dir_why_not(path, owner):
     return None
 
 
+def ancestors_why_not(path, owner):
+    """Why a directory above path lets another account change what path
+    names, or None when none does: each one there, from / down, must be a
+    directory, not a link to one (lstat), owned by root or owner, and
+    writable by no one else unless it is sticky. One that is not there yet
+    (path itself among them) is made by root (install -d), but only under
+    directories no other account can write: below a sticky one (/tmp's
+    1777), another account could make it first, so the run refuses."""
+    parts = path.strip("/").split("/")
+    open_above = None
+    for i in range(len(parts) + 1):
+        d = "/" + "/".join(parts[:i])
+        try:
+            st = os.lstat(d)
+        except FileNotFoundError:
+            if open_above is not None:
+                return (f"is under {open_above[0]}, which accounts other than root can write (mode "
+                        f"{open_above[1]:o}), and {d} is not there yet: another account could make it first")
+            return None
+        except OSError as e:
+            return f"is under {d}, which cannot be read (stat: {e.strerror})"
+        if i == len(parts):
+            # path itself, there: root_dir_why_not's to judge.
+            return None
+        if not stat.S_ISDIR(st.st_mode):
+            kind = _TYPES.get(stat.S_IFMT(st.st_mode), "weird file")
+            return f"is under {d}, which is a {kind}, not a directory"
+        if st.st_uid not in (0, int(owner)):
+            return f"is under {d}, which is owned by uid {st.st_uid}, not by root"
+        # Sticky (/tmp's 1777): others may add names there, but not rename
+        # or remove one they do not own, and what is below is held to the
+        # same owner rule.
+        mode = stat.S_IMODE(st.st_mode)
+        if mode & 0o022 and not mode & stat.S_ISVTX:
+            return f"is under {d}, which accounts other than root can write (mode {mode:o})"
+        # A directory no other account can write ends what one above it
+        # allowed: nobody else can add a name below it.
+        open_above = (d, mode) if mode & 0o022 else None
+    return None
+
+
+def staging_why_not(run):
+    """Why the staging directory is not one root alone can change, or None:
+    itself (root_dir_why_not), then the directories above it
+    (ancestors_why_not)."""
+    env = run.env
+    return (root_dir_why_not(env.staging_dir, env.staging_owner)
+            or ancestors_why_not(env.staging_dir, env.staging_owner))
+
+
 def staged_copy_unsafe(run, p):
-    """"<directory> <why>" for the first of the staging directory and p's
-    run directory that is not root's alone, or None when both are. The
-    record only spells a path: what is on disk decides."""
-    for d in (run.env.staging_dir, _parent(p)):
-        why = root_dir_why_not(d, run.env.staging_owner)
-        if why is not None:
-            return d, why
+    """"<directory> <why>" for the first of the staging directory (and the
+    directories above it) and p's run directory that is not root's alone,
+    or None when both are. The record only spells a path: what is on disk
+    decides."""
+    why = staging_why_not(run)
+    if why is not None:
+        return run.env.staging_dir, why
+    why = root_dir_why_not(_parent(p), run.env.staging_owner)
+    if why is not None:
+        return _parent(p), why
     return None
 
 
@@ -279,6 +334,10 @@ def staging_parent(run):
     --prepare it says what it would run or refuse."""
     env = run.env
     d = env.staging_dir
+    # The directories above it first: before root makes it there, and
+    # before one that is there is judged (and a command to remove it is
+    # offered).
+    _ancestors_ok(run, d)
     if not _exists(d):
         if run.req.prepare:
             run.io.out(f"Would run: sudo install -d -o root -g root -m 0755 -- {d}")
@@ -288,11 +347,21 @@ def staging_parent(run):
             run.io.die(f"could not make {d}; nothing was staged")
     why = root_dir_why_not(d, env.staging_owner)
     if why is None:
+        # The directories above it: root makes its run directories there.
+        _ancestors_ok(run, d)
         return
     if why.startswith("cannot be read"):
         run.io.die(f"{d}, where packages are staged for pacman, {why}; nothing was staged")
     run.io.refuse(f"{d}, where packages are staged for pacman, {why}; nothing was staged. Remove it with: "
                   f"sudo rm -rf -- {d} ({run.req.action} makes it again, root's)")
+
+
+def _ancestors_ok(run, d):
+    """Refuses when a directory above the staging directory d lets another
+    account change what d names (ancestors_why_not)."""
+    why = ancestors_why_not(d, run.env.staging_owner)
+    if why is not None:
+        run.io.refuse(f"{d}, where packages are staged for pacman, {why}; nothing was staged")
 
 
 def pkg_file_ok(run, name):
@@ -303,14 +372,15 @@ def pkg_file_ok(run, name):
                   "(letters, digits and @._+:~- only); nothing was staged")
 
 
-def foreign_owners(path):
+def foreign_owners(env, path):
     """Up to 3 entries of the package whose owner pacman would install as
     other than root ("<uid>:<gid> <path>", terminal-safe), then "and <n>
     more"; [] when there is none; None when the package cannot be listed.
     pacman installs each file with the numeric owner its package records
     and looks up no names, so every file must be root's, in root's group
     or one Arch's own packages use with a fixed ID."""
-    r = procs.run(["bsdtar", "-tvf", path, "--numeric-owner"], capture_err=False)
+    r = procs.run([f"{env.tool_dir}/bsdtar", "-tvf", path, "--numeric-owner"], capture_err=False,
+                  env=procs.tool_env())
     if r.rc != 0:
         return None
     bad = []
@@ -337,7 +407,7 @@ def require_root_owners(run, path, line, where, copy=None):
     """Refuses the package path ("<name> <full version>" line) when
     foreign_owners finds an entry it does not take; where says where the
     package stays. copy, when given, is the StagedCopy to remove first."""
-    owners = foreign_owners(path)
+    owners = foreign_owners(run.env, path)
     if owners == []:
         return
     if copy is not None:
@@ -354,11 +424,12 @@ class StagedCopy:
     """This run's root-owned copy of the package, from the moment its name
     is picked, as a with block. However the block ends (a check that
     fails, Ctrl-C, TERM, the terminal closing), a copy still the run's
-    goes with sudo -n; when root may still be at it (root), or sudo -n
-    cannot (the terminal is gone, and with it the password sudo kept for
-    it), it is recorded for the next Update to remove instead. The removal
-    comes first, then sudo -k (the credential sudo cached goes before
-    anything else runs), then the record, and the message last."""
+    goes with sudo -n; when root may still be at it (root: sudo making the
+    run directory or copying, pacman reading the copy), or sudo -n cannot
+    (the terminal is gone, and with it the password sudo kept for it), it
+    is recorded for the next Update to remove instead. The removal comes
+    first, then sudo -k (the credential sudo cached goes before anything
+    else runs), then the record, and the message last."""
 
     def __init__(self, run, path):
         self.run, self.path = run, path
@@ -407,11 +478,12 @@ class StagedCopy:
         sudo -n: "" when it went or was never made, else the copy's path,
         left behind."""
         copy = self.path
-        if os.path.exists(copy) or os.path.exists(_parent(copy)):
-            if self.root_at == "pacman" or privileged.unstage_unattended(copy) != 0:
-                return copy
-        elif self.root_at == "sudo":
+        # Root still at it: no sudo -n rm beside it, only the record.
+        if self.root_at:
             return copy
+        if os.path.exists(copy) or os.path.exists(_parent(copy)):
+            if privileged.unstage_unattended(copy) != 0:
+                return copy
         return ""
 
     def _name_left(self, left):
@@ -422,7 +494,7 @@ class StagedCopy:
         if self.root_at == "pacman":
             run.io.err(f"omabump: pacman may still be reading the staged copy, so it stays in {left}; once pacman "
                        f"has ended, remove it with: {cmd}{later}")
-        elif not os.path.exists(left) and self.root_at == "sudo":
+        elif self.root_at == "sudo":
             run.io.err(f"omabump: sudo was still making the staging directory {_parent(left)} or copying the "
                        f"package to {left}, so they may appear there; once sudo has ended, remove them with: "
                        f"{cmd}{later}")
@@ -434,12 +506,15 @@ class StagedCopy:
 
 def _open_regular(path):
     """The file opened for reading as you, or None when it is not a
-    regular file: a link swapped in cannot make root copy a file you
-    cannot read, and a FIFO or device cannot feed root an endless copy.
-    Opened without blocking, so a FIFO cannot hang the run either."""
+    regular file: a link swapped in is not followed (O_NOFOLLOW: ELOOP is
+    no regular file), so it cannot make root copy a file you cannot read,
+    and a FIFO or device cannot feed root an endless copy. Opened without
+    blocking, so a FIFO cannot hang the run either."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY | os.O_CLOEXEC)
-    except OSError:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY | os.O_CLOEXEC | os.O_NOFOLLOW)
+    except OSError as e:
+        if e.errno == errno.ELOOP:
+            return None, "not regular"
         return None, "cannot open"
     if not stat.S_ISREG(os.fstat(fd).st_mode):
         os.close(fd)
@@ -485,7 +560,7 @@ def stage_and_install(run, file, expect, algo="", want="", sig="", hint=""):
             run.io.out(f"Would refuse while {locked}")
         staging_parent(run)
         run.io.out(f"Would run: sudo mkdir -m 0755 -- {rdir} (this run's own directory, the X's random)",
-                   f"Would run: sudo install -o root -g root -m 0644 /dev/stdin {staged} <{file}")
+                   f"Would run: sudo install -o root -g root -m 0644 -- /dev/stdin {staged} <{file}")
         if algo:
             run.io.out(f"Would check: {algo}sum of {staged} is {want}")
         if sig:
@@ -497,6 +572,21 @@ def stage_and_install(run, file, expect, algo="", want="", sig="", hint=""):
                    f"Would run: {unstage_cmd(staged)} (the copy, then its directory, whether pacman installed it "
                    "or not)")
         return
+    try:
+        _stage_and_install(run, file, name, expect, algo, want, sig, hint, locked)
+    except BaseException:
+        # However the run ends from here (pacman refused or failed, a
+        # check, a stop), the credential sudo cached goes now: before the
+        # with blocks around this one clean up (the recipe's keyring, the
+        # clone checked out again), and before any other code runs.
+        if run.sudo.cached:
+            procs.ending()
+            run.sudo.forget()
+        raise
+
+
+def _stage_and_install(run, file, name, expect, algo, want, sig, hint, locked):
+    env = run.env
     if os.path.exists(env.pacman_lock):
         run.io.die(f"{locked}. Not staging {name}; run {run.req.action} again once no pacman runs (if none does, "
                    f"the lock file is stale: sudo rm {env.pacman_lock})")
@@ -523,6 +613,15 @@ def stage_and_install(run, file, expect, algo="", want="", sig="", hint=""):
             if rc != 0:
                 run.io.die(f"could not copy {file} to {staged}")
             _check_copy(run, copy, file, expect, algo, want, sig)
+            # A switch: the scripts pacman will run as root, read from the
+            # copy pacman installs (root's, checked above), not from the
+            # file in your cache.
+            if run.now.replaces_other:
+                try:
+                    switch.show(run, staged)
+                except Stop:
+                    copy.remove()
+                    raise
             # Once more, with the password answered and the copy checked:
             # pacman takes its lock next.
             why = run.now.why_not(version)
@@ -567,11 +666,11 @@ def _check_copy(run, copy, file, expect, algo, want, sig):
             run.io.die(f"{algo} of the staged copy is {got}, expected {want}; not installing (the copy stays in "
                        f"{staged})")
     if sig:
-        v = package_signature(sig, staged, run.env.pacman_gpg_dir)
+        v = package_signature(sig, staged, run.env)
         if not v.ok:
             copy.remove()
             run.io.die(f"the staged copy's signature did not verify ({v.error}); removed {staged}, not installing")
-    r = procs.run(["pacman", "-Qp", "--", staged], pass_err=True)
+    r = procs.run([f"{run.env.tool_dir}/pacman", "-Qp", "--", staged], pass_err=True, env=procs.tool_env())
     if r.rc != 0:
         copy.disown()
         run.io.die(f"cannot read {staged}; not installing (the copy stays there)")

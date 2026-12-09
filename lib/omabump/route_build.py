@@ -3,10 +3,14 @@ vendor has and Omarchy's repo not yet.
 
 The recipe comes from omarchy-pkgs at the commit pins.json names, checked
 out detached; omarchy-pkgs' own bin/sync-upstream moves it to the vendor's
-newest release, and the diff is shown before anything is built. makepkg
-builds it under a configuration Omabump writes (write_download_policy), with
-a keyring of the recipe's own keys (signature.recipe_keyring), and the
-package goes through the same staging and pacman -U as an Update's.
+newest release, and the diff is shown before anything is built. The
+build dependencies missing from the system are installed first, in a step
+of their own that is shown (build_deps, privileged.install_build_deps), so
+makepkg runs without -s: no process that runs the recipe's code calls sudo.
+makepkg builds it under a configuration Omabump writes afresh before each
+makepkg call (write_makepkg_conf), with a keyring of the recipe's own keys
+(signature.recipe_keyring), and the package goes through the same staging
+and pacman -U as an Update's.
 """
 
 import contextlib
@@ -21,9 +25,10 @@ from .i18n import english
 from .pkgs import recipe_blocker_parts
 from .rules import row_newer, vendor_ahead
 from .settings import load_quiet
-from .signature import KeyError_, KeyringNotMade, keyring_drop, recipe_fingerprints, recipe_keyring
+from .signature import (KeyError_, KeyringNotMade, keyring_drop, recipe_fingerprints, recipe_keyring,
+                        srcinfo_fingerprints)
 from .state import temp_name
-from .text import pkg_name_ok, term_safe_bytes, upstream_part, version_ok
+from .text import pkg_name_ok, term_safe, term_safe_bytes, upstream_part, version_ok
 from .tools import missing_tools, require_tools
 from .vercmp import newer
 
@@ -35,9 +40,9 @@ max-filesize = 4G
 """
 
 # makepkg sources this as bash. It sources your makepkg configuration in
-# makepkg's own order, then replaces DLAGENTS (HTTPS only, bounded) and
-# gives a sudo in PACMAN_AUTH -k.
-MAKEPKG_CONF = """# Written by omabump-install on every run; edits are lost.
+# makepkg's own order, then pins pacman, takes away its way to root and
+# replaces DLAGENTS (HTTPS only, bounded).
+MAKEPKG_CONF = """# Written by omabump-install before each makepkg call; edits are lost.
 for c in /etc/makepkg.conf /etc/makepkg.conf.d/*.conf; do
   [[ -r $c ]] && source "$c"
 done
@@ -47,27 +52,33 @@ elif [[ -r $HOME/.makepkg.conf ]]; then
   source "$HOME/.makepkg.conf"
 fi
 unset c
-# makepkg -s asks sudo for build dependencies before the build runs the
-# recipe's code: -k, so that this sudo ignores a cached credential and
-# caches none of its own for that code to reuse (one you cached before the
-# run stays: -k with a command does not remove it). A sudo of yours gets
-# -k too; doas, run0 and other values stay as you set them, as does
-# makepkg's own choice when there is no sudo. A plain string is one word
-# to makepkg, as an array of one is; -k goes right after sudo unless it is
-# there already (sudo takes it twice).
-if [[ -n ${PACMAN_AUTH-} && $(declare -p PACMAN_AUTH) != "declare -a"* ]]; then
-  PACMAN_AUTH=("$PACMAN_AUTH")
-fi
-if [[ -z ${PACMAN_AUTH[*]-} ]]; then
-  if type -p sudo >/dev/null; then PACMAN_AUTH=(sudo -k); fi
-elif [[ ${PACMAN_AUTH[0]##*/} == sudo && ${PACMAN_AUTH[1]-} != -k && ${PACMAN_AUTH[1]-} != --reset-timestamp ]]; then
-  PACMAN_AUTH=("${PACMAN_AUTH[0]}" -k "${PACMAN_AUTH[@]:1}")
-fi
+# Omabump installs the build dependencies before makepkg runs and never
+# passes -s, -i or -r: makepkg has nothing to run as root. pacman is the
+# system's own (for -T, the check that they are there), and PACMAN_AUTH
+# fails, so that nothing makepkg runs can reach sudo through it.
+PACMAN=/usr/bin/pacman
+PACMAN_AUTH=(/usr/bin/false)
 DLAGENTS=('https::/usr/bin/curl -qgb "" --proto =https --proto-redir =https --connect-timeout 15 --max-time 1800 --max-filesize 4G -fLC - --retry 3 --retry-delay 3 -o %o %u'
           'http::/bin/false' 'ftp::/bin/false' 'scp::/bin/false' 'rsync::/bin/false')
 """
 
 _SOURCE_NAME = re.compile(r"[A-Za-z0-9@%+,_~][A-Za-z0-9@%+,._~-]*")
+# A dependency as pacman -T and -S take it: a package name, then maybe a
+# version constraint.
+# Upper case too, as in sonames (libX11.so, libFLAC.so=12-64); never a
+# leading -, which pacman would read as an option.
+_DEP = re.compile(r"([A-Za-z0-9@_+][A-Za-z0-9@._+-]*)((<|<=|=|>=|>)[A-Za-z0-9._+:~-]+)?")
+# A function named check in the recipe: makepkg runs it, and wants its
+# checkdepends, only when there is one.
+_CHECK_FUNC = re.compile(r"(?:^|[;&|{}()\s])(?:function[ \t]+check\b|check[ \t]*\([ \t]*\))", re.M)
+# Shell this reader cannot follow: control flow, which may skip or repeat
+# an assignment, and code that defines what it runs at run time.
+_SHELL_FLOW = re.compile(r"(?:^|[;&|\s(])(?:if|case|for|while|until|select|eval|source|\.)(?=\s)|&&|\|\|", re.M)
+_BUILDENV_START = re.compile(r"[ \t]*BUILDENV[ \t]*(\+?)=[ \t]*\(")
+# What makepkg reads from your environment that would choose its pacman,
+# the way to root, its configuration or the recipe file: none of it
+# reaches a makepkg of Build now.
+MAKEPKG_ENV_DROP = ("PACMAN", "PACMAN_AUTH", "PACMAN_OPTS", "MAKEPKG_CONF", "BUILDFILE", "BUILDSCRIPT")
 
 
 def install(run):
@@ -115,35 +126,229 @@ def install(run):
     return build_recipe(run, rv)
 
 
+def _write_fresh(path, text):
+    """text in a file made anew at path, 0600: what was there (a file, a
+    link) goes first, and O_EXCL with O_NOFOLLOW makes the file this
+    process's own, never one that was there."""
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+
+
+def write_makepkg_conf(run):
+    """The makepkg configuration (MAKEPKG_CONF), written afresh right
+    before each makepkg call: what code from omarchy-pkgs that ran before
+    (bin/sync-upstream, the recipe's hook, makepkg reading the recipe) may
+    have left at its path is not what makepkg reads."""
+    c = run.env.cache_dir
+    os.makedirs(c, exist_ok=True)
+    _write_fresh(f"{c}/makepkg.conf", MAKEPKG_CONF)
+
+
 def write_download_policy(run):
     """Code from omarchy-pkgs (bin/sync-upstream, the recipe's hook) and
-    makepkg download with curl. Two files written on every run, 0600, keep
-    those downloads HTTPS only, redirects included, and bounded: the
-    .curlrc every plain curl of sync-upstream reads (through CURL_HOME),
-    and the makepkg configuration."""
+    makepkg download with curl. Two files, 0600, keep those downloads
+    HTTPS only, redirects included, and bounded: the .curlrc every plain
+    curl of sync-upstream reads (through CURL_HOME), written before it
+    runs, and the makepkg configuration, written again before each makepkg
+    call (write_makepkg_conf)."""
     c = run.env.cache_dir
     for d in (f"{c}/curl", f"{c}/scratch"):
         os.makedirs(d, exist_ok=True)
-    for path, text in ((f"{c}/curl/.curlrc", CURLRC), (f"{c}/makepkg.conf", MAKEPKG_CONF)):
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as f:
-            f.write(text)
-        os.chmod(path, 0o600)
+    _write_fresh(f"{c}/curl/.curlrc", CURLRC)
+    write_makepkg_conf(run)
 
 
 def _makepkg_env(keyring):
     """During Build now every makepkg call, the ones that only read the
     recipe too, has the recipe's own keyring for its GnuPG home, never
-    yours."""
-    return procs.base_env({"GNUPGHOME": keyring})
+    yours, and none of MAKEPKG_ENV_DROP: the configuration Omabump wrote
+    decides which pacman makepkg runs, and that it runs none as root."""
+    return procs.base_env({"GNUPGHOME": keyring}, drop=MAKEPKG_ENV_DROP)
 
 
 def mkpkg_read(run, recipe_dir, keyring, *args, quiet=False):
-    """makepkg reading the recipe (--packagelist, --printsrcinfo): its
-    stdout, or None when it failed."""
+    """makepkg reading the recipe (--packagelist, --printsrcinfo), under
+    the configuration written just before: its stdout, or None when it
+    failed."""
+    write_makepkg_conf(run)
     r = procs.run(["makepkg", "--config", f"{run.env.cache_dir}/makepkg.conf", *args], env=_makepkg_env(keyring),
                   cwd=recipe_dir, capture_err=False if quiet else True, pass_err=not quiet)
     return r.text if r.rc == 0 else None
+
+
+def makepkg_build(run, recipe_dir, keyring):
+    """makepkg -fC under the configuration written just before: no -s, so
+    makepkg only checks (pacman -T) that the build dependencies
+    install_build_deps installed are there, and runs nothing as root."""
+    write_makepkg_conf(run)
+    return procs.fg(["makepkg", "--config", f"{run.env.cache_dir}/makepkg.conf", "-fC"], env=_makepkg_env(keyring),
+                    cwd=recipe_dir)
+
+
+def makepkg_conf_files():
+    """The makepkg configuration files MAKEPKG_CONF sources, in its order:
+    the system's, its makepkg.conf.d, then yours."""
+    files = ["/etc/makepkg.conf"]
+    try:
+        files += sorted(f"/etc/makepkg.conf.d/{n}" for n in os.listdir("/etc/makepkg.conf.d") if n.endswith(".conf"))
+    except OSError:
+        pass
+    home = os.environ.get("HOME", "")
+    mine = f"{os.environ.get('XDG_CONFIG_HOME') or home + '/.config'}/pacman/makepkg.conf"
+    if os.access(mine, os.R_OK):
+        files.append(mine)
+    elif os.access(f"{home}/.makepkg.conf", os.R_OK):
+        files.append(f"{home}/.makepkg.conf")
+    return files
+
+
+def buildenv(texts):
+    """BUILDENV as those makepkg configuration texts leave it, read as
+    plain assignments (= starts it again, += adds); None when one sets it
+    in a form this does not read (an expansion, an element, a command)."""
+    value = []
+    for text in texts:
+        if "BUILDENV" in text and _SHELL_FLOW.search(_uncommented(text)):
+            return None
+        on = False
+        for line in text.split("\n"):
+            if not on:
+                if line.lstrip().startswith("#") or "BUILDENV" not in line:
+                    continue
+                m = _BUILDENV_START.match(line)
+                if not m:
+                    return None
+                on = True
+                if not m.group(1):
+                    value = []
+                line = line[m.end():]
+            line = line.split("#", 1)[0]
+            if ")" in line:
+                line, rest = line.split(")", 1)
+                if rest.strip():
+                    return None
+                on = False
+            for word in line.split():
+                word = word.replace('"', "").replace("'", "")
+                if not re.fullmatch(r"!?[a-z]+", word):
+                    return None
+                value.append(word)
+        if on:
+            return None
+    return value
+
+
+def _uncommented(text):
+    """text without its comment lines (a # that starts a line's words)."""
+    return "\n".join(line for line in text.split("\n") if not line.lstrip().startswith("#"))
+
+
+def runs_check(recipe_text, conf_texts):
+    """Whether makepkg -fC runs the recipe's check(), and so wants its
+    checkdepends, as makepkg decides it: a check function there, and
+    BUILDENV's last word of check and !check not !check. A configuration
+    this cannot read (control flow, an expansion), a recipe that names
+    BUILDENV itself, or one that may define check() at run time (eval,
+    source) counts as checks on, makepkg's default: a check dependency
+    installed that was not needed costs less than a build makepkg refuses."""
+    plain = _uncommented(recipe_text)
+    if not _CHECK_FUNC.search(plain) and not re.search(r"(?:^|[;&|\s(])(?:eval|source|\.)(?=\s)", plain, re.M):
+        return False
+    # makepkg decides after sourcing the recipe, which may set BUILDENV.
+    if "BUILDENV" in recipe_text:
+        return True
+    env = buildenv(conf_texts)
+    if env is None:
+        return True
+    last = next((w for w in reversed(env) if w in ("check", "!check")), "check")
+    return last == "check"
+
+
+def _runs_check(run, recipe_dir):
+    """runs_check on the synced recipe and the makepkg configuration files
+    makepkg will read."""
+    texts = []
+    for path in makepkg_conf_files():
+        try:
+            with open(path, "rb") as f:
+                texts.append(f.read().decode("utf-8", "surrogateescape"))
+        except OSError:
+            continue
+    try:
+        with open(f"{recipe_dir}/PKGBUILD", "rb") as f:
+            recipe = f.read().decode("utf-8", "surrogateescape")
+    except OSError:
+        return True
+    return runs_check(recipe, texts)
+
+
+def srcinfo_deps(srcinfo, arch, checks=True):
+    """The dependencies makepkg -s would install for the build, as
+    --printsrcinfo lists them in the pkgbase section: depends, makedepends
+    and, when the build runs the recipe's checks, checkdepends, each also
+    of this architecture, constraints kept; a package section's own
+    depends are the package's, not the build's."""
+    arch_re = re.escape(arch) if re.fullmatch(r"[a-z0-9_]+", arch) else "[a-z0-9_]*"
+    kinds = "depends|makedepends|checkdepends" if checks else "depends|makedepends"
+    key = re.compile(rf"\t({kinds})(_{arch_re})? = (.*)")
+    out, base = [], False
+    for line in srcinfo.split("\n"):
+        if line.startswith("pkgbase = "):
+            base = True
+        elif line.startswith("pkgname = "):
+            base = False
+        elif base:
+            m = key.fullmatch(line)
+            if m and m.group(3) not in out:
+                out.append(m.group(3))
+    return out
+
+
+def build_deps(run, srcinfo, checks=True):
+    """The build dependencies missing from this system (pacman -T, as
+    you), each one a name, or a name and a version constraint, that _DEP
+    takes; the run refuses a recipe that names another, or when pacman
+    cannot say. checkdepends only when the build runs the checks (checks,
+    runs_check), as makepkg -s would."""
+    if srcinfo is None:
+        run.io.refuse(f"makepkg --printsrcinfo failed on the {run.pkg} recipe; not building")
+    deps = srcinfo_deps(srcinfo, run.net.arch, checks)
+    odd = [d for d in deps if not _DEP.fullmatch(d)]
+    if odd:
+        run.io.refuse(f"the {run.pkg} recipe names a build dependency Omabump does not hand pacman: "
+                      f"{term_safe(odd[0])}; not building")
+    if not deps:
+        return []
+    r = procs.run([f"{run.env.tool_dir}/pacman", "-T", "--", *deps], env=procs.tool_env(), capture_err=False)
+    if r.rc == 0:
+        return []
+    missing = [d for d in r.text.split("\n") if d]
+    if r.rc != 127 or not missing or any(d not in deps for d in missing):
+        run.io.die(f"pacman -T could not say which build dependencies are missing (exit {r.rc})")
+    return missing
+
+
+def install_deps(run, missing):
+    """The missing build dependencies installed with pacman -S --asdeps
+    --needed, from your repos, as a step of its own, shown before it runs:
+    pacman asks, and the run stops when it does not install them. With
+    --prepare it says what it would run."""
+    # Quoted for a shell: a version constraint's < or > would redirect.
+    cmd = "sudo -k pacman -S --asdeps --needed -- " + " ".join(staging.shell_quote(d) for d in missing)
+    if run.req.prepare:
+        run.io.out(f"Would run: {cmd} (the build dependencies missing from this system; pacman asks before it "
+                   "installs)")
+        return
+    run.io.out(f"Build dependencies missing from this system: {' '.join(missing)}",
+               f"Installing them from your repos before makepkg builds, as makepkg -s would: {cmd}")
+    if privileged.install_build_deps(missing) != 0:
+        run.io.die("pacman did not install the build dependencies (you answered no, or it failed above); not "
+                   "building")
 
 
 @contextlib.contextmanager
@@ -232,6 +437,14 @@ def build_recipe(run, repo_version):
             os.write(2, errtext.encode("utf-8", "surrogateescape"))
         if commit is None:
             run.io.die("could not fetch omarchy-pkgs")
+        # A commit your pins.json names, not the shipped one: Build now
+        # builds it only when it is on omarchy-pkgs' own history (the ref
+        # the pin names, as fetched from origin), not a commit that only
+        # this clone has, or that GitHub serves from a fork by its id.
+        if run.pins.user_commit:
+            why = clone.pin_on_origin()
+            if why:
+                run.io.refuse(f"{why}; not building")
         with _checkout(run, commit):
             if run.pins.follow:
                 run.io.out(f"omarchy-pkgs: following master (unpinned), at {commit}")
@@ -241,7 +454,7 @@ def build_recipe(run, repo_version):
             with _keyring(run, commit, fprs) as keyring:
                 if fprs:
                     run.io.out(f"Signed sources are verified with the recipe's own keys only: {' '.join(fprs)}")
-                _sync(run, keyring)
+                _sync(run, keyring, fprs)
                 recipe_dir = f"{env.pkgs_dir}/pkgbuilds/{pkg}"
                 target = check_target(run, recipe_dir, pkg)
                 # The recipe may reach less than the vendor's newest (its
@@ -277,7 +490,7 @@ def _recipe_keys(run, base):
         run.io.refuse(f"the {pkg} recipe at {base[:12]}: {e}; not building")
 
 
-def _sync(run, keyring):
+def _sync(run, keyring, fprs):
     """omarchy-pkgs' sync tool moves the recipe to the vendor's newest
     release, and the diff is shown.
 
@@ -288,7 +501,9 @@ def _sync(run, keyring):
     release-age bypass never reaches it. Nor does UPSTREAM_GITHUB_TOKEN:
     with it, sync-upstream points CURL_HOME at a .curlrc of its own, which
     would take the limits off every plain curl of the run, and leaves the
-    token in a file."""
+    token in a file. The keys the synced recipe lists must hold every one
+    the pinned commit's lists (fprs): a sync that drops one would have
+    makepkg take a source that key no longer signs."""
     pkg, env, clone = run.pkg, run.env, run.clone
     write_download_policy(run)
     sync_env = procs.base_env({"CURL_HOME": f"{env.cache_dir}/curl", "TMPDIR": f"{env.cache_dir}/scratch",
@@ -298,16 +513,44 @@ def _sync(run, keyring):
                   inherit=True)
     if r.rc != 0:
         run.io.die(f"bin/sync-upstream {pkg} failed")
+    _keys_kept(run, fprs, f"{env.pkgs_dir}/pkgbuilds/{pkg}", keyring)
     run.io.out("", f"Build now: building {run.label} on this machine from Omarchy's recipe. The package is not "
                "signed by Omarchy.", f"Changes to Omarchy's {pkg} recipe against omarchy-pkgs {clone.base[:12]}:")
-    _show(clone.git("add", "-A", "--", f"pkgbuilds/{pkg}"))
-    if _show(clone.git("diff", "--cached", "--quiet", "HEAD", "--", f"pkgbuilds/{pkg}")) == 0:
+    # The diff is the review of what the sync changed: a git that cannot
+    # show it (the clone's .git refused, git failing) ends the run.
+    if _show(clone.git("add", "-A", "--", f"pkgbuilds/{pkg}")) != 0:
+        run.io.die(f"could not show the changes to the {pkg} recipe (git add failed); not building")
+    rc = _show(clone.git("diff", "--cached", "--quiet", "HEAD", "--", f"pkgbuilds/{pkg}"))
+    if rc == 0:
         run.io.out("(none, the recipe already holds the newest release)")
-    else:
+    elif rc == 1:
         d = clone.git("--no-pager", "diff", "--cached", "--no-color", "HEAD", "--", f"pkgbuilds/{pkg}")
         run.io.write_raw(term_safe_bytes(d.out))
         _show_err(d)
+        if d.rc != 0:
+            run.io.die(f"could not show the changes to the {pkg} recipe (git diff exit {d.rc}); not building")
+    else:
+        run.io.die(f"could not show the changes to the {pkg} recipe (git diff exit {rc}); not building")
     run.io.out("")
+
+
+def _keys_kept(run, fprs, recipe_dir, keyring):
+    """Refuses a synced recipe whose validpgpkeys lost a key the pinned
+    commit's lists, or that cannot be read. The synced keys are the ones
+    makepkg --printsrcinfo lists: bash's own reading of the recipe, as the
+    build will have it, not a parse of its text."""
+    pkg = run.pkg
+    srcinfo = mkpkg_read(run, recipe_dir, keyring, "--printsrcinfo", quiet=True)
+    if srcinfo is None:
+        run.io.refuse(f"makepkg --printsrcinfo failed on the {pkg} recipe after bin/sync-upstream; not building")
+    try:
+        now = srcinfo_fingerprints(srcinfo)
+    except KeyError_ as e:
+        run.io.refuse(f"the {pkg} recipe after bin/sync-upstream: {e}; not building")
+    lost = [f for f in fprs if f not in now]
+    if lost:
+        run.io.refuse(f"bin/sync-upstream took {' '.join(lost)} out of the {pkg} recipe's validpgpkeys, which the "
+                      f"pinned commit lists; not building")
 
 
 def _show_err(r):
@@ -422,11 +665,14 @@ def build_and_install(run, recipe_dir, want, target, keyring):
     # before: a name Omabump would not stage ends the run now, not after a
     # build that can take many minutes.
     staging.pkg_file_ok(run, match.rsplit("/", 1)[-1])
+    srcinfo = mkpkg_read(run, recipe_dir, keyring, "--printsrcinfo", quiet=True)
+    missing = build_deps(run, srcinfo, _runs_check(run, recipe_dir))
     if run.req.prepare:
         if run.now.replaces_other:
-            srcinfo = mkpkg_read(run, recipe_dir, keyring, "--printsrcinfo", quiet=True)
             script = srcinfo_install(srcinfo or "", want)
             switch.show(run, f"{recipe_dir}/{script}" if script else "", recipe_dir, srcinfo)
+        if missing:
+            install_deps(run, missing)
         run.io.out("After the build:")
         staging.stage_and_install(run, match, f"{want} {target}", "sha256",
                                   f"the one taken of {match} right after the build")
@@ -436,12 +682,14 @@ def build_and_install(run, recipe_dir, want, target, keyring):
     # A switch the recipe's conflicts already rule out stops here, not after
     # a build that can take many minutes. The built package is checked again.
     if run.now.replaces_other:
-        switch.require_conflict(run, recipe_dir, mkpkg_read(run, recipe_dir, keyring, "--printsrcinfo", quiet=True))
+        switch.require_conflict(run, recipe_dir, srcinfo)
+    # The build dependencies, in a step of their own; makepkg then builds
+    # without -s, and nothing that runs the recipe's code calls sudo.
+    if missing:
+        install_deps(run, missing)
     with pkgcache.Leftovers(run.io, run.env.cache_dir) as left:
-        # -s installs missing build dependencies with sudo -k pacman -S
-        # --asdeps; without --noconfirm pacman asks for those too. Signed
-        # sources are verified against the recipe's own keys alone.
-        rc = privileged.makepkg_build(f"{run.env.cache_dir}/makepkg.conf", recipe_dir, _makepkg_env(keyring))
+        # Signed sources are verified against the recipe's own keys alone.
+        rc = makepkg_build(run, recipe_dir, keyring)
         if rc != 0:
             run.io.exit(rc)
         if not os.path.isfile(match):
@@ -452,7 +700,7 @@ def build_and_install(run, recipe_dir, want, target, keyring):
             sha = pkgcache.file_digest("sha256", match)
         except OSError:
             run.io.die(f"cannot read {match}")
-        line = pkgcache.package_line(match)
+        line = pkgcache.package_line(run.env, match)
         if line is None:
             run.io.die(f"cannot read {match}")
         if line != f"{want} {target}":
@@ -472,15 +720,21 @@ def build_and_install(run, recipe_dir, want, target, keyring):
                 raise AlreadyInstalled(have)
             run.io.die(f"{msg}; not installing")
         # Before sudo stages it, as on the other routes; the staged copy is
-        # checked again.
+        # checked again, and a switch's scripts are shown from it.
         staging.require_root_owners(run, match, line, f"the package stays in {match}")
-        switch.show(run, match)
         staging.stage_and_install(run, match, f"{want} {target}", "sha256", sha)
         # Before makepkg reads the recipe again.
         run.sudo.forget()
         pkgcache.clean_after_install(run.io, *files)
-        clean_build_tree(run, recipe_dir, keyring)
-        clean_sources(run, recipe_dir, keyring)
+        if run.sudo.cached:
+            # sudo -k failed: makepkg would read the recipe with the
+            # credential still cached.
+            run.io.err(f"omabump: sudo -k did not drop the cached credential, so makepkg does not read the recipe "
+                       f"again: the build tree stays in {os.environ['BUILDDIR']} and the sources in "
+                       f"{os.environ['SRCDEST']}")
+        else:
+            clean_build_tree(run, recipe_dir, keyring)
+            clean_sources(run, recipe_dir, keyring)
         left.done()
 
 

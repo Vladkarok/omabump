@@ -47,7 +47,7 @@
     "commands": {
       "git": [
         {
-          "glob": "* fetch *",
+          "glob": "* fetch -q --filter=blob:none *",
           "exit": 128,
           "stderr": "fatal: no network in a contract case\n"
         }
@@ -76,7 +76,7 @@
     "calls": [
       {
         "inOrder": [
-          "makepkg --config $CACHE/makepkg.conf -sfC",
+          "makepkg --config $CACHE/makepkg.conf -fC",
           "sudo pacman -U -- $STAGING/run.<RUN>/ct-build-2.0.0-1-x86_64.pkg.tar"
         ]
       },
@@ -85,10 +85,16 @@
         "equals": [
           "sudo install -d -o root -g root -m 0755 -- $STAGING",
           "sudo mkdir -m 0755 -- $STAGING/run.<RUN>",
-          "sudo install -o root -g root -m 0644 /dev/stdin $STAGING/run.<RUN>/ct-build-2.0.0-1-x86_64.pkg.tar",
+          "sudo install -o root -g root -m 0644 -- /dev/stdin $STAGING/run.<RUN>/ct-build-2.0.0-1-x86_64.pkg.tar",
           "sudo pacman -U -- $STAGING/run.<RUN>/ct-build-2.0.0-1-x86_64.pkg.tar",
           "sudo rm -f -d -- $STAGING/run.<RUN>/ct-build-2.0.0-1-x86_64.pkg.tar $STAGING/run.<RUN>",
           "sudo -k"
+        ]
+      },
+      {
+        "filter": "^pacman -Qip ",
+        "equals": [
+          "pacman -Qip -- $STAGING/run.<RUN>/ct-build-2.0.0-1-x86_64.pkg.tar"
         ]
       }
     ],

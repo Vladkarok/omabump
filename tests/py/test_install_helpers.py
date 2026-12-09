@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import os
+import shlex
 import shutil
 import socket
 import stat
@@ -21,7 +22,7 @@ from unittest import mock
 
 from omabump import env as envmod
 from unit_helpers import make_app
-from omabump import output, pkgs, route_build, route_vendor, settings, signature, staging, switch, tools
+from omabump import output, pkgs, procs, route_build, route_vendor, settings, signature, staging, switch, tools
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DEFAULT_PATHS = ("/var/cache/omabump", "0", "/var/lib/pacman/db.lck", "/usr/bin", "/var/lib/pacman/local",
@@ -149,6 +150,28 @@ class Paths(Scratch):
         os.mkdir(e.paths_file)
         self.assertEqual(e.paths_load().replace(e.paths_file, "P"), "omabump: P: not a regular file; not running")
 
+    def test_fifo_refused_without_waiting_for_a_writer(self):
+        e = self.env()
+        os.mkfifo(e.paths_file)
+        self.assertEqual(e.paths_load().replace(e.paths_file, "P"), "omabump: P: not a regular file; not running")
+
+    def test_link_swapped_in_is_not_followed(self):
+        # One open, O_NOFOLLOW: what is checked is what is read.
+        e = self.env()
+        target = write(self.path("other.json"), '{"stagingDir": "/t/s"}')
+        os.symlink(target, e.paths_file)
+        with mock.patch.object(os, "lstat", side_effect=AssertionError("paths.json is not lstat'ed apart")):
+            self.assertEqual(e.paths_load().replace(e.paths_file, "P"), "omabump: P: not a regular file; not running")
+        self.assertEqual(e.staging_dir, "/var/cache/omabump")
+
+    def test_tools_from_usr_bin_unless_paths_json_says(self):
+        self.assertEqual(self.env().tool_dir, "/usr/bin")
+        self.assertEqual(envmod.procs.tool_env(), {"PATH": "/usr/bin", "LC_ALL": envmod.procs.LC_ALL})
+        e = self.env()
+        write(e.paths_file, '{"toolDir": "/t/tools/"}')
+        self.assertIsNone(e.paths_load())
+        self.assertEqual(e.tool_dir, "/t/tools")
+
     def test_over_64_kib_refused_unread(self):
         e = self.env()
         write(e.paths_file, '{"stagingDir": "/t/s", "x": "' + "a" * 70000 + '"}')
@@ -163,31 +186,37 @@ class PacmanPaths(Scratch):
     def setUp(self):
         super().setUp()
         os.mkdir(self.path("bin"))
-        write(self.path("bin", "pacman-conf"),
-              '#!/bin/sh\necho "$*" >>"$T_DBPATH_LOG"\n[ "$*" = DBPath ] || exit 99\n'
-              '[ "$T_DBPATH" != fail ] || exit 1\nprintf \'%s\\n\' "$T_DBPATH"\n', 0o755)
         self.log = self.path("dbpath.log")
 
-    def lock_of(self, dbpath, paths_json=None):
-        """"<lock>|<local dir>|<asks>" after pacman_paths, called twice."""
+    def lock_of(self, dbpath, paths_json=None, by_path=True):
+        """"<lock>|<local dir>|<asks>" after pacman_paths, called twice.
+        The installer (by_path) runs pacman-conf from paths.json's toolDir,
+        in procs.tool_env: the answer is written into it, not handed
+        through the environment. The checker finds it on PATH."""
+        write(self.path("bin", "pacman-conf"),
+              f'#!/bin/sh\necho "$*" >>{shlex.quote(self.log)}\n[ "$*" = DBPath ] || exit 99\n'
+              + ("exit 1\n" if dbpath == "fail" else f"printf '%s\\n' {shlex.quote(dbpath)}\n"), 0o755)
         e = envmod.Env(plugin_dir=self.dir)
-        if paths_json is not None:
-            write(e.paths_file, paths_json)
+        e.tools_by_path = by_path
+        paths = json.loads(paths_json) if paths_json is not None else {}
+        write(e.paths_file, json.dumps({**paths, "toolDir": self.path("bin") if by_path else "/nowhere"}))
         self.assertIsNone(e.paths_load())
         if os.path.exists(self.log):
             os.unlink(self.log)
-        with mock.patch.dict(os.environ, {"PATH": self.path("bin") + ":" + os.environ.get("PATH", "/usr/bin:/bin"),
-                                          "T_DBPATH": dbpath, "T_DBPATH_LOG": self.log}):
+        with mock.patch.dict(os.environ, {"PATH": self.path("bin") + ":" + os.environ["PATH"]}) if not by_path \
+                else contextlib.nullcontext():
             e.pacman_paths()
             e.pacman_paths()
         asks = len(read(self.log).splitlines()) if os.path.exists(self.log) else 0
-        if paths_json is not None:
-            os.unlink(e.paths_file)
+        os.unlink(e.paths_file)
         return f"{e.pacman_lock}|{e.pacman_local_dir}|{asks}"
 
     def test_from_dbpath_asked_once(self):
         self.assertEqual(self.lock_of("/t/db/"), "/t/db/db.lck|/t/db/local|1")
         self.assertEqual(self.lock_of("/t/db"), "/t/db/db.lck|/t/db/local|1")
+
+    def test_the_checker_finds_pacman_conf_on_path(self):
+        self.assertEqual(self.lock_of("/t/db/", by_path=False), "/t/db/db.lck|/t/db/local|1")
 
     def test_refused_dbpath_is_the_default(self):
         for bad in ("fail", "", "t/db/", "/t/../etc/", "/t//db/", "/t/./db/", " /t/db/", "/t/d\tb/", "/"):
@@ -396,6 +425,11 @@ class PkgsPin(Scratch):
         other = "0123456789abcdef0123456789abcdef01234567"
         p = self.pin(json.dumps({"omarchyPkgs": {"commit": other}}))
         self.assertEqual((p.base, p.follow), (other, False))
+        self.assertTrue(p.user_commit)
+
+    def test_shipped_commit_is_not_yours(self):
+        self.assertFalse(self.pin().user_commit)
+        self.assertFalse(self.pin(json.dumps({"omarchyPkgs": {"commit": self.commit.upper()}})).user_commit)
 
     def test_following_master(self):
         p = self.pin('{"omarchyPkgs": {"follow": "master"}}')
@@ -487,7 +521,92 @@ class CloneGitConfig(Scratch):
         tgit("-C", self.pkgs_dir, "commit", "-q", "--allow-empty", "-m", "two")
         tgit("-C", self.pkgs_dir, "replace", one, "HEAD")
         self.assertEqual(tgit("-C", self.pkgs_dir, "log", "-1", "--format=%s", one), "two")
-        self.assertEqual(self.clone.git("log", "-1", "--format=%s", one).text.strip(), "one")
+        # Refused outright, and ignored by the git Omabump runs all the same.
+        r = self.clone.git("log", "-1", "--format=%s", one)
+        self.assertEqual(r.rc, 128)
+        self.assertIn("the omarchy-pkgs clone's git directory has refs/replace", r.etext)
+        with mock.patch.object(pkgs, "clone_config_why_not", return_value=None):
+            self.assertEqual(self.clone.git("log", "-1", "--format=%s", one).text.strip(), "one")
+
+    def test_what_git_init_and_remote_add_write_is_read(self):
+        self.assertIsNone(pkgs.clone_config_why_not(os.path.join(self.pkgs_dir, ".git")))
+
+    def test_config_that_could_run_a_command_refused(self):
+        git_dir = os.path.join(self.pkgs_dir, ".git")
+        base = read(os.path.join(git_dir, "config"))
+        for extra, why in (
+                ('[filter "x"]\n\tsmudge = touch /tmp/x\n', 'has a [filter "x"] section Omabump does not set'),
+                ('[diff "x"]\n\ttextconv = sh\n', 'has a [diff "x"] section Omabump does not set'),
+                ("[core]\n\tpager = sh -c id\n", "sets core.pager, which Omabump does not set"),
+                ("[core]\n\tsshCommand = sh\n", "sets core.sshCommand, which Omabump does not set"),
+                ("[core]\n\tfsmonitor = /tmp/x\n", "sets core.fsmonitor, which Omabump does not set"),
+                ("[core]\n\thooksPath = /tmp\n", "sets core.hooksPath, which Omabump does not set"),
+                ("[include]\n\tpath = /tmp/x\n", "has a [include] section Omabump does not set"),
+                ('[includeIf "gitdir:/"]\n\tpath = /tmp/x\n', 'has a [includeIf "gitdir:/"] section Omabump does not set'),
+                ("[credential]\n\thelper = !sh\n", "has a [credential] section Omabump does not set"),
+                ('[remote "origin"]\n\tuploadpack = sh\n', 'sets remote "origin".uploadpack, which Omabump does not set'.replace('remote "origin"', "remote")),
+                ("[core]\n\tbare = false \\\n\tpager = sh\n", "has a line Omabump does not read"),
+                ("[core] pager = sh\n", "has a line Omabump does not read")):
+            write(os.path.join(git_dir, "config"), base + extra)
+            self.assertEqual(pkgs.clone_config_why_not(git_dir), f"git configuration {why}", extra)
+        write(os.path.join(git_dir, "config"), base)
+        write(os.path.join(git_dir, "info", "attributes"), "* filter=x\n")
+        self.assertEqual(pkgs.clone_config_why_not(git_dir), "git configuration has info/attributes")
+        os.remove(os.path.join(git_dir, "info", "attributes"))
+        # A configuration git reads from elsewhere: a commondir, or a .git
+        # that is a link; one with no config of its own is read as git reads it, with yours alone.
+        write(os.path.join(git_dir, "commondir"), self.path("elsewhere") + "\n")
+        self.assertEqual(pkgs.clone_config_why_not(git_dir), "git directory has a commondir")
+        os.remove(os.path.join(git_dir, "commondir"))
+        os.rename(git_dir, self.path("real.git"))
+        os.symlink(self.path("real.git"), git_dir)
+        self.assertEqual(pkgs.clone_config_why_not(git_dir), "git directory is not a directory")
+        os.remove(git_dir)
+        os.rename(self.path("real.git"), git_dir)
+        os.remove(os.path.join(git_dir, "config"))
+        self.assertIsNone(pkgs.clone_config_why_not(git_dir))
+        self.assertIsNone(pkgs.clone_config_why_not(self.path("no-clone", ".git")))
+
+    def test_grafts_and_replace_refs_are_refused(self):
+        # Another parent for a commit is another answer to whether a pin is
+        # on origin's history.
+        git_dir = os.path.join(self.pkgs_dir, ".git")
+        tgit("-C", self.pkgs_dir, "commit", "-q", "--allow-empty", "-m", "one")
+        one = tgit("-C", self.pkgs_dir, "rev-parse", "HEAD")
+        write(os.path.join(git_dir, "info", "grafts"), one + "\n")
+        self.assertEqual(pkgs.clone_config_why_not(git_dir), "git directory has info/grafts")
+        os.remove(os.path.join(git_dir, "info", "grafts"))
+        tgit("-C", self.pkgs_dir, "commit", "-q", "--allow-empty", "-m", "two")
+        tgit("-C", self.pkgs_dir, "replace", one, "HEAD")
+        self.assertEqual(pkgs.clone_config_why_not(git_dir), "git directory has refs/replace")
+        tgit("-C", self.pkgs_dir, "pack-refs", "--all")
+        self.assertFalse(os.path.exists(os.path.join(git_dir, "refs", "replace", one)))
+        if not os.listdir(os.path.join(git_dir, "refs", "replace")):
+            os.rmdir(os.path.join(git_dir, "refs", "replace"))
+        self.assertEqual(pkgs.clone_config_why_not(git_dir), "git directory has refs/replace")
+
+    def test_a_pin_on_a_ref_other_than_a_branch_or_tag_is_refused(self):
+        # GitHub serves refs/pull/* (a fork's pull request) from the parent.
+        self.clone.pins.ref, self.clone.base = "refs/pull/123/head", "0123456789ab" + "0" * 28
+        with mock.patch.object(pkgs.procs, "run", side_effect=AssertionError("git ran")):
+            why = self.clone.pin_on_origin()
+        self.assertEqual(why, "your pins.json names omarchy-pkgs' refs/pull/123/head, not a branch or a tag, so the "
+                              "commit 0123456789ab it names may be a fork's")
+
+    def test_no_git_runs_in_a_clone_whose_config_names_a_filter(self):
+        marker = self.path("ran")
+        write(os.path.join(self.pkgs_dir, ".gitattributes"), "* filter=x\n")
+        write(os.path.join(self.pkgs_dir, "f"), "x\n")
+        tgit("-C", self.pkgs_dir, "add", "-A")
+        tgit("-C", self.pkgs_dir, "commit", "-q", "-m", "one")
+        os.remove(os.path.join(self.pkgs_dir, "f"))
+        with open(os.path.join(self.pkgs_dir, ".git", "config"), "a", encoding="utf-8") as f:
+            f.write(f'[filter "x"]\n\tsmudge = touch {marker}; cat\n')
+        with mock.patch.object(pkgs.procs, "run", side_effect=AssertionError("git ran")):
+            r = self.clone.git("checkout", "-q", "-f", "HEAD", "--", "f")
+        self.assertEqual(r.rc, 128)
+        self.assertIn('the omarchy-pkgs clone\'s git configuration has a [filter "x"] section', r.etext)
+        self.assertFalse(os.path.exists(marker))
 
 
 # --- a recipe's signing keys ----------------------------------------------------
@@ -516,6 +635,24 @@ class RecipeFingerprints(unittest.TestCase):
     def test_every_assignment_plus_equals_too(self):
         self.assertEqual(signature.recipe_fingerprints(
             f"validpgpkeys=('{A40.lower()}')\nvalidpgpkeys+=(\n '{B40}' # b\n)\n"), [A40, B40])
+
+    def test_an_assignment_starts_the_array_again(self):
+        # As bash: = replaces what was there, += adds to it.
+        self.assertEqual(signature.recipe_fingerprints(f"validpgpkeys=('{A40}' '{B40}')\nvalidpgpkeys=()\n"), [])
+        self.assertEqual(signature.recipe_fingerprints(
+            f"validpgpkeys=('{A40}')\nvalidpgpkeys=(\n '{B40}'\n)\nvalidpgpkeys+=('{A40}')\n"), [B40, A40])
+
+    def test_code_after_the_array_refused(self):
+        for text in (f"validpgpkeys=('{A40}'); unset validpgpkeys\n",
+                     f"validpgpkeys=('{A40}') && validpgpkeys=()\n",
+                     f"validpgpkeys=(\n '{A40}'\n) ; unset validpgpkeys\n"):
+            with self.assertRaisesRegex(signature.KeyError_, "validpgpkeys is set in a form Omabump does not read"):
+                signature.recipe_fingerprints(text)
+        self.assertEqual(signature.recipe_fingerprints(f"validpgpkeys=('{A40}')  # a comment\n"), [A40])
+
+    def test_an_array_never_closed_refused(self):
+        with self.assertRaisesRegex(signature.KeyError_, "validpgpkeys is set in a form Omabump does not read"):
+            signature.recipe_fingerprints(f"validpgpkeys=(\n  '{A40}'\n")
 
     def test_form_it_does_not_read(self):
         for text in ("validpgpkeys=@keys", "export validpgpkeys=(x)", "pkgname=x validpgpkeys=(x)"):
@@ -624,11 +761,30 @@ class RecipeKeyring(unittest.TestCase):
         why, _, _ = self.keyring_of("BOTH.asc", [self.good])
         self.assertIn("not exactly", why)
 
+    def test_gpg_by_its_path_with_nothing_of_yours(self):
+        # As pacman, pacman-conf and bsdtar in the installer: env.tool_dir's
+        # gpg, never PATH's, in procs.tool_env (no GNUPGHOME, no LD_PRELOAD).
+        seen = []
+        real = procs.run
+
+        def spy(argv, **kw):
+            if argv[0].endswith("gpg"):
+                seen.append((argv[0], kw.get("env")))
+            return real(argv, **kw)
+        self.clone.env.tool_dir = os.path.dirname(shutil.which("gpg"))
+        with mock.patch.object(procs, "run", spy), \
+                mock.patch.dict(os.environ, {"GNUPGHOME": "/nonexistent", "LD_PRELOAD": ""}):
+            why, got, _ = self.keyring_of(f"{self.good}.asc", [self.good])
+        self.assertEqual((why, got), ("", [self.good]))
+        self.assertTrue(seen)
+        for argv0, env in seen:
+            self.assertEqual((argv0, env), (os.path.join(self.clone.env.tool_dir, "gpg"), procs.tool_env()))
+
     def test_keyring_with_another_key_than_listed(self):
         real = signature._primaries
 
-        def lying(home, args):
-            return [self.good] if "show-only" in args else real(home, args)
+        def lying(tool_dir, home, args):
+            return [self.good] if "show-only" in args else real(tool_dir, home, args)
 
         with mock.patch.object(signature, "_primaries", lying):
             why, _, _ = self.keyring_of("WRONG.asc", [self.good])
@@ -720,32 +876,37 @@ class StatusVerdict(unittest.TestCase):
 
 
 class PackageSignature(Scratch):
-    """package_signature against a gpg stub that prints $T_GPG_STATUS as its
-    status lines and exits $T_GPG_RC, and a pacman-conf whose GPGDir is
-    $T_GPGDIR."""
+    """package_signature against a gpg stub that prints the given status
+    lines and exits with the given code, and a pacman-conf whose GPGDir is
+    the given one, both run from env.tool_dir (in procs.tool_env, so what
+    they answer is written into them)."""
 
     def setUp(self):
         super().setUp()
         os.mkdir(self.path("bin"))
-        write(self.path("bin", "gpg"), '#!/bin/sh\necho "$*" >"$T_GPG_ARGS"\nprintf \'%s\\n\' "$T_GPG_STATUS"\n'
-              'echo "gpg: its own words" >&2\nexit "$T_GPG_RC"\n', 0o755)
-        write(self.path("bin", "pacman-conf"), '#!/bin/sh\n[ "$*" = GPGDir ] || exit 2\nprintf \'%s\\n\' "$T_GPGDIR"\n',
-              0o755)
         self.sig = write(self.path("sig.sig"), "binary signature")
         self.pkg = write(self.path("sig.pkg"), "package")
         self.args_file = self.path("gpg-args")
+        self.conf_log = self.path("conf-log")
         self.args = ("--homedir /k/ --batch --no-tty --no-permission-warning --status-fd 1 --verify -- "
                      f"{self.sig} {self.pkg}")
 
-    def sig_of(self, status, rc=0, gpgdir="/k/"):
+    def sig_of(self, status, rc=0, gpgdir="/k/", paths_gpg=None):
         """(ok, signer, error, gpg's arguments)."""
-        if os.path.exists(self.args_file):
-            os.unlink(self.args_file)
-        with mock.patch.dict(os.environ, {"PATH": self.path("bin") + ":" + os.environ.get("PATH", "/usr/bin:/bin"),
-                                          "T_GPG_STATUS": status, "T_GPG_RC": str(rc), "T_GPGDIR": gpgdir,
-                                          "T_GPG_ARGS": self.args_file}):
-            with quiet_stderr():
-                v = signature.package_signature(self.sig, self.pkg, "/etc/pacman.d/gnupg")
+        q = shlex.quote
+        write(self.path("bin", "gpg"), f'#!/bin/sh\necho "$*" >{q(self.args_file)}\nprintf \'%s\\n\' {q(status)}\n'
+              f'echo "gpg: its own words" >&2\nexit {rc}\n', 0o755)
+        write(self.path("bin", "pacman-conf"), f'#!/bin/sh\necho "$*" >>{q(self.conf_log)}\n'
+              f'[ "$*" = GPGDir ] || exit 2\nprintf \'%s\\n\' {q(gpgdir)}\n', 0o755)
+        for f in (self.args_file, self.conf_log):
+            if os.path.exists(f):
+                os.unlink(f)
+        e = envmod.Env(plugin_dir=self.dir)
+        e.tool_dir = self.path("bin")
+        if paths_gpg is not None:
+            e.pacman_gpg_dir, e.paths_gpg_given = paths_gpg, True
+        with quiet_stderr():
+            v = signature.package_signature(self.sig, self.pkg, e)
         args = read(self.args_file).strip() if os.path.exists(self.args_file) else ""
         return v.ok, v.signer, v.error, args
 
@@ -786,9 +947,24 @@ class PackageSignature(Scratch):
         self.assertTrue(ok)
         self.assertTrue(args.startswith("--homedir /etc/pacman.d/gnupg "))
 
-    def test_gpgdir_not_absolute_gpg_not_run(self):
-        self.assertEqual(self.sig_of(GOOD + FULLY, 0, "k/"),
-                         (False, "", "pacman-conf names GPGDir 'k/', not an absolute path", ""))
+    def test_gpgdir_not_plain_refused(self):
+        # Held to the rule of a paths.json path; never another keyring.
+        for bad, shown in (("k/", "k/"), ("/k/../etc/", "/k/../etc/"), ("/k//x/", "/k//x/"),
+                           ("/k/\tx/", "/k/\tx/")):
+            self.assertEqual(self.sig_of(GOOD + FULLY, 0, bad),
+                             (False, "", f"pacman-conf names GPGDir '{shown}', not a plain absolute path", ""),
+                             repr(bad))
+
+    def test_no_gpgdir_is_pacmans_default(self):
+        ok, _, _, args = self.sig_of(GOOD + FULLY, 0, "")
+        self.assertTrue(ok)
+        self.assertTrue(args.startswith("--homedir /etc/pacman.d/gnupg "))
+
+    def test_paths_json_gpg_dir_wins_pacman_conf_not_asked(self):
+        ok, _, _, args = self.sig_of(GOOD + FULLY, 0, "/k/", paths_gpg="/p/gnupg")
+        self.assertTrue(ok)
+        self.assertTrue(args.startswith("--homedir /p/gnupg "))
+        self.assertFalse(os.path.exists(self.conf_log))
 
     def test_signer_terminal_safe(self):
         ok, signer, _, _ = self.sig_of("[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG F0 Om\x1b[2Jarchy\n"
@@ -946,6 +1122,90 @@ class RootDirWhyNot(Scratch):
         self.assertTrue(why[1].startswith("cannot be read (stat: cannot statx"))
 
 
+@unittest.skipIf(os.getuid() == 0, "every directory is root's")
+class AncestorsWhyNot(Scratch):
+    """ancestors_why_not: the directories above the staging directory, from
+    / down, each root's (or stagingOwner's), not a link, and writable by no
+    one else unless sticky."""
+
+    def check(self, path, owner=None):
+        return staging.ancestors_why_not(path, str(os.getuid() if owner is None else owner))
+
+    def open_above(self, path):
+        """The directory from / down to path that others can write (sticky
+        ones too) with none after it that they cannot, with its mode, or
+        None."""
+        parts = path.strip("/").split("/")
+        found = None
+        for i in range(len(parts) + 1):
+            d = "/" + "/".join(parts[:i])
+            mode = stat.S_IMODE(os.lstat(d).st_mode)
+            found = (d, mode) if mode & 0o022 else None
+        return found
+
+    def test_cases(self):
+        top = self.path("top")
+        staging_dir = os.path.join(top, "mid", "staging")
+        os.makedirs(staging_dir)
+        for d in (self.dir, top, os.path.join(top, "mid")):
+            os.chmod(d, 0o755)
+        if self.check(self.dir) is not None:
+            self.skipTest(f"a directory above {self.dir} is not root's or yours")
+        self.assertIsNone(self.check(staging_dir))
+        # A missing directory: root makes it, unless a directory above it
+        # that others can write (the scratch's /tmp, sticky) lets another
+        # account make it first.
+        missing = os.path.join(top, "missing", "deeper", "staging")
+        above = self.open_above(top)
+        self.assertEqual(self.check(missing), None if above is None else (
+            f"is under {above[0]}, which accounts other than root can write (mode {above[1]:o}), and "
+            f"{top}/missing is not there yet: another account could make it first"))
+        os.chmod(top, 0o777)
+        self.assertEqual(self.check(staging_dir), f"is under {top}, which accounts other than root can write (mode 777)")
+        os.chmod(top, 0o1777)
+        self.assertIsNone(self.check(staging_dir))
+        # Below a sticky one, root makes nothing: another account could
+        # make the missing directory first.
+        above = self.open_above(top)
+        for path, first in ((os.path.join(top, "missing", "staging"), f"{top}/missing"),
+                            (os.path.join(top, "staging"), f"{top}/staging")):
+            self.assertEqual(self.check(path),
+                             f"is under {above[0]}, which accounts other than root can write (mode {above[1]:o}), "
+                             f"and {first} is not there yet: another account could make it first")
+        # Below mid, which only you can write, root makes what is missing.
+        self.assertIsNone(self.check(os.path.join(staging_dir, "deeper")))
+        os.chmod(top, 0o755)
+        # Below a directory no other account can write, under a sticky one
+        # (the scratch in /tmp): root makes the missing ones.
+        self.assertIsNone(self.check(os.path.join(top, "missing", "staging")))
+        # Another stagingOwner: the first directory, from / down, owned by
+        # neither root nor it is named (yours, somewhere above the scratch).
+        other = os.getuid() + 1
+        parts = staging_dir.strip("/").split("/")[:-1]
+        first = next("/" + "/".join(parts[:i]) for i in range(len(parts) + 1)
+                     if os.lstat("/" + "/".join(parts[:i])).st_uid not in (0, other))
+        self.assertEqual(self.check(staging_dir, other),
+                         f"is under {first}, which is owned by uid {os.lstat(first).st_uid}, not by root")
+        link = self.path("link")
+        os.symlink(top, link)
+        self.assertEqual(self.check(os.path.join(link, "mid", "staging")),
+                         f"is under {link}, which is a symbolic link, not a directory")
+
+
+class OpenRegular(Scratch):
+    def test_link_not_followed(self):
+        target = write(self.path("pkg"), "x")
+        os.symlink(target, self.path("link"))
+        self.assertEqual(staging._open_regular(self.path("link")), (None, "not regular"))
+        fd, why = staging._open_regular(target)
+        self.assertIsNotNone(fd)
+        os.close(fd)
+
+    def test_fifo_not_regular_without_waiting(self):
+        os.mkfifo(self.path("fifo"))
+        self.assertEqual(staging._open_regular(self.path("fifo")), (None, "not regular"))
+
+
 @unittest.skipUnless(shutil.which("bsdtar"), "bsdtar is not installed")
 class ForeignOwners(Scratch):
     """foreign_owners on packages tarfile makes."""
@@ -973,12 +1233,12 @@ class ForeignOwners(Scratch):
                 # bsdtar prints a control character as an octal escape.
                 ("esc.tar", [("usr/bin/x\x1b[2J", 7, 7)], ["7:7 usr/bin/x\\033[2J"])):
             path = self.package(name, entries)
-            got = staging.foreign_owners(path)
+            got = staging.foreign_owners(envmod.Env(plugin_dir=self.dir), path)
             self.assertEqual(got, want, name)
 
     def test_not_a_package(self):
         path = write(self.path("junk.pkg.tar.zst"), "not a tar file at all\n")
-        self.assertIsNone(staging.foreign_owners(path))
+        self.assertIsNone(staging.foreign_owners(envmod.Env(plugin_dir=self.dir), path))
 
 
 # --- the switch's readers, and text on one line ------------------------------------

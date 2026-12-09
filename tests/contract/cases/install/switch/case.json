@@ -32,12 +32,13 @@
       {"lastLine": "Restart CT Repo to use 1.2-1."}
     ],
     "calls": [
+      {"filter": "^pacman -Qip ", "inOrder": ["pacman -Qip -- $CACHE/packages/*", "pacman -Qip -- $STAGING/run.<RUN>/*"]},
       {
         "filter": "^sudo ",
         "equals": [
           "sudo install -d -o root -g root -m 0755 -- $STAGING",
           "sudo mkdir -m 0755 -- $STAGING/run.<RUN>",
-          "sudo install -o root -g root -m 0644 /dev/stdin $STAGING/run.<RUN>/ct-repo-1.2-1-x86_64.pkg.tar.zst",
+          "sudo install -o root -g root -m 0644 -- /dev/stdin $STAGING/run.<RUN>/ct-repo-1.2-1-x86_64.pkg.tar.zst",
           "sudo pacman -U -- $STAGING/run.<RUN>/ct-repo-1.2-1-x86_64.pkg.tar.zst",
           "sudo rm -f -d -- $STAGING/run.<RUN>/ct-repo-1.2-1-x86_64.pkg.tar.zst $STAGING/run.<RUN>",
           "sudo -k"
