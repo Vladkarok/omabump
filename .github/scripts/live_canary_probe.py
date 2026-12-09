@@ -280,7 +280,7 @@ def check_build(commit):
     first, second = (calls + ["", ""])[:2]
     say(f"First sudo calls: {first or '(none)'} | {second or '(none)'}")
     staging = first.removeprefix("mkdir -m 0755 -- ")
-    want_copy = f"install -o root -g root -m 0644 /dev/stdin {staging}/{BUILD_PKG}-"
+    want_copy = f"install -o root -g root -m 0644 -- /dev/stdin {staging}/{BUILD_PKG}-"
     if not STAGING_MKDIR.fullmatch(first) or not (second.startswith(want_copy) and second.endswith(".pkg.tar")):
         fail("build", f"the run did not reach the staging of a built {BUILD_PKG} package (first sudo calls: "
                       f"{first or 'none'} | {second or 'none'}, exit {rc})")
@@ -298,8 +298,10 @@ def check_build(commit):
     if line.split(" ")[0] != BUILD_PKG:
         fail("build", f"{path} is {line}, not {BUILD_PKG}")
     # The owner check the installer makes on the staged copy, on the file
-    # itself.
-    owners = foreign_owners(path)
+    # itself, with bsdtar from where the installer runs it.
+    owner_env = Env(plugin_dir)
+    owner_env.paths_load()
+    owners = foreign_owners(owner_env, path)
     if owners is None:
         fail("build", f"bsdtar cannot list {path}")
     elif owners:
