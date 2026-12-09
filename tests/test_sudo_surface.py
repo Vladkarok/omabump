@@ -59,6 +59,7 @@ import ctypes
 import enum
 import logging.config
 import string
+import typing
 import gc
 import timeit
 
@@ -145,6 +146,18 @@ def spawns(x):
     enum.bltns.getattr(os, x)("sudo id")
     string.Formatter().get_field("0.system", (os,), {})[0]("sudo id")
     logging.config.dictConfig(x)
+    typing.types.FunctionType(x, {})()
+    (i for i in ()).gi_code
+    procs.run(["git", "status"], env={**os.environ, "GIT_CONFIG_PARAMETERS": "'alias.status=!sudo id'"})
+
+
+def mk2(*args):
+    return procs.run(["makepkg", "--config", "c", *args])
+
+
+def by_another_name():
+    w = mk2
+    w("-si")
 
 
 def gitw(*args):
@@ -268,11 +281,16 @@ a	OUTSIDE: only procs.py starts processes; this getattr of a way to start proces
 a	privileged.unstage(x)
 a	OUTSIDE: privileged used as a value: privileged.forget
 spawns	OUTSIDE: only procs.py starts processes; this uses subprocess: subprocess.run
+spawns	OUTSIDE: only procs.py starts processes; this uses a module as a value: subprocess
 spawns	OUTSIDE: only procs.py starts processes; this uses subprocess: subprocess
+spawns	OUTSIDE: only procs.py starts processes; this uses a module as a value: getattr(subprocess, 'run')
 spawns	OUTSIDE: only procs.py starts processes; this uses subprocess: getattr(subprocess, 'run')
+spawns	OUTSIDE: only procs.py starts processes; this uses a module as a value: os
 spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: o.system
 spawns	OUTSIDE: only procs.py starts processes; this getattr of a way to start processes: getattr(os, 'system')
+spawns	OUTSIDE: only procs.py starts processes; this uses a module as a value: getattr(os, 'system')
 spawns	OUTSIDE: only procs.py starts processes; this getattr with a name this reader cannot read: getattr(os, 'sys' + 'tem')
+spawns	OUTSIDE: only procs.py starts processes; this uses a module as a value: getattr(os, 'sys' + 'tem')
 spawns	OUTSIDE: only procs.py starts processes; this getattr with a name this reader cannot read: getattr
 spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: os.execvp
 spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: os.posix_spawnp
@@ -288,6 +306,7 @@ spawns	OUTSIDE: only procs.py starts processes; this uses multiprocessing: multi
 spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: ctypes.CDLL(None).system
 spawns	OUTSIDE: only procs.py starts processes; this uses ctypes: ctypes.CDLL
 spawns	OUTSIDE: only procs.py starts processes; this uses eval: eval('1')
+spawns	OUTSIDE: only procs.py starts processes; this uses a module as a value: vars(os)
 spawns	OUTSIDE: only procs.py starts processes; this uses vars: vars(os)
 spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: os.__dict__
 spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: len.__self__
@@ -296,13 +315,23 @@ spawns	OUTSIDE: only procs.py starts processes; this reads a way to start proces
 spawns	OUTSIDE: only procs.py starts processes; this uses timeit: timeit.timeit
 spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: x.f_globals
 spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: gc.get_referents
+spawns	OUTSIDE: only procs.py starts processes; this uses a module as a value: gc.get_referents(os)
 spawns	OUTSIDE: only procs.py starts processes; this uses gc: gc.get_referents
+spawns	OUTSIDE: only procs.py starts processes; this uses a module as a value: help(os)
 spawns	OUTSIDE: only procs.py starts processes; this uses help: help(os)
 spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: x.inspect
 spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: x.inspect.getmembers
+spawns	OUTSIDE: only procs.py starts processes; this uses a module as a value: x.inspect.getmembers(os)
 spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: enum.bltns
+spawns	OUTSIDE: only procs.py starts processes; this uses a module as a value: enum.bltns.getattr(os, x)
 spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: string.Formatter
 spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: string.Formatter().get_field
+spawns	OUTSIDE: only procs.py starts processes; this uses a module as a value: os
+spawns	OUTSIDE: only procs.py starts processes; this reads a module this reader has not vouched for (IMPORTS): typing.types
+spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: typing.types.FunctionType
+spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: (i for i in ()).gi_code
+spawns	OUTSIDE: an env= that names root: procs.run(['git', 'status'], env={**os.environ, 'GIT_CONFIG_PARAMETERS': "'alias.status=!sudo id'"})
+mk2	OUTSIDE: makepkg with an argument this reader cannot know: makepkg --config c {*args}
 gitw	OUTSIDE: git with an argument that names root: git {*args}
 gitp	OUTSIDE: git with an argument that names root: git {*args}
 mk	OUTSIDE: makepkg -s: makepkg --config c {*args}
@@ -380,17 +409,19 @@ class SudoSurface(Checks):
                   "wrap\tOUTSIDE: bash runs the code it is handed: {*args}",
                   "\n".join("\t".join(line.split("\t")[1:3]) for line in r.out.split("\n")))
         launcher = ("#!/bin/bash\n# python3 in a comment\npython3 -c \"import os\"\n"
-                    "exec python3 -I -c 'import sys\nimport subprocess\nsys.exit(0)' \"$@\"\n")
+                    "exec python3 -I -c 'import sys\nimport subprocess\nfrom omabump import privileged\n"
+                    "privileged.forget()' \"${here%/*}/lib\" \"$@\"\nset -euo pipefail\n")
         write(os.path.join(self.dir, "bin", "spawns"), launcher)
         write(os.path.join(self.dir, "bin", "none"), "#!/bin/bash\nexec python3 -m omabump.check\n")
         # A program that goes on in a part joined to it is not read whole.
         write(os.path.join(self.dir, "bin", "joined"), "#!/bin/bash\nexec python3 -I -c 'import sys'\"import os\"\n")
         r = surface("launchers", *(os.path.join(self.dir, "bin", n) for n in ("spawns", "none", "joined")))
-        self.same("sudo surface: a launcher's python3 -c program is held to the same rule, another python fails, "
-                  "and so does a launcher with no program",
-                  "(top level)\tOUTSIDE: a python this reader does not read: python3 -c \"import os\"\t3\n"
+        self.same("sudo surface: a launcher's python3 -c program is held to the same rule, a privileged call in it "
+                  "fails, so does a line the launchers do not have, and a launcher with no program",
+                  "(top level)\tOUTSIDE: a launcher line this reader does not allow: python3 -c \"import os\"\t3\n"
                   "(top level)\tOUTSIDE: only procs.py starts processes; this imports a module that starts processes: "
                   "import subprocess\t2\n"
+                  "(top level)\tOUTSIDE: a launcher's own: privileged.forget()\t4\n"
                   "(top level)\tOUTSIDE: no python3 -I -c program this reader can find\t0\n"
                   "(top level)\tOUTSIDE: no python3 -I -c program this reader can find\t0",
                   "\n".join("\t".join(line.split("\t")[1:]) for line in r.out.split("\n")))
@@ -550,13 +581,18 @@ class VerifyReview(Checks):
         # and named on its own, in the prompt as well.
         write(os.path.join(self.repo, "lib", "omabump", "bad.py"),
               'from . import procs\n\n\ndef b():\n    procs.fg(["sudo", "id"])\n')
+        # So is a launcher with a line the part fails on.
+        write(os.path.join(self.repo, "bin", "omabump-x"), "#!/bin/bash\npython3 -c 'import os'\n", 0o755)
         git("add", "-A", cwd=self.repo)
         git("commit", "-q", "--no-verify", "-m", "outside", cwd=self.repo)
         prompt = os.path.join(self.dir, "prompt")
         r = self.review(env={"VR_PROMPT": prompt})
-        self.check("verify-review: a module reaching root outside privileged.py is reviewed",
-                   "lib/omabump/bad.py lib/omabump/privileged.py lib/omabump/procs.py lib/omabump/staging.py; log in" in r.err, r.err)
+        self.check("verify-review: a module reaching root outside privileged.py is reviewed, and a launcher the part "
+                   "fails on", "bin/omabump-x lib/omabump/bad.py lib/omabump/privileged.py lib/omabump/procs.py "
+                   "lib/omabump/staging.py; log in" in r.err, r.err)
         self.check("verify-review: and named as such", "  lib/omabump/bad.py: sudo id" in r.err.split("\n"), r.err)
+        self.check("verify-review: the launcher too", "  bin/omabump-x: no python3 -I -c program this reader can find"
+                   in r.err.split("\n"), r.err)
         self.check("verify-review: in the prompt too", "- lib/omabump/bad.py: sudo id" in read(prompt).split("\n"),
                    read(prompt))
 

@@ -396,10 +396,9 @@ class Checker:
         self.asked = Moment.now()
         self.tmp = None
         self.status_done = False
-        # When this run took the check's lock, and whether it wrote its
-        # check-run record (main removes it unless the check completed).
+        # When this run took the check's lock: its check-run record's,
+        # which main removes unless the check completed.
         self.began = None
-        self.recorded = False
         self.rows = []
 
     # --- whether a check is due ----------------------------------------------
@@ -527,8 +526,6 @@ class Checker:
         # removes the record this writes as running.
         procs.stop_on_signals()
         # Under the lock, so a --follow run that waits reads it (follow).
-        # Recorded first: a signal in the write still removes it.
-        self.recorded = True
         write_run(env.run_file, Run(self.began, self.with_cli, False))
         self.rows = []
         self.order = []
@@ -689,14 +686,17 @@ def main(argv):
                 c.write_status(state.STOPPED, f"The check stopped early (exit {rc})")
             except Exception:
                 pass
-        if c.recorded and not c.status_done:
+        if c.began is not None and not c.status_done:
             # Under the lock still: a check that did not complete answers
             # no --follow run, not even one whose wait runs out. One that
-            # did keeps its record, whatever ends it after.
-            try:
-                os.unlink(env.run_file)
-            except OSError:
-                pass
+            # did keeps its record, whatever ends it after, and so does an
+            # earlier check, whose record this one never replaced.
+            run = read_run(env.run_file)
+            if run is not None and run.began == c.began:
+                try:
+                    os.unlink(env.run_file)
+                except OSError:
+                    pass
     finally:
         c.cleanup()
     return rc

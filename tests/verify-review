@@ -146,6 +146,16 @@ def privileged_modules(sha, tree):
         raise Die(f"no privileged calls found in lib/omabump at {sha[:12]}")
     if os.path.exists(os.path.join(tree, "lib", "omabump", "procs.py")):
         files.add("lib/omabump/procs.py")
+    # The launchers' lines the part fails on, the launcher among the files.
+    launchers = sorted(glob.glob("bin/*", root_dir=tree))
+    if launchers:
+        r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tests", "sudo-surface.py"), "launchers",
+                            *launchers], cwd=tree, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        if r.returncode != 0:
+            raise Die(f"tests/sudo-surface.py could not read bin/ at {sha[:12]}")
+        launched = [line.split("\t") for line in r.stdout.split("\n") if line]
+        rows += launched
+        files |= {row[0] for row in launched}
     outside = [f"{row[0]}: {row[2].removeprefix('OUTSIDE: ')}" for row in rows
                if len(row) > 2 and row[2].startswith("OUTSIDE: ")]
     return sorted(files), outside

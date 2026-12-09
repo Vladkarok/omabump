@@ -91,7 +91,7 @@ SPAWN_ATTR = re.compile(
     r"exec[lv]?p?e?|eval|spawn[lv]p?e?|posix_spawnp?|system|popen|fork|forkpty|startfile|"
     r"create_subprocess_(exec|shell)|subprocess_(exec|shell)|ProcessPoolExecutor|modules|"
     r"attrgetter|methodcaller|getattr_static|getmembers|getmembers_static|get_referents|get_referrers|_getframe|f_builtins|f_globals|f_locals|f_back|"
-    r"gi_frame|cr_frame|ag_frame|tb_frame|bltns|"
+    r"gi_frame|cr_frame|ag_frame|tb_frame|bltns|gi_code|cr_code|ag_code|f_code|CodeType|FunctionType|LambdaType|"
     # string's and typing's lookups of a name or code given as text.
     r"Formatter|get_field|get_value|vformat|get_type_hints|ForwardRef|_eval_type|evaluate_forward_ref|"
     r"__(dict|globals|builtins|import|getattribute|subclasses|loader|spec|code|closure|self|func|"
@@ -102,6 +102,9 @@ SPAWN_ATTR = re.compile(
 SPAWN_MODULE_WORDS = SPAWN_MODULES - {"code", "inspect", "platform", "uuid", "profile", "trace"}
 # Attributes that are modules of their own: os and sys reach every other.
 MODULE_ATTRS = SPAWN_MODULE_WORDS | {"os", "sys", "inspect"}
+# A standard module an allowed one hands out as an attribute (typing.types,
+# dataclasses.inspect) is one IMPORTS has not vouched for either.
+OTHER_MODULES = set(sys.stdlib_module_names) - IMPORTS
 # procs and privileged read only as their bare names (pycalls): as another
 # module's attribute (check.procs.run) or by getattr their calls go unread.
 READ_MODULES = {"procs", "privileged"}
@@ -345,9 +348,17 @@ def spawn_api_uses(pf):
     name from any module, or * from any; any attribute read so named (an
     alias of os is still read as alias.system); a SPAWN_MODULE_WORDS
     name (sp = subprocess) and the SPAWN_BUILTINS; and
-    getattr with a name that is not a constant, or one so named."""
+    getattr with a name that is not a constant, or one so named; a module
+    imported under its name read as another of the standard library's
+    (typing.types), or used as a value (m = typing; m.types)."""
     out = []
+    modules = {(a.asname or a.name).split(".")[0] for node in ast.walk(pf.tree) if isinstance(node, ast.Import)
+               for a in node.names}
     for node in ast.walk(pf.tree):
+        if isinstance(node, ast.Name) and node.id in modules and not isinstance(node.ctx, ast.Store):
+            parent = pf.parents.get(node)
+            if not (isinstance(parent, ast.Attribute) and parent.value is node):
+                out.append((node, "uses a module as a value"))
         if isinstance(node, ast.Import):
             if any(set(a.name.split(".")) & SPAWN_MODULES for a in node.names):
                 out.append((node, "imports a module that starts processes"))
@@ -360,9 +371,13 @@ def spawn_api_uses(pf):
                 out.append((node, "imports a way to start processes by name"))
             elif not node.level and (node.module or "").split(".")[0] not in IMPORTS:
                 out.append((node, "imports from a module this reader has not vouched for (IMPORTS)"))
+            elif not node.level and any(a.name in OTHER_MODULES for a in node.names):
+                out.append((node, "imports a module this reader has not vouched for (IMPORTS) from another"))
         elif isinstance(node, ast.Attribute):
             if SPAWN_ATTR.fullmatch(node.attr) or node.attr in MODULE_ATTRS:
                 out.append((node, "reads a way to start processes"))
+            elif node.attr in OTHER_MODULES and isinstance(node.value, ast.Name) and node.value.id in modules:
+                out.append((node, "reads a module this reader has not vouched for (IMPORTS)"))
             elif node.attr in READ_MODULES:
                 out.append((node, f"reads {node.attr} other than by its own name"))
         elif isinstance(node, ast.Name):
@@ -395,6 +410,21 @@ def py_argvs(pf, call, scope):
     if any(k.arg is None for k in call.keywords):
         return [UNKNOWN]
     return pf.words(argv, scope)
+
+
+def env_names_root(pf, call, scope):
+    """Whether a procs call's env= holds a text that names root
+    (GIT_CONFIG_PARAMETERS="'alias.x=!sudo id'"): its constants, and those
+    of what a name in it is assigned. The rest of env= is its reviewers'."""
+    env = next((k.value for k in call.keywords if k.arg == "env"), None)
+    if env is None:
+        return False
+    for n in ast.walk(env):
+        for v in pf.values(n, scope) if isinstance(n, ast.Name) else [n]:
+            if v is not UNKNOWN and any(isinstance(c, ast.Constant) and isinstance(c.value, str)
+                                        and ROOT_RE.search(c.value) for c in ast.walk(v)):
+                return True
+    return False
 
 
 def vararg_calls(project, fn):
@@ -439,7 +469,9 @@ def expand_varargs(pf, project, elts, scope, depth=0):
                     out.append(elts)
                 else:
                     out += expand_varargs(call_pf, project, elts[:i] + passed + elts[i + 1:], call_scope, depth + 1)
-            return out or [elts[:i] + elts[i + 1:]]
+            # No call found (a wrapper reached by another name): its *args
+            # stay unknown, for the rules to fail closed on.
+            return out or [elts]
     return [elts]
 
 
@@ -622,6 +654,8 @@ def pycalls(path, src, name=None, project=None):
             continue
         scope = pf.enclosing(node)
         where = pf.qualname(node)
+        if not is_priv and env_names_root(pf, node, scope):
+            found.append((path, where, "OUTSIDE: an env= that names root: " + ast.unparse(node), node.lineno))
         argvs = py_argvs(pf, node, scope)
         if argvs is None:
             found.append((path, where, "OUTSIDE: a command with no argv this reader can see: " + ast.unparse(node),
@@ -660,27 +694,38 @@ def pycalls(path, src, name=None, project=None):
 LAUNCHER_PROGRAM = re.compile(r"python3 -I -c '([^']*)'(?=[ \t\n;&|)]|$)")
 
 
-# The one other line of a launcher that may name python: its test for one.
-LAUNCHER_PYTHON_TEST = re.compile(r'command -v python3 >/dev/null 2>&1 \|\| \{ echo "[^"`$\\]*" >&2; exit [0-9]+; \}')
+# The lines a launcher may have but its comments, the program (PROGRAM)
+# among them: what it is is these and the program it hands python3.
+LAUNCHER_LINES = [re.compile(p) for p in (
+    r"set -euo pipefail",
+    r'here=\$\(dirname "\$\(readlink -f "\$0"\)"\)',
+    r'command -v python3 >/dev/null 2>&1 \|\| \{ echo "[^"`$\\]*" >&2; exit [0-9]+; \}',
+    r'exec PROGRAM "\$\{here%/\*\}/lib" "\$@"',
+)]
 
 
 def launchers(path, src):
     """The OUTSIDE lines of the Python a launcher hands python3 -I -c, each
-    program read as a module of its own (line numbers its own); one line
-    when it hands python3 none this reader can find, and one for each
-    other line but a comment and its test for python3 that names python."""
+    program read as a module of its own (line numbers its own), where a
+    privileged call is one too; one line when it hands python3 none this
+    reader can find, and one for each line but a comment and those of
+    LAUNCHER_LINES."""
     programs = LAUNCHER_PROGRAM.findall(src)
     if not programs:
         return [(path, "(top level)", "OUTSIDE: no python3 -I -c program this reader can find", 0)]
     found = []
-    # Each program as one word, on as many lines as it takes.
-    rest = LAUNCHER_PROGRAM.sub(lambda m: "PROGRAM" + "\n" * m.group(0).count("\n"), src)
-    for n, line in enumerate(rest.split("\n"), 1):
-        if re.search(r"python", line, re.I) and not line.lstrip().startswith("#") \
-                and not LAUNCHER_PYTHON_TEST.fullmatch(line.strip()):
-            found.append((path, "(top level)", "OUTSIDE: a python this reader does not read: " + line.strip(), n))
+    # Each program as one word; a line's number counts the program's lines.
+    eaten = [m.group(0).count("\n") for m in LAUNCHER_PROGRAM.finditer(src)]
+    n = 1
+    for line in LAUNCHER_PROGRAM.sub("PROGRAM", src).split("\n"):
+        if line.strip() and not line.startswith("#") and not any(p.fullmatch(line) for p in LAUNCHER_LINES):
+            found.append((path, "(top level)", "OUTSIDE: a launcher line this reader does not allow: " + line, n))
+        k = line.count("PROGRAM")
+        n += 1 + sum(eaten[:k])
+        eaten = eaten[k:]
     for program in programs:
-        found += [row for row in pycalls(path, program, name="launcher.py") if row[2].startswith("OUTSIDE: ")]
+        found += [row if row[2].startswith("OUTSIDE: ") else (*row[:2], "OUTSIDE: a launcher's own: " + row[2], row[3])
+                  for row in pycalls(path, program, name="launcher.py")]
     return found
 
 
