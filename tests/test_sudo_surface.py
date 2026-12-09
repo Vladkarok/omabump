@@ -55,8 +55,9 @@ import subprocess
 import importlib.util
 import multiprocessing
 import ctypes
+import timeit
 
-from . import privileged, procs
+from . import check, privileged, procs
 from .privileged import unstage
 from . import privileged as p
 from .procs import fg
@@ -95,6 +96,9 @@ def a(x):
     q = procs
     q.run(["sudo", "id"])
     getattr(procs, "fg")(["sudo", "id"])
+    procs.run(["git", "status"], **x)
+    check.procs.run(["sudo", "id"])
+    getattr(check, "privileged").forget()
     privileged.unstage(x)
     f = privileged.forget
 
@@ -127,6 +131,9 @@ def spawns(x):
     eval("1")
     vars(os)["system"]("sudo id")
     os.__dict__["system"]("sudo id")
+    len.__self__.exec("1")
+    timeit.timeit("1")
+    x.f_globals["os"]
 
 
 def gitw(*args):
@@ -211,6 +218,7 @@ FOUND = '''\
 (top level)	OUTSIDE: only procs.py starts processes; this imports a module that starts processes: import importlib.util
 (top level)	OUTSIDE: only procs.py starts processes; this imports a module that starts processes: import multiprocessing
 (top level)	OUTSIDE: only procs.py starts processes; this imports a module that starts processes: import ctypes
+(top level)	OUTSIDE: only procs.py starts processes; this imports a module that starts processes: import timeit
 (top level)	OUTSIDE: from .privileged import unstage
 (top level)	OUTSIDE: from . import privileged as p
 (top level)	OUTSIDE: procs imported other than as its module: from .procs import fg
@@ -239,6 +247,9 @@ a	OUTSIDE: a command with no argv this reader can see: procs.fg(**x)
 a	OUTSIDE: a way to run commands used as a value: r = procs.run
 a	OUTSIDE: procs used as a value: q = procs
 a	OUTSIDE: procs used as a value: getattr(procs, 'fg')
+a	OUTSIDE: a command this reader cannot follow: procs.run(['git', 'status'], **x)
+a	OUTSIDE: only procs.py starts processes; this reads procs other than by its own name: check.procs
+a	OUTSIDE: only procs.py starts processes; this getattr of a way to start processes: getattr(check, 'privileged')
 a	privileged.unstage(x)
 a	OUTSIDE: privileged used as a value: privileged.forget
 spawns	OUTSIDE: only procs.py starts processes; this uses subprocess: subprocess.run
@@ -264,6 +275,11 @@ spawns	OUTSIDE: only procs.py starts processes; this uses ctypes: ctypes.CDLL
 spawns	OUTSIDE: only procs.py starts processes; this uses eval: eval('1')
 spawns	OUTSIDE: only procs.py starts processes; this uses vars: vars(os)
 spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: os.__dict__
+spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: len.__self__
+spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: len.__self__.exec
+spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: timeit.timeit
+spawns	OUTSIDE: only procs.py starts processes; this uses timeit: timeit.timeit
+spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: x.f_globals
 gitw	OUTSIDE: git with an argument that names root: git {*args}
 gitp	OUTSIDE: git with an argument that names root: git {*args}
 mk	OUTSIDE: makepkg -s: makepkg --config c {*args}
@@ -330,11 +346,14 @@ class SudoSurface(Checks):
         r = surface("pycalls", os.path.join(self.dir, "py", "fixture.py"))
         self.same("sudo surface: the Python reader finds every way the fixture reaches root, and a call of privileged as one",
                   FOUND, "\n".join("\t".join(line.split("\t")[1:3]) for line in r.out.split("\n")))
-        launcher = "#!/bin/bash\nexec python3 -I -c 'import sys\nimport subprocess\nsys.exit(0)' \"$@\"\n"
+        launcher = ("#!/bin/bash\n# python3 in a comment\npython3 -c \"import os\"\n"
+                    "exec python3 -I -c 'import sys\nimport subprocess\nsys.exit(0)' \"$@\"\n")
         write(os.path.join(self.dir, "bin", "spawns"), launcher)
         write(os.path.join(self.dir, "bin", "none"), "#!/bin/bash\nexec python3 -m omabump.check\n")
         r = surface("launchers", os.path.join(self.dir, "bin", "spawns"), os.path.join(self.dir, "bin", "none"))
-        self.same("sudo surface: a launcher's python3 -c program is held to the same rule, and one with none fails",
+        self.same("sudo surface: a launcher's python3 -c program is held to the same rule, another python fails, "
+                  "and so does a launcher with no program",
+                  "(top level)\tOUTSIDE: a python this reader does not read: python3 -c \"import os\"\t3\n"
                   "(top level)\tOUTSIDE: only procs.py starts processes; this imports a module that starts processes: "
                   "import subprocess\t2\n"
                   "(top level)\tOUTSIDE: no python3 -I -c program this reader can find\t0",

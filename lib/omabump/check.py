@@ -154,17 +154,20 @@ def _handed_lock(path):
     fd = int(text)
     try:
         st, want = os.fstat(fd), os.stat(path)
+        if (st.st_dev, st.st_ino) == (want.st_dev, want.st_ino) and _take(fd):
+            os.set_inheritable(fd, False)
+            return fd
     except OSError:
-        return None
-    if (st.st_dev, st.st_ino) != (want.st_dev, want.st_ino) or not _take(fd):
-        # A lock of another file (the state directory made anew) is let
-        # go: only an fd inherited as the lock is (Python opens none
-        # inheritable), never stdin, stdout or stderr.
+        pass
+    # A lock of another file (the state directory made anew) is let go:
+    # only an fd inherited as the lock is (Python opens none inheritable),
+    # never stdin, stdout or stderr.
+    try:
         if fd > 2 and os.get_inheritable(fd):
             close(fd)
-        return None
-    os.set_inheritable(fd, False)
-    return fd
+    except OSError:
+        pass
+    return None
 
 
 class Moment(collections.namedtuple("Moment", "boot ns")):
@@ -525,8 +528,9 @@ class Checker:
         # removes the record this writes as running.
         procs.stop_on_signals()
         # Under the lock, so a --follow run that waits reads it (follow).
-        write_run(env.run_file, Run(self.began, self.with_cli, False))
+        # Recorded first: a signal in the write still removes it.
         self.recorded = True
+        write_run(env.run_file, Run(self.began, self.with_cli, False))
         self.rows = []
         self.order = []
         self.tmp = state.mkdtemp(env.state_dir, ".run.")

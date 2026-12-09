@@ -61,22 +61,35 @@ PY_SPAWN_MODULES = {"procs.py"}
 SPAWN_MODULES = {"subprocess", "_posixsubprocess", "posix", "pty", "multiprocessing", "concurrent", "ctypes",
                  "_ctypes", "cffi", "importlib", "runpy", "code", "builtins", "webbrowser", "inspect",
                  # These start a process of their own: platform's file,
-                 # pydoc's pager, uuid's getnode, ensurepip's and venv's pip.
-                 "platform", "pydoc", "uuid", "ensurepip", "venv"}
+                 # pydoc's pager, uuid's getnode, ensurepip's and venv's pip,
+                 # distutils.spawn.
+                 "platform", "pydoc", "uuid", "ensurepip", "venv", "distutils", "setuptools",
+                 # These run code given as text, a name or bytes: timeit,
+                 # the debuggers and profilers, trace, doctest, pickle and
+                 # its kin, pkgutil.resolve_name.
+                 "timeit", "pdb", "bdb", "cProfile", "profile", "trace", "doctest", "pickle", "_pickle", "shelve",
+                 "marshal", "copyreg", "pkgutil", "zipimport"}
 # Read as an attribute of anything, or named in an import (from os import
 # system), these start a process or reach a module or name past this
 # reader: os's exec, spawn, fork, system and popen, asyncio's
-# subprocesses, sys.modules, and the dunders that hand out a namespace.
+# subprocesses, sys.modules, a builtin's exec and eval (len.__self__.exec),
+# a frame's namespaces, and the dunders that hand one out.
 SPAWN_ATTR = re.compile(
-    r"exec[lv]p?e?|spawn[lv]p?e?|posix_spawnp?|system|popen|fork|forkpty|startfile|"
+    r"exec[lv]?p?e?|eval|spawn[lv]p?e?|posix_spawnp?|system|popen|fork|forkpty|startfile|"
     r"create_subprocess_(exec|shell)|subprocess_(exec|shell)|ProcessPoolExecutor|modules|"
-    r"attrgetter|methodcaller|getattr_static|"
-    r"__(dict|globals|builtins|import|getattribute|subclasses|loader|spec|code|closure)__")
-# Their names, as a variable or an attribute (code, inspect, platform and
-# uuid are a variable's names too often: their import is what fails).
-SPAWN_MODULE_WORDS = SPAWN_MODULES - {"code", "inspect", "platform", "uuid"}
+    r"attrgetter|methodcaller|getattr_static|_getframe|f_builtins|f_globals|f_locals|f_back|"
+    r"gi_frame|cr_frame|ag_frame|tb_frame|"
+    r"__(dict|globals|builtins|import|getattribute|subclasses|loader|spec|code|closure|self|func|"
+    r"reduce|reduce_ex|class_getitem)__")
+# Their names, as a variable or an attribute (code, inspect, platform, uuid,
+# profile and trace are a variable's names too often: their import is what
+# fails).
+SPAWN_MODULE_WORDS = SPAWN_MODULES - {"code", "inspect", "platform", "uuid", "profile", "trace"}
 # Attributes that are modules of their own: os and sys reach every other.
 MODULE_ATTRS = SPAWN_MODULE_WORDS | {"os", "sys"}
+# procs and privileged read only as their bare names (pycalls): as another
+# module's attribute (check.procs.run) or by getattr their calls go unread.
+READ_MODULES = {"procs", "privileged"}
 # Builtins that run code given as text, or look a name up by a string:
 # never outside procs.py. getattr only with a constant name (spawn_api_uses).
 SPAWN_BUILTINS = {"__import__", "eval", "exec", "compile", "__builtins__", "vars", "globals", "locals",
@@ -330,6 +343,8 @@ def spawn_api_uses(pf):
         elif isinstance(node, ast.Attribute):
             if SPAWN_ATTR.fullmatch(node.attr) or node.attr in MODULE_ATTRS:
                 out.append((node, "reads a way to start processes"))
+            elif node.attr in READ_MODULES:
+                out.append((node, f"reads {node.attr} other than by its own name"))
         elif isinstance(node, ast.Name):
             if node.id in SPAWN_BUILTINS or node.id in SPAWN_MODULE_WORDS:
                 out.append((node, f"uses {node.id}"))
@@ -339,7 +354,7 @@ def spawn_api_uses(pf):
                     and len(parent.args) > 1 else None
                 if not (isinstance(name, ast.Constant) and isinstance(name.value, str)):
                     out.append((node, "getattr with a name this reader cannot read"))
-                elif SPAWN_ATTR.fullmatch(name.value) or name.value in MODULE_ATTRS:
+                elif SPAWN_ATTR.fullmatch(name.value) or name.value in MODULE_ATTRS | READ_MODULES:
                     out.append((node, "getattr of a way to start processes"))
     return out
 
@@ -351,10 +366,14 @@ def py_spawner(call):
 
 def py_argvs(pf, call, scope):
     """Each argv a call of procs may run, as pf.words gives them, or None
-    where it has none this reader can see."""
+    where it has none this reader can see. **kwargs may hold the argv: a
+    command this reader cannot follow. env= and cwd= are not read: they
+    are the caller's, and its reviewers'."""
     argv = call.args[0] if call.args else next((k.value for k in call.keywords if k.arg == "argv"), None)
     if argv is None:
         return None
+    if any(k.arg is None for k in call.keywords):
+        return [UNKNOWN]
     return pf.words(argv, scope)
 
 
@@ -610,14 +629,23 @@ def pycalls(path, src, name=None, project=None):
 LAUNCHER_PROGRAM = re.compile(r"python3 -I -c '([^']*)'")
 
 
+# The one other line of a launcher that may name python: its test for one.
+LAUNCHER_PYTHON_TEST = re.compile(r'command -v python3 >/dev/null 2>&1 \|\| \{ echo "[^"`$\\]*" >&2; exit [0-9]+; \}')
+
+
 def launchers(path, src):
-    """The OUTSIDE lines of the Python a launcher hands python3 -c, each
+    """The OUTSIDE lines of the Python a launcher hands python3 -I -c, each
     program read as a module of its own (line numbers its own); one line
-    when it hands python3 none this reader can find."""
+    when it hands python3 none this reader can find, and one for each
+    other line but a comment and its test for python3 that names python."""
     programs = LAUNCHER_PROGRAM.findall(src)
     if not programs:
         return [(path, "(top level)", "OUTSIDE: no python3 -I -c program this reader can find", 0)]
     found = []
+    for n, line in enumerate(LAUNCHER_PROGRAM.sub("PROGRAM", src).split("\n"), 1):
+        if re.search(r"python", line, re.I) and not line.lstrip().startswith("#") \
+                and not LAUNCHER_PYTHON_TEST.fullmatch(line.strip()):
+            found.append((path, "(top level)", "OUTSIDE: a python this reader does not read: " + line.strip(), n))
     for program in programs:
         found += [row for row in pycalls(path, program, name="launcher.py") if row[2].startswith("OUTSIDE: ")]
     return found

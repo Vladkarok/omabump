@@ -141,6 +141,13 @@ class Follow(Scratch):
             self.assertIsNone(check._handed_lock(self.path(".check.lock")))
         with self.assertRaises(OSError):
             os.fstat(inherited)
+        # And so it is when the lock file is gone.
+        inherited = os.open(self.path("other"), os.O_WRONLY)
+        os.set_inheritable(inherited, True)
+        with mock.patch.dict(os.environ, {check.LOCK_FD_ENV: str(inherited)}):
+            self.assertIsNone(check._handed_lock(self.path("gone", ".check.lock")))
+        with self.assertRaises(OSError):
+            os.fstat(inherited)
         with mock.patch.dict(os.environ, {check.LOCK_FD_ENV: "1"}):
             self.assertIsNone(check._handed_lock(self.path(".check.lock")))
         os.fstat(1)
