@@ -65,16 +65,19 @@ def digest_or_empty(algo, path):
 
 
 def cached_or_download(io, url, dest, algo, want):
-    """The package at url in dest: an earlier run's download when its
-    digest is want, else downloaded anew, a file of another digest (a
-    package the vendor published again, a file changed since) removed
-    first. False when the download failed. The caller checks the digest
-    of what it got."""
-    if digest_or_empty(algo, dest) == want:
+    """The package at url in dest, and its digest (by algo, "" when it
+    cannot be read): an earlier run's download when its digest is want,
+    else downloaded anew, a file of another digest (a package the vendor
+    published again, a file changed since) removed first. None when the
+    download failed. The caller checks the digest against want."""
+    got = digest_or_empty(algo, dest)
+    if got == want:
         io.out(f"Using the download from an earlier run: {dest}")
-        return True
+        return got
     rm_f(dest)
-    return download(url, dest)
+    if not download(url, dest):
+        return None
+    return digest_or_empty(algo, dest)
 
 
 def download(url, dest, max_time=1800, max_size="4G"):

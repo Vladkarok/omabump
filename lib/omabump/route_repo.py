@@ -94,13 +94,13 @@ def _download_and_install(run, files, url, file, sig, name, expect, version, sha
     installed. files is the run's Leftovers: a bad download goes, and the
     run says nothing stays."""
     pkg = run.pkg
-    if not pkgcache.cached_or_download(run.io, url, file, "sha256", sha):
+    got = pkgcache.cached_or_download(run.io, url, file, "sha256", sha)
+    if got is None:
         run.io.die(f"could not download {url}")
     # The signature comes fresh each time; a few hundred bytes.
     pkgcache.rm_f(sig)
     if not pkgcache.download(url + ".sig", sig, max_time=30, max_size="8M"):
         run.io.die(f"could not download {url}.sig")
-    got = pkgcache.digest_or_empty("sha256", file)
     if got != sha:
         pkgcache.rm_f(file, sig)
         files.done()
