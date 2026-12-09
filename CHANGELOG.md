@@ -5,20 +5,21 @@
 Changed
 
 - A check is faster and the panel reloads less. The checker reads the version feeds side by side instead of one after another, and writes `status.json` at a check's start and end instead of after every row as well. On a machine with 16 apps a check took about 0.7 s instead of 3.1 s (median of 20 runs), and each bar's panel rereads the file twice a check instead of 18 times. While a check runs, every row says it is being checked until the check ends. The check makes the same requests as before.
-- Build now installs the recipe's missing build dependencies in a step of its own before makepkg runs, printing `sudo -k pacman -S --asdeps --needed -- <dependencies>` first; pacman asks as before. makepkg runs without `-s`, with `PACMAN` pinned to `/usr/bin/pacman` and no way to sudo, and `PACMAN`, `PACMAN_AUTH`, `PACMAN_OPTS`, `MAKEPKG_CONF`, `BUILDFILE` and `BUILDSCRIPT` from your environment no longer reach it.
-- The makepkg configuration Build now uses is written afresh right before each makepkg call. A recipe whose `bin/sync-upstream` takes a key out of its `validpgpkeys` is no longer built.
+- Build now installs the recipe's missing build dependencies in a step of its own before makepkg runs, printing `sudo -k pacman -S --asdeps --needed -- <dependencies>` first; pacman asks as before. makepkg runs without `-s`, with `PACMAN` pinned to `/usr/bin/pacman` and no way to sudo, and `PACMAN`, `PACMAN_AUTH`, `PACMAN_OPTS`, `MAKEPKG_CONF`, `BUILDFILE` and `BUILDSCRIPT` from your environment no longer reach it. Upper-case soname dependencies (`libX11.so`, `libFLAC.so=12-64`) are taken, and the recipe's `checkdepends` are installed only when makepkg will run its `check()`, as `makepkg -s` decides (not with `!check` in your `BUILDENV`).
+- The makepkg configuration Build now uses is written afresh right before each makepkg call. A recipe whose `bin/sync-upstream` takes a key out of its `validpgpkeys`, as `makepkg --printsrcinfo` reads them, is no longer built, nor one whose changes git cannot show after the sync.
 - The installer runs pacman, pacman-conf, gpg and bsdtar from `/usr/bin` with a minimal environment, not from your `PATH`.
 - A switch's install scripts are shown from the root-owned staged copy pacman installs, once its checks pass, instead of from the file in your cache.
 
 Fixed
 
 - When pacman was refused or failed, or a check after staging failed, the cached sudo credential stayed until the run ended, so the recipe's keyring cleanup and the omarchy-pkgs clone's checkout ran with it. It is now dropped right after the last privileged step on every way out.
-- A user `apps.json` can no longer turn a shipped repo app, whose package Omarchy signs, into an unsigned vendor-pkg one: that entry is ignored, and the row's error says why.
-- A commit your `pins.json` names must now be on an omarchy-pkgs branch or tag as fetched from origin before Build now builds it; GitHub serves a fork's commit by its id, and a fork's pull request, from the parent repository.
-- Git no longer runs in an omarchy-pkgs clone whose `.git/config` holds anything Omabump does not set there (a filter or diff driver, a pager, an ssh command, an include, ...), whose `.git` is a link or has a `commondir`, or that has `info/attributes`; the next fetch makes the clone again.
-- The directories above the staging directory must now be root's and not writable by others (sticky ones such as `/tmp` aside), as the staging directory must.
+- A user `apps.json` can no longer turn a shipped repo app, whose package Omarchy signs, into an unsigned vendor-pkg one, by changing its source or by naming its package in an entry of its own: that entry is ignored, and the row's error says why.
+- A commit your `pins.json` names must now be on an omarchy-pkgs branch or tag, fetched from origin each time, before Build now builds it; GitHub serves a fork's commit by its id, and a fork's pull request, from the parent repository.
+- Git no longer runs in an omarchy-pkgs clone whose `.git/config` holds anything Omabump does not set there (a filter or diff driver, a pager, an ssh command, an include, ...), whose `.git` is a link or has a `commondir`, or that has `info/attributes`, `info/grafts` or replace refs; the next fetch makes the clone again.
+- The directories above the staging directory must now be root's and not writable by others (sticky ones such as `/tmp` aside), as the staging directory must, and root makes a missing one only where no other account can write.
 - A symbolic link at the package's path is refused instead of followed when the installer opens the file root copies.
-- A TERM or HUP while sudo copies the package no longer runs `sudo -n rm` beside it: the copy is recorded for the next Update. One while sudo still asks for the password stops that sudo, so it cannot cache a credential after the run's last `sudo -k`.
+- A TERM or HUP while sudo copies the package no longer runs `sudo -n rm` beside it: the copy is recorded for the next Update. One while sudo still asks for the password stops that sudo, so it cannot cache a credential after the run's last `sudo -k`, but only when it has certainly not started pacman: with `/proc` mounted `hidepid` it is left running. A `sudo -k` cut short is run again as the run ends.
+- A switch to a vendor package whose file name has no `.pkg.tar` printed the package's raw bytes as its install script; it now shows the package's `.INSTALL`.
 - `paths.json` is opened once, without following a link or blocking, and read only up to its size limit. A GPGDir from pacman-conf that is not a plain absolute path now refuses the package, as one that was not absolute did, and `pacmanGpgDir` in `paths.json` wins over pacman-conf, as `pacmanLock` does.
 
 ## 0.6.0 (2026-12-09)
