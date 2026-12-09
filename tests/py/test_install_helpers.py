@@ -780,14 +780,17 @@ class RecipeKeyring(unittest.TestCase):
             self.assertEqual((argv0, env), (os.path.join(self.clone.env.tool_dir, "gpg"), procs.tool_env()))
 
     def test_keyring_with_another_key_than_listed(self):
-        real = signature._primaries
-
-        def lying(tool_dir, home, args):
-            return [self.good] if "show-only" in args else real(tool_dir, home, args)
-
-        with mock.patch.object(signature, "_primaries", lying):
+        # A gpg whose look at the file names the listed key, whatever the
+        # file holds: the keyring it imports into is checked again.
+        bindir = os.path.join(self.dir, "lying")
+        os.makedirs(bindir, exist_ok=True)
+        write(os.path.join(bindir, "gpg"), f'#!/bin/sh\ncase " $* " in *" show-only "*)\n'
+              f"  printf 'pub:\\nfpr:::::::::%s:\\n' {self.good}; exit 0;;\nesac\n"
+              f'exec {shlex.quote(os.path.join(self.clone.env.tool_dir, "gpg"))} "$@"\n', 0o755)
+        with mock.patch.object(self.clone.env, "tool_dir", bindir):
             why, _, _ = self.keyring_of("WRONG.asc", [self.good])
-        self.assertIn("the keyring made for the signed recipe holds", why)
+        self.assertEqual(why, f"the keyring made for the signed recipe holds {self.other}, not exactly the keys "
+                              "validpgpkeys lists; not building")
 
     def test_listed_fingerprint_without_its_key_file(self):
         why, _, _ = self.keyring_of(f"{self.good}.asc", [self.other])
