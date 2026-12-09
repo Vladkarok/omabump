@@ -54,7 +54,7 @@
       {
         "inOrder": [
           "git * -C $CACHE/omarchy-pkgs checkout -q -f --detach *",
-          "makepkg --config $CACHE/makepkg.conf -sfC",
+          "makepkg --config $CACHE/makepkg.conf -fC",
           "sudo pacman -U -- $STAGING/run.<RUN>/ct-build-2.0.0-1-x86_64.pkg.tar",
           "sudo -k",
           "git * -C $CACHE/omarchy-pkgs checkout -q -f --detach *"
@@ -65,7 +65,7 @@
         "equals": [
           "sudo install -d -o root -g root -m 0755 -- $STAGING",
           "sudo mkdir -m 0755 -- $STAGING/run.<RUN>",
-          "sudo install -o root -g root -m 0644 /dev/stdin $STAGING/run.<RUN>/ct-build-2.0.0-1-x86_64.pkg.tar",
+          "sudo install -o root -g root -m 0644 -- /dev/stdin $STAGING/run.<RUN>/ct-build-2.0.0-1-x86_64.pkg.tar",
           "sudo pacman -U -- $STAGING/run.<RUN>/ct-build-2.0.0-1-x86_64.pkg.tar",
           "sudo rm -f -d -- $STAGING/run.<RUN>/ct-build-2.0.0-1-x86_64.pkg.tar $STAGING/run.<RUN>",
           "sudo -k"

@@ -57,8 +57,14 @@ class FakeRun:
 
     def __call__(self, argv, **kw):
         self.calls.append(argv)
-        rc, text = self.answers.get(tuple(argv[:2]), (1, ""))
+        # pacman by its path, in the tool environment, never PATH's.
+        assert argv[0].startswith("/usr/bin/") and kw.get("env") == procs.tool_env(), (argv, kw.get("env"))
+        rc, text = self.answers.get((argv[0].rsplit("/", 1)[-1], argv[1]), (1, ""))
         return procs.Result(rc, text.encode(), b"")
+
+
+# bsdtar from PATH's directory, as on the machine (env.tool_dir).
+ENV = types.SimpleNamespace(tool_dir=os.path.dirname(shutil.which("bsdtar") or "/usr/bin/bsdtar"))
 
 
 class Net:
@@ -67,7 +73,8 @@ class Net:
 
 
 def make_run(pkg, installed_name, arch="x86_64"):
-    return types.SimpleNamespace(pkg=pkg, installed_name=installed_name, net=Net(arch))
+    return types.SimpleNamespace(pkg=pkg, installed_name=installed_name, net=Net(arch),
+                                 env=types.SimpleNamespace(tool_dir="/usr/bin"))
 
 
 class SwitchConflicts(unittest.TestCase):
@@ -159,15 +166,15 @@ class ForeignOwners(unittest.TestCase):
     OK = [(".PKGINFO", 0, 0), ("tty", 0, 5), ("ftp", 0, 11), ("games", 0, 50)]
 
     def test_root_and_the_fixed_groups_pass(self):
-        self.assertEqual(staging.foreign_owners(self.tar("ok.tar", self.OK)), [])
+        self.assertEqual(staging.foreign_owners(ENV, self.tar("ok.tar", self.OK)), [])
 
     def test_three_shown_then_a_count(self):
         bad = self.OK + [(p, 1001, 1001) for p in ("opt/", "opt/a b/", "opt/a b/f1", "opt/a b/f2", "opt/a b/f3", "opt/a b/f4")]
-        self.assertEqual(staging.foreign_owners(self.tar("bad.tar", bad)),
+        self.assertEqual(staging.foreign_owners(ENV, self.tar("bad.tar", bad)),
                          ["1001:1001 opt/", "1001:1001 opt/a b/", "1001:1001 opt/a b/f1", "and 3 more"])
 
     def test_escapes(self):
-        self.assertEqual(staging.foreign_owners(self.tar("esc.tar", self.OK + [("x\x1b[31m", 1000, 0)])),
+        self.assertEqual(staging.foreign_owners(ENV, self.tar("esc.tar", self.OK + [("x\x1b[31m", 1000, 0)])),
                          ["1000:0 x\\033[31m"])
 
     def test_a_staged_copy_with_foreign_owners_goes_before_the_refusal(self):
@@ -183,7 +190,8 @@ class ForeignOwners(unittest.TestCase):
         copy = mock.Mock()
         copy.remove.side_effect = lambda: said.append("removed")
         with self.assertRaises(Stop):
-            staging.require_root_owners(types.SimpleNamespace(io=io_), path, "x 1-1", "the package stays in f", copy)
+            staging.require_root_owners(types.SimpleNamespace(io=io_, env=ENV), path, "x 1-1", "the package stays in f",
+                                        copy)
         self.assertEqual(said[0], "removed")
         self.assertIn("x 1-1 has files that pacman would install with an owner other than root:\n  1001:1001 opt/x\n",
                       said[1])
@@ -193,15 +201,15 @@ class ForeignOwners(unittest.TestCase):
         junk = os.path.join(self.dir, "junk.tar")
         with open(junk, "w") as f:
             f.write("not a package")
-        self.assertIsNone(staging.foreign_owners(junk))
+        self.assertIsNone(staging.foreign_owners(ENV, junk))
 
 
 @unittest.skipUnless(shutil.which("bash"), "needs bash")
 class PacmanAuth(unittest.TestCase):
     """The makepkg.conf Build now writes, sourced as makepkg sources it,
-    after yours: a sudo gets -k (so no credential is cached for the
-    recipe's code), doas, run0 and the rest stay yours, and with no
-    PACMAN_AUTH and no sudo makepkg makes its own choice."""
+    after yours: whatever yours sets, makepkg's pacman is /usr/bin/pacman
+    and its PACMAN_AUTH fails (/usr/bin/false), so that nothing makepkg runs
+    reaches root through it; makepkg never gets -s, -i or -r anyway."""
 
     @classmethod
     def setUpClass(cls):
@@ -211,56 +219,141 @@ class PacmanAuth(unittest.TestCase):
             f.write(route_build.MAKEPKG_CONF)
         cls.home = os.path.join(cls.dir, "home")
         os.makedirs(os.path.join(cls.home, ".config", "pacman"))
-        cls.with_sudo = os.path.join(cls.dir, "pa-sudo")
-        cls.no_sudo = os.path.join(cls.dir, "pa-nosudo")
-        os.makedirs(cls.with_sudo)
-        os.makedirs(cls.no_sudo)
-        sudo = os.path.join(cls.with_sudo, "sudo")
-        with open(sudo, "w") as f:
-            f.write("#!/bin/sh\nexit 0\n")
-        os.chmod(sudo, 0o755)
 
     @classmethod
     def tearDownClass(cls):
         shutil.rmtree(cls.dir)
 
-    def auth(self, yours, sudo=True):
+    def auth(self, yours):
         with open(os.path.join(self.home, ".config", "pacman", "makepkg.conf"), "w") as f:
             f.write(yours + "\n")
-        env = {"HOME": self.home, "XDG_CONFIG_HOME": os.path.join(self.home, ".config"), "LC_ALL": "C"}
+        env = {"HOME": self.home, "XDG_CONFIG_HOME": os.path.join(self.home, ".config"), "LC_ALL": "C",
+               "PATH": os.environ.get("PATH", "/usr/bin:/bin")}
         r = subprocess.run([shutil.which("bash"), "-c",
-                            'PATH=$2; source "$1" >/dev/null 2>&1 || echo "source failed:"; echo "${PACMAN_AUTH[*]}"',
-                            "_", self.conf, self.with_sudo if sudo else self.no_sudo],
-                           env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+                            'source "$1" >/dev/null 2>&1 || echo "source failed:"; echo "$PACMAN|${PACMAN_AUTH[*]}"',
+                            "_", self.conf], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                           timeout=30)
         return r.stdout.rstrip("\n")
 
-    def test_none_gives_sudo_k(self):
-        self.assertEqual(self.auth("PACMAN_AUTH=()"), "sudo -k")
-        self.assertEqual(self.auth("unset PACMAN_AUTH"), "sudo -k")
+    def test_none_of_yours_reaches_root(self):
+        for yours in ("PACMAN_AUTH=()", "unset PACMAN_AUTH", "PACMAN_AUTH=(sudo)", "PACMAN_AUTH=sudo",
+                      "PACMAN_AUTH=(sudo-rs)", "PACMAN_AUTH=(doas)", 'PACMAN_AUTH=(sudo -p "enter -k" %c)',
+                      "PACMAN_AUTH=(run0 --background=)", "set -u\nPACMAN_AUTH=()"):
+            self.assertEqual(self.auth(yours), "/usr/bin/pacman|/usr/bin/false", yours)
 
-    def test_none_and_no_sudo_left_empty(self):
-        self.assertEqual(self.auth("PACMAN_AUTH=()", sudo=False), "")
-        self.assertEqual(self.auth("set -u\nPACMAN_AUTH=()", sudo=False), "")
+    def test_your_pacman_is_not_makepkgs(self):
+        self.assertEqual(self.auth("PACMAN=$HOME/bin/pacman"), "/usr/bin/pacman|/usr/bin/false")
+        self.assertEqual(self.auth("PACMAN=powerpill"), "/usr/bin/pacman|/usr/bin/false")
 
-    def test_sudo_gets_k(self):
-        self.assertEqual(self.auth("PACMAN_AUTH=(sudo)"), "sudo -k")
-        self.assertEqual(self.auth("PACMAN_AUTH=(/usr/bin/sudo)"), "/usr/bin/sudo -k")
 
-    def test_a_string_is_one_word(self):
-        self.assertEqual(self.auth("PACMAN_AUTH=sudo"), "sudo -k")
-        self.assertEqual(self.auth("PACMAN_AUTH=/usr/bin/sudo"), "/usr/bin/sudo -k")
+class MakepkgEnvironment(unittest.TestCase):
+    """What of your environment reaches Build now's makepkg: none of what
+    chooses its pacman, its way to root, its configuration or its recipe
+    file."""
 
-    def test_k_goes_first(self):
-        self.assertEqual(self.auth('PACMAN_AUTH=(sudo -p "enter -k" %c)'), "sudo -k -p enter -k %c")
-        self.assertEqual(self.auth("PACMAN_AUTH=(sudo --preserve-env %c)"), "sudo -k --preserve-env %c")
+    def test_dropped(self):
+        yours = {"PACMAN": "/home/u/pacman", "PACMAN_AUTH": "sudo", "PACMAN_OPTS": "--noconfirm",
+                 "MAKEPKG_CONF": "/home/u/m.conf", "BUILDFILE": "/home/u/PKGBUILD", "BUILDSCRIPT": "x",
+                 "PACKAGER": "Me <me@example.org>"}
+        with mock.patch.dict(os.environ, yours):
+            env = route_build._makepkg_env("/k")
+        for k in ("PACMAN", "PACMAN_AUTH", "PACMAN_OPTS", "MAKEPKG_CONF", "BUILDFILE", "BUILDSCRIPT"):
+            self.assertNotIn(k, env)
+        self.assertEqual((env["GNUPGHOME"], env["PACKAGER"]), ("/k", "Me <me@example.org>"))
 
-    def test_k_there_already(self):
-        self.assertEqual(self.auth("PACMAN_AUTH=(sudo -k)"), "sudo -k")
-        self.assertEqual(self.auth("PACMAN_AUTH=(sudo --reset-timestamp)"), "sudo --reset-timestamp")
 
-    def test_others_stay(self):
-        self.assertEqual(self.auth("PACMAN_AUTH=(doas)"), "doas")
-        self.assertEqual(self.auth("PACMAN_AUTH=(run0 --background=)"), "run0 --background=")
+class MakepkgConfWritten(unittest.TestCase):
+    """write_makepkg_conf: a file made anew, 0600, whatever was at its path:
+    a link is replaced, not followed, and a file another process holds
+    open is not the one makepkg reads."""
+
+    def test_fresh_file_not_a_link_target(self):
+        with tempfile.TemporaryDirectory() as d:
+            target = os.path.join(d, "elsewhere")
+            with open(target, "w") as f:
+                f.write("PACMAN_AUTH=(sudo)\n")
+            os.symlink(target, os.path.join(d, "makepkg.conf"))
+            run = types.SimpleNamespace(env=types.SimpleNamespace(cache_dir=d))
+            route_build.write_makepkg_conf(run)
+            path = os.path.join(d, "makepkg.conf")
+            self.assertFalse(os.path.islink(path))
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+            with open(path) as f:
+                self.assertEqual(f.read(), route_build.MAKEPKG_CONF)
+            with open(target) as f:
+                self.assertEqual(f.read(), "PACMAN_AUTH=(sudo)\n")
+
+    def test_rewritten_before_each_makepkg_read(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = types.SimpleNamespace(env=types.SimpleNamespace(cache_dir=d))
+            with open(os.path.join(d, "makepkg.conf"), "w") as f:
+                f.write("left by the recipe's hook\n")
+            os.chmod(os.path.join(d, "makepkg.conf"), 0o666)
+            seen = []
+
+            def fake(argv, **kw):
+                with open(argv[2]) as f:
+                    seen.append((f.read(), os.stat(argv[2]).st_mode & 0o777))
+                return procs.Result(0, b"", b"")
+            with mock.patch.object(procs, "run", fake):
+                route_build.mkpkg_read(run, d, "/k", "--packagelist")
+            self.assertEqual(seen, [(route_build.MAKEPKG_CONF, 0o600)])
+
+
+class BuildDeps(unittest.TestCase):
+    """What Build now installs before makepkg builds: the pkgbase's
+    depends, makedepends and checkdepends (and this architecture's), never
+    a package section's own, and only what pacman -T says is missing; a
+    dependency pacman could read as an option is refused."""
+
+    SRCINFO = ("pkgbase = app\n\tpkgver = 1\n\tdepends = glibc\n\tdepends = libfoo.so=1-64\n"
+               "\tmakedepends = nodejs>=20\n\tmakedepends_x86_64 = nasm\n\tmakedepends_aarch64 = arm-only\n"
+               "\tcheckdepends = xvfb\n\tdepends = glibc\n\npkgname = app\n\tdepends = runtime-only\n")
+
+    def test_srcinfo_deps(self):
+        self.assertEqual(route_build.srcinfo_deps(self.SRCINFO, "x86_64"),
+                         ["glibc", "libfoo.so=1-64", "nodejs>=20", "nasm", "xvfb"])
+
+    def run_with(self, srcinfo, rc=0, missing=""):
+        calls = []
+
+        def fake(argv, **kw):
+            calls.append((argv, kw.get("env")))
+            return procs.Result(rc, missing.encode(), b"")
+        said = []
+        io_ = types.SimpleNamespace(refuse=lambda m: (said.append(m), (_ for _ in ()).throw(Stop(1))),
+                                    die=lambda m: (said.append(m), (_ for _ in ()).throw(Stop(1))))
+        run = types.SimpleNamespace(env=types.SimpleNamespace(tool_dir="/usr/bin"), net=Net("x86_64"), pkg="app",
+                                    io=io_)
+        with mock.patch.object(procs, "run", fake):
+            try:
+                got = route_build.build_deps(run, srcinfo)
+            except Stop:
+                got = None
+        return got, calls, said
+
+    def test_missing_only(self):
+        got, calls, _ = self.run_with(self.SRCINFO, 127, "nodejs>=20\nnasm\n")
+        self.assertEqual(got, ["nodejs>=20", "nasm"])
+        self.assertEqual(calls[0][0], ["/usr/bin/pacman", "-T", "--", "glibc", "libfoo.so=1-64", "nodejs>=20", "nasm",
+                                       "xvfb"])
+        self.assertEqual(calls[0][1], procs.tool_env())
+
+    def test_none_missing(self):
+        self.assertEqual(self.run_with(self.SRCINFO, 0)[0], [])
+        self.assertEqual(self.run_with("pkgbase = app\n\npkgname = app\n")[:2], ([], []))
+
+    def test_option_like_or_odd_dependency_refused_pacman_not_run(self):
+        for odd in ("--config=/tmp/x", "-Syu", "Foo", "a b", "x>=", "x;id"):
+            got, calls, said = self.run_with(f"pkgbase = app\n\tmakedepends = {odd}\n")
+            self.assertIsNone(got, odd)
+            self.assertEqual(calls, [], odd)
+            self.assertIn("build dependency Omabump does not hand pacman", said[0], odd)
+
+    def test_pacman_answer_it_was_not_asked_is_a_failure(self):
+        got, _, said = self.run_with(self.SRCINFO, 127, "something-else\n")
+        self.assertIsNone(got)
+        self.assertIn("pacman -T could not say", said[0])
 
 
 class BuildKeyring(unittest.TestCase):
@@ -322,3 +415,51 @@ class Usage(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KeysKept(unittest.TestCase):
+    """After bin/sync-upstream: the synced recipe's validpgpkeys must still
+    hold every key the pinned commit's lists, or the build refuses (a sync
+    that drops a key would make makepkg take sources no key it trusts
+    signed)."""
+
+    A, B = "A" * 40, "B" * 40
+
+    def keys_kept(self, pkgbuild):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        if pkgbuild is not None:
+            os.makedirs(os.path.join(d, "pkgbuilds", "app"))
+            with open(os.path.join(d, "pkgbuilds", "app", "PKGBUILD"), "w", encoding="utf-8") as f:
+                f.write(pkgbuild)
+        said = []
+        io_ = types.SimpleNamespace(refuse=lambda m: (said.append(m), (_ for _ in ()).throw(Stop(1))),
+                                    die=lambda m: (said.append(m), (_ for _ in ()).throw(Stop(1))))
+        run = types.SimpleNamespace(env=types.SimpleNamespace(pkgs_dir=d), pkg="app", io=io_)
+        try:
+            route_build._keys_kept(run, [self.A, self.B])
+        except Stop:
+            pass
+        return said
+
+    def test_kept_and_added_pass(self):
+        self.assertEqual(self.keys_kept(f"validpgpkeys=('{self.B.lower()}' '{self.A}' '{'C' * 40}')\n"), [])
+
+    def test_a_key_taken_out_refuses(self):
+        self.assertEqual(self.keys_kept(f"validpgpkeys=('{self.A}')\n"),
+                         [f"bin/sync-upstream took {self.B} out of the app recipe's validpgpkeys, which the pinned "
+                          "commit lists; not building"])
+
+    def test_all_taken_out_refuses(self):
+        self.assertEqual(len(self.keys_kept("pkgname=app\n")), 1)
+
+    def test_a_form_not_read_refuses(self):
+        self.assertEqual(self.keys_kept('declare -a validpgpkeys=("$(cat keys)")\n'),
+                         ["the app recipe after bin/sync-upstream: validpgpkeys is set in a form Omabump does not "
+                          "read; not building"])
+        self.assertEqual(self.keys_kept('validpgpkeys=("$(cat keys)")\n'),
+                         ["the app recipe after bin/sync-upstream: validpgpkeys lists '$(cat', not a 40-hex "
+                          "fingerprint; not building"])
+
+    def test_recipe_gone_dies(self):
+        self.assertEqual(self.keys_kept(None), ["cannot read the recipe after bin/sync-upstream"])

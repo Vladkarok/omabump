@@ -116,7 +116,7 @@
       },
       {
         "filter": "^makepkg ",
-        "count": 4
+        "count": 5
       }
     ],
     "files": [
@@ -132,7 +132,7 @@
       },
       {
         "path": "$ROOT/world/env.log",
-        "contains": "makepkg --config $CACHE/makepkg.conf -sfC GNUPGHOME=$CACHE/gnupg."
+        "contains": "makepkg --config $CACHE/makepkg.conf -fC GNUPGHOME=$CACHE/gnupg."
       },
       {
         "path": "$ROOT/world/env.log",

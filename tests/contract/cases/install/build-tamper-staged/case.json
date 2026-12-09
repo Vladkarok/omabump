@@ -73,7 +73,7 @@
     "calls": [
       {
         "filter": "^makepkg ",
-        "has": "makepkg --config $CACHE/makepkg.conf -sfC"
+        "has": "makepkg --config $CACHE/makepkg.conf -fC"
       },
       {
         "filter": "pacman -U",
@@ -84,7 +84,7 @@
         "equals": [
           "sudo install -d -o root -g root -m 0755 -- $STAGING",
           "sudo mkdir -m 0755 -- $STAGING/run.<RUN>",
-          "sudo install -o root -g root -m 0644 /dev/stdin $STAGING/run.<RUN>/ct-build-2.0.0-1-x86_64.pkg.tar",
+          "sudo install -o root -g root -m 0644 -- /dev/stdin $STAGING/run.<RUN>/ct-build-2.0.0-1-x86_64.pkg.tar",
           "sudo -k"
         ]
       }

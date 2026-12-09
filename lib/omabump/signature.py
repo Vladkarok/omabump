@@ -30,13 +30,6 @@ class Verdict:
         self.ok, self.signer, self.error = ok, signer, error
 
 
-def gpg_dir(default):
-    """pacman's keyring: the GPGDir pacman-conf names, else default."""
-    r = procs.run(["pacman-conf", "GPGDir"], timeout=10, kill_after=None, capture_err=False)
-    first = r.text.split("\n", 1)[0]
-    return first or default
-
-
 def _armored(path):
     try:
         with open(path, "rb") as f:
@@ -111,7 +104,7 @@ def status_verdict(text):
     return "noclass"
 
 
-def package_signature(sig, file, default_gpg_dir):
+def package_signature(sig, file, env):
     """Whether file carries a good signature, the detached binary one sig,
     by a key pacman's keyring trusts fully or ultimately, as pacman trusts
     a package. pacman-key --verify cannot say so: pacman 7.1.0 tests the
@@ -122,14 +115,15 @@ def package_signature(sig, file, default_gpg_dir):
     one signature a GOODSIG, a VALIDSIG of class 00 (01 is over canonical
     text, 02 a standalone one that does not cover the file) and full or
     ultimate trust. An armored signature is refused, as pacman-key refuses
-    one. On a failure gpg's own words go to stderr, terminal-safe."""
-    home = gpg_dir(default_gpg_dir)
-    if not home.startswith("/"):
-        return Verdict(False, error=f"pacman-conf names GPGDir '{term_safe(home)}', not an absolute path")
+    one. pacman's keyring is env.gpg_home's, gpg env.tool_dir's. On a
+    failure gpg's own words go to stderr, terminal-safe."""
+    home, said = env.gpg_home()
+    if home is None:
+        return Verdict(False, error=f"pacman-conf names GPGDir '{term_safe(said)}', not a plain absolute path")
     if _armored(sig):
         return Verdict(False, error="the signature is armored; pacman takes only a binary one")
-    r = procs.run(["gpg", "--homedir", home, "--batch", "--no-tty", "--no-permission-warning", "--status-fd", "1",
-                   "--verify", "--", sig, file], timeout=60, kill_after=5)
+    r = procs.run([f"{env.tool_dir}/gpg", "--homedir", home, "--batch", "--no-tty", "--no-permission-warning",
+                   "--status-fd", "1", "--verify", "--", sig, file], timeout=60, kill_after=5, env=procs.tool_env())
     verdict = status_verdict(r.text)
     error = ""
     if r.rc:

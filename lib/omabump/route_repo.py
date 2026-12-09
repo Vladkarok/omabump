@@ -109,13 +109,13 @@ def _download_and_install(run, files, url, file, sig, name, expect, version, sha
     run.io.out("sha256 matches.")
     # Before sudo, so a bad file never asks for a password; the staged copy
     # is checked again.
-    v = package_signature(sig, file, run.env.pacman_gpg_dir)
+    v = package_signature(sig, file, run.env)
     if not v.ok:
         pkgcache.rm_f(file, sig)
         files.done()
         run.io.die(f"the signature of {name} did not verify ({v.error}). Removed the download, not installing")
     run.io.out(f"Signature: good, by {v.signer}")
-    line = pkgcache.package_line(file)
+    line = pkgcache.package_line(run.env, file)
     if line is None:
         run.io.die(f"cannot read {file}")
     if line != expect:
@@ -131,7 +131,10 @@ def _download_and_install(run, files, url, file, sig, name, expect, version, sha
         run.io.refuse(f"Omarchy's repo package: {msg}; not installing")
     staging.require_root_owners(run, file, line, f"the download stays in {file}")
     run.io.out(f"Package file: {file} ({line})")
-    switch.show(run, file)
+    # A switch the package's conflicts rule out stops here, before sudo;
+    # its scripts are shown from the staged copy.
+    if run.now.replaces_other:
+        switch.require_conflict(run, file)
     staging.stage_and_install(run, file, line, "sha256", sha, sig,
                               hint="if pacman stopped on a dependency, run omarchy update: it updates the rest of "
                                    "the system with Omarchy's repo")

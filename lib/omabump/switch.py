@@ -54,7 +54,7 @@ def conflicts(run, src, srcinfo=None):
     is the new package file, or with srcinfo (makepkg --printsrcinfo of
     the recipe, None when it failed) the recipe directory."""
     if os.path.isfile(src):
-        r = procs.run(["pacman", "-Qip", "--", src], env=procs.base_env(drop=("COLUMNS",)), pass_err=True)
+        r = procs.run([f"{run.env.tool_dir}/pacman", "-Qip", "--", src], env=procs.tool_env(), pass_err=True)
         if r.rc != 0:
             return 2
         new_c, new_p = qi_names("Conflicts With", r.text), qi_names("Provides", r.text)
@@ -65,7 +65,8 @@ def conflicts(run, src, srcinfo=None):
         arch_re = re.escape(arch) if re.fullmatch(r"[a-z0-9_]+", arch) else "[a-z0-9_]*"
         new_c = srcinfo_values(srcinfo, f"conflicts(_{arch_re})?")
         new_p = srcinfo_values(srcinfo, f"provides(_{arch_re})?")
-    r = procs.run(["pacman", "-Qi", "--", run.installed_name], env=procs.base_env(drop=("COLUMNS",)), pass_err=True)
+    r = procs.run([f"{run.env.tool_dir}/pacman", "-Qi", "--", run.installed_name], env=procs.tool_env(),
+                  pass_err=True)
     if r.rc != 0:
         return 2
     old_c, old_p = qi_names("Conflicts With", r.text), qi_names("Provides", r.text)
@@ -98,10 +99,12 @@ def show(run, script, recipe_dir=None, srcinfo=None):
     require_conflict(run, recipe_dir or script, srcinfo)
     io.out(f"pacman will ask to remove {old_name} for {pkg} (declared conflict); answer y to switch.")
     if script.endswith(".pkg.tar") or ".pkg.tar." in script:
-        listed = procs.run(["bsdtar", "-tf", script, ".INSTALL"], capture_err=False)
+        listed = procs.run([f"{run.env.tool_dir}/bsdtar", "-tf", script, ".INSTALL"], capture_err=False,
+                           env=procs.tool_env())
         if listed.rc == 0:
             io.out(f"--- {pkg} install script (.INSTALL), run as root:")
-            body = procs.run(["bsdtar", "-xOf", script, ".INSTALL"], pass_err=True)
+            body = procs.run([f"{run.env.tool_dir}/bsdtar", "-xOf", script, ".INSTALL"], pass_err=True,
+                             env=procs.tool_env())
             io.write_raw(term_safe_bytes(body.out))
             io.out("---")
         else:

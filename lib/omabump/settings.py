@@ -115,6 +115,9 @@ class Pins:
     follow: bool = False
     ref: str = ""
     error: str = ""
+    # The commit is the user's pins.json's, not the shipped one: Build now
+    # needs it on origin's ref (pkgs.Clone.pin_on_origin).
+    user_commit: bool = False
 
 
 def load_pins(shipped, user, err):
@@ -177,4 +180,7 @@ def load_pins(shipped, user, err):
         p.error = f"the omarchy-pkgs pin '{base}' is not a 40-hex commit"
         return p
     p.base = base
+    shipped_pins = shipped_doc.get("omarchyPkgs")
+    shipped_base = shipped_pins.get("commit") if isinstance(shipped_pins, dict) else None
+    p.user_commit = base.lower() != (shipped_base.lower() if isinstance(shipped_base, str) else None)
     return p

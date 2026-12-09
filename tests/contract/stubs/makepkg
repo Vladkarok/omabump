@@ -1,16 +1,19 @@
 #!/bin/bash
 # makepkg on the recipe in the current directory, read by sourcing its
 # PKGBUILD (a fixture of the case): --packagelist names the file a build
-# makes, --printsrcinfo prints the recipe's fields, and -sfC "builds" a
+# makes, --printsrcinfo prints the recipe's fields, and -fC "builds" a
 # plain tar of a .PKGINFO (and .INSTALL when the recipe has an install=),
 # owned by root as under fakeroot, or by the "<uid>:<gid>" in
 # world/makepkg-owner; with world/makepkg-installs, what pacman has
 # installed is those lines once the build is done (omarchy update
-# installing the package meanwhile). Any other call fails loudly with 99.
+# installing the package meanwhile). A build checks that the recipe's
+# depends and makedepends are installed (pacman -T), as makepkg without -s
+# does, and fails as makepkg does when one is not. Any other call fails
+# loudly with 99.
 # shellcheck source=_lib.sh
 source "$(dirname "$0")/_lib.sh"
 log makepkg "$@"
-pkgname="" pkgver="" pkgrel="" install="" conflicts=() provides=() source=()
+pkgname="" pkgver="" pkgrel="" install="" conflicts=() provides=() source=() depends=() makedepends=() checkdepends=()
 # shellcheck disable=SC1091 # the case's recipe
 source ./PKGBUILD
 full=$pkgver-$pkgrel file=$PKGDEST/$pkgname-$pkgver-$pkgrel-$(uname -m)$PKGEXT
@@ -22,8 +25,16 @@ case " $* " in
     for v in "${conflicts[@]}"; do printf '\tconflicts = %s\n' "$v"; done
     for v in "${provides[@]}"; do printf '\tprovides = %s\n' "$v"; done
     for v in "${source[@]}"; do printf '\tsource = %s\n' "$v"; done
+    for v in "${depends[@]}"; do printf '\tdepends = %s\n' "$v"; done
+    for v in "${makedepends[@]}"; do printf '\tmakedepends = %s\n' "$v"; done
+    for v in "${checkdepends[@]}"; do printf '\tcheckdepends = %s\n' "$v"; done
     printf '\npkgname = %s\n' "$pkgname" ;;
-  *" -sfC "*)
+  *" -fC "*)
+    if (( ${#depends[@]} + ${#makedepends[@]} )) && ! missing=$(pacman -T -- "${depends[@]}" "${makedepends[@]}"); then
+      echo "==> Missing dependencies: ${missing//$'\n'/ }" >&2
+      echo "==> ERROR: Could not resolve all dependencies." >&2
+      exit 8
+    fi
     d=$BUILDDIR/$pkgname/pkg files=(.PKGINFO)
     mkdir -p "$d" "$PKGDEST"
     { echo "pkgname = $pkgname"; echo "pkgver = $full"

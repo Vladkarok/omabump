@@ -75,7 +75,7 @@
     "calls": [
       {
         "filter": "^makepkg ",
-        "hasNot": "* -sfC"
+        "hasNot": "* -fC"
       },
       {
         "filter": "^sudo ",

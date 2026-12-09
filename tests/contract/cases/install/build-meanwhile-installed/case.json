@@ -99,7 +99,7 @@
     "calls": [
       {
         "filter": "^makepkg ",
-        "has": "makepkg --config $CACHE/makepkg.conf -sfC"
+        "has": "makepkg --config $CACHE/makepkg.conf -fC"
       },
       {
         "filter": "^sudo ",
@@ -107,7 +107,7 @@
       },
       {
         "inOrder": [
-          "makepkg --config $CACHE/makepkg.conf -sfC",
+          "makepkg --config $CACHE/makepkg.conf -fC",
           "git * -C $CACHE/omarchy-pkgs checkout -q -f --detach *",
           "curl * https://github.com/ct-org/ct-ahead/releases/latest"
         ]

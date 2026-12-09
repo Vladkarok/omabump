@@ -81,7 +81,7 @@
     "calls": [
       {
         "filter": "^makepkg ",
-        "has": "makepkg --config $CACHE/makepkg.conf -sfC"
+        "has": "makepkg --config $CACHE/makepkg.conf -fC"
       },
       {
         "filter": "pacman -U",

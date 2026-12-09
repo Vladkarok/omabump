@@ -16,7 +16,17 @@
 #                 them). A stop point (world/stop) on "pacman -U *"
 #                 fires once the prompt is printed.
 #   -Qp on a staged copy (under the staging directory): world/qp-staged
-#                 says what it prints instead, or "fail" for a failure
+#                 says what it prints instead, or "fail" for a failure; a
+#                 stop point on "pacman -Qp *" fires there, and only there
+#                 (root is done with the copy and pacman not yet at it)
+#   -T -- <dep>...  prints each dependency no installed package's name
+#                 satisfies (version constraints are not compared) and
+#                 exits 127 when there is one, as pacman's deptest does
+#   -S --asdeps --needed -- <dep>...  asks "Proceed with installation?" as
+#                 -U does (world/pacman-s answers instead: yes or no),
+#                 then installs each dependency that world/sync names
+#                 ("<name> <version>" lines: what the repos have); one
+#                 they do not have fails as "target not found"
 # Any other call fails loudly with 99.
 # shellcheck source=_lib.sh
 source "$(dirname "$0")/_lib.sh"
@@ -47,6 +57,7 @@ case $1 in
     awk -F'\t' -v p="$last" '$1 == p { print $2; found = 1 } END { exit !found }' "$W/owners" 2>/dev/null \
       || { echo "error: No package owns $last" >&2; exit 1; } ;;
   -Qp)
+    [[ $last != "$(<"$W/staging")"/* ]] || stop_point before pacman "$@"
     if [[ -f $W/qp-staged && $last == "$(<"$W/staging")"/* ]]; then
       [[ $(<"$W/qp-staged") != fail ]] || { echo "error: could not load package '$last'" >&2; exit 1; }
       cat -- "$W/qp-staged"
@@ -59,6 +70,38 @@ case $1 in
     p=$(field provides "$info" | paste -sd' ') c=$(field conflict "$info" | paste -sd' ')
     printf 'Name            : %s\nVersion         : %s\nProvides        : %s\nConflicts With  : %s\n' \
       "$(field pkgname "$info")" "$(field pkgver "$info")" "${p:-None}" "${c:-None}" ;;
+  -T)
+    shift
+    [[ ${1-} != -- ]] || shift
+    missing=0
+    for dep; do
+      awk -v n="${dep%%[<>=]*}" '$1 == n { found = 1; exit } END { exit !found }' "$W/installed" 2>/dev/null \
+        || { echo "$dep"; missing=1; }
+    done
+    (( ! missing )) || exit 127 ;;
+  -S)
+    [[ "${*:1:4}" == "-S --asdeps --needed --" ]] || { echo "pacman stub: unexpected $*" >&2; exit 99; }
+    shift 4
+    lines=()
+    for dep; do
+      line=$(awk -v n="${dep%%[<>=]*}" '$1 == n { print; found = 1; exit } END { exit !found }' "$W/sync" 2>/dev/null) \
+        || { echo "error: target not found: $dep" >&2; exit 1; }
+      lines+=("$line")
+    done
+    echo "Packages (${#lines[@]}) ${lines[*]}"
+    printf ':: Proceed with installation? [Y/n] '
+    answer=""
+    [[ ! -f $W/pacman-s ]] || answer=$(<"$W/pacman-s")
+    if [[ -z $answer ]]; then
+      if IFS= read -r line; then
+        case $line in ''|y|Y|yes) answer=yes ;; *) answer=no ;; esac
+      else
+        answer=no
+      fi
+    fi
+    echo "$answer"
+    [[ $answer == yes ]] || exit 1
+    printf '%s\n' "${lines[@]}" >>"$W/installed" ;;
   -U)
     info=$(pkginfo "$last") || { echo "error: could not load package '$last'" >&2; exit 1; }
     name=$(field pkgname "$info") version=$(field pkgver "$info")

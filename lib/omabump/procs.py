@@ -72,6 +72,14 @@ def base_env(extra=None, drop=()):
     return env
 
 
+def tool_env():
+    """The environment of pacman, pacman-conf, gpg and bsdtar while a sudo
+    credential may be cached: the locale, and PATH /usr/bin for what they
+    run in turn, nothing else of yours (no LD_PRELOAD, GNUPGHOME or
+    PACMAN). Their own path is written at each call (env.tool_dir)."""
+    return {"PATH": "/usr/bin", "LC_ALL": LC_ALL}
+
+
 class Result:
     __slots__ = ("rc", "out", "err", "timed_out")
 
@@ -361,11 +369,15 @@ def fg(argv, *, stdin=None, stdout=None, stderr=None, env=None, cwd=None):
     except PermissionError:
         _say(f"omabump: {argv[0]}: Permission denied")
         return 126
-    spawned += 1
-    _foreground = proc
-    _int_pending = False
     try:
+        spawned += 1
+        _foreground = proc
+        _int_pending = False
         rc = proc.wait()
+    except Signalled:
+        if argv[0] == "sudo":
+            _end_asking_sudo(proc)
+        raise
     finally:
         _foreground = None
     if _int_pending:
@@ -373,6 +385,49 @@ def fg(argv, *, stdin=None, stdout=None, stderr=None, env=None, cwd=None):
         if rc == -signal.SIGINT:
             _stop(signal.SIGINT)
     return 128 - rc if rc < 0 else rc
+
+
+def _children(pid):
+    """The pids whose parent is pid, from /proc; None when /proc cannot be
+    read."""
+    try:
+        names = os.listdir("/proc")
+    except OSError:
+        return None
+    out = []
+    for name in names:
+        if not name.isdigit():
+            continue
+        try:
+            with open(f"/proc/{name}/stat", "rb") as f:
+                stat = f.read()
+        except OSError:
+            continue
+        fields = stat[stat.rfind(b")") + 2:].split()
+        if len(fields) > 1 and fields[1] == str(pid).encode():
+            out.append(int(name))
+    return out
+
+
+def _end_asking_sudo(proc):
+    """A TERM or HUP that ends the run while sudo runs in the foreground:
+    a sudo with no child of its own has not run its command yet, so it is
+    still asking for the password (or about to), and once answered it
+    would cache a credential after the run's last sudo -k. It is stopped
+    (TERM, which sudo's prompt dies of) and given a second to end. A sudo
+    whose command runs (pacman at its prompt or installing) is left alone:
+    sudo would hand the TERM on to it, and the credential it cached goes
+    with the run's last sudo -k."""
+    if proc.poll() is not None:
+        return
+    kids = _children(proc.pid)
+    if kids is None or kids:
+        return
+    try:
+        proc.send_signal(signal.SIGTERM)
+        proc.wait(1)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
 
 
 def become(argv, *, env):

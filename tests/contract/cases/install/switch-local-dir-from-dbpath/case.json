@@ -21,7 +21,7 @@
       "server": "https://pkgs.example/stable/x86_64",
       "packages": [{"name": "ct-repo", "version": "1.2-1", "package": "ct-repo-1.2"}]
     },
-    "pathsJson": "{\"stagingDir\": \"$STAGING\", \"stagingOwner\": $UID, \"binDir\": \"$BIN\", \"pacmanDbPath\": \"$SYS/fallback-db/\", \"pacmanGpgDir\": \"$SYS/etc/pacman.d/gnupg\"}",
+    "pathsJson": "{\"stagingDir\": \"$STAGING\", \"stagingOwner\": $UID, \"binDir\": \"$BIN\", \"pacmanDbPath\": \"$SYS/fallback-db/\", \"pacmanGpgDir\": \"$SYS/etc/pacman.d/gnupg\", \"toolDir\": \"$TOOLS\"}",
     "dbPath": "$SYS/conf-db/",
     "files": {
       "$SYS/conf-db": {"dir": true},

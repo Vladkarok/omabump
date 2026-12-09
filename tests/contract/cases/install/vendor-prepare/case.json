@@ -46,7 +46,7 @@
         "contains": "Would run: sudo mkdir -m 0755 -- $STAGING/run.XXXXXXXXXX (this run's own directory, the X's random)\n"
       },
       {
-        "contains": "Would run: sudo install -o root -g root -m 0644 /dev/stdin $STAGING/run.XXXXXXXXXX/ct-vendor-2.0.0-1-x86_64.pkg.tar <$CACHE/packages/ct-vendor-2.0.0-1-x86_64.pkg.tar\n"
+        "contains": "Would run: sudo install -o root -g root -m 0644 -- /dev/stdin $STAGING/run.XXXXXXXXXX/ct-vendor-2.0.0-1-x86_64.pkg.tar <$CACHE/packages/ct-vendor-2.0.0-1-x86_64.pkg.tar\n"
       },
       {
         "contains": "Would check: every file in $STAGING/run.XXXXXXXXXX/ct-vendor-2.0.0-1-x86_64.pkg.tar is owned by root, in group root, tty, ftp or games\n"

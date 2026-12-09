@@ -94,9 +94,9 @@ def download(url, dest, max_time=1800, max_size="4G"):
     return True
 
 
-def package_line(path):
+def package_line(env, path):
     """pacman -Qp: "<name> <full version>", or None."""
-    r = procs.run(["pacman", "-Qp", "--", path], pass_err=True)
+    r = procs.run([f"{env.tool_dir}/pacman", "-Qp", "--", path], pass_err=True, env=procs.tool_env())
     return r.line if r.rc == 0 else None
 
 

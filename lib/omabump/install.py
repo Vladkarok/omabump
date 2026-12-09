@@ -374,6 +374,9 @@ def main(argv):
         stream.reconfigure(errors="surrogateescape", line_buffering=True)
     signal.signal(signal.SIGPIPE, signal.SIG_DFL)
     env = Env()
+    # sudo may cache a credential in this run: pacman, pacman-conf, gpg and
+    # bsdtar by their path, never PATH (env.tool_dir).
+    env.tools_by_path = True
     pins = load_pins(env.shipped_pins, env.user_pins, lambda line: sys.stderr.write(line + "\n"))
     run = Run(env, pins)
     procs.stop_on_signals()

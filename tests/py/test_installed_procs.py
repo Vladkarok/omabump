@@ -45,6 +45,28 @@ class HomeFile(unittest.TestCase):
 
 
 class Procs(unittest.TestCase):
+    def test_a_sudo_still_asking_is_stopped_one_running_its_command_is_not(self):
+        # A run that a TERM ends while sudo is in the foreground: a sudo
+        # with no child has not run its command (it asks for the password),
+        # and once answered would cache a credential after the run's last
+        # sudo -k; one whose command runs is left to it.
+        asking = subprocess.Popen(["sleep", "30"])
+        procs._end_asking_sudo(asking)
+        self.assertEqual(asking.wait(5), -15)
+        running = subprocess.Popen(["sh", "-c", "sleep 30 & wait"])
+        try:
+            for _ in range(100):
+                if procs._children(running.pid):
+                    break
+                time.sleep(0.02)
+            procs._end_asking_sudo(running)
+            self.assertIsNone(running.poll())
+        finally:
+            for pid in procs._children(running.pid) or []:
+                os.kill(pid, 9)
+            running.kill()
+            running.wait()
+
     def test_output_and_status(self):
         r = procs.run(["sh", "-c", "echo out; echo err >&2; exit 3"])
         self.assertEqual((r.rc, r.out, r.err), (3, b"out\n", b"err\n"))

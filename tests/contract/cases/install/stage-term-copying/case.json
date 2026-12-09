@@ -1,0 +1,55 @@
+{
+  "about": "TERM as sudo copies the package (sudo still running): the run dies of it, no sudo -n rm beside that sudo, the copy recorded and named for the next Update",
+  "run": {"cmd": "install", "args": ["ct-vendor"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-vendor",
+        "label": "CT Vendor",
+        "source": "vendor-pkg",
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/ct-vendor/latest.yml"},
+        "vendorPkg": "https://vendor.example/ct-vendor/ct-vendor-{version}-1-x86_64.pkg.tar",
+        "checksum": "feed"
+      }
+    ],
+    "installed": {"ct-vendor": "1.0.0-1"},
+    "packages": {"ct-vendor-2": {"pkginfo": {"pkgname": "ct-vendor", "pkgver": "2.0.0-1"}}},
+    "http": {
+      "https://vendor.example/ct-vendor/latest.yml": {
+        "latestYml": {
+          "package": "ct-vendor-2",
+          "version": "2.0.0",
+          "url": "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar"
+        }
+      },
+      "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar": {"package": "ct-vendor-2"}
+    },
+    "stop": [{"at": "sudo install -o root *", "when": "after", "signal": "TERM", "then": "fail"}]
+  },
+  "expect": {
+    "exit": 143,
+    "stderr": [
+      {
+        "contains": "omabump: sudo was still making the staging directory $STAGING/run.<RUN> or copying the package to $STAGING/run.<RUN>/ct-vendor-2.0.0-1-x86_64.pkg.tar, so they may appear there; once sudo has ended, remove them with: sudo rm -f -d -- $STAGING/run.<RUN>/ct-vendor-2.0.0-1-x86_64.pkg.tar $STAGING/run.<RUN> (the next Update of CT Vendor removes it too)\n"
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^sudo ",
+        "equals": [
+          "sudo install -d -o root -g root -m 0755 -- $STAGING",
+          "sudo mkdir -m 0755 -- $STAGING/run.<RUN>",
+          "sudo install -o root -g root -m 0644 -- /dev/stdin $STAGING/run.<RUN>/ct-vendor-2.0.0-1-x86_64.pkg.tar",
+          "sudo -k"
+        ]
+      },
+      {"hasNot": "pacman -U *"}
+    ],
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-vendor 1.0.0-1"]},
+      {"path": "$STAGING", "glob": "$STAGING/run.*/ct-vendor-2.0.0-1-x86_64.pkg.tar", "count": 1},
+      {"path": "$CACHE/staged-left/ct-vendor", "lines": ["$STAGING/run.<RUN>/ct-vendor-2.0.0-1-x86_64.pkg.tar"]}
+    ]
+  }
+}

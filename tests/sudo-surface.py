@@ -51,9 +51,9 @@ PY_SPAWNERS = {"run", "fg", "become"}
 # The standard modules a module of lib/omabump may import: a new one is
 # one more for a reviewer to vouch for here.
 IMPORTS = {
-    "base64", "binascii", "collections", "contextlib", "dataclasses", "datetime", "decimal", "fcntl", "fnmatch",
-    "hashlib", "json", "os", "re", "secrets", "shutil", "signal", "stat", "string", "sys", "time", "traceback",
-    "typing", "unicodedata",
+    "base64", "binascii", "collections", "contextlib", "dataclasses", "datetime", "decimal", "errno", "fcntl",
+    "fnmatch", "hashlib", "json", "os", "re", "secrets", "shutil", "signal", "stat", "string", "sys", "time",
+    "traceback", "typing", "unicodedata",
     "omabump",  # the package, as a launcher imports it
 }
 # os's ways to start a process, and the modules that do (procs.subprocess),
@@ -71,14 +71,14 @@ ALLOWED = {
     "curl",                     # every download: feeds, the repo database, packages
     "git",                      # the omarchy-pkgs clone and the plugin's own self-update
     "gpg", "gpgconf",           # package and recipe signatures, in a keyring of their own
-    "makepkg",                  # reads a recipe (--packagelist, --printsrcinfo); never -s, -i or -r (rule)
+    "makepkg",                  # reads and builds a recipe as you; never -s, -i or -r, anywhere (rule)
     "mise",                     # lists the CLI tools, installs one (MISE_SUBCOMMANDS, rule)
     "notify-send",              # the desktop notification
     "omabump-check",            # this plugin's own checker (bin/)
     "omarchy",                  # only `omarchy plugin validate` (rule)
     "omarchy-plugin-validate",  # Omarchy's plugin validator
     "omarchy-shell",            # `omarchy-shell shell rescanPlugins` after a self-update
-    "pacman",                   # queries only, -Q... (rule): as you, pacman changes nothing anyway
+    "pacman",                   # queries only, -Q... and -T (rule): as you, pacman changes nothing anyway
     "pacman-conf",              # pacman's own paths
     "sync-upstream",            # omarchy-pkgs' bin/sync-upstream at the pinned commit, Build now
 }
@@ -296,7 +296,8 @@ def _w(m, items, i):
 
 
 def rule_pacman(m, items):
-    return None if (_w(m, items, 1) or "").startswith("-Q") else "pacman other than a query (-Q...)"
+    op = _w(m, items, 1) or ""
+    return None if op.startswith("-Q") or op == "-T" else "pacman other than a query (-Q... or -T)"
 
 
 def rule_makepkg(m, items):
@@ -308,6 +309,11 @@ def rule_makepkg(m, items):
             continue
         word = _w(m, items, i)
         if skip:
+            # A value known at the call, or a path whose file name is
+            # written there (f"{run.env.cache_dir}/makepkg.conf"); never
+            # a variable.
+            if m.program(item) is None:
+                return "makepkg with a --config or -p this reader cannot know"
             skip = False
         elif word is None:
             return "makepkg with an argument this reader cannot know"
@@ -418,8 +424,7 @@ def judge(m, items, is_priv):
         return "outside", f"{prog} with an argument that names root"
     why = RULES[prog](m, items) if prog in RULES else None
     if why:
-        # privileged.py's makepkg -s is a row of its inventory.
-        return ("row", "") if is_priv and prog == "makepkg" else ("outside", why)
+        return "outside", why
     return "ok", ""
 
 

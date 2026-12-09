@@ -20,7 +20,7 @@ class AskedNow(Installed):
     the moment, never a listing kept from earlier in the run."""
 
     def pacman_line(self, name):
-        r = procs.run(["pacman", "-Q", "--", name], capture_err=False)
+        r = procs.run([f"{self.env.tool_dir}/pacman", "-Q", "--", name], capture_err=False, env=procs.tool_env())
         if r.rc != 0:
             return None
         line = r.line
@@ -46,7 +46,7 @@ class InstalledNow:
         for name in names:
             if not name:
                 continue
-            r = procs.run(["pacman", "-Q", "--", name], capture_err=False)
+            r = procs.run([f"{self.env.tool_dir}/pacman", "-Q", "--", name], capture_err=False, env=procs.tool_env())
             if r.rc != 0:
                 continue
             line = r.line
