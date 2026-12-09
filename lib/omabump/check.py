@@ -22,7 +22,6 @@ from .notify import Notifications
 from .pkgs import Recipes
 from .repo import Repo, repo_has_no
 from .row import Here, MiseNewest, Newest, RepoReading, Stored, derive, kept_stale, reads_feed, reads_repo
-from .rules import vendor_ahead
 from .settings import load_pins, load_quiet
 from .text import clean_text
 
@@ -423,10 +422,9 @@ class Fresh:
         return RepoReading(vendor, version, db.state not in ("none", "ready"), why, row.stale, row.feed_error)
 
     def recipe(self, row, stored):
-        if (self.build_ahead and row.app.build_allowed and not row.blocked and not self.here.build_tools()
-                and vendor_ahead(row.installed, row.repo_version, row.vendor_version, row.repo_failed)):
-            return self.recipes.why_not(row.pkg, row.vendor_version, self.now)
-        return []
+        # Only while Build now's setting is on: derive asks only for a row
+        # nothing else keeps from building.
+        return self.recipes.why_not(row.pkg, row.vendor_version, self.now) if self.build_ahead else []
 
 
 def main(argv):

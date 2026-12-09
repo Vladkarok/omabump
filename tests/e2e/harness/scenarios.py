@@ -168,7 +168,7 @@ for _name, _repo, _reach, _refusal in (
 
 @scenario("feed-broken", "the vendor feed is unreachable or garbage")
 def feed_broken(s):
-    # With the repo answering, a failed feed is no failure (repo_derive): the
+    # With the repo answering, a failed feed is no failure (row.derive): the
     # row reads from the repo and must not invent an update. So error= is
     # asserted: that design, not "the row carries an error".
     s.setup("feed-status", "503")

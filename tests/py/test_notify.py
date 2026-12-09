@@ -5,15 +5,16 @@ import json
 import os
 import types
 
-from omabump import notify, row, rules
-from unit_helpers import ROOT, Scratch, make_app, read
+from omabump import notify, row
+from omabump.settings import Settings
+from unit_helpers import ROOT, Given, Scratch, make_app, read
+
+CT = make_app({"pkg": "ct", "label": "CT", "source": "repo", "build": True,
+               "feed": {"type": "github-release", "repo": "ex/ct"}})
 
 
 def repo_row(installed="1.0-1", repo="1.1-1", vendor="1.1", **facts):
-    r = row.Row("ct", "repo", make_app({"pkg": "ct", "label": "CT"}), "CT")
-    r.installed_name, r.installed, r.repo_version, r.vendor_version = "ct", installed, repo, vendor
-    r.route_ok = True
-    rules.repo_derive(r, "")
+    r = row.derive(CT, ("ct", installed), row.Stored.read({}), Given(latest=vendor, repo_version=repo), Settings())
     for k, v in facts.items():
         setattr(r, k, v)
     return r

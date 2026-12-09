@@ -287,7 +287,7 @@ No code from omarchy-pkgs runs and its clone is not touched. What is trusted is 
 What the check records for such a row:
 
 - It reads the database once (at most 8 MB), on the first repo row, and records the repo's full version in each row (`repoVersion`). A machine without the [omarchy] repo, or a repo without the package, has rows with no Update that say why.
-- With a feed, it records the vendor's newest release (`vendorVersion`). `repo_derive` then decides, as the one home of this rule, the fields below.
+- With a feed, it records the vendor's newest release (`vendorVersion`). `row.derive` then decides, as the one home of this rule, the fields below.
 - A database that cannot be fetched or read fails a row only when the row shows an update it cannot say Update will install, or when its feed failed too. Such a row records `repoFailed`: an unknown repo is not a repo without the package, so the row is not ahead and Build now is not offered for it (the repo may have that release signed). A machine without the [omarchy] repo (or without an https Server for it) is the other case: nothing failed, there is no repo that could have the release, and Build now is offered for the vendor's newer release.
 
 | Fact | Rule |
@@ -300,16 +300,7 @@ What the check records for such a row:
 
 An app installed under another package name (`chatgpt-desktop`) is replaced by Update when the repo's package is newer, and by Switch at the same version, as on the vendor route. The notification of a repo row is recorded by the repo's full version, whatever the row's newest shows: `latest` is the feed's upstream version at one check and the repo's full version at another, and an epoch-less `1.2` ranks below `1:1.1-1`.
 
-`row.derive` (`lib/omabump/row.py`) gathers a row's readings (installed, newest, repo, recipe) and calls the row's functions, all in `lib/omabump/rules.py`:
-
-| Function | Does |
-|---|---|
-| `vendor_ahead` | true when the vendor's release is newer than the installed version and than the repo's package, and the repo's database was read (or there is no such repo here) |
-| `build_why` | sets the row's `build_from` (`entry`, `off`, `tools`, `recipe`) and its note's parts (`build_reason_parts`): why Build now could not run, in that order |
-| `repo_derive` | the fields above, from the repo's version, the vendor's, the installed one and `build_why`'s answer |
-| `row_derive` | the rest of a row (switchable, quiet, skipped), calling `repo_derive` for a route whose newest is the repo's |
-
-The check, the local refresh and the installer all call these, so a rule has one home.
+`row.derive` (`lib/omabump/row.py`) gathers a row's readings (installed, newest, repo) and applies every rule that makes a row, top to bottom, the check's and the local refresh's alike: Update off, the newest version and Update above, the hold, Build now, Switch, mute and skip. Build now's note (`buildNoteFrom`) names the first reason in its way, in this order: the entry does not let it build (`entry`), Update is off (`off`), a build tool is missing (`tools`), the recipe cannot build the release (`recipe`). Only a row ahead with none of the first three asks for the recipe (`Readings.recipe`), which the check reads only while `buildAhead` is on. The rules the installer and the notifications apply too are in `lib/omabump/rules.py`: `vendor_ahead`, which `route_build` asks again before it builds, `update_blocked`, `switch_target_ok`, the version comparisons and the skips.
 
 ### Build now
 

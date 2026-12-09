@@ -1,11 +1,11 @@
 """omabump.row's derive: what is known about an app made a row, through
 the readings a check makes (here given, unit_helpers.Given) and the rules
-it applies (row_derive, repo_derive, self_updating_row), each route's
-answer to what it can do on this machine, and the row as status.json
-holds it; the Update and Switch rules (update_blocked, switch_target_ok,
-vendor_ahead) and build_why. tests/py/test_local.py derives rows from what
-the last check stored; tests/py/test_rules_state.py holds a few repo rows
-and the skips; tests/py/test_quiet_skips.py the rest of the skips."""
+it applies (a repo row's, a self-updating copy's, Update off, Build now,
+Switch), each route's answer to what it can do on this machine, and the
+row as status.json holds it; the rules the installer shares
+(update_blocked, switch_target_ok, vendor_ahead). tests/py/test_local.py
+derives rows from what the last check stored; tests/py/test_quiet_skips.py
+holds the skips."""
 
 import glob
 import json
@@ -208,22 +208,12 @@ class UpdateBlocked(unittest.TestCase):
     def test_trailing_newlines_dropped(self):
         self.assertEqual(rules.update_blocked(make_app({"pkg": "a", "updateBlocked": "broken\n\n"}), False), "broken")
 
-    def test_apply_blocked_turns_update_off_and_says_why_first(self):
-        r = row.Row("a", "repo", make_app({}), "A")
-        r.route_ok, r.note_parts, r.blocked = True, part("note.noChecksum"), "a known problem"
-        rules.apply_blocked(r)
-        self.assertEqual(r.route_ok, False)
-        self.assertEqual(r.note_parts, [{"key": "note.updateOff", "args": ["a known problem"]},
-                                        {"key": "note.noChecksum", "args": []}])
-        r = row.Row("a", "repo", make_app({}), "A")
-        r.route_ok = True
-        rules.apply_blocked(r)
-        self.assertEqual((r.route_ok, r.note_parts), (True, []))
-
-    def test_a_derived_row_with_update_off(self):
+    def test_a_derived_row_with_update_off_says_why_first(self):
         got = derived("vendor-pkg", "r-app", "1.0-1", "1.2", app={"updateBlocked": "a known problem"})
         self.assertEqual(fields(got, "updateAvailable", "installable", "blocked", "note"),
                          "true|false|true|Update off: a known problem")
+        got = derived("vendor-pkg", "r-app", "1.0-1", "1.2", app={"updateBlocked": "a known problem", "checksum": None})
+        self.assertEqual(got["note"], "Update off: a known problem; No published checksum for the vendor package")
 
 
 class Row(unittest.TestCase):
@@ -361,24 +351,6 @@ class CanInstall(unittest.TestCase):
         self.assertEqual((got.update, got.installable, got.latest, got.from_), (True, True, "1.1", "mise"))
 
 
-class BuildWhy(unittest.TestCase):
-    MISSING = part("note.missing", "makepkg")
-    RECIPE = part("build.noWatch")
-
-    def why(self, may_build, blocked, missing, recipe):
-        r = row.Row("r-app", "repo", make_app({}), "R")
-        rules.build_why(r, may_build, blocked, missing, recipe)
-        return english(r.build_reason_parts), r.build_from
-
-    def test_in_order_no_build_update_off_tools_the_recipe(self):
-        m, h = self.MISSING, self.RECIPE
-        got = [self.why(False, "x", m, h), self.why(True, "x", m, h), self.why(True, "", m, h),
-               self.why(True, "", [], h), self.why(True, "", [], [])]
-        self.assertEqual(got, [("Not in Omarchy's repo yet", "entry"), ("Update off: x", "off"),
-                               ("Missing: makepkg", "tools"), ("Repo recipe has no upstream watch yet", "recipe"),
-                               ("", "")])
-
-
 class MiseLadder(unittest.TestCase):
     """mise_row's answer, which the check shows and Update acts on."""
 
@@ -413,15 +385,15 @@ RD_ALL = ("updateAvailable", "installable", "held", "latest", "versionFrom", "st
 
 
 def repo_derived(installed, vendor, feed_error, repo_state, repo_version, update_off=False, name="r-app",
-                 build_reason=()):
+                 build_reason=(), build=True, here=None):
     """A check's repo row (row.derive), with the vendor's version as the
     feed gave it (none: no feed), or with a feed error the last check's,
     and Omarchy's repo as given."""
-    entry = {"pkg": "r-app", "label": "R", "source": "repo", "build": True,
+    entry = {"pkg": "r-app", "label": "R", "source": "repo", "build": build,
              "updateBlocked": "x" if update_off else None}
     if vendor:
         entry["feed"] = {"type": "github-release", "repo": "ex/r-app"}
-    given = Given(latest=vendor, feed_error=feed_error, repo_state=repo_state, repo_version=repo_version,
+    given = Given(here, latest=vendor, feed_error=feed_error, repo_state=repo_state, repo_version=repo_version,
                   repo_error=REPO_ERROR, recipe=build_reason)
     return row.derive(make_app(entry), (name, installed), NO_STORED, given, Settings()).to_json()
 
@@ -482,6 +454,21 @@ class RepoRow(unittest.TestCase):
     def test_repo_rows(self):
         for about, args, want in self.CASES:
             self.assertEqual(fields(repo_derived(*args), *RD_ALL), want, about)
+
+    def test_build_now_the_first_reason_in_its_way(self):
+        # From the most basic on: the entry, Update off, the tools, the
+        # recipe; none on a row that is not ahead.
+        def why(build=True, update_off=False, tools=(), recipe=(), installed="1.0-1"):
+            got = repo_derived(installed, "1.2", "", "ready", "1.0-1", update_off, build=build,
+                               build_reason=recipe, here=FakeHere(build_tools=tools))
+            return fields(got, "buildable", "buildNoteFrom", "buildNote")
+        tools, recipe = part("note.missing", "makepkg"), part("build.noWatch")
+        self.assertEqual([why(False, True, tools, recipe), why(True, True, tools, recipe),
+                          why(tools=tools, recipe=recipe), why(recipe=recipe), why(),
+                          why(recipe=recipe, installed="1.2-1")],
+                         ["false|entry|Not in Omarchy's repo yet", "false|off|Update off: x",
+                          "false|tools|Missing: makepkg", "false|recipe|Repo recipe has no upstream watch yet",
+                          "true||", "false||"])
 
     def test_repo_failed_only_for_a_repo_that_could_not_be_read(self):
         self.assertTrue(repo_derived("1.0-1", "1.2", "", "failed", "")["repoFailed"])
