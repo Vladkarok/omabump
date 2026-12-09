@@ -1,6 +1,7 @@
 """omabump.installed and omabump.procs: what is installed of an app, and
 commands run under a deadline."""
 
+import inspect
 import os
 import signal
 import subprocess
@@ -113,6 +114,33 @@ class Procs(unittest.TestCase):
         self.assertIn(b"failed to run command", r.err)
 
 
+# Whether a process group has ended: the TERM
+# reached every member, but one the group's leader left behind (sleep 30 &)
+# is reaped by whoever adopted it, in its own time; until then kill(2)
+# still finds it, a zombie. Waited for up to 5 s, zombies counted as gone;
+# GROUP_GONE is its source, for a child python's code.
+def group_gone(pgid):
+    end = time.monotonic() + 5
+    while True:
+        live = []
+        for p in os.listdir("/proc"):
+            try:
+                with open(f"/proc/{p}/stat") as f:
+                    fields = f.read().rsplit(")", 1)[1].split()
+            except (OSError, IndexError):
+                continue
+            if int(fields[2]) == pgid and fields[0] != "Z":
+                live.append(p)
+        if not live:
+            return True
+        if time.monotonic() > end:
+            return False
+        time.sleep(0.05)
+
+
+GROUP_GONE = inspect.getsource(group_gone)
+
+
 class Collect(unittest.TestCase):
     """procs.start and procs.collect: several commands side by side under
     one selector, each with run()'s own deadline, group and limit."""
@@ -210,8 +238,7 @@ class Collect(unittest.TestCase):
             self.assertEqual(s.proc.wait(5), -signal.SIGTERM)
             self.assertNotIn(s.entry, procs._running)
             self.assertTrue(s.proc.stdout.closed and s.proc.stderr.closed)
-        with self.assertRaises(ProcessLookupError):
-            os.killpg(started[1].proc.pid, 0)
+        self.assertTrue(group_gone(started[1].proc.pid))
         self.assertEqual(started[2].result.rc, 127)
 
     def test_many_quick_commands_never_leave_it_waiting(self):
@@ -241,10 +268,7 @@ class Collect(unittest.TestCase):
             "    print('signalled', e.signum)\n"
             "time.sleep(0.3)\n"
             "print([s.proc.poll() for s in started], len(procs._running), time.monotonic() - t < 5)\n"
-            "try:\n"
-            "    os.killpg(started[1].proc.pid, 0)\n"
-            "    print('group-alive')\n"
-            "except ProcessLookupError:\n"
-            "    print('group-gone')\n")
+            + GROUP_GONE +
+            "print('group-gone' if group_gone(started[1].proc.pid) else 'group-alive')\n")
         self.assertEqual(out, ["signalled", str(int(signal.SIGTERM)), "[-15,", "-15,", "-15]", "0", "True",
                                "group-gone"], err)
