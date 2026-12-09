@@ -17,6 +17,9 @@ Fixed
 - A row whose newer version differs only by its pkgrel showed the installed version without it (`1.0.0 → 1.0.0-2`). It now shows both whole (`1.0.0-1 → 1.0.0-2`).
 - A check read the recipes Build now would build after it had let go of the omarchy-pkgs clone, so a Build now started meanwhile could change the clone under the read. The check now holds the clone's lock while it reads each recipe.
 - Update on a vendor row stopped with a checksum error when an earlier run's download of the same file no longer matched the vendor's checksum (the vendor had published the file again), until you removed it by hand. It now removes that file and downloads it again, as the repo route does.
+- Omabump's own Update took a `git status` that failed after you answered its question for a clean clone, and went on to merge. It now stops there with nothing changed.
+- An `aur-rpc` feed whose package name holds a `+` (`libsigc++`) asked the AUR for another name; the name is now encoded. A `github-release` feed's `repo` that is not `owner/name` is now the row's error, and nothing is fetched for it.
+- Build now refused a package with files not owned by root only after sudo had staged it. It now refuses before sudo, as Update does on the other routes.
 
 ## 0.5.1 (2026-12-09)
 
