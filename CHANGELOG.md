@@ -12,6 +12,7 @@ Changed
 - A switch's install scripts are shown from the root-owned staged copy pacman installs, once its checks pass, instead of from the file in your cache.
 - When something else installs the version an Update is installing while it downloads, builds or stages it, the vendor route now says it is already installed and succeeds, as the repo route and Build now do, instead of refusing. Every route now does so whatever version the panel showed, and also when a newer version was installed meanwhile; it refuses, naming both versions, when the installed package changed meanwhile to another, older one.
 - Antigravity (`antigravity`, and switching from AUR `antigravity-appimage`) now uses the repo route with Build now, reading Google's download page instead of the AUR, and links to its changelog; Omarchy now ships `antigravity` in `[omarchy]`.
+- Added the desktop apps Omarchy now packages in `[omarchy]` to `apps.json`: Amp Desktop (`amp-desktop-bin`, repo with Build now), OpenCode Desktop (`opencode-desktop`, repo) and Herdr Desktop (`herdr-app`, repo), with their brand icons.
 
 Fixed
 

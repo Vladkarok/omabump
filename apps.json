@@ -136,6 +136,44 @@
     "iconLight": "assets/antigravity-light.svg"
   },
   {
+    "pkg": "amp-desktop-bin",
+    "label": "Amp Desktop",
+    "source": "repo",
+    "build": true,
+    "feed": {
+      "type": "apt-index",
+      "url": "https://static.ampcode.com/linux/dists/stable/main/binary-amd64/Packages",
+      "package": "amp-desktop"
+    },
+    "icon": "assets/amp.svg",
+    "iconLight": "assets/amp-light.svg"
+  },
+  {
+    "pkg": "opencode-desktop",
+    "label": "OpenCode Desktop",
+    "source": "repo",
+    "feed": {
+      "type": "json",
+      "url": "https://registry.npmjs.org/@opencode/cli/latest",
+      "path": ".version"
+    },
+    "releaseNotes": "https://github.com/anomalyco/opencode/releases/tag/v{version}",
+    "icon": "assets/opencode.svg",
+    "iconLight": "assets/opencode-light.svg"
+  },
+  {
+    "pkg": "herdr-app",
+    "label": "Herdr Desktop",
+    "source": "repo",
+    "feed": {
+      "type": "json",
+      "url": "https://releases.herdr.dev/app/latest.json",
+      "path": ".version"
+    },
+    "icon": "assets/herdr.svg",
+    "iconLight": "assets/herdr-light.svg"
+  },
+  {
     "pkg": "zcode",
     "label": "ZCode",
     "source": "vendor-pkg",
