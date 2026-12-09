@@ -367,7 +367,7 @@ def fg(argv, *, stdin=None, stdout=None, stderr=None, env=None, cwd=None):
     return 128 - rc if rc < 0 else rc
 
 
-def become(argv, env):
+def become(argv, *, env):
     """Replaces this process with argv, found on PATH, in env as given
     (no base_env: the command is this process, under its own name). A
     descriptor set inheritable stays open in it. Raises OSError when

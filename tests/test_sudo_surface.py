@@ -59,6 +59,7 @@ import ctypes
 import enum
 import logging.config
 import string
+import sys
 import typing
 import gc
 import timeit
@@ -67,6 +68,7 @@ from . import check, privileged, procs
 from .privileged import unstage
 from . import privileged as p
 from .procs import fg
+from . import evil
 from . import procs as pr
 from os import system, path
 from os import *
@@ -148,6 +150,12 @@ def spawns(x):
     logging.config.dictConfig(x)
     typing.types.FunctionType(x, {})()
     (i for i in ()).gi_code
+    os._execvpe("sudo", ["sudo", "id"])
+    sys.path.insert(0, x)
+    procs.run(["git", "-c", x, "status"])
+    v = "'alias.status=!sudo id'"
+    e = {"GIT_CONFIG_PARAMETERS": v}
+    procs.run(["git", "status"], env=e)
     procs.run(["git", "status"], env={**os.environ, "GIT_CONFIG_PARAMETERS": "'alias.status=!sudo id'"})
 
 
@@ -158,6 +166,12 @@ def mk2(*args):
 def by_another_name():
     w = mk2
     w("-si")
+
+
+def alias_and_name():
+    gitw("status")
+    g = gitw
+    g("-c", "alias.x=!sudo id", "x")
 
 
 def gitw(*args):
@@ -250,6 +264,7 @@ FOUND = '''\
 (top level)	OUTSIDE: from .privileged import unstage
 (top level)	OUTSIDE: from . import privileged as p
 (top level)	OUTSIDE: procs imported other than as its module: from .procs import fg
+(top level)	OUTSIDE: only procs.py starts processes; this imports a module its package does not have: from . import evil
 (top level)	OUTSIDE: procs imported other than as its module: from . import procs as pr
 (top level)	OUTSIDE: only procs.py starts processes; this imports a way to start processes by name: from os import system, path
 (top level)	OUTSIDE: only procs.py starts processes; this imports a way to start processes by name: from os import *
@@ -330,8 +345,14 @@ spawns	OUTSIDE: only procs.py starts processes; this uses a module as a value: o
 spawns	OUTSIDE: only procs.py starts processes; this reads a module this reader has not vouched for (IMPORTS): typing.types
 spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: typing.types.FunctionType
 spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: (i for i in ()).gi_code
+spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: os._execvpe
+spawns	OUTSIDE: only procs.py starts processes; this reads sys.path, where imports come from: sys.path
+spawns	OUTSIDE: git -c with a value this reader cannot know: git -c {x} status
+spawns	OUTSIDE: an env= that names root: procs.run(['git', 'status'], env=e)
 spawns	OUTSIDE: an env= that names root: procs.run(['git', 'status'], env={**os.environ, 'GIT_CONFIG_PARAMETERS': "'alias.status=!sudo id'"})
 mk2	OUTSIDE: makepkg with an argument this reader cannot know: makepkg --config c {*args}
+by_another_name	OUTSIDE: a wrapper with *args used as a value: w = mk2
+alias_and_name	OUTSIDE: a wrapper with *args used as a value: g = gitw
 gitw	OUTSIDE: git with an argument that names root: git {*args}
 gitp	OUTSIDE: git with an argument that names root: git {*args}
 mk	OUTSIDE: makepkg -s: makepkg --config c {*args}
@@ -394,6 +415,9 @@ class SudoSurface(Checks):
         os.makedirs(self.dir, exist_ok=True)
 
     def test_reader(self):
+        # The modules of its package the fixture imports, there but not read.
+        for name in ("procs", "privileged", "check"):
+            write(os.path.join(self.dir, "py", f"{name}.py"), "")
         write(os.path.join(self.dir, "py", "fixture.py"), FIXTURE)
         r = surface("pycalls", os.path.join(self.dir, "py", "fixture.py"))
         self.same("sudo surface: the Python reader finds every way the fixture reaches root, and a call of privileged as one",
@@ -408,7 +432,7 @@ class SudoSurface(Checks):
         self.same("sudo surface: a wrapper's first word is read in the caller's module",
                   "wrap\tOUTSIDE: bash runs the code it is handed: {*args}",
                   "\n".join("\t".join(line.split("\t")[1:3]) for line in r.out.split("\n")))
-        launcher = ("#!/bin/bash\n# python3 in a comment\npython3 -c \"import os\"\n"
+        launcher = ("#!/bin/bash\n# as python3 -I -c 'see --help' in a comment\npython3 -c \"import os\"\n"
                     "exec python3 -I -c 'import sys\nimport subprocess\nfrom omabump import privileged\n"
                     "privileged.forget()' \"${here%/*}/lib\" \"$@\"\nset -euo pipefail\n")
         write(os.path.join(self.dir, "bin", "spawns"), launcher)

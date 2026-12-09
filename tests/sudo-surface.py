@@ -15,6 +15,7 @@
 """
 
 import ast
+import os
 import re
 import sys
 
@@ -88,7 +89,7 @@ SPAWN_MODULES = {"subprocess", "_posixsubprocess", "posix", "pty", "multiprocess
 # subprocesses, sys.modules, a builtin's exec and eval (len.__self__.exec),
 # a frame's namespaces, and the dunders that hand one out.
 SPAWN_ATTR = re.compile(
-    r"exec[lv]?p?e?|eval|spawn[lv]p?e?|posix_spawnp?|system|popen|fork|forkpty|startfile|"
+    r"_?exec[lv]?p?e?|eval|_?spawn[lv]p?e?f?|meta_path|path_hooks|path_importer_cache|posix_spawnp?|system|popen|fork|forkpty|startfile|"
     r"create_subprocess_(exec|shell)|subprocess_(exec|shell)|ProcessPoolExecutor|modules|"
     r"attrgetter|methodcaller|getattr_static|getmembers|getmembers_static|get_referents|get_referrers|_getframe|f_builtins|f_globals|f_locals|f_back|"
     r"gi_frame|cr_frame|ag_frame|tb_frame|bltns|gi_code|cr_code|ag_code|f_code|CodeType|FunctionType|LambdaType|"
@@ -341,7 +342,17 @@ def py_spawner_import(node):
     return False
 
 
-def spawn_api_uses(pf):
+def package_has(pf, node):
+    """Whether a relative import names modules of pf's own package (one
+    level up only): files beside pf, as the import would find them."""
+    if node.level != 1:
+        return False
+    here = os.path.dirname(os.path.abspath(pf.path))
+    names = [node.module] if node.module else [a.name for a in node.names]
+    return all(os.path.isfile(os.path.join(here, *n.split(".")) + ".py") for n in names)
+
+
+def spawn_api_uses(pf, launcher=False):
     """The structural rule, for a module other than procs.py: each place
     it touches a process-spawning API, as (node, what), whatever name it
     goes by. Imports of SPAWN_MODULES, or of any module not in IMPORTS, and of a SPAWN_ATTR or MODULE_ATTRS
@@ -373,9 +384,13 @@ def spawn_api_uses(pf):
                 out.append((node, "imports from a module this reader has not vouched for (IMPORTS)"))
             elif not node.level and any(a.name in OTHER_MODULES for a in node.names):
                 out.append((node, "imports a module this reader has not vouched for (IMPORTS) from another"))
+            elif node.level and not package_has(pf, node):
+                out.append((node, "imports a module its package does not have"))
         elif isinstance(node, ast.Attribute):
             if SPAWN_ATTR.fullmatch(node.attr) or node.attr in MODULE_ATTRS:
                 out.append((node, "reads a way to start processes"))
+            elif node.attr == "path" and isinstance(node.value, ast.Name) and node.value.id == "sys" and not launcher:
+                out.append((node, "reads sys.path, where imports come from"))
             elif node.attr in OTHER_MODULES and isinstance(node.value, ast.Name) and node.value.id in modules:
                 out.append((node, "reads a module this reader has not vouched for (IMPORTS)"))
             elif node.attr in READ_MODULES:
@@ -412,18 +427,24 @@ def py_argvs(pf, call, scope):
     return pf.words(argv, scope)
 
 
-def env_names_root(pf, call, scope):
+def env_names_root(pf, project, call, scope):
     """Whether a procs call's env= holds a text that names root
     (GIT_CONFIG_PARAMETERS="'alias.x=!sudo id'"): its constants, and those
-    of what a name in it is assigned. The rest of env= is its reviewers'."""
+    of what each name in it is assigned or passed, followed as far as this
+    reader follows a word. The rest of env= is its reviewers'."""
     env = next((k.value for k in call.keywords if k.arg == "env"), None)
-    if env is None:
-        return False
-    for n in ast.walk(env):
-        for v in pf.values(n, scope) if isinstance(n, ast.Name) else [n]:
-            if v is not UNKNOWN and any(isinstance(c, ast.Constant) and isinstance(c.value, str)
-                                        and ROOT_RE.search(c.value) for c in ast.walk(v)):
-                return True
+    return env is not None and names_root(pf, project, env, scope, 0)
+
+
+def names_root(pf, project, expr, scope, depth):
+    owner, at = written_in(pf, project, expr, scope)
+    for n in ast.walk(expr):
+        if isinstance(n, ast.Constant) and isinstance(n.value, str) and ROOT_RE.search(n.value):
+            return True
+        if isinstance(n, ast.Name) and depth < 5:
+            for v in owner.values(n, at):
+                if v is not UNKNOWN and v is not n and names_root(owner, project, v, at, depth + 1):
+                    return True
     return False
 
 
@@ -512,6 +533,18 @@ def rule_mise(pf, argv):
     return None
 
 
+def rule_git(pf, argv):
+    # -c and --config-env set any git configuration: an alias, a hook, an
+    # ssh command. Only as a value this reader knows whole.
+    for i, e in enumerate(argv[1:], 1):
+        if _const(e) in ("-c", "--config-env") and (i + 1 >= len(argv) or _const(argv[i + 1]) is None):
+            return f"git {_const(e)} with a value this reader cannot know"
+        if isinstance(e, ast.Starred) and any(isinstance(n, ast.Starred) or _const(n) in ("-c", "--config-env")
+                                              for n in argv[i - 1:i]):
+            return "git -c with a value this reader cannot know"
+    return None
+
+
 def rule_omarchy(pf, argv):
     if [_const(e) for e in argv[1:3]] != ["plugin", "validate"]:
         return "omarchy other than plugin validate"
@@ -520,7 +553,8 @@ def rule_omarchy(pf, argv):
 
 # The rules of the programs in ALLOWED that have one: why an argv of that
 # program is no command lib/omabump may run as you, or None.
-RULES = {"pacman": rule_pacman, "makepkg": rule_makepkg, "mise": rule_mise, "omarchy": rule_omarchy}
+RULES = {"pacman": rule_pacman, "makepkg": rule_makepkg, "mise": rule_mise, "omarchy": rule_omarchy,
+         "git": rule_git}
 
 
 def py_judge(pf, project, argv, scope, is_priv):
@@ -570,11 +604,26 @@ def py_program(pf, project, word, argv, scope, is_priv):
         if any(v is not None and ROOT_RE.search(v) for v in arg_values(pf, project, e, scope)):
             return "outside", f"{word} with an argument that names root"
     rule = RULES.get(word)
-    why = rule(pf, argv) if rule else None
+    why = rule(pf, flat(pf, project, argv, scope)) if rule else None
     if why:
         # privileged.py's makepkg -s is a row of its inventory.
         return ("row", "") if is_priv and word == "makepkg" else ("outside", why)
     return "ok", ""
+
+
+def flat(pf, project, argv, scope, depth=0):
+    """argv with each *list this reader reads as one list (GIT_SAFE) as its
+    words, for a rule to read; any other *rest stays as it is."""
+    out = []
+    for e in argv:
+        if isinstance(e, ast.Starred) and depth < 5:
+            owner, at = written_in(pf, project, e, scope)
+            ws = owner.words(e.value, at)
+            if len(ws) == 1 and ws[0] is not UNKNOWN:
+                out += flat(owner, project, ws[0], at, depth + 1)
+                continue
+        out.append(e)
+    return out
 
 
 def written_in(pf, project, e, scope):
@@ -654,7 +703,7 @@ def pycalls(path, src, name=None, project=None):
             continue
         scope = pf.enclosing(node)
         where = pf.qualname(node)
-        if not is_priv and env_names_root(pf, node, scope):
+        if not is_priv and env_names_root(pf, project, node, scope):
             found.append((path, where, "OUTSIDE: an env= that names root: " + ast.unparse(node), node.lineno))
         argvs = py_argvs(pf, node, scope)
         if argvs is None:
@@ -676,8 +725,22 @@ def pycalls(path, src, name=None, project=None):
                 elif kind == "outside":
                     found.append((path, where, f"OUTSIDE: {why}: {shape}" if why else f"OUTSIDE: {shape}",
                                   node.lineno))
+    # A wrapper's *args are read through its calls by name: one used as a
+    # value (g = gitw) is called by another, unread.
+    wrappers = {fn.name for p in project for fns in p.funcs.values() for fn in fns
+                if fn.args.vararg is not None and any(isinstance(n, ast.Starred) and isinstance(n.value, ast.Name)
+                                                      and n.value.id == fn.args.vararg.arg for n in ast.walk(fn))}
+    for node in ast.walk(pf.tree):
+        name = node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else None
+        parent = pf.parents.get(node)
+        # (A module of that name, read as module.name, is no value.)
+        if name in wrappers and not isinstance(getattr(node, "ctx", None), ast.Store) \
+                and not (isinstance(parent, ast.Call) and parent.func is node) \
+                and not (isinstance(parent, ast.Attribute) and parent.value is node):
+            found.append((path, pf.qualname(node), "OUTSIDE: a wrapper with *args used as a value: "
+                          + ast.unparse(parent if parent is not None else node), node.lineno))
     if base not in PY_SPAWN_MODULES:
-        for node, what in spawn_api_uses(pf):
+        for node, what in spawn_api_uses(pf, launcher=base == "launcher.py"):
             parent = pf.parents.get(node)
             shown = parent if isinstance(node, ast.Name) and isinstance(parent, (ast.Call, ast.Attribute)) \
                 else node
@@ -700,7 +763,7 @@ LAUNCHER_LINES = [re.compile(p) for p in (
     r"set -euo pipefail",
     r'here=\$\(dirname "\$\(readlink -f "\$0"\)"\)',
     r'command -v python3 >/dev/null 2>&1 \|\| \{ echo "[^"`$\\]*" >&2; exit [0-9]+; \}',
-    r'exec PROGRAM "\$\{here%/\*\}/lib" "\$@"',
+    r'exec \x00 "\$\{here%/\*\}/lib" "\$@"',
 )]
 
 
@@ -710,22 +773,36 @@ def launchers(path, src):
     privileged call is one too; one line when it hands python3 none this
     reader can find, and one for each line but a comment and those of
     LAUNCHER_LINES."""
-    programs = LAUNCHER_PROGRAM.findall(src)
-    if not programs:
+    if "\x00" in src:
+        return [(path, "(top level)", "OUTSIDE: a NUL in a launcher", 0)]
+    # The programs, but one in a comment.
+    matches = [m for m in LAUNCHER_PROGRAM.finditer(src)
+               if not src[src.rfind("\n", 0, m.start()) + 1:m.start()].lstrip().startswith("#")]
+    if not matches:
         return [(path, "(top level)", "OUTSIDE: no python3 -I -c program this reader can find", 0)]
     found = []
-    # Each program as one word; a line's number counts the program's lines.
-    eaten = [m.group(0).count("\n") for m in LAUNCHER_PROGRAM.finditer(src)]
+    # Each program as one NUL; a line's number counts the program's lines.
+    rest, at = "", 0
+    for m in matches:
+        rest += src[at:m.start()] + "\x00"
+        at = m.end()
+    rest += src[at:]
+    eaten = [m.group(0).count("\n") for m in matches]
     n = 1
-    for line in LAUNCHER_PROGRAM.sub("PROGRAM", src).split("\n"):
+    for line in rest.split("\n"):
         if line.strip() and not line.startswith("#") and not any(p.fullmatch(line) for p in LAUNCHER_LINES):
-            found.append((path, "(top level)", "OUTSIDE: a launcher line this reader does not allow: " + line, n))
-        k = line.count("PROGRAM")
+            found.append((path, "(top level)", "OUTSIDE: a launcher line this reader does not allow: "
+                          + line.replace("\x00", "<program>"), n))
+        k = line.count("\x00")
         n += 1 + sum(eaten[:k])
         eaten = eaten[k:]
-    for program in programs:
+    for m in matches:
+        try:
+            rows = pycalls(path, m.group(1), name="launcher.py")
+        except SyntaxError as e:
+            rows = [(path, "(top level)", f"OUTSIDE: a program this reader cannot parse: {e.msg}", e.lineno or 0)]
         found += [row if row[2].startswith("OUTSIDE: ") else (*row[:2], "OUTSIDE: a launcher's own: " + row[2], row[3])
-                  for row in pycalls(path, program, name="launcher.py")]
+                  for row in rows]
     return found
 
 
@@ -756,9 +833,13 @@ def main():
                 out.append(f"{p}\t{fn}\t{shape}\t{line}")
     elif mode == "launchers":
         for path in args:
-            with open(path, encoding="utf-8") as f:
-                for p, fn, shape, line in launchers(path, f.read()):
-                    out.append(f"{p}\t{fn}\t{shape}\t{line}")
+            try:
+                with open(path, encoding="utf-8") as f:
+                    rows = launchers(path, f.read())
+            except (OSError, UnicodeDecodeError) as e:
+                rows = [(path, "(top level)", f"OUTSIDE: a launcher this reader cannot read: {e}", 0)]
+            for p, fn, shape, line in rows:
+                out.append(f"{p}\t{fn}\t{shape}\t{line}")
     elif mode == "inventory":
         with open(args[0], encoding="utf-8") as f:
             for row in inventory(f.read()):
