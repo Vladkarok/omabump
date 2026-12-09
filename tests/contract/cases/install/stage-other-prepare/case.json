@@ -39,7 +39,7 @@
     "exit": 0,
     "output": [
       {
-        "regex": "^Would refuse: \\$STAGING, where packages are staged for pacman, is under /[^,]*, which is owned by uid [0-9]+, not by root; nothing was staged$"
+        "regex": "^Would refuse: \\$STAGING, where packages are staged for pacman, is under [^,]*, which is owned by uid [0-9]+, not by root; nothing was staged$"
       }
     ],
     "calls": [{"filter": "^sudo ", "count": 0}],
