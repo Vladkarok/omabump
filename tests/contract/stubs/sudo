@@ -14,9 +14,10 @@
 #                                            (world/sudo-install fail: fails
 #                                            before it writes; sudo-tamper:
 #                                            one byte added once written;
-#                                            sudo-meanwhile: that line added
-#                                            to what pacman has installed,
-#                                            as another pacman would)
+#                                            sudo-meanwhile: those lines put
+#                                            in what pacman has installed,
+#                                            in place of the same names', as
+#                                            another pacman would)
 #   pacman -U -- F                           the pacman stub
 #   -k pacman -S --asdeps --needed -- D...   the pacman stub
 #   rm -f [-d] -- P...                       rm
@@ -49,7 +50,10 @@ case "$*" in
     [[ $(cat "$W/sudo-install" 2>/dev/null) != fail ]] || exit 1
     cat >"$dest" && chmod 0644 -- "$dest" || exit
     [[ ! -f $W/sudo-tamper ]] || printf 'x' >>"$dest"
-    [[ ! -f $W/sudo-meanwhile ]] || cat -- "$W/sudo-meanwhile" >>"$W/installed"
+    if [[ -f $W/sudo-meanwhile ]]; then
+      awk 'NR == FNR { d[$1]; next } !($1 in d)' "$W/sudo-meanwhile" "$W/installed" >"$W/installed.new" 2>/dev/null || true
+      cat -- "$W/sudo-meanwhile" >>"$W/installed.new" && mv -f -- "$W/installed.new" "$W/installed" || exit
+    fi
     stop_point after sudo "$@" ;;
   "pacman -U -- $dest")
     under_root "$dest" || refuse "$@"

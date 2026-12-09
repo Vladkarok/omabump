@@ -48,7 +48,7 @@
     "exit": 1,
     "stderr": [
       {
-        "contains": "omabump: the package is 'ct-repo 2.0.0-2', and Omarchy's repo database names 'ct-repo 2.0.0-1'; not installing\n"
+        "contains": "omabump: the package is 'ct-repo 2.0.0-2', expected 'ct-repo 2.0.0-1'; not installing\n"
       }
     ],
     "calls": [

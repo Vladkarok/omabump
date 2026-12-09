@@ -352,8 +352,10 @@ class Run:
             self.io.out(f"{self.label} {version} is installed.")
 
     def already_installed(self, have):
-        """Something else installed have, the version the panel showed:
-        says so and checks again, so the row clears, and the run succeeds."""
+        """Something else installed have: the version the panel showed
+        (nothing_newer), or the one the route was installing
+        (InstalledNow.guard). Says so and checks again, so the row clears,
+        and the run succeeds."""
         msg = f"{self.label} {have} is already installed; nothing to do."
         self.io.prepare_stop(f"Would say: {msg}",
                              f"Would run: {self.env.plugin_dir}/bin/omabump-check --no-notify --wait (the panel's "

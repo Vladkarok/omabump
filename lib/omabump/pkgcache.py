@@ -9,6 +9,7 @@ import os
 import time
 
 from . import procs
+from .output import AlreadyInstalled
 
 
 def rm_f(*paths):
@@ -116,7 +117,9 @@ def clean_after_install(io, *files):
 class Leftovers:
     """A with block that downloads or builds into the cache: a run that
     ends inside it, before done() (the files installed and removed, or
-    removed as bad), says that they stay."""
+    removed as bad), says that they stay; but not one that ends because
+    something else installed the package first (AlreadyInstalled):
+    staging.stage_and_install removed its files then."""
 
     def __init__(self, io, cache_dir):
         self.io, self.cache_dir = io, cache_dir
@@ -131,5 +134,5 @@ class Leftovers:
     def __exit__(self, exc_type, exc, tb):
         if exc_type is not None:
             procs.ending()
-        if exc_type is not None and self.left:
+        if exc_type is not None and self.left and not issubclass(exc_type, AlreadyInstalled):
             self.io.err(f"omabump: the build and download files stay in {self.cache_dir}/{{build,packages,sources}}")

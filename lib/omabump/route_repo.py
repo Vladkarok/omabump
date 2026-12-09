@@ -17,8 +17,7 @@ itself: pacman.conf's LocalFileSigLevel is Optional. No code from
 omarchy-pkgs runs, and its clone is not touched.
 """
 
-from . import pkgcache, staging, switch
-from .output import AlreadyInstalled
+from . import pkgcache, staging
 from .tools import repo_missing, require_tools
 from .rules import switch_target_ok
 from .signature import package_signature
@@ -61,39 +60,43 @@ def install(run):
 
 
 def _install_file(run, version, name, sha):
-    """Downloads, checks and installs the repo's package file name. With
-    --prepare it says each step and stops before the download."""
+    """Downloads and checks the repo's package file name, which
+    staging.stage_and_install installs. With --prepare it says each step
+    and stops before the download."""
     pkg, env = run.pkg, run.env
     pkgdest = f"{env.cache_dir}/packages"
     file, sig = f"{pkgdest}/{name}", f"{pkgdest}/{name}.sig"
     # The file name is a single path component of the database entry's
     # characters; only an epoch's ":" is percent-encoded.
     url = f"{run.repo.server}/{name.replace(':', '%3A')}"
-    expect = f"{pkg} {version}"
+    package = staging.Package(file, pkg, version, "sha256", sha, sig)
     run.io.out(f"Package: {url}", f"sha256 in the repo's database: {sha}")
     if run.req.prepare:
         run.io.out(f"Would download: {url} to {file}, and its signature {url}.sig to {sig}",
                    f"Would check: sha256sum of {file} is {sha}",
                    f"Would check: gpg --verify {sig} {file} (pacman's keyring) finds a good signature by a key pacman "
                    "trusts",
-                   f"Would check: pacman -Qp {file} is {expect}, newer than the installed {run.installed or 'nothing'}",
+                   f"Would check: pacman -Qp {file} is {pkg} {version}, newer than the installed "
+                   f"{run.installed or 'nothing'}",
                    f"Would check: every file in {file} is owned by root, in group root, tty, ftp or games")
         if run.now.replaces_other:
             run.io.out(f"Would check: {pkg} or {run.installed_name} declares a conflict with the other, and show their "
                        "install scripts")
-        staging.stage_and_install(run, file, expect, "sha256", sha, sig)
+        staging.would_stage(run, package)
         run.io.prepare_stop("Prepared: stopping before the download.")
     with pkgcache.Leftovers(run.io, env.cache_dir) as files:
-        _download_and_install(run, files, url, file, sig, name, expect, version, sha)
+        _download(run, files, url, file, sig, name, sha)
+        staging.stage_and_install(run, package, (file, sig),
+                                  hint="if pacman stopped on a dependency, run omarchy update: it updates the rest of "
+                                       "the system with Omarchy's repo")
         files.done()
     return version
 
 
-def _download_and_install(run, files, url, file, sig, name, expect, version, sha):
-    """The package and its signature into the cache, checked, staged and
-    installed. files is the run's Leftovers: a bad download goes, and the
-    run says nothing stays."""
-    pkg = run.pkg
+def _download(run, files, url, file, sig, name, sha):
+    """The package and its signature into the cache, its sha256 and
+    signature checked. files is the run's Leftovers: a bad download goes,
+    and the run says nothing stays."""
     got = pkgcache.cached_or_download(run.io, url, file, "sha256", sha)
     if got is None:
         run.io.die(f"could not download {url}")
@@ -115,35 +118,3 @@ def _download_and_install(run, files, url, file, sig, name, expect, version, sha
         files.done()
         run.io.die(f"the signature of {name} did not verify ({v.error}). Removed the download, not installing")
     run.io.out(f"Signature: good, by {v.signer}")
-    line = pkgcache.package_line(run.env, file)
-    if line is None:
-        run.io.die(f"cannot read {file}")
-    if line != expect:
-        run.io.die(f"the package is '{line}', and Omarchy's repo database names '{expect}'; not installing")
-    msg = run.now.why_not(version)
-    if msg:
-        # omarchy update may have installed the same package meanwhile.
-        have = run.now.version()
-        if not run.req.switch and run.now.panel_reached(have):
-            pkgcache.rm_f(file, sig)
-            files.done()
-            raise AlreadyInstalled(have)
-        run.io.refuse(f"Omarchy's repo package: {msg}; not installing")
-    staging.require_root_owners(run, file, line, f"the download stays in {file}")
-    run.io.out(f"Package file: {file} ({line})")
-    # A switch the package's conflicts rule out stops here, before sudo;
-    # its scripts are shown from the staged copy.
-    if run.now.replaces_other:
-        switch.require_conflict(run, file)
-    staging.stage_and_install(run, file, line, "sha256", sha, sig,
-                              hint="if pacman stopped on a dependency, run omarchy update: it updates the rest of "
-                                   "the system with Omarchy's repo")
-    run.sudo.forget()
-    now = run.now.package(pkg)
-    if now is None:
-        run.io.die(f"pacman -Q {pkg} finds nothing after the install")
-    if now != expect:
-        run.io.die(f"pacman -Q says '{now}', expected '{expect}'")
-    run.io.out(f"Installed {now}.")
-    pkgcache.clean_after_install(run.io, file, sig)
-
