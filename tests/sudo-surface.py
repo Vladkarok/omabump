@@ -54,8 +54,19 @@ PY_SPAWNERS = {("procs", "run"), ("procs", "fg"), ("procs", "become")}
 # Modules that run commands for the others: their own spawning is the one
 # every call above goes through, so its argv is the caller's.
 PY_SPAWN_MODULES = {"procs.py"}
-# The structural rule (spawn_api_uses): outside PY_SPAWN_MODULES no module
-# imports one of these, nor reads it as another module's attribute
+# The structural rule (spawn_api_uses), deny by default: outside
+# PY_SPAWN_MODULES a module imports (absolutely; its package's own modules
+# are each read) only the modules of IMPORTS, each read for what it hands
+# out by name or text (the attributes below). Python has more ways to run a
+# command or code than any list of them names; a module that is on no list
+# is one more for a reviewer to vouch for here.
+IMPORTS = {
+    "base64", "binascii", "collections", "contextlib", "dataclasses", "datetime", "decimal", "fcntl", "fnmatch",
+    "hashlib", "json", "os", "re", "secrets", "shutil", "signal", "stat", "string", "sys", "time", "traceback",
+    "typing", "unicodedata",
+    "omabump",  # the package, as a launcher imports it
+}
+# Outside PY_SPAWN_MODULES no module imports one of these, nor reads it as another module's attribute
 # (shutil.os, asyncio.subprocess): each starts processes, loads code by
 # name, or hands out the modules and functions that do.
 SPAWN_MODULES = {"subprocess", "_posixsubprocess", "posix", "pty", "multiprocessing", "concurrent", "ctypes",
@@ -80,7 +91,9 @@ SPAWN_ATTR = re.compile(
     r"exec[lv]?p?e?|eval|spawn[lv]p?e?|posix_spawnp?|system|popen|fork|forkpty|startfile|"
     r"create_subprocess_(exec|shell)|subprocess_(exec|shell)|ProcessPoolExecutor|modules|"
     r"attrgetter|methodcaller|getattr_static|getmembers|getmembers_static|get_referents|get_referrers|_getframe|f_builtins|f_globals|f_locals|f_back|"
-    r"gi_frame|cr_frame|ag_frame|tb_frame|"
+    r"gi_frame|cr_frame|ag_frame|tb_frame|bltns|"
+    # string's and typing's lookups of a name or code given as text.
+    r"Formatter|get_field|get_value|vformat|get_type_hints|ForwardRef|_eval_type|evaluate_forward_ref|"
     r"__(dict|globals|builtins|import|getattribute|subclasses|loader|spec|code|closure|self|func|"
     r"reduce|reduce_ex|class_getitem)__")
 # Their names, as a variable or an attribute (code, inspect, platform, uuid,
@@ -328,7 +341,7 @@ def py_spawner_import(node):
 def spawn_api_uses(pf):
     """The structural rule, for a module other than procs.py: each place
     it touches a process-spawning API, as (node, what), whatever name it
-    goes by. Imports of SPAWN_MODULES, and of a SPAWN_ATTR or MODULE_ATTRS
+    goes by. Imports of SPAWN_MODULES, or of any module not in IMPORTS, and of a SPAWN_ATTR or MODULE_ATTRS
     name from any module, or * from any; any attribute read so named (an
     alias of os is still read as alias.system); a SPAWN_MODULE_WORDS
     name (sp = subprocess) and the SPAWN_BUILTINS; and
@@ -338,11 +351,15 @@ def spawn_api_uses(pf):
         if isinstance(node, ast.Import):
             if any(set(a.name.split(".")) & SPAWN_MODULES for a in node.names):
                 out.append((node, "imports a module that starts processes"))
+            elif any(a.name.split(".")[0] not in IMPORTS for a in node.names):
+                out.append((node, "imports a module this reader has not vouched for (IMPORTS)"))
         elif isinstance(node, ast.ImportFrom):
             if set((node.module or "").split(".")) & SPAWN_MODULES:
                 out.append((node, "imports from a module that starts processes"))
             elif any(a.name == "*" or SPAWN_ATTR.fullmatch(a.name) or a.name in MODULE_ATTRS for a in node.names):
                 out.append((node, "imports a way to start processes by name"))
+            elif not node.level and (node.module or "").split(".")[0] not in IMPORTS:
+                out.append((node, "imports from a module this reader has not vouched for (IMPORTS)"))
         elif isinstance(node, ast.Attribute):
             if SPAWN_ATTR.fullmatch(node.attr) or node.attr in MODULE_ATTRS:
                 out.append((node, "reads a way to start processes"))
@@ -637,7 +654,10 @@ def pycalls(path, src, name=None, project=None):
     return sorted(set(found), key=lambda r: (r[3], r[2]))
 
 
-LAUNCHER_PROGRAM = re.compile(r"python3 -I -c '([^']*)'")
+# A program read whole: one single-quoted word, nothing joined to it (a
+# '...'"..." goes on in a part not read, so it is no match, and its line
+# names python).
+LAUNCHER_PROGRAM = re.compile(r"python3 -I -c '([^']*)'(?=[ \t\n;&|)]|$)")
 
 
 # The one other line of a launcher that may name python: its test for one.

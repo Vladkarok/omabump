@@ -396,11 +396,10 @@ class Checker:
         self.asked = Moment.now()
         self.tmp = None
         self.status_done = False
-        # When this run took the check's lock, and whether its check-run
-        # record says running (recorded) or completed (run_done).
+        # When this run took the check's lock, and whether it wrote its
+        # check-run record (main removes it unless the check completed).
         self.began = None
         self.recorded = False
-        self.run_done = False
         self.rows = []
 
     # --- whether a check is due ----------------------------------------------
@@ -561,7 +560,6 @@ class Checker:
         self.write_status(state.DONE)
         self.status_done = True
         write_run(env.run_file, Run(self.began, self.with_cli, True))
-        self.run_done = True
 
     # --- status.json ----------------------------------------------------------
 
@@ -691,9 +689,10 @@ def main(argv):
                 c.write_status(state.STOPPED, f"The check stopped early (exit {rc})")
             except Exception:
                 pass
-        if c.recorded and not c.run_done:
+        if c.recorded and not c.status_done:
             # Under the lock still: a check that did not complete answers
-            # no --follow run, not even one whose wait runs out.
+            # no --follow run, not even one whose wait runs out. One that
+            # did keeps its record, whatever ends it after.
             try:
                 os.unlink(env.run_file)
             except OSError:

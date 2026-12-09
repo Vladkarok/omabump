@@ -38,7 +38,8 @@ EXCEPTIONS = runpy.run_path(READER)["EXCEPTIONS"]
 # touches a process-spawning API at all (subprocess, os's exec, spawn,
 # fork, system and popen, pty, asyncio's subprocesses, multiprocessing,
 # ctypes, importlib, __import__, getattr by a name it cannot read, under
-# any alias), so every command is a call of procs.run, fg or become. Such a
+# any alias) nor imports a module the reader has not vouched for (enum,
+# logging), so every command is a call of procs.run, fg or become. Such a
 # command runs only when its program is one tests/sudo-surface.py allows
 # (ALLOWED) and passes that program's rule, read after a wrapper's *args
 # are replaced by what each caller passes: each other one, and each way to
@@ -55,6 +56,9 @@ import subprocess
 import importlib.util
 import multiprocessing
 import ctypes
+import enum
+import logging.config
+import string
 import gc
 import timeit
 
@@ -138,6 +142,9 @@ def spawns(x):
     gc.get_referents(os)[0]["system"]("sudo id")
     help(os)
     dict(x.inspect.getmembers(os))["system"]("sudo id")
+    enum.bltns.getattr(os, x)("sudo id")
+    string.Formatter().get_field("0.system", (os,), {})[0]("sudo id")
+    logging.config.dictConfig(x)
 
 
 def gitw(*args):
@@ -218,10 +225,13 @@ class K2:
 '''
 
 FOUND = '''\
+(top level)	OUTSIDE: only procs.py starts processes; this imports a module this reader has not vouched for (IMPORTS): import asyncio
 (top level)	OUTSIDE: only procs.py starts processes; this imports a module that starts processes: import subprocess
 (top level)	OUTSIDE: only procs.py starts processes; this imports a module that starts processes: import importlib.util
 (top level)	OUTSIDE: only procs.py starts processes; this imports a module that starts processes: import multiprocessing
 (top level)	OUTSIDE: only procs.py starts processes; this imports a module that starts processes: import ctypes
+(top level)	OUTSIDE: only procs.py starts processes; this imports a module this reader has not vouched for (IMPORTS): import enum
+(top level)	OUTSIDE: only procs.py starts processes; this imports a module this reader has not vouched for (IMPORTS): import logging.config
 (top level)	OUTSIDE: only procs.py starts processes; this imports a module that starts processes: import gc
 (top level)	OUTSIDE: only procs.py starts processes; this imports a module that starts processes: import timeit
 (top level)	OUTSIDE: from .privileged import unstage
@@ -290,6 +300,9 @@ spawns	OUTSIDE: only procs.py starts processes; this uses gc: gc.get_referents
 spawns	OUTSIDE: only procs.py starts processes; this uses help: help(os)
 spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: x.inspect
 spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: x.inspect.getmembers
+spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: enum.bltns
+spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: string.Formatter
+spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: string.Formatter().get_field
 gitw	OUTSIDE: git with an argument that names root: git {*args}
 gitp	OUTSIDE: git with an argument that names root: git {*args}
 mk	OUTSIDE: makepkg -s: makepkg --config c {*args}
@@ -370,12 +383,15 @@ class SudoSurface(Checks):
                     "exec python3 -I -c 'import sys\nimport subprocess\nsys.exit(0)' \"$@\"\n")
         write(os.path.join(self.dir, "bin", "spawns"), launcher)
         write(os.path.join(self.dir, "bin", "none"), "#!/bin/bash\nexec python3 -m omabump.check\n")
-        r = surface("launchers", os.path.join(self.dir, "bin", "spawns"), os.path.join(self.dir, "bin", "none"))
+        # A program that goes on in a part joined to it is not read whole.
+        write(os.path.join(self.dir, "bin", "joined"), "#!/bin/bash\nexec python3 -I -c 'import sys'\"import os\"\n")
+        r = surface("launchers", *(os.path.join(self.dir, "bin", n) for n in ("spawns", "none", "joined")))
         self.same("sudo surface: a launcher's python3 -c program is held to the same rule, another python fails, "
                   "and so does a launcher with no program",
                   "(top level)\tOUTSIDE: a python this reader does not read: python3 -c \"import os\"\t3\n"
                   "(top level)\tOUTSIDE: only procs.py starts processes; this imports a module that starts processes: "
                   "import subprocess\t2\n"
+                  "(top level)\tOUTSIDE: no python3 -I -c program this reader can find\t0\n"
                   "(top level)\tOUTSIDE: no python3 -I -c program this reader can find\t0",
                   "\n".join("\t".join(line.split("\t")[1:]) for line in r.out.split("\n")))
         write(os.path.join(self.dir, "py", "lost.py"), "def f(:\n")
