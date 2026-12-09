@@ -455,8 +455,12 @@ class Checker:
         record's check answers it, running or completed (a check that then
         fails says so in status.json, as any other's does), else 75."""
         o = self.o
-        with_cli = o.with_cli if o.with_cli is not None else load_quiet(self.env.shell_json, err).show_cli is not False
-        if not self.locks.follow():
+        waited = self.locks.follow()
+        # The setting as it is now, after the wait (the check this run
+        # starts warns of a bad shell.json itself).
+        with_cli = o.with_cli if o.with_cli is not None else load_quiet(
+            self.env.shell_json, lambda line: None).show_cli is not False
+        if not waited:
             run = read_run(self.env.run_file)
             self.locks.close()
             if self.answers(run, with_cli):

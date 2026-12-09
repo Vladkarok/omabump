@@ -81,7 +81,8 @@ var lockBusyExit = 75
 var notDueExit = 76
 
 // What bin/omabump-check --follow exits with when a check that started
-// after it was asked for answers it (ANSWERED_EXIT in lib/omabump/check.py):
+// after it was asked for, and read the CLI tools if it would, answers it
+// (ANSWERED_EXIT in lib/omabump/check.py):
 // one that completed by the time it held the lock, or, when its wait ran
 // out, the one holding the lock. It ran nothing.
 var answeredExit = 77

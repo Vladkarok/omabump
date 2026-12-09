@@ -82,9 +82,13 @@ gzip zstd xz bzip2 tar file kill
 """.split()
 
 PLACEHOLDER_ORDER = ["STAGING", "PKGDB", "BIN", "SYS", "PLUGIN", "STATE", "CACHE", "CONFIG", "HOME", "ROOT", "BOOTID"]
-# This boot's id ($BOOTID), as the checker's check-run record names it.
-with open("/proc/sys/kernel/random/boot_id", encoding="ascii") as _f:
-    BOOT_ID = _f.read().strip()
+# This boot's id ($BOOTID), as the checker's check-run record names it;
+# where it cannot be read, a case that names it fails on its own.
+try:
+    with open("/proc/sys/kernel/random/boot_id", encoding="ascii") as _f:
+        BOOT_ID = _f.read().strip() or "no-boot-id"
+except OSError:
+    BOOT_ID = "no-boot-id"
 
 
 def fail_setup(msg):
