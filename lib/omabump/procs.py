@@ -203,8 +203,9 @@ def collect(started):
     old_pipe = None
     if any(s.proc.stdin is not None for s in live):
         old_pipe = signal.signal(signal.SIGPIPE, signal.SIG_IGN)
-    sel = selectors.DefaultSelector()
+    sel = None
     try:
+        sel = selectors.DefaultSelector()
         for s in live:
             s.register(sel)
         _drive(sel, live)
@@ -215,7 +216,8 @@ def collect(started):
                 _signal(s.proc, s.group, signal.SIGTERM)
         raise
     finally:
-        sel.close()
+        if sel is not None:
+            sel.close()
         for s in live:
             s.close()
         if old_pipe is not None:

@@ -181,12 +181,26 @@ class Collect(unittest.TestCase):
             self.assertEqual((got[0].rc, f.read()), (4, b"x\n"))
 
     def test_without_a_pidfd_the_exit_is_polled(self):
-        def no_pidfd(pid):
-            raise OSError(38, "Function not implemented")
-        with mock.patch.object(procs.os, "pidfd_open", no_pidfd):
-            got = procs.collect([procs.start(["sh", "-c", "exec >&-; sleep 0.3; exit 5"]),
-                                 procs.start(["sh", "-c", "sleep 30"], timeout=0.2)])
-        self.assertEqual([r.rc for r in got], [5, 124])
+        # Both pipes closed and no deadline: nothing but the polling can
+        # see the exit, so without it the wait never ends (and the child
+        # python's timeout fails the test).
+        rc, out, err = self._child(
+            "def no_pidfd(pid):\n"
+            "    raise OSError(38, 'Function not implemented')\n"
+            "procs.os.pidfd_open = no_pidfd\n"
+            "got = procs.collect([procs.start(['sh', '-c', 'exec >&- 2>&-; sleep 0.3; exit 5'])])\n"
+            "print(got[0].rc)\n"
+            "got = procs.collect([procs.start(['sh', '-c', 'exec >&- 2>&-; sleep 30'], timeout=0.2)])\n"
+            "print(got[0].rc)\n", timeout=10)
+        self.assertEqual((rc, out), (0, ["5", "124"]), err)
+
+    def test_a_selector_that_cannot_be_made_stops_what_started(self):
+        started = [procs.start(["sh", "-c", "sleep 30"])]
+        with mock.patch.object(procs.selectors, "DefaultSelector", side_effect=OSError(24, "Too many open files")):
+            with self.assertRaises(OSError):
+                procs.collect(started)
+        self.assertEqual(started[0].proc.wait(5), -signal.SIGTERM)
+        self.assertTrue(started[0].proc.stdout.closed and started[0].proc.stderr.closed)
 
     def test_stop_ends_what_collect_will_not_wait_for(self):
         started = [procs.start(["sh", "-c", "sleep 30"]), procs.start(["sh", "-c", "sleep 30 & wait"], timeout=60),
