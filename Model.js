@@ -437,6 +437,25 @@ function emptyStatus(older) {
     inventoryMs: 0, pkgsFollowing: false, pkgsNoteParts: [], runError: "" }
 }
 
+// A row's view as view.row_view writes it, each field it lacks, or holds
+// as another type, at its empty value: a damaged or hand-made file shows
+// a row with nothing to say, never an update or a failure it does not have.
+var emptyView = {
+  label: "", section: "desktop", listed: false, icon: "", iconLight: "", installed: "", latest: "", newer: "",
+  checking: false, stale: false, unchecked: false, error: "", skipped: false, skipOver: "", line: [], actions: [],
+  tips: {}, notes: "", card: { versions: [], lines: [] }
+}
+function viewOf(v) {
+  var out = {}
+  for (var key in emptyView) {
+    var empty = emptyView[key], value = v[key]
+    var same = Array.isArray(empty) ? Array.isArray(value)
+      : typeof value === typeof empty && value !== null && Array.isArray(value) === Array.isArray(empty)
+    out[key] = same ? value : JSON.parse(JSON.stringify(empty))
+  }
+  return out
+}
+
 // status.json as the widget reads it, or null while it is empty. A file
 // of another schemaVersion reads as emptyStatus. The rows
 // are their views, each with its pkg; a check that ran before Show CLI
@@ -453,7 +472,7 @@ function parseStatus(text, showCli) {
   for (var i = 0; i < rows.length; i++) {
     var row = rows[i]
     if (!row || typeof row !== "object" || typeof row.pkg !== "string" || !row.view || typeof row.view !== "object") continue
-    var app = row.view
+    var app = viewOf(row.view)
     app.pkg = row.pkg
     if (showCli || app.section !== "cli") apps.push(app)
   }
@@ -755,6 +774,7 @@ function buildButtonText(tr, step) { return say(tr, step === "enable" ? "build.b
 // colours.
 function latestTone(app, quiet) {
   if (quiet) return "dim"
+  if (!app) return "plain"
   if (app.newer === "update") return "urgent"
   return app.newer === "ahead" ? "warning" : "plain"
 }

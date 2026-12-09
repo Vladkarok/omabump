@@ -236,6 +236,10 @@ same "the panel reads only the fields of a row's view" "" \
   "$(comm -23 <(grep -ho '\bapp\.[A-Za-z]*' "${qml_files[@]}" "$root/Model.js" | sed 's/^app\.//' | sort -u) \
     <(echo "$view_fields") | paste -sd' ')"
 check "and reads some" grep -q 'app\.newer' "$root/Model.js"
+if command -v node >/dev/null 2>&1; then
+  same "Model.emptyView has every field of a row's view, and no other" "$(grep -vx pkg <<<"$view_fields" | paste -sd' ')" \
+    "$(model_value emptyView | jq -r 'keys | sort | join(" ")')"
+fi
 refuse "Model.js compares no versions" grep -qiE 'vercmp\(|rpmvercmp' "$root/Model.js"
 refuse "Model.js reads no note by its words" grep -qE 'holdNote|Build now from |indexOf\("All current' "$root/Model.js"
 # Both read the same shell.json entry: the panel's mutes and skips are

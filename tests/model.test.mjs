@@ -362,8 +362,9 @@ test("parseStatus: the fields the panel reads, each row its view with its pkg", 
     apps: [{ pkg: "app", view: { label: "App" } }, null, 5, { pkg: "noview" }, { pkg: "x", view: 5 }, { view: { label: "nopkg" } },
       { pkg: "mise:x", view: { label: "X", section: "cli" } }]
   }), true)
+  const empty = JSON.parse(JSON.stringify(m.emptyView))
   same(status, {
-    current: true, apps: [{ label: "App", pkg: "app" }, { label: "X", section: "cli", pkg: "mise:x" }], failures: failures,
+    current: true, apps: [{ ...empty, label: "App", pkg: "app" }, { ...empty, label: "X", section: "cli", pkg: "mise:x" }], failures: failures,
     checkedAt: "2026-10-07T10:00:00+00:00", checking: true, startedMs: Date.parse("2026-10-07T09:59:00+00:00"),
     inventoryMs: Date.parse("2026-10-07T10:04:00+00:00"), pkgsFollowing: true, pkgsNoteParts: [P("note.pkgsBusy")], runError: "r"
   })
@@ -385,6 +386,17 @@ test("parseStatus: Show CLI tools off hides the CLI section, a pacman package in
   const read = (show) => m.parseStatus(statusFile(apps, { failures: failures }), show)
   same([read(true).apps.map(a => a.pkg), read(false).apps.map(a => a.pkg), read(false).failures.map(f => f.text)],
     [["app", "mise:x", "claude-code"], ["app"], ["r"]])
+})
+
+test("parseStatus: a view field missing or of another type reads as empty, so it counts nothing", () => {
+  const text = JSON.stringify({ schemaVersion: m.schemaVersion, apps: [
+    { pkg: "a", view: { label: "A", listed: true } },
+    { pkg: "b", view: { label: "B", listed: true, newer: 1, error: null, actions: "update", line: {}, card: [] } }] })
+  const apps = m.parseStatus(text, true).apps
+  same(apps.map(a => [a.pkg, a.label, a.newer, a.error, a.actions, a.line, a.card, a.section]),
+    [["a", "A", "", "", [], [], { versions: [], lines: [] }, "desktop"],
+      ["b", "B", "", "", [], [], { versions: [], lines: [] }, "desktop"]])
+  same([m.updateCount(apps, [], {}), m.quietCount(apps, [], {}), m.errorCount(apps, []), m.latestTone(null, false)], [0, 0, 0, "plain"])
 })
 
 test("parseStatus: no inventoryAt, or one that is no time, is 0", () => {
