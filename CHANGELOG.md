@@ -11,7 +11,7 @@ Changed
 
 Fixed
 
-- When the panel opened during a due check that then failed, it did not reread the installed versions until the next check; it now does, as when no check was due.
+- When the panel opened while the timer's check was deciding whether one was due, and that check then failed, or left the run to another bar's check that had started before the panel opened, the panel did not reread the installed versions until the next check. It now does, once no check is running, as it already did when none was due.
 
 ## 0.5.1 (2026-12-09)
 

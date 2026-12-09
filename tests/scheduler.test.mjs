@@ -201,6 +201,74 @@ test("panel: opened during the poll's run that fails, maybe before it read the v
   started().play(["+1m tick", "check if-due", "opened", "-", `exit ${s.noStartExit}`, "local"])
 })
 
+test("panel: the request waits while the failed run's file still says checking, and runs once it says otherwise", () => {
+  const w = started().play(["+1m tick", "check if-due", "opened", "-", "said due", "-"])
+  const runStart = w.now - 2000
+  // The run's own writes while it checks keep the last inventoryAt.
+  w.play([{ type: "status", status: status({ checking: true, startedMs: runStart }) }, "-", "exit 1", "-",
+    { type: "status", status: status({ startedMs: runStart, inventoryMs: runStart, runError: "exit 1" }) }, "local"])
+})
+
+test("panel: opened during the poll's run that leaves on another bar's check: after it, unless that one read later", () => {
+  // The other bar's check started before the panel opened: it may have
+  // read the versions before; a local refresh follows it.
+  let w = started().play(["+1m tick", "check if-due", "opened", "-"])
+  const opened = w.now
+  w.play([{ type: "status", status: status({ checking: true, startedMs: opened - 3000 }) }, "-", "exit 75", "-",
+    { type: "status", status: status({ startedMs: opened - 3000, inventoryMs: opened - 3000 }) }, "local"])
+  // It started after: it read them later, and answers the request.
+  w = started().play(["+1m tick", "check if-due", "opened", "-"])
+  const after = w.now + 2000
+  w.play([{ type: "status", status: status({ checking: true, startedMs: after }) }, "-", "exit 75", "-",
+    { type: "status", status: status({ startedMs: after, inventoryMs: after }) }, "-", "+5m localTick", "local"])
+})
+
+// A pseudo-random generator, seeded, so that a failure plays again.
+function random(seed) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+test("random scripts: a local refresh asked for runs once nothing stands in its way, or is answered by a later read", () => {
+  const steps = ["tick", "localTick", "refresh", "ipc", "opened", "said due", "said started", "exit 0", "exit 1",
+    "exit 75", "exit 76", `exit ${s.noStartExit}`, "local exit 0", "local exit 80", "local exit 75", "local exit 82",
+    "cli off", "cli on", "status", "status old", "status none", "+5m localTick", "+2m tick"]
+  for (let n = 0; n < 300; n++) {
+    const next = random(n + 1)
+    const w = started()
+    const script = []
+    for (let i = 0; i < 40; i++) {
+      let step = steps[Math.floor(next() * steps.length)]
+      // status.json as a run of some bar wrote it: in progress or done,
+      // started and its versions read a little before or after now.
+      if (step === "status" && next() < 0.7) {
+        const at = w.now + Math.round((next() - 0.5) * 20) * 1000
+        step = { type: "status", status: status({ checking: next() < 0.5, startedMs: at, inventoryMs: at }) }
+      }
+      script.push(typeof step === "string" ? step : JSON.stringify(step.status))
+      const asked = w.state.localAskedMs
+      const r = w.step(step)
+      const st = w.state
+      const where = `script ${n + 1}: ${script.join(", ")}`
+      // Nothing stands in its way: it runs now.
+      assert.ok(!(st.localAskedMs && st.settingsReady && st.statusRead && !st.localRunning && st.check === "idle"
+        && !s.checking(st, w.now)), `a local refresh waits for nothing: ${where}`)
+      // A request ends only by running, by this shell's check completing,
+      // or by a read of the versions after it.
+      if (asked && !st.localAskedMs) {
+        const ran = r.start && r.start.process === "local"
+        const checked = step === "exit 0"
+        const read = typeof step === "object" && step.status && step.status.inventoryMs > asked
+        assert.ok(ran || checked || read, `a local refresh was dropped: ${where}`)
+      }
+    }
+  }
+})
+
 test("panel: opened with nothing running asks for the due check, then reads the installed versions when none was due", () => {
   started().play(["opened", "check if-due", "exit 76", "local", "local exit 0", "-"])
   started().play(["opened", "check if-due", "said due", "-", "exit 0", "-"])
@@ -430,7 +498,7 @@ test("never two of a process: every script's starts alternate with their exits",
       assert.ok(!running[r.start.process], `${step} started a second ${r.start.process}`)
       running[r.start.process] = true
     }
-    same([w.state.checkRunning, w.state.localRunning], [running.check, running.local])
+    same([w.state.check !== "idle", w.state.localRunning], [running.check, running.local])
   }
 })
 

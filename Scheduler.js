@@ -38,9 +38,10 @@
 // last settings event had them; whether status.json has been read
 // (statusRead) and what it last said of a run (fileChecking, fileStartedMs,
 // inventoryMs, outdated); whether the poll has ticked once (timerTicked);
-// this shell's check, if one runs (checkRunning and how it runs), the one
-// queued behind it (queued), and the local refresh (localRunning) with
-// what waits on either; and this shell's last check (lastCheckEndMs) and
+// this shell's check as one phase (check: idle, deciding, waiting,
+// checking), the one queued behind it (queued), the local refresh
+// (localRunning) and the one asked for (localAskedMs), which waits until
+// nothing stands in its way; and this shell's last check (lastCheckEndMs) and
 // why it failed (errorOutcome, errorExit, errorAfterMs), which Main.qml
 // words in the user's language (Model.checkErrorText).
 //
@@ -56,8 +57,9 @@
 //   monitor's bar, a terminal, the installer) is followed, not left on.
 // - A local refresh (bin/omabump-check --local) rereads the installed
 //   versions offline, when the panel opens and on the local timer. A check
-//   reads them too, so none runs beside one, and one asked for while the
-//   poll's run decides follows that run when it ran no check.
+//   reads them too, so none is asked for while one runs; one asked for
+//   otherwise runs once no check and no poll run stands in its way, unless
+//   a check completes or a read of the versions comes after it meanwhile.
 // - A change of Show CLI tools checks again, after this shell's own check;
 //   a file of an older schema gets one check at once.
 
@@ -212,22 +214,21 @@ function initial(config) {
     outdated: false, outdatedAsked: false,
     // The poll has ticked once, with the settings the bar handed over.
     timerTicked: false,
-    // This shell's check runs: asked for at checkAskedMs, for a Refresh
-    // (checkForRefresh), still waiting for another check to end
-    // (checkWaiting: waitScript has not said startedWord), or the poll's
-    // or the panel's run that has not said dueWord (checkIfDue).
-    checkRunning: false, checkForRefresh: false, checkWaiting: false, checkIfDue: false, checkAskedMs: 0,
-    // One more check runs after it, for a Refresh (queuedForRefresh) or for
-    // Show CLI tools alone.
-    queued: false, queuedForRefresh: false,
-    // The local refresh runs, and one more is asked for after it
-    // (localPending).
-    localRunning: false, localPending: false,
-    // While the poll's or the panel's run decides: a local refresh to run
-    // after it when it read no installed versions (localAfterDue), and the
-    // check a local refresh asked for, to run after it when none was due
-    // (checkAfterDue).
-    localAfterDue: false, checkAfterDue: false,
+    // This shell's check: "idle"; "deciding", the poll's or the panel's
+    // run before it says dueWord (it may find none due); "waiting", a run
+    // whose waitScript has not said startedWord (another check holds the
+    // lock); "checking", a check under way. Asked for at checkAskedMs, for
+    // a Refresh or not (checkForRefresh).
+    check: "idle", checkForRefresh: false, checkAskedMs: 0,
+    // One more check to run after it: "refresh" for a Refresh, "other" for
+    // Show CLI tools or a local refresh alone, "" for none.
+    queued: "",
+    // The check a local refresh asked for while the run was deciding: it
+    // runs after that run only when none was due.
+    checkAfterDue: false,
+    // The local refresh runs, and when one was asked for that has not run
+    // yet (localAskedMs, 0 for none).
+    localRunning: false, localAskedMs: 0,
     // When this shell's last check ended, not counting a run that never
     // took the lock; IPC refresh is throttled on it.
     lastCheckEndMs: 0,
@@ -240,10 +241,10 @@ function initial(config) {
 }
 
 // Whether a check runs, as the panel shows it: this shell's, once it is
-// one (not the poll's run before it says dueWord), or one status.json
-// marks as in progress, unless that mark is older than staleMs.
+// one (not while it decides), or one status.json marks as in progress,
+// unless that mark is older than staleMs.
 function checking(state, nowMs) {
-  return state.checkRunning && !state.checkIfDue
+  return state.check === "waiting" || state.check === "checking"
     || state.fileChecking && nowMs - state.fileStartedMs < staleMs
 }
 
@@ -259,7 +260,7 @@ function schedule(state, event) {
     // The poll runs only once the settings and status.json are in.
     if (!s.settingsReady || !s.statusRead) break
     s.timerTicked = true
-    if (!s.checkRunning) runDue(s, out, now)
+    if (s.check === "idle") runDue(s, out, now)
     break
   case "localTick":
     // Unless another bar's local refresh or a check read the versions
@@ -270,9 +271,8 @@ function schedule(state, event) {
   case "ipcRefresh": onIpcRefresh(s, out, now); break
   case "panelOpened": onPanelOpened(s, out, now); break
   case "checkSaid":
-    if (!s.checkRunning) break
-    if (event.line === startedWord) s.checkWaiting = false
-    else if (event.line === dueWord) s.checkIfDue = false
+    if (s.check === "waiting" && event.line === startedWord || s.check === "deciding" && event.line === dueWord)
+      s.check = "checking"
     break
   case "checkExited": onCheckExited(s, out, now, event.code); break
   case "localExited": onLocalExited(s, out, now, event.code); break
@@ -302,8 +302,8 @@ function onSettings(s, out, now, e) {
   s.intervalSec = Number(e.intervalSec)
   if (s.settingsReady && !wasReady) checkOutdated(s, out, now)
   if (cliWas !== null && s.showCli !== cliWas && s.settingsReady && s.timerTicked) {
-    if (s.checkRunning) s.queued = true
-    else startCheck(s, out, now, true, false, false)
+    if (s.check !== "idle") queue(s, "other")
+    else startCheck(s, out, now, "waiting", false)
   }
 }
 
@@ -320,9 +320,13 @@ function onStatus(s, out, now, status) {
   // run in that same second does not count.
   if (s.errorOutcome !== "" && !status.checking && status.runError === "" && s.fileStartedMs > s.errorAfterMs)
     s.errorOutcome = ""
+  // The installed versions were read after the local refresh was asked
+  // for (inventoryAt has whole seconds too): that one is answered.
+  if (s.localAskedMs && s.inventoryMs > s.localAskedMs) s.localAskedMs = 0
   s.outdated = !status.current && status.older === true
   if (status.current) s.outdatedAsked = false
   checkOutdated(s, out, now)
+  runLocal(s, out, now)
 }
 
 // A status.json of an older schemaVersion (the release before this one
@@ -338,9 +342,9 @@ function onStatus(s, out, now, status) {
 // schemaVersion (a checker newer than this panel, until the shell
 // restarts) gets none: the check would write the same.
 function checkOutdated(s, out, now) {
-  if (!s.outdated || s.outdatedAsked || !s.settingsReady || s.checkRunning) return
+  if (!s.outdated || s.outdatedAsked || !s.settingsReady || s.check !== "idle") return
   s.outdatedAsked = true
-  startCheck(s, out, now, false, false, false)
+  startCheck(s, out, now, "checking", false)
 }
 
 // Refresh (click, r, IPC) always gets a check that starts after it. While
@@ -352,14 +356,8 @@ function checkOutdated(s, out, now) {
 // at once on the lock. With the lock free it runs at once.
 function refresh(s, out, now) {
   if (!s.settingsReady) return
-  if (s.checkRunning) {
-    if (!s.checkWaiting) {
-      s.queued = true
-      s.queuedForRefresh = true
-    }
-    return
-  }
-  startCheck(s, out, now, true, true, false)
+  if (s.check === "idle") startCheck(s, out, now, "waiting", true)
+  else if (s.check !== "waiting") queue(s, "refresh")
 }
 
 // Anything on the session bus can call IPC refresh, so it may not keep
@@ -373,8 +371,8 @@ function refresh(s, out, now) {
 // when one runs.
 function onIpcRefresh(s, out, now) {
   out.answer = "ok"
-  if (s.queued || s.checkRunning && s.checkWaiting) return
-  if (s.checkRunning && s.checkForRefresh
+  if (s.queued !== "" || s.check === "waiting") return
+  if (s.check !== "idle" && s.checkForRefresh
       || !checking(s, now) && now - s.lastCheckEndMs < ipcThrottleMs) {
     out.answer = "throttled"
     return
@@ -383,26 +381,23 @@ function onIpcRefresh(s, out, now) {
 }
 
 // The panel opened: it shows what is installed now, by the poll's check
-// when one is due, else by a local refresh after it (localAfterDue).
-// Nothing while a check runs, which reads the installed versions too.
+// when one is due, else by a local refresh after it. Nothing while a
+// check runs, which reads the installed versions too.
 function onPanelOpened(s, out, now) {
   if (!s.settingsReady || !s.statusRead) return
   if (checking(s, now)) return
-  if (!s.checkRunning) runDue(s, out, now)
-  s.localAfterDue = true
+  if (s.check === "idle") runDue(s, out, now)
+  localRefresh(s, out, now)
 }
 
 // The checker replaces status.json with a rename, which a watch on the old
 // inode can miss: Main.qml reads it back after every run.
 function onCheckExited(s, out, now, code) {
-  if (!s.checkRunning) return
-  var outcome = checkOutcome(code, s.checkWaiting)
-  var local = s.localAfterDue, check = s.checkAfterDue
-  s.checkRunning = false
+  if (s.check === "idle") return
+  var outcome = checkOutcome(code, s.check === "waiting")
+  var check = s.checkAfterDue
+  s.check = "idle"
   s.checkForRefresh = false
-  s.checkWaiting = false
-  s.checkIfDue = false
-  s.localAfterDue = false
   s.checkAfterDue = false
   if (outcome === "notRun") {
     // Nothing ran: this shell's last check and when it ended stand, and
@@ -425,9 +420,13 @@ function onCheckExited(s, out, now, code) {
   // on stderr are for a terminal; here they are no news (with two bars,
   // one copy leaves on every tick), so they stay out of the shell's log.
   out.log = outcome !== "left" && outcome !== "notDue"
+  // A check that completed read the installed versions after any local
+  // refresh asked for while it ran: none is asked for while a check runs,
+  // only while the run decides, before it reads them.
+  if (outcome === "ok") s.localAskedMs = 0
   // The check a local refresh asked for while this run decided, when it
   // found none due.
-  if (check && outcome === "notDue") s.queued = true
+  if (check && outcome === "notDue") queue(s, "other")
   // The queued run waits for the lock unless this check completed: that
   // one's checker took the lock with none held (it never waits) and kept it
   // until it ended, which was after the request that queued the run, so a
@@ -435,11 +434,8 @@ function onCheckExited(s, out, now, code) {
   // run then leaves on it instead of running a second check after it.
   // After any other end, a check from before the request may hold the
   // lock (one that failed may have failed before it took it).
-  if (s.queued) startCheck(s, out, now, outcome !== "ok", s.queuedForRefresh, false)
-  // The local refresh asked for meanwhile, unless this run completed a
-  // check, which read the versions: none was due, it left on another bar's
-  // run, or it failed, maybe before it read them.
-  if (local && outcome !== "ok") localRefresh(s, out, now)
+  if (s.queued !== "") startCheck(s, out, now, outcome === "ok" ? "checking" : "waiting", s.queued === "refresh")
+  runLocal(s, out, now)
 }
 
 // A failure is only logged: a refresh that left on the lock, or found
@@ -456,14 +452,11 @@ function onLocalExited(s, out, now, code) {
   var outcome = localOutcome(code)
   s.localRunning = false
   out.log = outcome === "failed"
-  if (outcome === "full" && !(s.checkRunning && !s.checkIfDue)) {
-    if (s.checkRunning) s.checkAfterDue = true
-    else startCheck(s, out, now, false, false, false)
+  if (outcome === "full") {
+    if (s.check === "idle") startCheck(s, out, now, "checking", false)
+    else if (s.check === "deciding") s.checkAfterDue = true
   }
-  if (s.localPending) {
-    s.localPending = false
-    localRefresh(s, out, now)
-  }
+  runLocal(s, out, now)
 }
 
 // --- the transitions ----------------------------------------------------------------
@@ -473,28 +466,32 @@ function onLocalExited(s, out, now, code) {
 // times, which every bar shares, and exits notDueExit otherwise. A check
 // holding the lock is the one that was due, and this one leaves on it.
 function runDue(s, out, now) {
-  startCheck(s, out, now, false, false, true)
+  startCheck(s, out, now, "deciding", false)
 }
 
-// wait: wait for a check that holds the lock now (waitScript) instead of
-// leaving at once on it, as the poll's run does. forRefresh: a Refresh's,
-// with or without the wait. The checker itself never waits for a check (no
-// --wait): one that finds the lock taken after waitScript's wait lost it
-// to a check that started after the request (or to another bar's
-// waitScript, whose check starts next), and leaves the answer to that one
-// (checkOutcome's "left"). A local refresh holding the lock is no check:
-// the checker waits for it to end. ifDue: the poll's or the panel's
-// (runDue), which the checker runs only when it is due.
-function startCheck(s, out, now, wait, forRefresh, ifDue) {
-  s.queued = false
-  s.queuedForRefresh = false
-  s.checkRunning = true
+// A run of this shell's check, in its first phase: "waiting" waits for a
+// check that holds the lock now (waitScript) instead of leaving at once on
+// it, as the poll's run does; "deciding" is the poll's or the panel's
+// (runDue), which the checker runs only when one is due; "checking" neither.
+// forRefresh: a Refresh's, with or without the wait. The checker itself
+// never waits for a check (no --wait): one that finds the lock taken after
+// waitScript's wait lost it to a check that started after the request (or
+// to another bar's waitScript, whose check starts next), and leaves the
+// answer to that one (checkOutcome's "left"). A local refresh holding the
+// lock is no check: the checker waits for it to end.
+function startCheck(s, out, now, phase, forRefresh) {
+  s.queued = ""
+  s.check = phase
   s.checkForRefresh = forRefresh
-  s.checkWaiting = wait
-  s.checkIfDue = ifDue
   s.checkAskedMs = now
   out.start = { process: "check", command: checkCommand(s.checkScript, s.lockPath,
-    { wait: wait, ifDue: ifDue, intervalSec: s.intervalSec, notify: s.notify, showCli: s.showCli }) }
+    { wait: phase === "waiting", ifDue: phase === "deciding", intervalSec: s.intervalSec, notify: s.notify,
+      showCli: s.showCli }) }
+}
+
+// One more check after the running one; a Refresh's stays a Refresh's.
+function queue(s, kind) {
+  if (s.queued !== "refresh") s.queued = kind
 }
 
 // A local refresh reads the installed versions again, from pacman and
@@ -505,21 +502,28 @@ function startCheck(s, out, now, wait, forRefresh, ifDue) {
 // it, and leaves at once when the lock is taken (lockBusyExit). It never
 // moves checkedAt or startedAt, so the poll's check stays due as it was,
 // and it is none of this shell's checks: the error, lastCheckEndMs and
-// Refresh do not see it. A request while one runs gets one more after it.
+// Refresh do not see it.
+//
+// A request while a check runs is none: the check reads the installed
+// versions too. Otherwise it stands (localAskedMs) until it runs, or until
+// the versions are read after it: by this shell's check that completes, or
+// by any run whose inventoryAt comes later (onStatus). A request while one
+// runs gets one more after it.
 function localRefresh(s, out, now) {
   if (!s.settingsReady || !s.statusRead) return
-  if (s.localRunning) {
-    s.localPending = true
-    return
-  }
-  // A check reads the installed versions too.
-  if (checking(s, now)) return
-  // This shell's poll run holds the lock or is about to: the refresh
-  // follows it, unless it ran a check.
-  if (s.checkRunning) {
-    s.localAfterDue = true
-    return
-  }
+  if (!s.localRunning && checking(s, now)) return
+  if (!s.localAskedMs) s.localAskedMs = now
+  runLocal(s, out, now)
+}
+
+// The local refresh asked for, once nothing is in its way: none runs, no
+// check runs (as status.json last said), and this shell's poll run, which
+// holds the lock or is about to, has ended (it may run a check, which
+// answers the request).
+function runLocal(s, out, now) {
+  if (!s.localAskedMs || !s.settingsReady || !s.statusRead || s.localRunning
+      || s.check !== "idle" || checking(s, now)) return
+  s.localAskedMs = 0
   s.localRunning = true
   out.start = { process: "local", command: localCommand(s.checkScript, s.showCli) }
 }

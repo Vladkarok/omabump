@@ -193,7 +193,7 @@ Item {
       statusFile.reload()
     }
     // A run that could not start (Quickshell logs why) reports no exit.
-    onRunningChanged: if (!running && root.sched.checkRunning) root.send("checkExited", { code: Scheduler.noStartExit })
+    onRunningChanged: if (!running && root.sched.check !== "idle") root.send("checkExited", { code: Scheduler.noStartExit })
 
     // waitScript's word that the wait is over, and the checker's that a
     // check is due (--if-due).
