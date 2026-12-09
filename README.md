@@ -281,7 +281,7 @@ Packages Omabump installed stay installed; pacman manages them like any other. B
 
 ## Internals
 
-[docs/internals.md](docs/internals.md) has the rest: how checks and the local refresh are scheduled, exit codes, status.json, how CLI tools are found, each route in detail (Update, Build now, Switch), the pinned omarchy-pkgs snapshot and how it moves when it stops building, the security model, the hosts and GitHub API calls Omabump makes, every apps.json field, and how to run the tests.
+[docs/internals.md](docs/internals.md) has the rest: how checks and the local refresh are scheduled, exit codes, status.json, how CLI tools are found, each route in detail (Update, Build now, Switch), the pinned omarchy-pkgs snapshot and how it moves when it stops building, the security model, the hosts and GitHub API calls Omabump makes, every apps.json field, and how to run the tests. [GLOSSARY.md](GLOSSARY.md) defines the domain's words, and [docs/adr/](docs/adr/) records the settled design decisions.
 
 ## Tested on
 

@@ -2,6 +2,8 @@
 
 How Omabump works inside: when it checks, what it reads, and what Update and Build now run. Installing and using it is in the [README](../README.md).
 
+The words this page uses for the domain are defined in [GLOSSARY.md](../GLOSSARY.md), and the settled design decisions, with the reasons for them, are in [adr/](adr/).
+
 ## Contents
 
 - [Checks and the local refresh](#checks-and-the-local-refresh)
