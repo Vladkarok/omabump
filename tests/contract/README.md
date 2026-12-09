@@ -102,7 +102,7 @@ Every key is optional.
 | `paths` | keys that override the runner's `paths.json`; `pathsJson`: the file's raw text, or `null` for none |
 | `absent` | stubs or host tools left out of `PATH` (`["sudo"]`) |
 | `arch`, `pacmanU`, `makepkgOwner`, `sudo: {"n": "fail", "install": "fail"}` | the architecture `makepkg` builds for; pacman's answer (`yes`, `no`, `hookfail`); the owner makepkg packs with; sudo `-n` or `install` failing |
-| `sudo: {"tamper": true, "meanwhile": ["name version"]}` | sudo's `install` adds a byte to the staged copy once written; adds those lines to what pacman has installed, as another pacman would while sudo asked |
+| `sudo: {"tamper": true, "meanwhile": ["name version"]}` | sudo's `install` adds a byte to the staged copy once written; puts those lines in what pacman has installed, in place of the same names', as another pacman would while sudo asked |
 | `pacmanKeep` | pacman `-U` leaves installed the packages the new one conflicts with |
 | `qpStaged` | what `pacman -Qp` prints for a staged copy (a path under `$STAGING`), or `"fail"` |
 | `gpgGoodOutsideStaging` | every file outside `$STAGING` verifies as signed, as a file swapped for the signed one while it was checked would; the staged copy is still checked against its signature |
