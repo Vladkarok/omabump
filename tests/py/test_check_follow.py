@@ -273,6 +273,22 @@ class Followers(Scratch):
         os.close(holder)
         self.assertEqual([rc for rc, _, _ in self.ends([run])], [0])
 
+    def test_a_check_that_stops_early_answers_no_one(self):
+        # status.json cannot be written: the check fails after it recorded
+        # itself running, and takes the record with it, so that a run whose
+        # wait ran out does not count it.
+        os.makedirs(self.path(STATE, "status.json"))
+        p = subprocess.run([CHECK, "--no-notify"], env=self.env, stdin=subprocess.DEVNULL, capture_output=True,
+                           timeout=60)
+        self.assertNotEqual(p.returncode, 0, p.stderr)
+        self.assertFalse(os.path.exists(self.path(STATE, "check-run")), p.stderr)
+        # Each run that waited behind it runs a check of its own.
+        holder = self.hold()
+        runs = [self.follower(), self.follower()]
+        self.waiting(2)
+        os.close(holder)
+        self.assertEqual([stdout for _, stdout, _ in self.ends(runs)], ["started\n", "started\n"])
+
 
 if __name__ == "__main__":
     sys.exit("run through tests/py/run")

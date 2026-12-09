@@ -41,8 +41,9 @@ to and writes status.json for the bar panel. Installs nothing.
   --wait       wait up to 11 min for a check that holds the lock, then check
   --follow     the panel's Refresh: wait up to 11 min for a check that holds
                the lock; exit 77 when a check that started after this run
-               was asked for has completed (or, past the wait, still runs),
-               else say "started" and check, the 10 min deadline from then
+               was asked for, with the CLI tools if this run would read
+               them, has completed (or, past the wait, still runs), else
+               say "started" and check, the 10 min deadline from then
   --if-due     check only when one is due, SEC after the last one started
                (says "due" first); else exit 76
   --local      reread the installed versions offline (exit 80: a check is
@@ -386,6 +387,11 @@ class Checker:
         self.asked = Moment.now()
         self.tmp = None
         self.status_done = False
+        # When this run took the check's lock, and whether its check-run
+        # record says running (recorded) or completed (run_done).
+        self.began = None
+        self.recorded = False
+        self.run_done = False
         self.rows = []
 
     # --- whether a check is due ----------------------------------------------
@@ -423,6 +429,9 @@ class Checker:
         if o.follow:
             self.follow()
         self.locks.take(o)
+        # Before the settings are read: a --follow run asked for after this
+        # is one this check did not read them for (answers).
+        self.began = Moment.now()
         self.settings = load_quiet(env.shell_json, err)
         s = self.settings
         self.notify = o.notify if o.notify is not None else s.notify is not False
@@ -451,9 +460,11 @@ class Checker:
         check), and hands that check the lock it holds (LOCK_FD_ENV): no
         other run can take the lock in between, so every run that waited
         with it finds this check done and leaves the answer to it, however
-        late it wakes. A wait that runs out exits ANSWERED_EXIT too when the
-        record's check answers it, running or completed (a check that then
-        fails says so in status.json, as any other's does), else 75."""
+        late it wakes. A check that stops before it completes removes the
+        record (main), so a run that waited with it runs a check of its
+        own. A wait that runs out exits ANSWERED_EXIT too when the record's
+        check answers it, running or completed (a check that then fails
+        says so in status.json, as any other's does), else 75."""
         o = self.o
         waited = self.locks.follow()
         # The setting as it is now, after the wait (the check this run
@@ -474,6 +485,11 @@ class Checker:
             self.locks.close()
             err("omabump-check: a check that started after this one was asked for has completed; no check ran")
             raise Exit(ANSWERED_EXIT)
+        if shutil.which("timeout") is None:
+            # Before "started": the panel counts a started check as one
+            # that ran.
+            err("omabump-check: timeout: command not found")
+            raise Exit(1)
         sys.stdout.write("started\n")
         sys.stdout.flush()
         fd = self.locks.check_fd
@@ -500,8 +516,8 @@ class Checker:
         self.mise_note = ""
         self.started = state.now_iso(now_s)
         # Under the lock, so a --follow run that waits reads it (follow).
-        self.began = Moment.now()
         write_run(env.run_file, Run(self.began, self.with_cli, False))
+        self.recorded = True
         self.rows = []
         self.order = []
         self.tmp = state.mkdtemp(env.state_dir, ".run.")
@@ -534,6 +550,7 @@ class Checker:
         self.write_status(state.DONE)
         self.status_done = True
         write_run(env.run_file, Run(self.began, self.with_cli, True))
+        self.run_done = True
 
     # --- status.json ----------------------------------------------------------
 
@@ -662,6 +679,13 @@ def main(argv):
             try:
                 c.write_status(state.STOPPED, f"The check stopped early (exit {rc})")
             except Exception:
+                pass
+        if c.recorded and not c.run_done:
+            # Under the lock still: a check that did not complete answers
+            # no --follow run, not even one whose wait runs out.
+            try:
+                os.unlink(env.run_file)
+            except OSError:
                 pass
     finally:
         c.cleanup()
