@@ -1,0 +1,60 @@
+{
+  "about": "an earlier run's download of the same file name whose sha512 is not the feed's (the vendor published the file again): removed and downloaded anew, then installed, as the repo route does",
+  "run": {"cmd": "install", "args": ["ct-vendor"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-vendor",
+        "label": "CT Vendor",
+        "source": "vendor-pkg",
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/ct-vendor/latest.yml"},
+        "vendorPkg": "https://vendor.example/ct-vendor/ct-vendor-{version}-1-x86_64.pkg.tar",
+        "checksum": "feed"
+      }
+    ],
+    "installed": {"ct-vendor": "1.0.0-1"},
+    "packages": {
+      "ct-vendor-2": {
+        "pkginfo": {"pkgname": "ct-vendor", "pkgver": "2.0.0-1"},
+        "install": "post_install() { echo hello; }\n"
+      },
+      "ct-vendor-first": {
+        "pkginfo": {"pkgname": "ct-vendor", "pkgver": "2.0.0-1"},
+        "files": {"x": "first build\n"}
+      }
+    },
+    "http": {
+      "https://vendor.example/ct-vendor/latest.yml": {
+        "latestYml": {
+          "package": "ct-vendor-2",
+          "version": "2.0.0",
+          "url": "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar"
+        }
+      },
+      "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar": {
+        "package": "ct-vendor-2"
+      }
+    },
+    "files": {
+      "$CACHE/packages/ct-vendor-2.0.0-1-x86_64.pkg.tar": {"package": "ct-vendor-first"}
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {"notContains": "Using the download from an earlier run"},
+      {"contains": "sha512 matches.\n"},
+      {"lastLine": "Restart CT Vendor to use 2.0.0-1."}
+    ],
+    "stderr": [{"notContains": "sha512 of the download is"}],
+    "calls": [
+      {"filter": "^curl .*ct-vendor-2\\.0\\.0-1-x86_64\\.pkg\\.tar$", "count": 1},
+      {"filter": "^sudo pacman ", "equals": ["sudo pacman -U -- $STAGING/run.<RUN>/ct-vendor-2.0.0-1-x86_64.pkg.tar"]}
+    ],
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-vendor 2.0.0-1"]},
+      {"path": "$CACHE/packages/ct-vendor-2.0.0-1-x86_64.pkg.tar", "exists": false}
+    ]
+  }
+}

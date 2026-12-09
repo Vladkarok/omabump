@@ -391,6 +391,9 @@ class Mise:
         else:
             self.error = f"mise outdated failed: {err_line(r.etext)}"
         self.note_fetch_failures(r.etext)
+        if self.error:
+            # Every row says that error: --bump's answer would go unread.
+            return
         r = self.run("outdated", "--bump", "--json", "--", *self.query)
         t = outdated_table(r.text) if r.rc == 0 else None
         if t is not None:

@@ -12,6 +12,8 @@ from .text import app_id_ok, ref_ok, skip_version_ok
 QUIET_MAX = 200
 SHELL_MAX = 1048576
 _HEX40 = re.compile(r"[0-9a-f]{40}")
+# The shell bar's sections, in the order they run along it, and tray.
+BAR_SECTIONS = ("left", "centerBegin", "center", "centerEnd", "right", "tray")
 
 
 def _flag(v):
@@ -39,14 +41,17 @@ class Settings:
 
 
 def _entry(doc):
-    """The widget's entry in shell.json: on the bar's layout, or in the
-    plugins list; {} when it has none."""
+    """The widget's entry in shell.json: in a section of the bar's layout,
+    the shell's own in the order they run along the bar (BarModel.js
+    sections), then any other a later shell adds; or in the plugins list;
+    {} when it has none."""
     found = []
     bar = doc.get("bar")
     layout = bar.get("layout") if isinstance(bar, dict) else None
     if isinstance(layout, dict):
-        for side in ("left", "center", "right"):
-            v = layout.get(side)
+        keys = [k for k in BAR_SECTIONS if k in layout] + [k for k in layout if k not in BAR_SECTIONS]
+        for k in keys:
+            v = layout[k]
             if isinstance(v, list):
                 found.extend(v)
     plugins = doc.get("plugins")

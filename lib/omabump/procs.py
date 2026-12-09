@@ -274,6 +274,13 @@ def _collect(proc, group, timeout, kill_after, stdin, limit):
                     _signal(proc, group, signal.SIGTERM)
                     drop_input()
                     sel.unregister(key.fileobj)
+                    # Closed, not just left unread: a command that goes on
+                    # printing gets EPIPE, as under `head -c`, instead of
+                    # blocking on a full pipe.
+                    try:
+                        key.fileobj.close()
+                    except OSError:
+                        pass
                     continue
             key.data.append(chunk)
     sel.close()

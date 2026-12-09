@@ -4,6 +4,7 @@ allows https only, so its lazy fetch from a file:// origin fails, as it
 does offline), never a missing file, and once the blob is fetched the
 same reads succeed."""
 
+import fcntl
 import os
 import shutil
 import subprocess
@@ -69,6 +70,13 @@ class BloblessClone(unittest.TestCase):
         for path in ("pkgbuilds/foo/.omarchy/package.json", "pkgbuilds/foo/PKGBUILD"):
             tgit("-C", self.pkgs_dir, "cat-file", "-e", f"{self.rev}:{path}")
 
+    def as_the_real_clone(self):
+        """The clone with the blobs the reads need, its origin the real
+        one's, which a check's fetch keeps (nothing reaches it: the pinned
+        commit is here)."""
+        self.fetch_blobs()
+        tgit("-C", self.pkgs_dir, "remote", "set-url", "origin", pkgs.PKGS_URL)
+
     def test_the_tree_needs_no_blob(self):
         self.assertEqual(self.clone.has(self.rev, "foo", "PKGBUILD"), (0, ""))
         self.assertEqual(self.clone.has(self.rev, "foo", ".omarchy/upstream.sh"), (1, ""))
@@ -103,6 +111,54 @@ class BloblessClone(unittest.TestCase):
         self.assertEqual(self.clone.release_age(self.rev, "foo"), (86400, ""))
         rc, text, why = self.clone.file(self.rev, "foo", "PKGBUILD")
         self.assertEqual((rc, text.split("\n", 1)[0], why), (0, "pkgname=foo", ""))
+
+    def test_a_check_reads_the_recipes_under_the_clones_lock(self):
+        # Build now may fetch into the clone or make it anew once it holds
+        # the lock: every git command a check runs on it, the fetch and
+        # each recipe read after it, holds the lock, which is free between
+        # rows and after them.
+        self.as_the_real_clone()
+        recipes = pkgs.Recipes(self.clone.env, settings.Pins(base=self.rev), "", self._dir.name)
+        lock = self.clone.env.pkgs_lock
+        seen = []
+
+        def held():
+            fd = os.open(lock, os.O_WRONLY | os.O_CREAT, 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return False
+            except BlockingIOError:
+                return True
+            finally:
+                os.close(fd)
+        real_git = recipes.clone.git
+
+        def git(*args, **kw):
+            seen.append((args[0], held()))
+            return real_git(*args, **kw)
+        recipes.clone.git = git
+        now = 1_800_000_000
+        self.assertEqual(english(recipes.why_not("foo", "1.2.3", now)), english(pkgs.build_hold(
+            self.clone.env, "foo", "1.2.3", 86400, now, self._dir.name)))
+        self.assertFalse(held())
+        self.assertEqual(english(recipes.why_not("bar", "1", now)), "Repo recipe has no upstream watch yet")
+        self.assertFalse(held())
+        self.assertEqual(recipes.commit, self.rev)
+        self.assertIn("show", [a for a, _ in seen])
+        self.assertEqual([a for a, locked in seen if not locked], [])
+
+    def test_a_clone_another_run_locks_between_rows_is_busy(self):
+        self.as_the_real_clone()
+        recipes = pkgs.Recipes(self.clone.env, settings.Pins(base=self.rev), "", self._dir.name)
+        self.assertEqual(english(recipes.why_not("bar", "1", 1_800_000_000)), "Repo recipe has no upstream watch yet")
+        other = pkgs.Clone(self.clone.env, settings.Pins(base=self.rev))
+        self.assertTrue(other.take_lock())
+        self.addCleanup(other.drop_lock)
+        self.assertEqual(recipes.why_not("foo", "1.2.3", 1_800_000_000), [])
+        self.assertEqual(english(recipes.note_parts), english(pkgs.part("note.pkgsBusy")))
+        other.drop_lock()
+        # Busy for the rest of the check: Build now reads the recipe itself.
+        self.assertEqual(recipes.why_not("bar", "1", 1_800_000_000), [])
 
 
 if __name__ == "__main__":

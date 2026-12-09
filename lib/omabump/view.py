@@ -95,15 +95,17 @@ class _Row:
 
     def installed_text(self):
         """The installed version as the row shows it: no pkgrel, unless it
-        is the only difference; one that is no package's (a mise tool's,
-        Omabump's own) as it is; a self-updating copy's as it is, or
-        unknown."""
+        is the only difference from the newer version (1.0.0-1 → 1.0.0-2);
+        one that is no package's (a mise tool's, Omabump's own) as it is;
+        a self-updating copy's as it is, or unknown."""
         if self.itself:
             return self.installed if self.installed else part("row.versionUnknown")[0]
         if not self.route.packaged:
             return self.installed
-        short = re.sub(r"-[0-9.]+\Z", "", self.installed)
-        return self.installed if self.update and short == self.latest else short
+
+        def short(version):
+            return re.sub(r"-[0-9.]+\Z", "", version)
+        return self.installed if self.update and short(self.installed) == short(self.latest) else short(self.installed)
 
     def full_note(self):
         """The row's whole note: the switch clause, then the checker's."""

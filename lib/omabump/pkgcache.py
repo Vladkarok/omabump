@@ -56,6 +56,30 @@ def file_digest(algo, path):
             h.update(chunk)
 
 
+def digest_or_empty(algo, path):
+    """file_digest, "" when the file cannot be read (or is not there)."""
+    try:
+        return file_digest(algo, path)
+    except OSError:
+        return ""
+
+
+def cached_or_download(io, url, dest, algo, want):
+    """The package at url in dest, and its digest (by algo, "" when it
+    cannot be read): an earlier run's download when its digest is want,
+    else downloaded anew, a file of another digest (a package the vendor
+    published again, a file changed since) removed first. None when the
+    download failed. The caller checks the digest against want."""
+    got = digest_or_empty(algo, dest)
+    if got == want:
+        io.out(f"Using the download from an earlier run: {dest}")
+        return got
+    rm_f(dest)
+    if not download(url, dest):
+        return None
+    return digest_or_empty(algo, dest)
+
+
 def download(url, dest, max_time=1800, max_size="4G"):
     """curl into dest.part, then dest: HTTPS only, redirects included,
     bounded in time and size (a package's, unless told a signature's),

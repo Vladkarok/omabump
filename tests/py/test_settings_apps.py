@@ -35,6 +35,26 @@ class Quiet(Scratch):
         self.assertEqual((s.notify, s.show_cli, s.build_ahead), (False, True, None))
         self.assertEqual(self.lines, ['ignoring muted id "Bad Id"', 'ignoring skipped entry "d-app=bad version"'])
 
+    def test_entry_in_every_section_of_the_bar(self):
+        # The shell's bar has six sections (its BarModel.js `sections`); the
+        # widget keeps its settings in whichever one it was dragged to.
+        for section in ("left", "centerBegin", "center", "centerEnd", "right", "tray"):
+            path = self.put("shell.json", {"bar": {"layout": {
+                "left": ["omarchy.workspaces"], "right": [{"id": "omarchy.clock"}],
+                section: [{"id": "io.github.vladkarok.omabump", "mutedApps": ["a-app"], "notify": False}]}}})
+            s = settings.load_quiet(path, self.lines.append)
+            self.assertEqual((s.muted, s.notify), (["a-app"], False), section)
+
+    def test_the_bars_own_sections_first_in_their_order(self):
+        # Two entries of the widget: the one in the first section along the
+        # bar wins, whatever order the file lists them in, and a key that
+        # is no section of today's bar comes after them.
+        path = self.put("shell.json", {"bar": {"layout": {
+            "pool": [{"id": "io.github.vladkarok.omabump", "mutedApps": ["pool-app"]}],
+            "right": [{"id": "io.github.vladkarok.omabump", "mutedApps": ["right-app"]}],
+            "centerEnd": [{"id": "io.github.vladkarok.omabump", "mutedApps": ["end-app"]}]}}})
+        self.assertEqual(settings.load_quiet(path, self.lines.append).muted, ["end-app"])
+
     def test_not_json(self):
         path = self.put("shell.json", "{")
         s = settings.load_quiet(path, self.lines.append)

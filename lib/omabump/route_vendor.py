@@ -150,14 +150,9 @@ def _download_and_install(run, files, url, file, latest, algo, want):
     staged and installed; the full version installed. With --prepare it
     stops before sudo. files: the Leftovers block it downloads in."""
     pkg = run.pkg
-    if os.path.isfile(file):
-        run.io.out(f"Using the download from an earlier run: {file}")
-    elif not pkgcache.download(url, file):
+    got = pkgcache.cached_or_download(run.io, url, file, algo, want)
+    if got is None:
         run.io.die(f"could not download {url}")
-    try:
-        got = pkgcache.file_digest(algo, file)
-    except OSError:
-        got = ""
     if got != want:
         pkgcache.rm_f(file)
         files.done()

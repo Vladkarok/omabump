@@ -70,6 +70,17 @@ class Procs(unittest.TestCase):
         r = procs.run(["sh", "-c", "head -c 100000 /dev/zero"], limit=1000)
         self.assertNotEqual(r.rc, 0)
 
+    def test_limit_closes_the_pipe_on_a_command_that_ignores_term(self):
+        # Past its limit the command's stdout is closed, not just left
+        # unread: one that ignores TERM and goes on printing gets EPIPE
+        # (yes dies of SIGPIPE) at once, instead of blocking on a full
+        # pipe until the deadline kills it.
+        start = time.monotonic()
+        r = procs.run(["sh", "-c", "trap '' TERM; exec yes"], limit=1000, timeout=10, kill_after=1)
+        self.assertEqual((r.rc, r.timed_out), (141, False))
+        self.assertLess(time.monotonic() - start, 5)
+        self.assertGreater(len(r.out), 1000)
+
     def _with_sigpipe(self, body):
         # As the mains run: SIGPIPE at its default, which kills on EPIPE.
         lib = os.path.dirname(os.path.dirname(os.path.abspath(procs.__file__)))

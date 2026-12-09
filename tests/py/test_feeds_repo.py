@@ -4,7 +4,7 @@ the repo database, without the network (a fake Net)."""
 import unittest
 
 from omabump import feeds, repo
-from unit_helpers import make_app
+from unit_helpers import ServedNet, make_app
 
 
 class FakeNet:
@@ -50,6 +50,26 @@ class Feeds(unittest.TestCase):
         net = FakeNet({"https://v.example/latest.yml": "files:\r\nversion: 0.9.1\r\n"})
         app = {"pkg": "x", "feed": {"type": "latest-yml", "url": "https://v.example/latest.yml"}}
         self.assertEqual(feeds.feed_version(make_app(app), net), "0.9.1")
+
+    def test_aur_name_is_encoded_in_the_query(self):
+        # AUR names may hold + (libsigc++), which a query string reads as
+        # a blank.
+        net = ServedNet({"https://aur.archlinux.org/rpc/v5/info?arg%5B%5D=libsigc%2B%2B":
+                         '{"resultcount": 1, "results": [{"Name": "libsigc++", "Version": "3.6.0-2"}]}'})
+        app = {"pkg": "libsigc++", "feed": {"type": "aur-rpc"}}
+        self.assertEqual(feeds.feed_version(make_app(app), net), "3.6.0")
+
+    def test_github_release_repo_must_be_owner_slash_name(self):
+        # As the release notes link takes it: nothing else reaches a URL.
+        for given in ("../evil", "o/r/../../x", "o/r?x=1", "o", ".o/r", "o/r\nx"):
+            net = ServedNet(api_left="60 60")
+            app = {"pkg": "x", "feed": {"type": "github-release", "repo": given}}
+            with self.assertRaisesRegex(feeds.FeedError, "is not a GitHub owner/name"):
+                feeds.feed_version(make_app(app), net)
+            self.assertEqual(net.calls, [], given)
+        net = ServedNet({"https://github.com/o/r.js/releases/latest": "302 https://github.com/o/r.js/releases/tag/v1.2"})
+        app = {"pkg": "x", "feed": {"type": "github-release", "repo": "o/r.js"}}
+        self.assertEqual(feeds.feed_version(make_app(app), net), "1.2")
 
     def test_apt_index(self):
         index = "Package: x\nVersion: 1.0-1\n\nPackage: x\nVersion: 1:1.2~rc1-3\n\nPackage: y\nVersion: 9\n"
