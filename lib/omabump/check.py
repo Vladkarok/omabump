@@ -39,9 +39,9 @@ to and writes status.json for the bar panel. Installs nothing.
   (no mode)    check now; exit 75 when another check holds the lock
   --wait       wait up to 11 min for a check that holds the lock, then check
   --follow     the panel's Refresh: wait up to 11 min for a check that holds
-               the lock, say "started", then check unless another check took
-               the lock first (exit 75); the 10 min deadline starts after
-               the wait
+               the lock; exit 77 when a check that started after this run
+               was asked for has completed (or, past the wait, still runs),
+               else say "started" and check, the 10 min deadline from then
   --if-due     check only when one is due, SEC after the last one started
                (says "due" first); else exit 76
   --local      reread the installed versions offline (exit 80: a check is
@@ -50,6 +50,12 @@ to and writes status.json for the bar panel. Installs nothing.
   --no-cli     leave the CLI tools out
   --retry      count this check as the retry of a failed one"""
 NOT_DUE_EXIT = 76
+# What --follow exits with when a check that started after it was asked
+# for answers it (Scheduler.answeredExit): it ran nothing.
+ANSWERED_EXIT = 77
+# The check's lock a --follow run hands to the check it execs: the fd
+# number, which that check takes as its own lock (Locks.take).
+LOCK_FD_ENV = "OMABUMP_CHECK_LOCK_FD"
 # The deadline --follow puts its check under once its wait is over, as
 # the panel puts every other check under it (Scheduler.checkDeadlineSec
 # and killAfterSec): TERM, then KILL this much later.
@@ -110,7 +116,11 @@ def flock(fd, wait=0.0):
         return True
     if wait <= 0:
         return False
+    # An alarm the process set stays set: its handler and what is left of
+    # its time come back after the wait (at once, when that ran out in it).
     old = signal.signal(signal.SIGALRM, _give_up)
+    old_left, old_every = signal.getitimer(signal.ITIMER_REAL)
+    began = time.monotonic()
     try:
         try:
             _waiting = True
@@ -123,9 +133,55 @@ def flock(fd, wait=0.0):
         pass
     finally:
         signal.signal(signal.SIGALRM, old)
+        if old_left > 0:
+            signal.setitimer(signal.ITIMER_REAL, max(old_left - (time.monotonic() - began), 1e-6), old_every)
     # Taken, or the alarm came first (maybe just as it was taken): a lock
     # this fd holds is taken again at once.
     return _take(fd)
+
+
+def _handed_lock(path):
+    """The check's lock (path) a --follow run took and handed to this run
+    on exec (LOCK_FD_ENV), held again here, or None. The variable goes
+    either way, and the fd is not passed on to the commands the run starts:
+    none of them may hold the lock after the check."""
+    text = os.environ.pop(LOCK_FD_ENV, "")
+    if not re.fullmatch(r"[0-9]{1,6}", text):
+        return None
+    fd = int(text)
+    try:
+        st, want = os.fstat(fd), os.stat(path)
+    except OSError:
+        return None
+    if (st.st_dev, st.st_ino) != (want.st_dev, want.st_ino) or not _take(fd):
+        return None
+    os.set_inheritable(fd, False)
+    return fd
+
+
+def read_run(path):
+    """The check-run record, "<ns> running|done": (the start, in ns since
+    the epoch, of the last check that took the lock, whether it
+    completed), or None."""
+    try:
+        with open(path, "rb") as f:
+            fields = f.read(100).decode("ascii", "replace").split()
+    except OSError:
+        return None
+    if len(fields) == 2 and re.fullmatch(r"[0-9]{1,20}", fields[0]) and fields[1] in ("running", "done"):
+        return int(fields[0]), fields[1] == "done"
+    return None
+
+
+def write_run(path, began_ns, done):
+    """Records a check's start, then its completion, under the lock. Only
+    --follow reads it, and runs a check on any doubt, so a write that
+    fails is no failure."""
+    try:
+        with open(path, "w") as f:
+            f.write(f"{began_ns} {'done' if done else 'running'}\n")
+    except OSError:
+        pass
 
 
 def close(fd):
@@ -156,8 +212,15 @@ class Locks:
         --wait waits up to 11 min for the check's; --if-due keeps the local
         refresh's until it knows whether a check is due (drop_local); a
         plain check waits for the local refresh's only while another
-        check runs."""
-        self.check_fd = lock_open(os.path.join(self.state_dir, ".check.lock"))
+        check runs, and holds the check's at once when a --follow run
+        handed it over (_handed_lock)."""
+        path = os.path.join(self.state_dir, ".check.lock")
+        handed = _handed_lock(path)
+        if handed is not None and not (o.local or o.wait or o.if_due or o.follow):
+            self.check_fd = handed
+            return
+        close(handed)
+        self.check_fd = lock_open(path)
         if o.local:
             self._open_local()
             if not flock(self.local_fd) or not flock(self.check_fd):
@@ -185,15 +248,10 @@ class Locks:
             self.drop_local()
 
     def follow(self):
-        """--follow's wait, before its check: up to 11 min for a check
-        that holds the check's lock, which it then lets go at once; exits
-        75 when the lock stays held past that. Whatever takes the lock
-        after this wait started after the run was asked for."""
+        """--follow's wait: up to 11 min for a check that holds the check's
+        lock. Whether it holds the lock now; it keeps it (Checker.follow)."""
         self.check_fd = lock_open(os.path.join(self.state_dir, ".check.lock"))
-        if not flock(self.check_fd, 660):
-            err("omabump-check: the running check held the lock for over 11 min; no check ran")
-            raise Exit(75)
-        self.close()
+        return flock(self.check_fd, 660)
 
     def drop_local(self):
         close(self.local_fd)
@@ -304,6 +362,8 @@ class Checker:
         self.o = opts
         self.pins = pins
         self.locks = Locks(env.state_dir)
+        # When the run was asked for: --follow needs a check from after it.
+        self.asked_ns = time.time_ns()
         self.tmp = None
         self.status_done = False
         self.rows = []
@@ -355,24 +415,42 @@ class Checker:
         self.check(now_s)
 
     def follow(self):
-        """--follow: once no check holds the lock (Locks.follow), says
-        "started" on stdout and becomes the same check without it, under
-        the deadline (timeout, as the panel runs every other check). That
-        check takes the lock as a plain one does: when another check took
-        it first, it exits 75 and leaves the answer to that one. Every run
-        that waited for the same check wakes when it ends (flock), and the
-        few tens of ms the check takes to start let them, and a run that
-        started with this one (another monitor's bar), reach the lock
-        together: the first to take it checks for all."""
+        """--follow, the panel's Refresh: it needs a check that started
+        after it was asked for (self.asked_ns), and runs one only when no
+        such check has completed. It waits for the lock (Locks.follow);
+        then, holding it, it reads the check-run record (read_run): a check
+        that started after the request and completed answers it, and it
+        exits ANSWERED_EXIT. Else it says "started" on stdout and becomes
+        the same check without --follow, under the deadline (timeout, as
+        the panel runs every other check), and hands that check the lock it
+        holds (LOCK_FD_ENV): no other run can take the lock in between, so
+        every run that waited with it finds this check done and leaves the
+        answer to it, however late it wakes. A wait that runs out exits
+        ANSWERED_EXIT too when the check holding the lock started after the
+        request, else 75."""
         o = self.o
-        self.locks.follow()
+        if not self.locks.follow():
+            run = read_run(self.env.run_file)
+            self.locks.close()
+            if run is not None and run[0] >= self.asked_ns:
+                err("omabump-check: a check that started after this one was asked for is running; no check ran")
+                raise Exit(ANSWERED_EXIT)
+            err("omabump-check: the running check held the lock for over 11 min; no check ran")
+            raise Exit(75)
+        run = read_run(self.env.run_file)
+        if run is not None and run[0] >= self.asked_ns and run[1]:
+            self.locks.close()
+            err("omabump-check: a check that started after this one was asked for has completed; no check ran")
+            raise Exit(ANSWERED_EXIT)
         sys.stdout.write("started\n")
         sys.stdout.flush()
+        fd = self.locks.check_fd
+        os.set_inheritable(fd, True)
         try:
-            os.execvp("timeout", ["timeout", "-k", str(KILL_AFTER_SEC), str(CHECK_DEADLINE_SEC),
-                                  os.path.join(self.env.plugin_dir, "bin", "omabump-check")]
-                      + (["--no-notify"] if o.notify is False else [])
-                      + (["--no-cli"] if o.with_cli is False else []))
+            os.execvpe("timeout", ["timeout", "-k", str(KILL_AFTER_SEC), str(CHECK_DEADLINE_SEC),
+                                   os.path.join(self.env.plugin_dir, "bin", "omabump-check")]
+                       + (["--no-notify"] if o.notify is False else [])
+                       + (["--no-cli"] if o.with_cli is False else []), {**os.environ, LOCK_FD_ENV: str(fd)})
         except OSError as e:
             err(f"omabump-check: timeout: {e.strerror}")
             raise Exit(1)
@@ -389,6 +467,9 @@ class Checker:
         self.previous = previous
         self.mise_note = ""
         self.started = state.now_iso(now_s)
+        # Under the lock, so a --follow run that waits reads it (follow).
+        self.began_ns = time.time_ns()
+        write_run(env.run_file, self.began_ns, False)
         self.rows = []
         self.order = []
         self.tmp = state.mkdtemp(env.state_dir, ".run.")
@@ -420,6 +501,7 @@ class Checker:
             self.check_row(app)
         self.write_status(state.DONE)
         self.status_done = True
+        write_run(env.run_file, self.began_ns, True)
 
     # --- status.json ----------------------------------------------------------
 

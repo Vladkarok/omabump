@@ -109,8 +109,11 @@ function started() {
 // --- the checker's protocol ---------------------------------------------------------
 
 test("the checker's protocol: its exits, its words, and a deadline that ends a check before anyone stops waiting for it", () => {
-  same([s.lockBusyExit, s.notDueExit, s.noStartExit, s.localFullExit, s.localNoStatusExit, s.localRetryExit],
-    [75, 76, -1, 80, 81, 82])
+  same([s.lockBusyExit, s.notDueExit, s.answeredExit, s.noStartExit, s.localFullExit, s.localNoStatusExit,
+    s.localRetryExit], [75, 76, 77, -1, 80, 81, 82])
+  // --follow's answer, whether it said startedWord or not, is the check
+  // that started after the request: nothing ran, and that one answers.
+  same([s.checkOutcome(77, true), s.checkOutcome(77, false)], ["left", "left"])
   same([s.startedWord, s.dueWord, s.checkDeadlineSec, s.killAfterSec, s.lockWaitSec, s.localDeadlineSec],
     ["started", "due", 600, 10, 660, 120])
   same([s.pollSec, s.localIntervalSec, s.ipcThrottleMs, s.staleMs], [60, 300, 60000, 600000])
@@ -375,6 +378,22 @@ test("refresh: a wait that gave up (exit 75 before started) ran nothing, and say
   same(w.state.errorOutcome, "notRun")
   w.play([{ type: "status", status: status({ startedMs: asked + 1000 }) }, "-"])
   same(w.state.errorOutcome, "")
+})
+
+test("refresh: answered by a check that started after it (exit 77) ran nothing: no error, no log, the last check stands", () => {
+  const w = started().play(["refresh", "check wait"])
+  const before = [w.state.lastCheckEndMs, w.state.errorOutcome]
+  const out = w.step("+2m exit 77")
+  same([out.log, w.state.check, w.state.lastCheckEndMs, w.state.errorOutcome], [false, "idle", ...before])
+  // A Refresh pressed while it waited runs after it, and waits in turn:
+  // the check that answered the first may have started before it. So does
+  // an IPC refresh. One the run's own check answers (it said started after
+  // the press) runs nothing more, and neither does one after a wait that
+  // gave up.
+  started().play(["refresh", "check wait", "refresh", "-", "exit 77", "check wait", "said started", "-", "exit 0", "-"])
+  started().play(["refresh", "check wait", "ipc", "ok", "exit 77", "check wait"])
+  started().play(["refresh", "check wait", "refresh", "-", "said started", "-", "exit 77", "-"])
+  started().play(["refresh", "check wait", "refresh", "-", "+11m exit 75", "-"])
 })
 
 test("errors: a failed check says so until a check completes; a run that left on the lock or found none due keeps it", () => {

@@ -178,6 +178,9 @@ PACMAN
   same "--follow puts its check under Scheduler.checkCommand's deadline" "$check_deadline $kill_after" \
     "$(sed -n 's/^CHECK_DEADLINE_SEC = \([0-9]*\)$/\1/p; s/^KILL_AFTER_SEC = \([0-9]*\)$/\1/p' \
       "$root/lib/omabump/check.py" | paste -sd' ')"
+  answered_exit=$(sed -n 's/^ANSWERED_EXIT = \([0-9]*\)$/\1/p' "$root/lib/omabump/check.py")
+  same "--follow answered by a later check exits Scheduler.answeredExit, read as one that left" \
+    "$(sched_value answeredExit)|left" "$answered_exit|$(outcome checkOutcome "$answered_exit" true)"
   same "Scheduler.dueSlackSec is the checker's DUE_SLACK_SEC: a local refresh is due when a check would be" \
     "$(sed -n 's/^DUE_SLACK_SEC = \([0-9]*\)$/\1/p' "$root/lib/omabump/state.py")" "$(sched_value dueSlackSec)"
   check "and a check under Scheduler.checkCommand's deadline ends before that wait gives up" \

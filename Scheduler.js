@@ -80,6 +80,12 @@ var lockBusyExit = 75
 // (NOT_DUE_EXIT in lib/omabump/check.py): it ran nothing and wrote nothing.
 var notDueExit = 76
 
+// What bin/omabump-check --follow exits with when a check that started
+// after it was asked for answers it (ANSWERED_EXIT in lib/omabump/check.py):
+// one that completed by the time it held the lock, or, when its wait ran
+// out, the one holding the lock. It ran nothing.
+var answeredExit = 77
+
 // What Main.qml reports as the exit of a process that could not start
 // (Quickshell reports none): a failed run.
 var noStartExit = -1
@@ -124,13 +130,13 @@ function checkCommand(checkScript, o) {
 // What a check's exit means. Both "notRun" and "left" ran nothing.
 // "notRun": --follow gave up on the lock (waited: it had not said
 // startedWord), held past its wait by checks from before the request.
-// "left": the checker found the lock taken and left the check to the one
-// holding it. The poll's run does not wait; a --follow run lost it, after
-// its wait, to a check that therefore started after the request, and so
-// did a queued run that did not wait: either way that check answers it.
-// "notDue": the poll's or the panel's run found no check due. "ok" or
-// "failed" otherwise.
+// "left": a check that started after the request answers it. A --follow
+// run says so (answeredExit); a run that does not wait (the poll's, a
+// queued one after a check that completed) found the lock taken, by a
+// check that therefore started after the request. "notDue": the poll's or
+// the panel's run found no check due. "ok" or "failed" otherwise.
 function checkOutcome(exitCode, waited) {
+  if (exitCode === answeredExit) return "left"
   if (exitCode === lockBusyExit) return waited ? "notRun" : "left"
   if (exitCode === notDueExit) return "notDue"
   return exitCode === 0 ? "ok" : "failed"
@@ -217,6 +223,11 @@ function initial(config) {
     // One more check to run after it: "refresh" for a Refresh, "other" for
     // Show CLI tools or a local refresh alone, "" for none.
     queued: "",
+    // A Refresh (or IPC refresh) came while the run waited: the check it
+    // starts answers that one, but a check that answers the run (it started
+    // after the run was asked for, answeredExit) may have started before
+    // it, and then one more Refresh runs after it.
+    refreshWhileWaiting: false,
     // The check a local refresh asked for while the run was deciding: it
     // runs after that run only when none was due.
     checkAfterDue: false,
@@ -268,6 +279,8 @@ function schedule(state, event) {
     if (s.check === "waiting" && event.line === startedWord || s.check === "deciding" && event.line === dueWord) {
       s.check = "checking"
       s.checkingMs = now
+      // The check starting now answers a Refresh that came while it waited.
+      s.refreshWhileWaiting = false
     }
     break
   case "checkExited": onCheckExited(s, out, now, event.code); break
@@ -353,13 +366,15 @@ function checkOutdated(s, out, now) {
 function refresh(s, out, now) {
   if (!s.settingsReady) return
   if (s.check === "idle") startCheck(s, out, now, "waiting", true)
-  else if (s.check !== "waiting") queue(s, "refresh")
+  else if (s.check === "waiting") s.refreshWhileWaiting = true
+  else queue(s, "refresh")
 }
 
 // Anything on the session bus can call IPC refresh, so it may not keep
 // this shell checking back to back. A check that starts after the call is
-// on its way already (queued, or waiting for another check to end): that
-// one answers it. Throttled, starting nothing: this shell's own check for a
+// on its way already (queued, or the run waiting for another check to end,
+// with one more after it when that run is answered: refreshWhileWaiting):
+// that one answers it. Throttled, starting nothing: this shell's own check for a
 // Refresh runs past its wait, or its last check ended less than
 // ipcThrottleMs ago with none running now (a clock set back reads as just
 // now). Else as Refresh: queued behind the poll's check or one for a Show
@@ -367,7 +382,11 @@ function refresh(s, out, now) {
 // when one runs.
 function onIpcRefresh(s, out, now) {
   out.answer = "ok"
-  if (s.queued !== "" || s.check === "waiting") return
+  if (s.queued !== "") return
+  if (s.check === "waiting") {
+    s.refreshWhileWaiting = true
+    return
+  }
   if (s.check !== "idle" && s.checkForRefresh
       || !checking(s, now) && now - s.lastCheckEndMs < ipcThrottleMs) {
     out.answer = "throttled"
@@ -392,6 +411,10 @@ function onCheckExited(s, out, now, code) {
   if (s.check === "idle") return
   var outcome = checkOutcome(code, s.check === "waiting")
   var check = s.checkAfterDue
+  // Answered before it said startedWord, by a check that may have started
+  // before a Refresh that came while it waited: one more for that one.
+  var again = s.refreshWhileWaiting && outcome === "left"
+  s.refreshWhileWaiting = false
   s.check = "idle"
   s.checkForRefresh = false
   s.checkAfterDue = false
@@ -431,6 +454,7 @@ function onCheckExited(s, out, now, code) {
   // run then leaves on it instead of running a second check after it.
   // After any other end, a check from before the request may hold the
   // lock (one that failed may have failed before it took it).
+  if (again) queue(s, "refresh")
   if (s.queued !== "") startCheck(s, out, now, outcome === "ok" ? "checking" : "waiting", s.queued === "refresh")
   runLocal(s, out, now)
 }
@@ -471,13 +495,16 @@ function runDue(s, out, now) {
 // it, as the poll's run does; "deciding" is the poll's or the panel's
 // (runDue), which the checker runs only when one is due; "checking" neither.
 // forRefresh: a Refresh's, with or without the wait. The check never waits
-// for another after that (no --wait): a --follow run that finds the lock
-// taken after its wait lost it to a check that started after the request
-// (or to another bar's --follow run, whose check starts next), and leaves
-// the answer to that one (checkOutcome's "left"). A local refresh holding
-// the lock is no check: the checker waits for it to end.
+// for another after that (no --wait): a --follow run that finds, once it
+// holds the lock, that a check started after the request has completed
+// (another bar's Refresh, or the poll's) leaves the answer to that one
+// (answeredExit, checkOutcome's "left"); else it checks, under the lock it
+// waited for, so that every other run waiting with it finds this check
+// done. A local refresh holding the lock is no check: the checker waits
+// for it to end.
 function startCheck(s, out, now, phase, forRefresh) {
   s.queued = ""
+  s.refreshWhileWaiting = false
   s.check = phase
   s.checkForRefresh = forRefresh
   s.checkAskedMs = now

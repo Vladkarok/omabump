@@ -37,6 +37,7 @@ class Env:
         self.notified_file = self.state_dir + "/notified.json"
         self.seen_file = self.state_dir + "/seen.json"
         self.attempt_file = self.state_dir + "/check-attempt"
+        self.run_file = self.state_dir + "/check-run"
         self.cache_dir = cache + "/omabump"
         self.pkgs_dir = self.cache_dir + "/omarchy-pkgs"
         self.pkgs_lock = self.cache_dir + "/omarchy-pkgs.lock"
