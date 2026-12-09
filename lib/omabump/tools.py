@@ -22,7 +22,8 @@ def _python_old():
         return False
     if os.path.realpath(found) == os.path.realpath(sys.executable):
         return sys.version_info < (3, 11)
-    r = procs.run([found, "-c", "import sys; sys.exit(sys.version_info < (3, 11))"], capture_err=False)
+    # The python3 found on PATH, as the launcher finds it.
+    r = procs.run(["python3", "-c", "import sys; sys.exit(sys.version_info < (3, 11))"], capture_err=False)
     return r.rc != 0
 
 

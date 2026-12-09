@@ -20,6 +20,9 @@ from .text import term_safe_bytes, version_ok
 from .vercmp import newer
 
 SELF_REPO = "https://github.com/vladkarok/omabump"
+# The validator, Omarchy's own (standalone) or through omarchy.
+VALIDATE = ["omarchy-plugin-validate"]
+OMARCHY_VALIDATE = ["omarchy", "plugin", "validate"]
 _GIT_ENV = {"GIT_NO_REPLACE_OBJECTS": "1", "GIT_ALLOW_PROTOCOL": "https", "GIT_TERMINAL_PROMPT": "0"}
 
 
@@ -84,8 +87,8 @@ def plan(run, latest):
 
 def install(run):
     env = run.env
-    validate = ["omarchy-plugin-validate"] if shutil.which("omarchy-plugin-validate") else ["omarchy", "plugin",
-                                                                                           "validate"]
+    standalone = shutil.which("omarchy-plugin-validate") is not None
+    validate = VALIDATE if standalone else OMARCHY_VALIDATE
     if not shutil.which(validate[0]):
         run.io.die("omarchy-plugin-validate is missing")
     try:
@@ -129,7 +132,7 @@ def install(run):
         run.io.die("the plugin clone moved while waiting; nothing changed, run Update again")
     if _text(self_git(run, "status", "--porcelain", "--untracked-files=normal")):
         run.io.die("the plugin clone has local changes now; nothing changed")
-    merge(run, before, target, validate)
+    merge(run, before, target, standalone)
     procs.run(["omarchy-shell", "shell", "rescanPlugins"], capture_err=False)
     procs.fg([f"{env.plugin_dir}/bin/omabump-check", "--no-notify", "--wait"])
     # rescanPlugins finds the plugin again, but QML it already loaded can
@@ -165,7 +168,7 @@ def _held_git(run, *args):
                      env=procs.base_env(_GIT_ENV), inherit=True).rc
 
 
-def merge(run, before, target, validate):
+def merge(run, before, target, standalone):
     """Fast-forwards the clone from before to target and validates the
     result; if either fails, or the run is stopped or fails meanwhile,
     self_undo puts the clone back. A signal waits for the step it comes in
@@ -179,7 +182,8 @@ def merge(run, before, target, validate):
                 self_undo(run, before, "the update stopped part way")
             if rc != 0:
                 self_undo(run, before, f"git merge --ff-only {target} failed")
-            rc = procs.fg(validate + [run.env.plugin_dir], stdin=procs.DEVNULL)
+            rc = procs.fg([*VALIDATE, run.env.plugin_dir] if standalone else [*OMARCHY_VALIDATE, run.env.plugin_dir],
+                          stdin=procs.DEVNULL)
             if stopped:
                 self_undo(run, before, "the update stopped part way")
             if rc != 0:

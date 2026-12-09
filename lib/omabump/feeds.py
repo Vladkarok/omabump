@@ -43,9 +43,9 @@ class Net:
         return self._arch
 
     def fetch(self, args, max_time=30, max_size="8M", stdout_file=None):
-        argv = ["curl", "--no-insecure", "--proto", "=https", "--proto-redir", "=https", "--connect-timeout", "15",
-                "--max-time", str(max_time), "--max-filesize", max_size] + args
-        return procs.run(argv, group=False, capture_err=False, stdout_file=stdout_file)
+        return procs.run(["curl", "--no-insecure", "--proto", "=https", "--proto-redir", "=https", "--connect-timeout",
+                          "15", "--max-time", str(max_time), "--max-filesize", max_size] + args,
+                         group=False, capture_err=False, stdout_file=stdout_file)
 
     def get(self, url):
         """fetch -fsSL url: (rc, body with its trailing newlines dropped)."""

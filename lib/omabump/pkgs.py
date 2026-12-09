@@ -59,9 +59,10 @@ class Clone:
         for i, (k, v) in enumerate(pairs):
             env[f"GIT_CONFIG_KEY_{i}"] = k
             env[f"GIT_CONFIG_VALUE_{i}"] = v
-        pre = ["-C", self.env.pkgs_dir] if cwd_clone else []
-        return procs.run(["git"] + GIT_SAFE + pre + list(args), timeout=300, kill_after=10,
-                         env=procs.base_env(env, drop=("GIT_CONFIG_PARAMETERS",)))
+        env = procs.base_env(env, drop=("GIT_CONFIG_PARAMETERS",))
+        if cwd_clone:
+            return procs.run(["git", *GIT_SAFE, "-C", self.env.pkgs_dir, *args], timeout=300, kill_after=10, env=env)
+        return procs.run(["git", *GIT_SAFE, *args], timeout=300, kill_after=10, env=env)
 
     # the lock -----------------------------------------------------------------
 

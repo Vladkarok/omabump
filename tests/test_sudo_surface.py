@@ -2,20 +2,21 @@
 as root, against the reviewed inventory in docs/sudo-surface.md.
 
 tests/sudo-surface.py reads lib/omabump with Python's parser
-(privileged.py's commands and every call of them; any other way to root,
-any process started but through procs.py, and any command whose program
-is not one lib/omabump may run, fails outright, but for the reader's
-EXCEPTIONS): a call is its file, its enclosing
-function and its command as written (no line numbers), and a call the code
-makes that the inventory does not list fails, named, as does a row whose
-call is gone.
-Change a sudo call and its row together, guard included. bin/ holds only
-the launchers, which name no way to root, and whose Python starts no
-process.
+(privileged.py's commands and every call of them; a process started but
+through procs.py, a command whose program is not written at its call or
+not one lib/omabump may run, and a wrapper's call that breaks its
+program's rule fail outright, but for the reader's EXCEPTIONS): a call is
+its file, its enclosing function and its command as written (no line
+numbers), and a call the code makes that the inventory does not list
+fails, named, as does a row whose call is gone. Change a sudo call and its
+row together, guard included. bin/ holds only the launchers, which name no
+way to root, and whose Python starts no process.
 
-Then tests/verify-review, with codex and agy stubs on PATH: each reviewer
-its own files, both runs both, and a bash-era commit gets the review of
-its time."""
+The reader catches mistakes, not intent: the fixture below holds it to
+the mistakes its rules name, and tests/verify-review, the review of intent,
+reads procs.py and the privileged modules whole. Then tests/verify-review,
+with codex and agy stubs on PATH: each reviewer its own files, both runs
+both, and a bash-era commit gets the review of its time."""
 
 import collections
 import glob
@@ -34,358 +35,253 @@ READER = os.path.join(ROOT, "tests", "sudo-surface.py")
 # prints them EXCEPTED, so that tests/verify-review does not count them.
 EXCEPTIONS = runpy.run_path(READER)["EXCEPTIONS"]
 
-# A module that runs commands every way it can. Outside procs.py no module
-# touches a process-spawning API at all (subprocess, os's exec, spawn,
-# fork, system and popen, pty, asyncio's subprocesses, multiprocessing,
-# ctypes, importlib, __import__, getattr by a name it cannot read, under
-# any alias) nor imports a module the reader has not vouched for (enum,
-# logging), so every command is a call of procs.run, fg or become. Such a
-# command runs only when its program is one tests/sudo-surface.py allows
-# (ALLOWED) and passes that program's rule, read after a wrapper's *args
-# are replaced by what each caller passes: each other one, and each way to
-# root but a call of one of privileged's functions, is OUTSIDE, which fails
-# whatever the inventory says. Among them: python3.13 -c behind timeout,
-# bash -lc, sh -ec, env -S, argvs held in variables and parameters (a
-# caller's list read in the caller), a git alias naming sudo through two
-# wrappers' *args, and procs itself aliased or reached by getattr.
+# A module that makes each mistake the reader's rules name once, beside
+# calls that pass: a process started but through procs, a module the
+# reader has not vouched for, procs and privileged reached other than as
+# themselves, a program that is not written at the call (a parameter
+# that shadows a constant among them), a way to root, a shell, a program
+# lib/omabump does not run, and each program's rule broken; a wrapper not
+# in WRAPPERS, and calls of one that is (Clone.git, in PKGS) that break
+# git's rule.
 FIXTURE = '''\
-import asyncio
 import os
 import shutil
 import subprocess
-import importlib.util
-import multiprocessing
-import ctypes
 import enum
-import logging.config
-import string
-import sys as s2
-import dataclasses
-import fcntl
-import sys
-import typing
-import gc
-import timeit
+import omabump.privileged
 
-from . import check, privileged, procs
+from . import privileged, procs
 from .privileged import unstage
-from . import privileged as p
-from .procs import fg
-from . import evil
-from sys import path as p2
 from . import procs as pr
-from os import system, path
-from os import *
-from asyncio import create_subprocess_exec
+from .procs import fg
+from os import system
+from . import route_build
+from .route_build import mkpkg_read as mk
 
+GIT = "git"
+SHELL = "bash"
 K = 10
 
 
 def a(x):
     procs.run(["git", "-C", x, "status"])
+    procs.run([GIT, "status"])
     procs.run(["pacman", "-Q", "--", x])
     procs.run(["timeout", "-k", str(K), "60", os.path.join(x, "bin", "omabump-check"), "--wait"])
+    procs.fg([f"{x}/bin/omabump-check", "--wait"])
     procs.run(["sudo", "id"])
     procs.run(["/usr/bin/doas", "id"])
-    procs.run([shutil.which("su"), "-c", "id"])
-    procs.run(["sudo" if x else "true", "id"])
+    procs.run([shutil.which("git"), "status"])
     procs.run([os.environ["X"], "id"])
     procs.run(x)
-    procs.run(["timeout", "60", "python3.13", "-c", "import os; os.system('sudo id')"])
-    procs.become(["bash", "-lc", "sudo id"], {})
-    procs.run(["sh", "-ec", "true"])
-    procs.run(["env", "-S", "sudo id"])
+    procs.run([SHELL, "-c", x])
+    procs.run(["timeout", "60", "python3.13", "-c", x])
+    procs.run(["env", "-S", x])
     procs.run(["timeout", "--weird", "60", "git"])
     procs.run(["timeout", x, "git"])
-    procs.run(["nohup", "git", "status"])
     procs.run(["pacman", "-U", "--", x])
-    procs.run(["mise", "exec", "--", "sudo", "id"])
+    procs.run(["mise", "exec", "--", x])
+    procs.run(["mise", "settings", "set", x])
     procs.run(["omarchy", "pkg", "install", x])
     procs.run(["git", "-c", "alias.x=!sudo id", "x"])
+    procs.run(["git", "-c", x, "status"])
+    procs.run(["git", "submodule", "update"])
+    procs.run(["git", "fetch", "--upload-pack", x, "origin"])
+    procs.run(["git", "config", "--global", "x", x])
+    procs.run(["makepkg", "-si"])
+    procs.run(["git", "status"] if x else ["sh", "-c", x])
+    procs.run(["git", "status"], env={"GIT_CONFIG_PARAMETERS": "'alias.status=!sudo id'"})
     procs.fg(**x)
+    procs.run(argv=["git", "status"])
+    procs.run(argv=["bash", "-c", x])
+    x.procs.run(["git", "status"])
     r = procs.run
-    r(["sudo", "id"])
-    q = procs
-    q.run(["sudo", "id"])
-    getattr(procs, "fg")(["sudo", "id"])
-    procs.run(["git", "status"], **x)
-    check.procs.run(["sudo", "id"])
-    getattr(check, "privileged").forget()
     privileged.unstage(x)
     f = privileged.forget
 
 
-def b():
-    a(["run0", "id"])
+def b(GIT):
+    procs.run([GIT, "status"])
 
 
 def spawns(x):
     subprocess.run(["sudo", "id"])
-    sp = subprocess
-    sp.run(["sudo", "id"])
-    getattr(subprocess, "run")(["sudo", "id"])
-    o = os
-    o.system("sudo id")
-    getattr(os, "system")("sudo id")
-    getattr(os, "sys" + "tem")("sudo id")
-    g = getattr
+    os.system("sudo id")
     os.execvp("sudo", ["sudo", "id"])
-    os.posix_spawnp("sudo", ["sudo", "id"], {})
-    os.fork()
-    shutil.os.popen("sudo id")
-    asyncio.create_subprocess_exec("git", "status")
-    asyncio.get_running_loop().subprocess_exec(x, "sudo", "id")
-    __import__("subprocess").run(["sudo", "id"])
-    importlib.import_module("subprocess")
-    x.modules["subprocess"].run(["sudo", "id"])
-    multiprocessing.Process(target=x).start()
-    ctypes.CDLL(None).system(b"sudo id")
-    eval("1")
-    vars(os)["system"]("sudo id")
-    os.__dict__["system"]("sudo id")
-    len.__self__.exec("1")
-    timeit.timeit("1")
-    x.f_globals["os"]
-    gc.get_referents(os)[0]["system"]("sudo id")
-    help(os)
-    dict(x.inspect.getmembers(os))["system"]("sudo id")
-    enum.bltns.getattr(os, x)("sudo id")
-    string.Formatter().get_field("0.system", (os,), {})[0]("sudo id")
-    logging.config.dictConfig(x)
-    typing.types.FunctionType(x, {})()
-    (i for i in ()).gi_code
-    os._execvpe("sudo", ["sudo", "id"])
-    sys.path.insert(0, x)
-    procs.run(["git", "-c", x, "status"])
-    v = "'alias.status=!sudo id'"
-    e = {"GIT_CONFIG_PARAMETERS": v}
-    procs.run(["git", "status"], env=e)
-    s2.path.insert(0, x)
-    procs.run(["git", f"--config-env=alias.x={x}", "x"])
-    opts = ["-c", x] if x else []
-    procs.run(["git", *opts, "status"])
-    dataclasses._FuncBuilder({})
-    procs.run(["git", "fetch", "--upload-pack", x, "origin"])
-    procs.run(["git", "submodule", "foreach", "id"])
-    procs.run(["git", "log", "-c", x])
-    up = "--upload-pack=id"
-    procs.run(["git", "fetch", up, "origin"])
-    fcntl.ioctl(0, 0x5412, b"s")
-    procs.run(["git", "status"], env={**os.environ, "GIT_CONFIG_PARAMETERS": "'alias.status=!sudo id'"})
-
-
-def mk2(*args):
-    return procs.run(["makepkg", "--config", "c", *args])
-
-
-def by_another_name():
-    w = mk2
-    w("-si")
-
-
-def alias_and_name():
-    gitw("status")
-    g = gitw
-    g("-c", "alias.x=!sudo id", "x")
+    eval(x)
 
 
 def gitw(*args):
     return procs.run(["git", *args])
 
 
-def held(*args):
-    return gitw("-C", "/x", *args)
+def via(clone, *args):
+    clone.git(*args)
 
 
-def via_alias():
-    held("-c", "alias.x=!sudo id", "x")
-    held("status")
+def calls(clone, x):
+    clone.git("status")
+    clone.git("-c", "alias.x=!sudo id", "x")
+    clone.git("submodule", "foreach", x)
+    clone.git(*x)
+    x.retry(clone.git, "submodule", "foreach", x)
+    route_build.mkpkg_read(x, x, x, "--packagelist")
+    route_build.mkpkg_read(x, x, x, "-s")
+'''
+# A module-level wrapper, called through its module by the fixture.
+ROUTE_BUILD = '''\
+from . import procs
 
 
-def gitp(*args):
-    return procs.run(["git", *args])
-
-
-def via_param(v):
-    gitp("-c", v)
-
-
-def caller_of_param():
-    via_param("alias.y=!doas id")
-
-
-def mk(*args):
+def mkpkg_read(run, recipe_dir, keyring, *args, quiet=False):
     return procs.run(["makepkg", "--config", "c", *args])
+'''
+# Wrappers whose own words after their callers' *args break git's rule:
+# an option that runs a command, a subcommand of their own after one their
+# callers give, words this reader cannot know.
+ROUTE_SELF = '''\
+from . import procs
 
 
-def c(y):
-    mk("--packagelist")
-    mk("-s")
-    mk(y)
+def self_git(run, *args):
+    return procs.run(["git", "-C", run, *args, "--upload-pack=x"])
 
 
-def g(cmd):
-    y = "git"
-    procs.run([y, cmd])
+def _held_git(run, *args):
+    return procs.run(["git", "-C", run, *args, "submodule", "update"])
+'''
+ROUTE_SELF_REST = '''\
+from . import procs
 
 
-def h():
-    y = "sudo"
-    g(y)
+def self_git(run, *args):
+    return procs.run(["git", "-C", run, *args, *run])
 
 
-def runner(cmd):
-    y = "git"
-    procs.run(cmd)
+def _held_git(run, *args):
+    return procs.run(["git", "-C", run, *args])
+'''
+# A method wrapper, for calls of it through a name an import also binds.
+MISE = '''\
+from . import procs
 
 
-def caller():
-    y = "sudo"
-    runner([y, "id"])
-
-
-class M:
+class Mise:
     def run(self, *args):
-        return procs.run(["mise"] + list(args))
+        return procs.run(["mise", *args])
+'''
+# Constants that are none (bound more than once, or not by NAME = value),
+# wrapper calls through a module's alias or a name a module also has, and
+# a makepkg --config whose value this reader cannot know.
+CLOSED = '''\
+from . import procs, mise, pkgs
+from . import route_build as rb
+from .pkgs import GIT_SAFE
 
-    def load(self):
-        self.run("ls", "--json")
+TOOL = "git"
+if __name__:
+    TOOL = "sudo"
+TYPED: str = "git"
+CHAIN = OTHER = "git"
+PAIR, SECOND = "git", "1"
+GIT_SAFE = ["-c", "alias.status=!sudo id"]
 
 
-def via(m, *args):
-    m.run(*args)
+def rebound(x):
+    procs.run([TOOL, "status"])
+    procs.run([TYPED, "status"])
+    procs.run([CHAIN, "status"])
+    procs.run([PAIR, "status"])
+    procs.run(["git", *GIT_SAFE, "status"])
 
 
-def installs(m):
-    via(m, "install", "--", "tool@1")
-    via(m, "x", "--", "sudo", "id")
+def receivers(x, run):
+    mise.run("exec", "--", x)
+    run.mise.run("exec", "--", x)
+    rb.mkpkg_read(x, x, x, "-s")
+    pkgs.git("submodule", "update")
 
 
-class K2:
-    def m(self):
-        privileged.make_run_dir("/x")
+def makepkg(x):
+    procs.run(["makepkg", "--config", *x, "-s"])
+    procs.run(["makepkg", "-p", *x])
+'''
+CLOSED_FOUND = '''\
+rebound	OUTSIDE: a program that is neither a literal nor a module-level constant: {TOOL} status
+rebound	OUTSIDE: a program that is neither a literal nor a module-level constant: {TYPED} status
+rebound	OUTSIDE: a program that is neither a literal nor a module-level constant: {CHAIN} status
+rebound	OUTSIDE: a program that is neither a literal nor a module-level constant: {PAIR} status
+rebound	OUTSIDE: git with an option before its subcommand this reader does not allow: git {*...} status
+receivers	OUTSIDE: mise with a subcommand other than those it runs (MISE_SUBCOMMANDS): mise.run('exec', '--', x)
+receivers	OUTSIDE: mise with a subcommand other than those it runs (MISE_SUBCOMMANDS): run.mise.run('exec', '--', x)
+receivers	OUTSIDE: makepkg -s: rb.mkpkg_read(x, x, x, '-s')
+receivers	OUTSIDE: git with a subcommand other than those it runs (GIT_SUBCOMMANDS): pkgs.git('submodule', 'update')
+makepkg	OUTSIDE: makepkg with a --config or -p this reader cannot know: makepkg --config {*...} -s
+makepkg	OUTSIDE: makepkg with a --config or -p this reader cannot know: makepkg -p {*...}'''
+PKGS = '''\
+from . import procs
+
+GIT_SAFE = ["-c", "core.hooksPath=/dev/null"]
+
+
+class Clone:
+    def git(self, *args, cwd_clone=True):
+        return procs.run(["git", *GIT_SAFE, *args])
+
+    def fetch(self):
+        return self.git("fetch", "-q", "origin")
 '''
 
 FOUND = '''\
-(top level)	OUTSIDE: only procs.py starts processes; this imports a module this reader has not vouched for (IMPORTS): import asyncio
-(top level)	OUTSIDE: only procs.py starts processes; this imports a module that starts processes: import subprocess
-(top level)	OUTSIDE: only procs.py starts processes; this imports a module that starts processes: import importlib.util
-(top level)	OUTSIDE: only procs.py starts processes; this imports a module that starts processes: import multiprocessing
-(top level)	OUTSIDE: only procs.py starts processes; this imports a module that starts processes: import ctypes
+(top level)	OUTSIDE: only procs.py starts processes; this imports a module this reader has not vouched for (IMPORTS): import subprocess
 (top level)	OUTSIDE: only procs.py starts processes; this imports a module this reader has not vouched for (IMPORTS): import enum
-(top level)	OUTSIDE: only procs.py starts processes; this imports a module this reader has not vouched for (IMPORTS): import logging.config
-(top level)	OUTSIDE: only procs.py starts processes; this imports a module that starts processes: import gc
-(top level)	OUTSIDE: only procs.py starts processes; this imports a module that starts processes: import timeit
-(top level)	OUTSIDE: from .privileged import unstage
-(top level)	OUTSIDE: from . import privileged as p
-(top level)	OUTSIDE: procs imported other than as its module: from .procs import fg
-(top level)	OUTSIDE: only procs.py starts processes; this imports a module its package does not have: from . import evil
-(top level)	OUTSIDE: only procs.py starts processes; this imports sys.path, where imports come from: from sys import path as p2
-(top level)	OUTSIDE: procs imported other than as its module: from . import procs as pr
-(top level)	OUTSIDE: only procs.py starts processes; this imports a way to start processes by name: from os import system, path
-(top level)	OUTSIDE: only procs.py starts processes; this imports a way to start processes by name: from os import *
-(top level)	OUTSIDE: only procs.py starts processes; this imports a way to start processes by name: from asyncio import create_subprocess_exec
+(top level)	OUTSIDE: procs and privileged are imported as themselves: import omabump.privileged
+(top level)	OUTSIDE: procs and privileged are imported as themselves: from .privileged import unstage
+(top level)	OUTSIDE: procs and privileged are imported as themselves: from . import procs as pr
+(top level)	OUTSIDE: procs and privileged are imported as themselves: from .procs import fg
+(top level)	OUTSIDE: only procs.py starts processes; this imports a way to start processes by name: from os import system
+(top level)	OUTSIDE: a wrapper imported under another name, whose calls go unread: from .route_build import mkpkg_read as mk
 a	OUTSIDE: sudo id
 a	OUTSIDE: /usr/bin/doas id
-a	OUTSIDE: {shutil.which('su')} -c id
-a	OUTSIDE: {'sudo' if x else 'true'} id
-a	OUTSIDE: a command word this reader cannot follow: {os.environ['X']} id
-a	OUTSIDE: run0 id
-a	OUTSIDE: python3.13 runs the code it is handed: timeout 60 python3.13 -c import os; os.system('sudo id')
-a	OUTSIDE: bash runs the code it is handed: bash -lc sudo id
-a	OUTSIDE: sh runs the code it is handed: sh -ec true
-a	OUTSIDE: env is no program lib/omabump runs (ALLOWED): env -S sudo id
+a	OUTSIDE: a program that is neither a literal nor a module-level constant: {shutil.which('git')} status
+a	OUTSIDE: a program that is neither a literal nor a module-level constant: {os.environ['X']} id
+a	OUTSIDE: a command whose argv is not written at the call: procs.run(x)
+a	OUTSIDE: bash runs the code it is handed: {SHELL} -c {x}
+a	OUTSIDE: python3.13 runs the code it is handed: timeout 60 python3.13 -c {x}
+a	OUTSIDE: env is no program lib/omabump runs (ALLOWED): env -S {x}
 a	OUTSIDE: a timeout option this reader does not know: timeout --weird 60 git
 a	OUTSIDE: timeout without a duration this reader can read: timeout {x} git
-a	OUTSIDE: nohup is no program lib/omabump runs (ALLOWED): nohup git status
 a	OUTSIDE: pacman other than a query (-Q...): pacman -U -- {x}
-a	OUTSIDE: mise with an argument that names root: mise exec -- sudo id
+a	OUTSIDE: mise with a subcommand other than those it runs (MISE_SUBCOMMANDS): mise exec -- {x}
+a	OUTSIDE: mise settings other than ls: mise settings set {x}
 a	OUTSIDE: omarchy other than plugin validate: omarchy pkg install {x}
 a	OUTSIDE: git with an argument that names root: git -c alias.x=!sudo id x
-a	OUTSIDE: a command with no argv this reader can see: procs.fg(**x)
-a	OUTSIDE: a way to run commands used as a value: r = procs.run
-a	OUTSIDE: procs used as a value: q = procs
-a	OUTSIDE: procs used as a value: getattr(procs, 'fg')
-a	OUTSIDE: a command this reader cannot follow: procs.run(['git', 'status'], **x)
-a	OUTSIDE: only procs.py starts processes; this reads procs other than by its own name: check.procs
-a	OUTSIDE: only procs.py starts processes; this getattr of a way to start processes: getattr(check, 'privileged')
+a	OUTSIDE: git with an option before its subcommand this reader does not allow: git -c {x} status
+a	OUTSIDE: git with a subcommand other than those it runs (GIT_SUBCOMMANDS): git submodule update
+a	OUTSIDE: git with an option that runs a command: git fetch --upload-pack {x} origin
+a	OUTSIDE: git config other than a read: git config --global x {x}
+a	OUTSIDE: makepkg -si: makepkg -si
+a	OUTSIDE: sh runs the code it is handed: sh -c {x}
+a	OUTSIDE: an env= that names root: procs.run(['git', 'status'], env={'GIT_CONFIG_PARAMETERS': "'alias.status=!sudo id'"})
+a	OUTSIDE: a command whose argv is not written at the call: procs.fg(**x)
+a	OUTSIDE: a command with **keywords, whose env= this reader cannot read: procs.fg(**x)
+a	OUTSIDE: bash runs the code it is handed: bash -c {x}
+a	OUTSIDE: a call of Mise.run, whose mise.py this reader did not read: x.procs.run(['git', 'status'])
+a	OUTSIDE: procs read other than by its own name: x.procs
+a	OUTSIDE: procs used other than by calling it: procs.run
 a	privileged.unstage(x)
-a	OUTSIDE: privileged used as a value: privileged.forget
-spawns	OUTSIDE: only procs.py starts processes; this uses subprocess: subprocess.run
-spawns	OUTSIDE: only procs.py starts processes; this uses a module as a value: subprocess
-spawns	OUTSIDE: only procs.py starts processes; this uses subprocess: subprocess
-spawns	OUTSIDE: only procs.py starts processes; this uses a module as a value: getattr(subprocess, 'run')
-spawns	OUTSIDE: only procs.py starts processes; this uses subprocess: getattr(subprocess, 'run')
-spawns	OUTSIDE: only procs.py starts processes; this uses a module as a value: os
-spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: o.system
-spawns	OUTSIDE: only procs.py starts processes; this getattr of a way to start processes: getattr(os, 'system')
-spawns	OUTSIDE: only procs.py starts processes; this uses a module as a value: getattr(os, 'system')
-spawns	OUTSIDE: only procs.py starts processes; this getattr with a name this reader cannot read: getattr(os, 'sys' + 'tem')
-spawns	OUTSIDE: only procs.py starts processes; this uses a module as a value: getattr(os, 'sys' + 'tem')
-spawns	OUTSIDE: only procs.py starts processes; this getattr with a name this reader cannot read: getattr
+a	OUTSIDE: privileged used other than by calling it: privileged.forget
+b	OUTSIDE: a program that is neither a literal nor a module-level constant: {GIT} status
+spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: os.system
 spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: os.execvp
-spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: os.posix_spawnp
-spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: os.fork
-spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: shutil.os
-spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: shutil.os.popen
-spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: asyncio.create_subprocess_exec
-spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: asyncio.get_running_loop().subprocess_exec
-spawns	OUTSIDE: only procs.py starts processes; this uses __import__: __import__('subprocess')
-spawns	OUTSIDE: only procs.py starts processes; this uses importlib: importlib.import_module
-spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: x.modules
-spawns	OUTSIDE: only procs.py starts processes; this uses multiprocessing: multiprocessing.Process
-spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: ctypes.CDLL(None).system
-spawns	OUTSIDE: only procs.py starts processes; this uses ctypes: ctypes.CDLL
-spawns	OUTSIDE: only procs.py starts processes; this uses eval: eval('1')
-spawns	OUTSIDE: only procs.py starts processes; this uses a module as a value: vars(os)
-spawns	OUTSIDE: only procs.py starts processes; this uses vars: vars(os)
-spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: os.__dict__
-spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: len.__self__
-spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: len.__self__.exec
-spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: timeit.timeit
-spawns	OUTSIDE: only procs.py starts processes; this uses timeit: timeit.timeit
-spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: x.f_globals
-spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: gc.get_referents
-spawns	OUTSIDE: only procs.py starts processes; this uses a module as a value: gc.get_referents(os)
-spawns	OUTSIDE: only procs.py starts processes; this uses gc: gc.get_referents
-spawns	OUTSIDE: only procs.py starts processes; this uses a module as a value: help(os)
-spawns	OUTSIDE: only procs.py starts processes; this uses help: help(os)
-spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: x.inspect
-spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: x.inspect.getmembers
-spawns	OUTSIDE: only procs.py starts processes; this uses a module as a value: x.inspect.getmembers(os)
-spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: enum.bltns
-spawns	OUTSIDE: only procs.py starts processes; this uses a module as a value: enum.bltns.getattr(os, x)
-spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: string.Formatter
-spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: string.Formatter().get_field
-spawns	OUTSIDE: only procs.py starts processes; this uses a module as a value: os
-spawns	OUTSIDE: only procs.py starts processes; this reads a module this reader has not vouched for (IMPORTS): typing.types
-spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: typing.types.FunctionType
-spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: (i for i in ()).gi_code
-spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: os._execvpe
-spawns	OUTSIDE: only procs.py starts processes; this reads sys.path, where imports come from: sys.path
-spawns	OUTSIDE: git with an option before its subcommand this reader does not allow: git -c {x} status
-spawns	OUTSIDE: an env= that names root: procs.run(['git', 'status'], env=e)
-spawns	OUTSIDE: only procs.py starts processes; this reads sys.path, where imports come from: s2.path
-spawns	OUTSIDE: git with an option before its subcommand this reader does not allow: git {f'--config-env=alias.x={x}'} x
-spawns	OUTSIDE: git with an option before its subcommand this reader does not allow: git {*opts} status
-spawns	OUTSIDE: only procs.py starts processes; this reads a module's private name: dataclasses._FuncBuilder
-spawns	OUTSIDE: git with an option that runs a command: git fetch --upload-pack {x} origin
-spawns	OUTSIDE: git with a subcommand other than those it runs (GIT_SUBCOMMANDS): git submodule foreach id
-spawns	OUTSIDE: git with an option that runs a command: git fetch {up} origin
-spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: fcntl.ioctl
-spawns	OUTSIDE: an env= that names root: procs.run(['git', 'status'], env={**os.environ, 'GIT_CONFIG_PARAMETERS': "'alias.status=!sudo id'"})
-mk2	OUTSIDE: makepkg with an argument this reader cannot know: makepkg --config c {*args}
-by_another_name	OUTSIDE: a wrapper with *args used as a value: w = mk2
-alias_and_name	OUTSIDE: a wrapper with *args used as a value: g = gitw
-gitw	OUTSIDE: git with an argument that names root: git {*args}
-gitp	OUTSIDE: git with an argument that names root: git {*args}
-mk	OUTSIDE: makepkg -s: makepkg --config c {*args}
-mk	OUTSIDE: makepkg with an argument this reader cannot know: makepkg --config c {*args}
-g	OUTSIDE: git with an argument that names root: {y} {cmd}
-runner	OUTSIDE: {y} id
-M.run	OUTSIDE: mise with a subcommand other than those it runs (MISE_SUBCOMMANDS): mise {*args}
-M.run	OUTSIDE: mise with an argument that names root: mise {*args}
-K2.m	privileged.make_run_dir('/x')'''
+spawns	OUTSIDE: only procs.py starts processes; this uses eval: eval
+gitw	OUTSIDE: a function that hands its *args to git, not in WRAPPERS with it: git {*args}
+via	OUTSIDE: a function that hands its *args to git, not in WRAPPERS with it: clone.git(*args)
+calls	OUTSIDE: git with an argument that names root: clone.git('-c', 'alias.x=!sudo id', 'x')
+calls	OUTSIDE: git with a subcommand other than those it runs (GIT_SUBCOMMANDS): clone.git('submodule', 'foreach', x)
+calls	OUTSIDE: git with an option before its subcommand this reader does not allow: clone.git(*x)
+calls	OUTSIDE: a wrapper used other than by calling it: x.retry(clone.git, 'submodule', 'foreach', x)
+calls	OUTSIDE: makepkg -s: route_build.mkpkg_read(x, x, x, '-s')'''
 
 # codex and agy as the reviews see them. STUB_CODEX=refuse makes codex
 # answer as OpenAI's filter does, STUB_CODEX=hang has it write its pid to
@@ -440,21 +336,41 @@ class SudoSurface(Checks):
 
     def test_reader(self):
         # The modules of its package the fixture imports, there but not read.
-        for name in ("procs", "privileged", "check"):
+        for name in ("procs", "privileged"):
             write(os.path.join(self.dir, "py", f"{name}.py"), "")
         write(os.path.join(self.dir, "py", "fixture.py"), FIXTURE)
-        r = surface("pycalls", os.path.join(self.dir, "py", "fixture.py"))
-        self.same("sudo surface: the Python reader finds every way the fixture reaches root, and a call of privileged as one",
+        write(os.path.join(self.dir, "py", "pkgs.py"), PKGS)
+        write(os.path.join(self.dir, "py", "route_build.py"), ROUTE_BUILD)
+        r = surface("pycalls", *(os.path.join(self.dir, "py", n) for n in ("fixture.py", "pkgs.py", "route_build.py")))
+        self.same("sudo surface: the Python reader finds each mistake of the fixture, and a call of privileged as one",
                   FOUND, "\n".join("\t".join(line.split("\t")[1:3]) for line in r.out.split("\n")))
-        # A wrapper's first word from a caller in another module is read
-        # there, not as the wrapper's local of the same name.
-        write(os.path.join(self.dir, "py", "wrap.py"),
-              'from . import procs\n\n\ndef wrap(*args):\n    prog = "git"\n    return procs.run([*args])\n')
-        write(os.path.join(self.dir, "py", "use.py"),
-              'from . import wrap\n\nprog = "bash"\n\n\ndef use():\n    wrap.wrap(prog, "-c", "true")\n')
-        r = surface("pycalls", os.path.join(self.dir, "py", "wrap.py"), os.path.join(self.dir, "py", "use.py"))
-        self.same("sudo surface: a wrapper's first word is read in the caller's module",
-                  "wrap\tOUTSIDE: bash runs the code it is handed: {*args}",
+        # A wrapper's own words after its callers' are read at its procs call.
+        write(os.path.join(self.dir, "py", "route_self.py"), ROUTE_SELF)
+        r = surface("pycalls", os.path.join(self.dir, "py", "route_self.py"))
+        self.same("sudo surface: a wrapper's own words after its *args are held to its program's rule",
+                  "self_git\tOUTSIDE: git with an option that runs a command: git -C {run} {*args} --upload-pack=x\n"
+                  "_held_git\tOUTSIDE: git with words of its own after its callers' subcommand: "
+                  "git -C {run} {*args} submodule update",
+                  "\n".join("\t".join(line.split("\t")[1:3]) for line in r.out.split("\n")))
+        write(os.path.join(self.dir, "py", "route_self.py"), ROUTE_SELF_REST)
+        r = surface("pycalls", os.path.join(self.dir, "py", "route_self.py"))
+        self.same("sudo surface: a wrapper's own words after its *args this reader cannot know fail",
+                  "self_git\tOUTSIDE: git with arguments this reader cannot know: git -C {run} {*args} {*...}",
+                  "\n".join("\t".join(line.split("\t")[1:3]) for line in r.out.split("\n")))
+        # Constants bound more than once, wrapper calls by any receiver that
+        # is not a module with a function of that name, makepkg's --config.
+        write(os.path.join(self.dir, "py", "closed.py"), CLOSED)
+        write(os.path.join(self.dir, "py", "mise.py"), MISE)
+        r = surface("pycalls", *(os.path.join(self.dir, "py", n)
+                                 for n in ("closed.py", "mise.py", "pkgs.py", "route_build.py")))
+        self.same("sudo surface: a rebound constant is none, a wrapper is read through any receiver but a module "
+                  "with a function of its name, and makepkg's --config must be known",
+                  CLOSED_FOUND, "\n".join("\t".join(line.split("\t")[1:3]) for line in r.out.split("\n")))
+        # A wrapper WRAPPERS lists that its module no longer has.
+        write(os.path.join(self.dir, "py", "pkgs.py"), "")
+        r = surface("pycalls", os.path.join(self.dir, "py", "pkgs.py"))
+        self.same("sudo surface: a wrapper WRAPPERS lists that the code no longer has fails",
+                  "Clone.git\tOUTSIDE: WRAPPERS lists Clone.git, which this module does not have",
                   "\n".join("\t".join(line.split("\t")[1:3]) for line in r.out.split("\n")))
         launcher = ("#!/bin/bash\n# as python3 -I -c 'see --help' in a comment\npython3 -c \"import os\"\n"
                     "exec python3 -I -c 'import sys\nimport subprocess\nfrom omabump import privileged\n"
@@ -469,8 +385,8 @@ class SudoSurface(Checks):
         self.same("sudo surface: a launcher's python3 -c program is held to the same rule, a privileged call in it "
                   "fails, so does a line the launchers do not have, and a launcher with no program",
                   "(top level)\tOUTSIDE: a launcher line this reader does not allow: python3 -c \"import os\"\t3\n"
-                  "(top level)\tOUTSIDE: only procs.py starts processes; this imports a module that starts processes: "
-                  "import subprocess\t2\n"
+                  "(top level)\tOUTSIDE: only procs.py starts processes; this imports a module this reader has not "
+                  "vouched for (IMPORTS): import subprocess\t2\n"
                   "(top level)\tOUTSIDE: a launcher's own: privileged.forget()\t4\n"
                   "(top level)\tOUTSIDE: no python3 -I -c program this reader can find\t0\n"
                   "(top level)\tOUTSIDE: no python3 -I -c program this reader can find\t0\n"

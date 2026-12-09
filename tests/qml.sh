@@ -78,9 +78,10 @@ PACMAN
   widget_command() { mapfile -d '' cmd < <(sched_call "$1" <<<"$2" | jq -j '.[] | ., "\u0000"'); }
   check_args() { jq -nc --arg c "$check_script" --argjson o "$1" '[$c, $o]'; }
   local_args=$(jq -nc --arg c "$check_script" '[$c, false]')
-  # The checker locks in process: py_waits <local|check> reads the waits
-  # it takes on .local.lock or .check.lock from lib/omabump/check.py.
-  py_waits() { sed -n "s/.*flock(self\.$1_fd, \([0-9]*\)).*/\1/p" "$root/lib/omabump/check.py" | sort -u | paste -sd' '; }
+  # The checker locks in process: py_waits <LOCAL|CHECK> reads the longest
+  # wait it takes on .local.lock or .check.lock from lib/omabump/check_lock.py
+  # (that no mode waits longer: tests/py/test_check_follow.py).
+  py_waits() { sed -n "s/^$1_WAIT_SEC = \([0-9]*\)$/\1/p" "$root/lib/omabump/check_lock.py"; }
   # outcome <function> <exit> [waited]: what Scheduler.js makes of the exit.
   outcome() { sched_call "$1" <<<"[$2${3:+, $3}]" | jq -r .; }
   timer_opts='{"follow": false, "ifDue": true, "intervalSec": 3600, "notify": false, "showCli": false}'
@@ -124,7 +125,7 @@ PACMAN
   # long as the scheduler lets one run: its deadline, then the KILL after it.
   # So does an --if-due run, which takes .local.lock (fd 6) while it decides.
   same "--if-due waits for a local refresh as long as Scheduler.localCommand lets one run" \
-    "$(( local_deadline + kill_after ))" "$(py_waits local)"
+    "$(( local_deadline + kill_after ))" "$(py_waits LOCAL)"
   widget_command checkCommand "$(check_args "$timer_opts")"
   rc=$(proto_run "${cmd[@]}")
   same "--if-due right after it: exits Scheduler.notDueExit, says nothing, read as none due" \
@@ -174,17 +175,17 @@ PACMAN
   # (never --wait: see tests/scheduler.test.mjs's checkCommand). Both wait
   # as long (Scheduler.lockWaitSec), and both outlast a check: its deadline
   # and the KILL after it, which --follow sets itself after its wait.
-  same "Scheduler.lockWaitSec is as long as the checker's --wait and --follow" "$lock_wait" "$(py_waits check)"
+  same "Scheduler.lockWaitSec is as long as the checker's --wait and --follow" "$lock_wait" "$(py_waits CHECK)"
   same "--follow puts its check under Scheduler.checkCommand's deadline" "$check_deadline $kill_after" \
     "$(sed -n 's/^CHECK_DEADLINE_SEC = \([0-9]*\)$/\1/p; s/^KILL_AFTER_SEC = \([0-9]*\)$/\1/p' \
       "$root/lib/omabump/check.py" | paste -sd' ')"
-  answered_exit=$(sed -n 's/^ANSWERED_EXIT = \([0-9]*\)$/\1/p' "$root/lib/omabump/check.py")
+  answered_exit=$(sed -n 's/^ANSWERED_EXIT = \([0-9]*\)$/\1/p' "$root/lib/omabump/check_lock.py")
   same "--follow answered by a later check exits Scheduler.answeredExit, read as one that left" \
     "$(sched_value answeredExit)|left" "$answered_exit|$(outcome checkOutcome "$answered_exit" true)"
   same "Scheduler.dueSlackSec is the checker's DUE_SLACK_SEC: a local refresh is due when a check would be" \
     "$(sed -n 's/^DUE_SLACK_SEC = \([0-9]*\)$/\1/p' "$root/lib/omabump/state.py")" "$(sched_value dueSlackSec)"
   check "and a check under Scheduler.checkCommand's deadline ends before that wait gives up" \
-    test "$(( check_deadline + kill_after ))" -le "$(py_waits check)"
+    test "$(( check_deadline + kill_after ))" -le "$(py_waits CHECK)"
   let_go
 
   # --- a Refresh's run (Scheduler.checkCommand with follow): --follow

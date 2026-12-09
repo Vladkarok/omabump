@@ -16,11 +16,12 @@ installer's stdin, stdout and stderr: pacman's prompt, sudo's password,
 makepkg's and curl's output. become() replaces this process with a
 command, as a shell's exec.
 
-No other module of lib/omabump starts a process, by any API:
-tests/sudo-surface.py fails on one that touches subprocess, os's exec,
-spawn, fork, system or popen, pty, asyncio's subprocesses and the rest,
-so that every command lib/omabump runs is a call of run, fg or become,
-whose argv it reads. stop_on_signals() is how the installer ends
+No other module of lib/omabump starts a process: tests/sudo-surface.py
+fails on one that imports a module it has not vouched for (subprocess,
+pty, asyncio...), reads os's exec, spawn, fork, system or popen, or reaches
+this module's own subprocess, so that every command lib/omabump runs is a
+call of run, fg or become, whose argv it reads. It catches mistakes, not
+intent: tests/verify-review has this module read whole. stop_on_signals() is how the installer ends
 on TERM, INT and HUP: the one handler raises Signalled, so that the run's
 with blocks unwind and clean up as they do for any other end, and lets a
 Ctrl-C that a foreground command survived pass as bash does (see

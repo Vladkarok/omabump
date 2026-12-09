@@ -128,6 +128,10 @@ _Avoid_: self-update, plugin update (`omarchy plugin update` is a different comm
 One run of `omabump-check` that reads every app's installed and newest version and writes status.json. Owner: `check.py` (`Checker`).
 _Avoid_: refresh (see ambiguities), scan
 
+**Check lock**, **check-run record**:
+The lock one run of `omabump-check` holds while it checks (beside the local refresh's, which a check takes while it waits or decides whether one is due), and the record of the last check that took it: when it started, whether it read the CLI tools, and whether it completed. A Refresh (`--follow`) is answered by a check that started after it was asked for; when none has completed, it checks itself under the lock it waited for. A check that stops early takes its record with it. Owner: `check_lock.py` (`CheckLock`).
+_Avoid_: lock, on its own (Build now's clone has one too)
+
 **Due**:
 A check is due an interval after the last one started (less 30 s), or 5 minutes after a failed one (its retry). `--if-due` runs one only then. Owner: `due.py` (`is_due`, `read_attempt`, `run_recent`).
 

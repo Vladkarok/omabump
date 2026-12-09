@@ -82,7 +82,7 @@ var notDueExit = 76
 
 // What bin/omabump-check --follow exits with when a check that started
 // after it was asked for, and read the CLI tools if it would, answers it
-// (ANSWERED_EXIT in lib/omabump/check.py):
+// (ANSWERED_EXIT in lib/omabump/check_lock.py):
 // one that completed by the time it held the lock, or, when its wait ran
 // out, the one holding the lock. It ran nothing.
 var answeredExit = 77
@@ -108,7 +108,7 @@ var dueWord = "due"
 var checkDeadlineSec = 600
 var killAfterSec = 10
 // How long a --follow run waits for a check holding the lock: as long as
-// --wait does (the checker's flock wait in lib/omabump/check.py).
+// --wait does (CHECK_WAIT_SEC in lib/omabump/check_lock.py).
 var lockWaitSec = 660
 
 // The command line of this shell's check. o.follow: wait for a check that
@@ -153,8 +153,8 @@ var localNoStatusExit = 81
 var localRetryExit = 82
 
 // A local refresh's deadline, then KILL killAfterSec later: a check that
-// finds one holding the lock waits for it as long as that (its flock wait
-// in lib/omabump/check.py).
+// finds one holding the lock waits for it as long as that (LOCAL_WAIT_SEC
+// in lib/omabump/check_lock.py).
 var localDeadlineSec = 120
 
 // The command line of a local refresh.
