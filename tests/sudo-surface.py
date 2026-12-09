@@ -68,7 +68,9 @@ SPAWN_MODULES = {"subprocess", "_posixsubprocess", "posix", "pty", "multiprocess
                  # the debuggers and profilers, trace, doctest, pickle and
                  # its kin, pkgutil.resolve_name.
                  "timeit", "pdb", "bdb", "cProfile", "profile", "trace", "doctest", "pickle", "_pickle", "shelve",
-                 "marshal", "copyreg", "pkgutil", "zipimport"}
+                 "marshal", "copyreg", "pkgutil", "zipimport",
+                 # gc hands out any object's referents: os's namespace.
+                 "gc"}
 # Read as an attribute of anything, or named in an import (from os import
 # system), these start a process or reach a module or name past this
 # reader: os's exec, spawn, fork, system and popen, asyncio's
@@ -77,7 +79,7 @@ SPAWN_MODULES = {"subprocess", "_posixsubprocess", "posix", "pty", "multiprocess
 SPAWN_ATTR = re.compile(
     r"exec[lv]?p?e?|eval|spawn[lv]p?e?|posix_spawnp?|system|popen|fork|forkpty|startfile|"
     r"create_subprocess_(exec|shell)|subprocess_(exec|shell)|ProcessPoolExecutor|modules|"
-    r"attrgetter|methodcaller|getattr_static|_getframe|f_builtins|f_globals|f_locals|f_back|"
+    r"attrgetter|methodcaller|getattr_static|getmembers|getmembers_static|get_referents|get_referrers|_getframe|f_builtins|f_globals|f_locals|f_back|"
     r"gi_frame|cr_frame|ag_frame|tb_frame|"
     r"__(dict|globals|builtins|import|getattribute|subclasses|loader|spec|code|closure|self|func|"
     r"reduce|reduce_ex|class_getitem)__")
@@ -86,14 +88,15 @@ SPAWN_ATTR = re.compile(
 # fails).
 SPAWN_MODULE_WORDS = SPAWN_MODULES - {"code", "inspect", "platform", "uuid", "profile", "trace"}
 # Attributes that are modules of their own: os and sys reach every other.
-MODULE_ATTRS = SPAWN_MODULE_WORDS | {"os", "sys"}
+MODULE_ATTRS = SPAWN_MODULE_WORDS | {"os", "sys", "inspect"}
 # procs and privileged read only as their bare names (pycalls): as another
 # module's attribute (check.procs.run) or by getattr their calls go unread.
 READ_MODULES = {"procs", "privileged"}
-# Builtins that run code given as text, or look a name up by a string:
+# Builtins that run code given as text, look a name up by a string, or
+# start a process (help's pager):
 # never outside procs.py. getattr only with a constant name (spawn_api_uses).
 SPAWN_BUILTINS = {"__import__", "eval", "exec", "compile", "__builtins__", "vars", "globals", "locals",
-                  "breakpoint"}
+                  "breakpoint", "help"}
 # Deny by default: outside privileged.py, a command runs only when its
 # program (the basename of its first word, after timeout) is one of these,
 # and passes the program's own rule (py_rules). Each is run as you; why it
@@ -480,7 +483,8 @@ def py_judge(pf, project, argv, scope, is_priv):
     what runs; elsewhere an argument it cannot read is the program's own."""
     if not argv or isinstance(argv[0], ast.Starred):
         return "outside", "a command this reader cannot follow"
-    firsts = pf.first_words(argv[0], scope)
+    owner, at = written_in(pf, project, argv[0], scope)
+    firsts = owner.first_words(argv[0], at)
     if None in firsts:
         return "outside", "a command word this reader cannot follow"
     verdicts = [py_program(pf, project, w, argv, scope, is_priv) for w in firsts]
@@ -498,11 +502,11 @@ def py_program(pf, project, word, argv, scope, is_priv):
             if opt in TIMEOUT_FLAGS:
                 i += 1
             elif opt in TIMEOUT_VALUE and i + 1 < len(argv) and py_all_match(
-                    pf, argv[i + 1], scope, DURATION if TIMEOUT_VALUE[opt] == "duration" else SIGNAL):
+                    pf, project, argv[i + 1], scope, DURATION if TIMEOUT_VALUE[opt] == "duration" else SIGNAL):
                 i += 2
             else:
                 return "outside", "a timeout option this reader does not know"
-        if i >= len(argv) or not py_all_match(pf, argv[i], scope, DURATION):
+        if i >= len(argv) or not py_all_match(pf, project, argv[i], scope, DURATION):
             return "outside", "timeout without a duration this reader can read"
         return py_judge(pf, project, argv[i + 1:], scope, is_priv)
     if SHELL_OR_INTERPRETER.fullmatch(word):
@@ -524,13 +528,19 @@ def py_program(pf, project, word, argv, scope, is_priv):
     return "ok", ""
 
 
+def written_in(pf, project, e, scope):
+    """The file and function a word is written in, (PyFile, function): a
+    caller's, in any file, for one that came in through *args; pf and
+    scope for one this reader made (a Starred of its own)."""
+    written = e.value if isinstance(e, ast.Starred) else e
+    owner = next((p for p in project if written in p.parents), pf)
+    return owner, owner.enclosing(written) if written in owner.parents else scope
+
+
 def arg_values(pf, project, e, scope):
     """What an argument may be, as text (None where unknown), read in the
     file and function where it is written."""
-    written = e.value if isinstance(e, ast.Starred) else e
-    owner = next((p for p in project if written in p.parents), pf)
-    if written in owner.parents:
-        scope = owner.enclosing(written)
+    owner, scope = written_in(pf, project, e, scope)
     if not isinstance(e, ast.Starred):
         return owner.word_values(e, scope, partial=False)
     out = []
@@ -543,8 +553,9 @@ def arg_values(pf, project, e, scope):
     return out
 
 
-def py_all_match(pf, word, scope, pattern):
-    values = pf.word_values(word, scope, partial=False)
+def py_all_match(pf, project, word, scope, pattern):
+    owner, at = written_in(pf, project, word, scope)
+    values = owner.word_values(word, at, partial=False)
     return all(v is not None and pattern.fullmatch(v) for v in values)
 
 
@@ -642,7 +653,9 @@ def launchers(path, src):
     if not programs:
         return [(path, "(top level)", "OUTSIDE: no python3 -I -c program this reader can find", 0)]
     found = []
-    for n, line in enumerate(LAUNCHER_PROGRAM.sub("PROGRAM", src).split("\n"), 1):
+    # Each program as one word, on as many lines as it takes.
+    rest = LAUNCHER_PROGRAM.sub(lambda m: "PROGRAM" + "\n" * m.group(0).count("\n"), src)
+    for n, line in enumerate(rest.split("\n"), 1):
         if re.search(r"python", line, re.I) and not line.lstrip().startswith("#") \
                 and not LAUNCHER_PYTHON_TEST.fullmatch(line.strip()):
             found.append((path, "(top level)", "OUTSIDE: a python this reader does not read: " + line.strip(), n))

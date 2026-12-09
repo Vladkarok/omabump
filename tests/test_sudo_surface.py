@@ -55,6 +55,7 @@ import subprocess
 import importlib.util
 import multiprocessing
 import ctypes
+import gc
 import timeit
 
 from . import check, privileged, procs
@@ -134,6 +135,9 @@ def spawns(x):
     len.__self__.exec("1")
     timeit.timeit("1")
     x.f_globals["os"]
+    gc.get_referents(os)[0]["system"]("sudo id")
+    help(os)
+    dict(x.inspect.getmembers(os))["system"]("sudo id")
 
 
 def gitw(*args):
@@ -218,6 +222,7 @@ FOUND = '''\
 (top level)	OUTSIDE: only procs.py starts processes; this imports a module that starts processes: import importlib.util
 (top level)	OUTSIDE: only procs.py starts processes; this imports a module that starts processes: import multiprocessing
 (top level)	OUTSIDE: only procs.py starts processes; this imports a module that starts processes: import ctypes
+(top level)	OUTSIDE: only procs.py starts processes; this imports a module that starts processes: import gc
 (top level)	OUTSIDE: only procs.py starts processes; this imports a module that starts processes: import timeit
 (top level)	OUTSIDE: from .privileged import unstage
 (top level)	OUTSIDE: from . import privileged as p
@@ -280,6 +285,11 @@ spawns	OUTSIDE: only procs.py starts processes; this reads a way to start proces
 spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: timeit.timeit
 spawns	OUTSIDE: only procs.py starts processes; this uses timeit: timeit.timeit
 spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: x.f_globals
+spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: gc.get_referents
+spawns	OUTSIDE: only procs.py starts processes; this uses gc: gc.get_referents
+spawns	OUTSIDE: only procs.py starts processes; this uses help: help(os)
+spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: x.inspect
+spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: x.inspect.getmembers
 gitw	OUTSIDE: git with an argument that names root: git {*args}
 gitp	OUTSIDE: git with an argument that names root: git {*args}
 mk	OUTSIDE: makepkg -s: makepkg --config c {*args}
@@ -346,6 +356,16 @@ class SudoSurface(Checks):
         r = surface("pycalls", os.path.join(self.dir, "py", "fixture.py"))
         self.same("sudo surface: the Python reader finds every way the fixture reaches root, and a call of privileged as one",
                   FOUND, "\n".join("\t".join(line.split("\t")[1:3]) for line in r.out.split("\n")))
+        # A wrapper's first word from a caller in another module is read
+        # there, not as the wrapper's local of the same name.
+        write(os.path.join(self.dir, "py", "wrap.py"),
+              'from . import procs\n\n\ndef wrap(*args):\n    prog = "git"\n    return procs.run([*args])\n')
+        write(os.path.join(self.dir, "py", "use.py"),
+              'from . import wrap\n\nprog = "bash"\n\n\ndef use():\n    wrap.wrap(prog, "-c", "true")\n')
+        r = surface("pycalls", os.path.join(self.dir, "py", "wrap.py"), os.path.join(self.dir, "py", "use.py"))
+        self.same("sudo surface: a wrapper's first word is read in the caller's module",
+                  "wrap\tOUTSIDE: bash runs the code it is handed: {*args}",
+                  "\n".join("\t".join(line.split("\t")[1:3]) for line in r.out.split("\n")))
         launcher = ("#!/bin/bash\n# python3 in a comment\npython3 -c \"import os\"\n"
                     "exec python3 -I -c 'import sys\nimport subprocess\nsys.exit(0)' \"$@\"\n")
         write(os.path.join(self.dir, "bin", "spawns"), launcher)
