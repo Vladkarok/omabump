@@ -141,6 +141,20 @@ PACMAN
   same "--if-due right after it: exits Model.notDueExit, says nothing, read as none due" \
     "$not_due_exit||notDue" "$rc|$(cat "$proto/out")|$(outcome checkOutcome "$rc" false)"
 
+  # A file of an older schema: 0.5.1's checker, still running when this
+  # release came in, wrote it after the panel's own check (checkOutdated)
+  # left on the lock, and its attempt was a retry, which alone would put
+  # the next check an interval off. The poll's run (runDue, every
+  # Model.pollSec) finds it due at once, and writes the file anew.
+  jq '.schemaVersion = 1' "$qml_status" >"$proto/old-status.json" && mv "$proto/old-status.json" "$qml_status"
+  echo "$(date +%s) 1" >"$(dirname "$qml_status")/check-attempt"
+  widget_command checkCommand "$(check_args "$timer_opts")"
+  rc=$(proto_flock "${cmd[@]}")
+  same "--if-due over a file of an older schema, a retry just attempted: due at once, and the file written anew" \
+    "$due_word|ok|$(model_value schemaVersion)" \
+    "$(head -1 "$proto/out")|$(outcome checkOutcome "$rc" false)|$(jq .schemaVersion "$qml_status")"
+  check "Main.qml's poll runs the --if-due check" grep -q 'if (!checkProcess.running) runDue()' "$root/Main.qml"
+
   # An app installed since that check: only a check can read it.
   echo 'claude-desktop 1.0-1' >"$proto/pkgs"
   widget_command localCommand "$local_args"

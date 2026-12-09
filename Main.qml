@@ -334,7 +334,12 @@ Item {
   // in, rather than wait for a due one: the last attempt the older checker
   // noted can put that an interval off. It takes no wait for the lock: a
   // check holding it (another bar's, on the same file) writes the file
-  // anew itself, and this one leaves on it. A file of a newer
+  // anew itself, and this one leaves on it. When the one holding it is an
+  // older checker (still running when this release came in), the file it
+  // writes is of the older schema again: the poll's --if-due run (runDue,
+  // every Model.pollSec) finds such a file due at once, whatever the last
+  // attempt says, so a check of this release writes it within a minute
+  // of the lock going free. A file of a newer
   // schemaVersion (a checker newer than this panel, until the shell
   // restarts) gets none: the check would write the same.
   onSettingsReadyChanged: checkOutdated()

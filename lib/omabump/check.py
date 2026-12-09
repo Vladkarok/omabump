@@ -208,8 +208,14 @@ class Checker:
         now_s = int(time.time())
         run_s = None
         file_retry = failed = False
-        status = state.status_load(env.status_file, current=True)
-        if status is not None:
+        status = state.status_load(env.status_file)
+        # A file of an older schema (0.5.1's, or written by its checker
+        # still running when this release came in) is due at once, whatever
+        # the last attempt says: the panel shows nothing until a check of
+        # this release writes it. Its poll asks once a minute, and a run
+        # that finds the lock taken leaves on it.
+        outdated = status is not None and status.schema != state.STATUS_SCHEMA
+        if status is not None and not outdated:
             for at in (status.started_at, status.checked_at):
                 at = at.split("\n", 1)[0]
                 run_s = state.date_epoch(at) if at else None
@@ -236,10 +242,10 @@ class Checker:
                 retried = True
             last_s = attempt_s
         window = int(o.interval)
-        if failed and not retried:
+        if failed and not retried and not outdated:
             window = min(window, RETRY_SEC)
             o.retry = True
-        if state.run_recent(now_s, last_s, window):
+        if not outdated and state.run_recent(now_s, last_s, window):
             close(self.check_fd)
             close(self.local_fd)
             self.check_fd = self.local_fd = None
