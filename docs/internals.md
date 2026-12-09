@@ -499,13 +499,15 @@ The local refresh contacts no host: it fetches nothing, and runs mise with `MISE
 - `packages.perplexity.ai` (Perplexity apt index)
 - `api2.cursor.sh` (Grok's update feed)
 - `github.com` (`/releases/latest` redirects for T3 Code, Hermes and Omabump itself; the omarchy-pkgs clone, fetched only while Build now is on and a row is ahead), and `api.github.com` for such a release when github.com's page fails
-- `registry.npmjs.org` (OpenClaw; and the CLI tools Codex CLI, OpenCode, Copilot CLI, Kimi CLI, Qwen Code, MiniMax Code, Freebuff and Kilo, only while installed and CLI tools are shown)
+- `registry.npmjs.org` (OpenClaw, OpenCode Desktop; and the CLI tools Codex CLI, OpenCode, Copilot CLI, Kimi CLI, Qwen Code, MiniMax Code, Freebuff and Kilo, only while installed and CLI tools are shown)
 - `downloads.claude.ai/claude-code-releases` (Claude Code, the same condition)
 - `lmstudio.ai` (LM Studio download page)
 - `antigravity.google` (Antigravity download page)
+- `static.ampcode.com` (Amp Desktop apt index; and Amp CLI, only while installed and CLI tools are shown)
+- `releases.herdr.dev` (Herdr Desktop update manifest)
 - `zcode.z.ai` (ZCode update manifest)
 - `kimi-img.moonshot.cn` (Kimi update feed)
-- `x.ai` (Grok CLI), `openrouter.ai` (Ori), `static.devin.ai` (Devin CLI) and `static.ampcode.com` (Amp): their version feeds, only while that CLI tool is installed and CLI tools are shown
+- `x.ai` (Grok CLI), `openrouter.ai` (Ori) and `static.devin.ai` (Devin CLI): their version feeds, only while that CLI tool is installed and CLI tools are shown
 - `aur.archlinux.org` RPC (Antigravity IDE, Trae)
 - the [omarchy] repo's server pacman.conf names (`pkgs.omarchy.org`), for its database, `omarchy.db`, once a check, when a repo row is installed
 - the source mise uses for each installed tool (`mise outdated`: npm, GitHub's API, PyPI or the vendor's URL, and mise's own registry, depending on the tool's backend; not mise's versions host). `mise ls` runs offline.

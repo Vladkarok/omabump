@@ -90,7 +90,7 @@ class AppsJson(unittest.TestCase):
                          ["antigravity", "antigravity-cli", "claude-code", "claude-desktop", "crush-bin",
                           "github-copilot-cli", "hermes-desktop", "kilocode-cli", "kimi-code", "lmstudio-bin",
                           "oh-my-pi", "openai-codex", "openai-codex-desktop", "openclaw", "opencode",
-                          "pi-coding-agent", "qwen-code", "t3code-bin"])
+                          "opencode-desktop", "pi-coding-agent", "qwen-code", "t3code-bin"])
 
     def test_omarchys_agent_packages_in_the_cli_section_on_the_repo_route(self):
         for p in AGENT_PACKAGES:
@@ -100,20 +100,22 @@ class AppsJson(unittest.TestCase):
     def test_a_section_only_for_the_cli_packages(self):
         self.assertEqual(self.pkgs(lambda a: "section" in a and (a["section"] != "cli" or a.get("source") == "mise")), [])
 
-    def test_every_cli_package_on_the_repo_route_with_the_9_desktop_apps_omarchy_packages(self):
+    def test_every_cli_package_on_the_repo_route_with_the_12_desktop_apps_omarchy_packages(self):
         self.assertEqual(len(self.pkgs(lambda a: a.get("section") == "cli" and a.get("source") == "repo")), 20)
-        self.assertEqual(len(self.pkgs(lambda a: a.get("source") == "repo")), 29)
+        self.assertEqual(len(self.pkgs(lambda a: a.get("source") == "repo")), 32)
 
     def test_the_entries_build_now_may_build(self):
-        # Not opencode (one recipe builds two packages), minimax-code and
-        # deepseek-dsh (npm install over the network in package()),
-        # kilocode-cli (its version from git ls-remote), cursor-cli and
-        # muse-code (composed versions).
+        # Not opencode or opencode-desktop (one recipe builds both packages),
+        # herdr-app (builds Rust and Zig from git and cargo in prepare()),
+        # minimax-code and deepseek-dsh (npm install over the network in
+        # package()), kilocode-cli (its version from git ls-remote), cursor-cli
+        # and muse-code (composed versions).
         self.assertEqual(self.pkgs(lambda a: a.get("build") is True),
-                         ["amp-cli", "antigravity", "antigravity-cli", "claude-code", "claude-desktop", "crush-bin",
-                          "devin-cli", "freebuff", "github-copilot-cli", "grok-bot", "grok-cli", "hermes-desktop",
-                          "kimi-code", "lmstudio-bin", "oh-my-pi", "openai-codex", "openai-codex-desktop", "openclaw",
-                          "openrouter-ori", "perplexity", "pi-coding-agent", "qwen-code", "t3code-bin"])
+                         ["amp-cli", "amp-desktop-bin", "antigravity", "antigravity-cli", "claude-code",
+                          "claude-desktop", "crush-bin", "devin-cli", "freebuff", "github-copilot-cli", "grok-bot",
+                          "grok-cli", "hermes-desktop", "kimi-code", "lmstudio-bin", "oh-my-pi", "openai-codex",
+                          "openai-codex-desktop", "openclaw", "openrouter-ori", "perplexity", "pi-coding-agent",
+                          "qwen-code", "t3code-bin"])
         self.assertEqual(self.pkgs(lambda a: a.get("build") is True and a.get("source") != "repo"), [])
         self.assertEqual(self.pkgs(lambda a: a.get("build") is True and not make_app(a).build_allowed), [])
 
