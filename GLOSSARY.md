@@ -28,7 +28,7 @@ The row for Omabump itself (`self:omabump`, source `self`, section `plugin`), li
 _Avoid_: self row
 
 **Self-updating app**:
-An app installed as a copy that replaces itself: the vendor's AppImage (`appImage`) or an npm package that updates in place (`npmPackage`). Its row has no Update, Switch or Build now, and its note says how the app updates (`selfUpdate`). Owner: `installed.py` (reading its version), `rules.py` (`self_row`).
+An app installed as a copy that replaces itself: the vendor's AppImage (`appImage`) or an npm package that updates in place (`npmPackage`). Its row has no Update, Switch or Build now, and its note says how the app updates (`selfUpdate`). Owner: `installed.py` (reading its version), `rules.py` (`self_updating_row`).
 _Avoid_: self-update (see ambiguities)
 
 **Seed**:
@@ -169,7 +169,7 @@ A setting (`mutedApps`) that takes a row out of every signal (counts, bar icon, 
 _Avoid_: hide, ignore
 
 **Skip**:
-A setting (`skippedVersions`) that silences one version of a row as mute does, until a newer version appears or that version is installed (`skipEnded`, the view's `skipOver`). Owner: `rules.py` (`row_skipped`, `skip_over`), `Model.js` (`isSkipped`).
+A setting (`skippedVersions`) that silences one version of a row as mute does, until a newer version appears or that version is installed (`skipEnded`, the view's `skipOver`). Owner: `rules.py` (`row_skipped`, `skip_has_ended`), `Model.js` (`isSkipped`).
 _Avoid_: ignore version, snooze
 
 **Quiet**:
@@ -233,7 +233,7 @@ A weekly CI workflow that runs Omabump's code against the real mise, every feed 
 ## Flagged ambiguities
 
 - **"Update"** means five things. The action (`omabump-install <pkg>`, the button) is the glossary's meaning. `updateAvailable` is a fact true for any newer version, ahead included, while the panel's "N updates" counts only rows whose view says `newer: update`. `omarchy update` is Omarchy's system update, which a row reports as "Updates with omarchy update" (`omarchyUpdate`). A self-updating app "updates itself". Omabump's own Update is the self route.
-- **"self"** is both Omabump (source `self`, `route_self.py`, `self:omabump`, `tests/contract/self-switch`) and an app that updates itself (`selfUpdating`, `self_row`, `self_update_parts`, `App.self_update`, the `selfUpdate` field). `rules.self_row` is about self-updating apps, not Omabump. Say "Omabump's own" and "self-updating".
+- **"self"** is both Omabump (source `self`, `route_self.py`, `self:omabump`, `tests/contract/self-switch`) and an app that updates itself (`selfUpdating`, `self_updating_row`, `self_update_parts`, `App.self_update`, the `selfUpdate` field). Say "Omabump's own" and "self-updating".
 - **"refresh"** is the local refresh (`--local`, offline), but also the panel's Refresh button, `r` and IPC `refresh`, which run a full check, and the installer's `check_again` after an install, which runs `omabump-check --wait`, a full check too (its `--prepare` line still calls it "the panel's refresh").
 - **"hold" / "held" / "waiting"**: `held` is a repo row waiting for Omarchy's repo; a release-age hold is the recipe's `min_release_age`; "Held back by your mise settings" (`note.miseHeld`) is a mise request; the view's `newer: waiting` is a newer version with no install path, not a row waiting for the repo.
 - **"blocked" / "blocker"**: `blocked` is Update off (`updateBlocked`); a recipe blocker (`Clone.blocker`, `buildNoteFrom: recipe`) is a recipe that cannot follow its vendor.
@@ -245,4 +245,4 @@ A weekly CI workflow that runs Omabump's code against the real mise, every feed 
 - **"vendor"**: the `vendor-pkg` source, which the docs call the vendor route, and on a repo row the vendor's version from the feed. A repo row's "vendor" never installs anything.
 - **"note" / "notes"**: `note` is a row's exceptions; the view's `notes` is the release notes link.
 - **"installable" / "updatable"**: the fact `installable` means the route can install a newer package now; the view code's `updatable` adds `updateAvailable` and not self-updating, and that is what the `update` action follows.
-- **Skip's end**: the fact is `skipEnded`, the same thing in the view is `skipOver`.
+- **Skip's end**: the fact is `skipEnded` (`Row.skip_ended`, the skipped version once `skip_has_ended`), the same thing in the view is `skipOver`.

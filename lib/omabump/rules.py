@@ -1,5 +1,5 @@
 """The rules that turn what a route read into a row: row_derive,
-repo_derive, self_row, row_quiet and the skip rules, announce_action, and
+repo_derive, self_updating_row, row_quiet and the skip rules, announce_action, and
 row_json, the one place a whole row is built."""
 
 import dataclasses
@@ -40,7 +40,7 @@ class Row:
     quiet: bool = False
     error: str = ""
     note: str = ""
-    skip_end: str = ""
+    skip_ended: str = ""
     blocked: str = ""
     hold_clause: str = ""
     note_parts: list = dataclasses.field(default_factory=list)
@@ -109,7 +109,7 @@ def self_update_parts(app, label):
     return part("note.updatesItselfOpen", label)
 
 
-def self_row(row, have_7z, name, have, latest):
+def self_updating_row(row, have_7z, name, have, latest):
     """Sets update, unchecked, note and note_parts of a copy that updates
     itself."""
     app, label = row.app, row.label
@@ -220,7 +220,10 @@ def row_skipped(source, update, latest, skip):
     return not newer(latest, skip_beside(latest, skip))
 
 
-def skip_over(source, update, latest, skip, installed):
+def skip_has_ended(source, update, latest, skip, installed):
+    """Whether the skip of version skip is over: a newer version than it is
+    the newest, or it is installed. The row's skipEnded (the view's
+    skipOver) is then the skipped version."""
     have = installed
     if not (skip and latest):
         return False
@@ -235,7 +238,7 @@ def row_quiet(row, settings, update, latest, installed):
     row.muted = row.pkg in settings.muted
     skip = settings.skipped.get(row.pkg, "")
     row.skipped = row_skipped(row.source, update, latest, skip)
-    row.skip_end = skip if skip_over(row.source, update, latest, skip, installed) else ""
+    row.skip_ended = skip if skip_has_ended(row.source, update, latest, skip, installed) else ""
     row.quiet = row.muted or row.skipped
 
 
@@ -246,7 +249,7 @@ def skip_ended(settings, prow):
         return v if isinstance(v, str) else ""
     r = Row(prow["pkg"], text("source"), App(prow["pkg"], text("source")), "")
     row_quiet(r, settings, prow.get("updateAvailable") is True, text("latest"), text("installed"))
-    return r.skip_end
+    return r.skip_ended
 
 
 def announce_action(source, update, error, quiet, latest, announced):
@@ -268,7 +271,7 @@ def row_derive(row, settings, have_7z, repo_error):
     row.build_note_parts = []
     row.route_ok = row.installable
     if row.self_updating:
-        self_row(row, have_7z, row.installed_name, row.installed, row.latest)
+        self_updating_row(row, have_7z, row.installed_name, row.installed, row.latest)
     elif route(row.source).newest == "repo":
         repo_derive(row, repo_error)
     elif row.latest and route(row.source).newest != "mise":
@@ -294,7 +297,7 @@ def row_json(row):
         "latest": clean_text(row.latest), "versionFrom": row.from_,
         "updateAvailable": row.update, "installable": row.installable, "error": clean_text(row.error),
         "note": clean_text(row.note), "stale": row.stale, "switchable": row.switchable,
-        "skipped": row.skipped, "skipEnded": row.skip_end, "unchecked": row.unchecked,
+        "skipped": row.skipped, "skipEnded": row.skip_ended, "unchecked": row.unchecked,
         "held": row.held, "omarchyUpdate": row.omarchy_update, "blocked": row.blocked != "",
         "selfUpdating": row.self_updating, "icon": app.icon, "iconLight": app.icon_light,
         "holdClause": clean_text(row.hold_clause), "unread": row.unread,

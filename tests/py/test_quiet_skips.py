@@ -131,7 +131,7 @@ class Skips(unittest.TestCase):
                  ("repo", True, "1:2.0-1", "1:2.0-1", "1:1.9-1", False),
                  ("repo", True, "1:2.0-2", "1:2.0-1", "1:1.9-1", True)]
         for source, update, latest, skip, installed, want in cases:
-            self.assertEqual(rules.skip_over(source, update, latest, skip, installed), want,
+            self.assertEqual(rules.skip_has_ended(source, update, latest, skip, installed), want,
                              (source, update, latest, skip, installed))
 
     def test_skip_ended_the_skips_version_once_it_is_over(self):
@@ -148,7 +148,7 @@ class Skips(unittest.TestCase):
             s.muted, s.skipped = muted, skipped
             r = rules.Row("r-app", "repo", make_app({}), "")
             rules.row_quiet(r, s, True, "1.2", "1.0-1")
-            return r.muted, r.skipped, r.skip_end, r.quiet
+            return r.muted, r.skipped, r.skip_ended, r.quiet
         self.assertEqual(quiet_of(["r-app"], {"r-app": "1.2"}), (True, True, "", True))
         self.assertEqual(quiet_of([], {"r-app": "1.1"}), (False, False, "1.1", False))
         self.assertEqual(quiet_of(["r-app"], {}), (True, False, "", True))

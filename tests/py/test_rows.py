@@ -1,5 +1,5 @@
 """omabump.rules: what is known about an app made a row (row_derive,
-repo_derive, self_row, row_json), the Update and Switch rules
+repo_derive, self_updating_row, row_json), the Update and Switch rules
 (update_blocked, switch_target_ok, vendor_ahead) and build_why.
 tests/py/test_rules_state.py holds a few repo rows and the skips;
 tests/py/test_quiet_skips.py the rest of the skips."""
@@ -180,7 +180,7 @@ class Row(unittest.TestCase):
         def note(have, have_7z, app=None):
             r = rules.Row("r-app", "repo", make_app(app or {"pkg": "r-app"}), "R")
             r.self_updating = True
-            rules.self_row(r, lambda: have_7z, "~/.r/app", have, "1.2")
+            rules.self_updating_row(r, lambda: have_7z, "~/.r/app", have, "1.2")
             return r.unchecked, r.note
         self.assertEqual(note("", True), (True, "Version unknown: 7z could not read it from the AppImage; "
                                                 "Updates itself: open R to update"))

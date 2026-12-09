@@ -12,7 +12,7 @@ from .installed import Installed
 from .mise import Mise
 from .pkgs import missing_tools, repo_missing
 from .rules import (Row, apply_blocked, build_why, repo_derive, row_json, row_past, row_newer, row_quiet,
-                    row_switchable, self_row, skip_ended, update_blocked)
+                    row_switchable, self_updating_row, skip_ended, update_blocked)
 from .text import clean_text
 
 
@@ -142,7 +142,7 @@ class LocalRows:
                 row.update({"installedName": name, "installed": installed})
                 return row, f"{pkg}{' ' + installed if installed else ''} is not checked yet"
             r = Row(pkg, source, app, label)
-            self_row(r, have_7z, name, installed, p_latest)
+            self_updating_row(r, have_7z, name, installed, p_latest)
             why = ""
             if not r.unchecked and p_latest and row_past(installed, p_latest, ""):
                 r.update, r.unchecked, r.unread = False, True, True

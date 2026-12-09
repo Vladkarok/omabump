@@ -45,9 +45,9 @@ class Skips(unittest.TestCase):
         s.skipped = {"ct": "1.2"}
         r = rules.Row("ct", "repo", make_app({}), "")
         rules.row_quiet(r, s, True, "1.2", "1.0-1")
-        self.assertEqual((r.skipped, r.skip_end, r.quiet), (True, "", True))
+        self.assertEqual((r.skipped, r.skip_ended, r.quiet), (True, "", True))
         rules.row_quiet(r, s, True, "1.3", "1.0-1")
-        self.assertEqual((r.skipped, r.skip_end), (False, "1.2"))
+        self.assertEqual((r.skipped, r.skip_ended), (False, "1.2"))
 
     def test_announce_action(self):
         self.assertEqual(rules.announce_action("repo", True, "", False, "1.1", ""), "send")
