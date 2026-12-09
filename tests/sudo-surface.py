@@ -267,6 +267,22 @@ def py_shape(elts):
     return " ".join(out)
 
 
+def py_spawner_import(node):
+    """Whether node imports a module of PY_SPAWNERS under another name, or
+    a function of one by name (from subprocess import run)."""
+    if isinstance(node, ast.Import):
+        return any(a.name.rsplit(".", 1)[-1] in SPAWN_MODULE_NAMES and a.asname not in (None, a.name)
+                   for a in node.names)
+    if isinstance(node, ast.ImportFrom):
+        module = (node.module or "").rsplit(".", 1)[-1]
+        if module == "os":
+            return any(("os", a.name) in PY_SPAWNERS for a in node.names)
+        if module in SPAWN_MODULE_NAMES:
+            return True
+        return any(a.name in SPAWN_MODULE_NAMES and a.asname not in (None, a.name) for a in node.names)
+    return False
+
+
 def py_spawner(call):
     f = call.func
     return isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and (f.value.id, f.attr) in PY_SPAWNERS
@@ -479,6 +495,11 @@ def pycalls(path, src, name=None, project=None):
             found.append((path, pf.qualname(node), "OUTSIDE: " + ast.unparse(node), node.lineno))
         if isinstance(node, ast.Import) and any(a.name.rsplit(".", 1)[-1] == "privileged" for a in node.names):
             found.append((path, pf.qualname(node), "OUTSIDE: " + ast.unparse(node), node.lineno))
+        # A spawner only as module.function: imported under another name, or
+        # its functions by name, its calls would go unread.
+        if py_spawner_import(node):
+            found.append((path, pf.qualname(node), "OUTSIDE: a way to run commands imported other than as its "
+                          "module: " + ast.unparse(node), node.lineno))
         if not is_priv and isinstance(node, ast.Name) and node.id == "privileged":
             parent = pf.parents.get(node)
             grand = pf.parents.get(parent)

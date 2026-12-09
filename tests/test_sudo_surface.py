@@ -44,6 +44,11 @@ import subprocess
 from . import privileged, procs
 from .privileged import unstage
 from . import privileged as p
+import subprocess as sp
+from subprocess import run
+from .procs import fg
+from os import system, path
+from . import procs as pr
 
 K = 10
 
@@ -138,6 +143,11 @@ class K2:
 FOUND = '''\
 (top level)\tOUTSIDE: from .privileged import unstage
 (top level)\tOUTSIDE: from . import privileged as p
+(top level)\tOUTSIDE: a way to run commands imported other than as its module: import subprocess as sp
+(top level)\tOUTSIDE: a way to run commands imported other than as its module: from subprocess import run
+(top level)\tOUTSIDE: a way to run commands imported other than as its module: from .procs import fg
+(top level)\tOUTSIDE: a way to run commands imported other than as its module: from os import system, path
+(top level)\tOUTSIDE: a way to run commands imported other than as its module: from . import procs as pr
 a\tOUTSIDE: sudo id
 a\tOUTSIDE: /usr/bin/doas id
 a\tOUTSIDE: {shutil.which('su')} -c id
