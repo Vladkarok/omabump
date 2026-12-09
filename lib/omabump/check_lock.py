@@ -31,11 +31,19 @@ from . import state
 # asked for answers (Scheduler.answeredExit): it ran nothing.
 BUSY_EXIT = 75
 ANSWERED_EXIT = 77
-# How long --wait and --follow wait for the check's lock (Scheduler's
-# lockWaitSec), and a check for the local refresh's: a local refresh's
-# deadline and the KILL after it (Scheduler.localCommand).
+# The checker's deadlines and waits, here alone on the checker's side;
+# Scheduler.js holds the panel's copy, which tests/qml.sh holds to these.
+# A check runs under CHECK_DEADLINE_SEC (the panel's run, or --follow's
+# once its wait is over) and a local refresh under LOCAL_DEADLINE_SEC:
+# TERM then, and KILL KILL_AFTER_SEC later (timeout -k).
+CHECK_DEADLINE_SEC = 600
+LOCAL_DEADLINE_SEC = 120
+KILL_AFTER_SEC = 10
+# How long --wait and --follow wait for the check's lock: past a check's
+# deadline and its KILL. And how long a check waits for the local
+# refresh's: as long as a local refresh can run.
 CHECK_WAIT_SEC = 660
-LOCAL_WAIT_SEC = 130
+LOCAL_WAIT_SEC = LOCAL_DEADLINE_SEC + KILL_AFTER_SEC
 # The check's lock a --follow run hands to the check it execs: the fd
 # number, which that check takes as its own lock (take).
 LOCK_FD_ENV = "OMABUMP_CHECK_LOCK_FD"
@@ -120,7 +128,7 @@ class CheckLock:
             if not _flock(self.check_fd):
                 _say("Waiting for the running check to end...")
                 if not _flock(self.check_fd, self.wait):
-                    raise NoCheck(BUSY_EXIT, "the running check held the lock for over 11 min; no check ran")
+                    raise NoCheck(BUSY_EXIT, f"the running check held the lock for over {CHECK_WAIT_SEC // 60} min; no check ran")
         elif mode == "if_due":
             self.local_fd = _open(self._local_path)
             _flock(self.local_fd, self.local_wait)
@@ -158,7 +166,7 @@ class CheckLock:
         if answers:
             raise NoCheck(ANSWERED_EXIT, "a check that started after this one was asked for "
                           + ("has completed" if run.done else "is running") + "; no check ran")
-        raise NoCheck(BUSY_EXIT, "the running check held the lock for over 11 min; no check ran")
+        raise NoCheck(BUSY_EXIT, f"the running check held the lock for over {CHECK_WAIT_SEC // 60} min; no check ran")
 
     def hand_over(self):
         """The environment entry that hands the check's lock this run holds

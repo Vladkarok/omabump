@@ -101,14 +101,16 @@ var dueWord = "due"
 // killAfterSec later (timeout -k). Other waiters count on a check ending by
 // then: the installer's refresh (bin/omabump-check --wait) and another
 // bar's --follow run wait lockWaitSec for it, which is longer. A --follow
-// run puts its check under the same deadline itself once its wait is over
-// (CHECK_DEADLINE_SEC and KILL_AFTER_SEC in lib/omabump/check.py), so the
-// deadline bounds the check alone, and a wait that gives up says so
-// (lockBusyExit) instead of ending in the deadline's kill.
+// run puts its check under the same deadline itself once its wait is over,
+// so the deadline bounds the check alone, and a wait that gives up says so
+// (lockBusyExit) instead of ending in the deadline's kill. These deadlines
+// and waits are the checker's (lib/omabump/check_lock.py: CHECK_DEADLINE_SEC,
+// KILL_AFTER_SEC, CHECK_WAIT_SEC, LOCAL_DEADLINE_SEC), which tests/qml.sh
+// holds these copies to.
 var checkDeadlineSec = 600
 var killAfterSec = 10
 // How long a --follow run waits for a check holding the lock: as long as
-// --wait does (CHECK_WAIT_SEC in lib/omabump/check_lock.py).
+// --wait does.
 var lockWaitSec = 660
 
 // The command line of this shell's check. o.follow: wait for a check that
@@ -153,8 +155,7 @@ var localNoStatusExit = 81
 var localRetryExit = 82
 
 // A local refresh's deadline, then KILL killAfterSec later: a check that
-// finds one holding the lock waits for it as long as that (LOCAL_WAIT_SEC
-// in lib/omabump/check_lock.py).
+// finds one holding the lock waits for it as long as that.
 var localDeadlineSec = 120
 
 // The command line of a local refresh.
