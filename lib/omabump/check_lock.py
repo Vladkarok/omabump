@@ -209,10 +209,11 @@ class CheckLock:
         _write_run(self.run_file, self._run)
 
     def completed(self):
-        """Records this run's check as done: it answers a --follow run
-        asked for before it began."""
-        self._run = self._run._replace(done=True)
-        _write_run(self.run_file, self._run)
+        """Records this run's check as done, once: it answers a --follow
+        run asked for before it began."""
+        if not self._run.done:
+            self._run = self._run._replace(done=True)
+            _write_run(self.run_file, self._run)
 
     def _settle(self):
         """Under the lock still, as the run ends: a check that did not

@@ -112,6 +112,7 @@ WRAPPERS = {
     ("route_build.py", "mkpkg_read"): "makepkg",
     ("notify.py", "Notifications._announce"): "notify-send",
 }
+assert len({qual.rsplit(".", 1)[-1] for _, qual in WRAPPERS}) == len(WRAPPERS), "a name can mean one wrapper only"
 # The OUTSIDE lines of lib/omabump that stand, as file, function and line,
 # each with why: tests/test_sudo_surface.py fails on any other, and on one
 # of these the code no longer has; tests/verify-review does not count them.
@@ -143,6 +144,12 @@ class Module:
         while p is not None and not isinstance(p, (ast.FunctionDef, ast.AsyncFunctionDef)):
             p = self.parents.get(p)
         return p
+
+    def cls(self, node):
+        p = self.parents.get(node)
+        while p is not None and not isinstance(p, ast.ClassDef):
+            p = self.parents.get(p)
+        return p.name if p is not None else None
 
     def qualname(self, node):
         names, p = [], self.parents.get(node)
@@ -246,7 +253,7 @@ def rule_makepkg(m, items):
     skip = False
     for i, item in enumerate(items[1:], 1):
         if item == CALLER:
-            return None
+            continue
         word = _w(m, items, i)
         if skip:
             skip = False
@@ -274,14 +281,27 @@ def rule_omarchy(m, items):
     return None if [_w(m, items, 1), _w(m, items, 2)] == ["plugin", "validate"] else "omarchy other than plugin validate"
 
 
+def _git_runs(m, e):
+    """Whether a word known at the call, or an f-string's constant start,
+    is an option of git that runs a command."""
+    heads = [m.word(e)] + ([e.values[0].value] if isinstance(e, ast.JoinedStr) and e.values
+                           and isinstance(e.values[0], ast.Constant) else [])
+    return any(h is not None and GIT_RUNS.match(h) for h in heads)
+
+
 def rule_git(m, items):
+    if CALLER in items:
+        # A wrapper's own words after its callers' are read here.
+        if any(e not in (CALLER, REST) and _git_runs(m, e) for e in items[items.index(CALLER):]):
+            return "git with an option that runs a command"
+        items = items[:items.index(CALLER)]
     # Before the subcommand only -C (any directory), --no-pager and -c with
     # a value known at the call: -c sets any configuration, an alias, a
     # hook or an ssh command among them.
     i = 1
-    while i < len(items) and items[i] != CALLER:
+    while i < len(items):
         word = _w(m, items, i)
-        if word == "-C" and i + 1 < len(items) and items[i + 1] not in (CALLER, REST):
+        if word == "-C" and i + 1 < len(items) and items[i + 1] != REST:
             i += 2
         elif word == "-c" and _w(m, items, i + 1) is not None:
             i += 2
@@ -291,22 +311,16 @@ def rule_git(m, items):
             return "git with an option before its subcommand this reader does not allow"
         else:
             break
-    if i >= len(items) or items[i] == CALLER:
+    if i >= len(items):
         return None
     sub, rest = _w(m, items, i), items[i + 1:]
     if sub not in GIT_SUBCOMMANDS:
         return "git with a subcommand other than those it runs (GIT_SUBCOMMANDS)"
-    rest = rest[:rest.index(CALLER)] if CALLER in rest else rest
     if sub == "config" and not any(m.word(e) in GIT_CONFIG_READS for e in rest if e != REST):
         return "git config other than a read"
-    for e in rest:
-        if e == REST:
-            return "git with arguments this reader cannot know"
-        heads = [m.word(e)] + ([e.values[0].value] if isinstance(e, ast.JoinedStr) and e.values
-                               and isinstance(e.values[0], ast.Constant) else [])
-        if any(h is not None and GIT_RUNS.match(h) for h in heads):
-            return "git with an option that runs a command"
-    return None
+    if REST in rest:
+        return "git with arguments this reader cannot know"
+    return "git with an option that runs a command" if any(_git_runs(m, e) for e in rest) else None
 
 
 RULES = {"pacman": rule_pacman, "makepkg": rule_makepkg, "mise": rule_mise, "omarchy": rule_omarchy,
@@ -389,13 +403,33 @@ def pycalls(m):
     wrappers = {qual.rsplit(".", 1)[-1]: (file, qual, prog) for (file, qual), prog in WRAPPERS.items()}
     modules = {"procs", "privileged"} | {(a.asname or a.name).split(".")[0] for n in ast.walk(m.tree)
                                          if isinstance(n, ast.Import) for a in n.names}
+
+    def wrapper_named(node):
+        """The wrapper a name reads: a function by its name, a method as an
+        attribute of anything but a module, and of self only in its class."""
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and "." not in wrappers.get(node.id, "..")[1]:
+            return wrappers[node.id]
+        if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load) and node.attr in wrappers:
+            w, receiver = wrappers[node.attr], node.value.id if isinstance(node.value, ast.Name) else getattr(
+                node.value, "attr", None)
+            if receiver not in modules and (receiver != "self" or "." not in w[1] or m.cls(node) == w[1].split(".")[0]):
+                return w
+        return None
     for node in ast.walk(m.tree):
         # procs and privileged as themselves, their commands called as
         # written: else a call goes unread.
         if isinstance(node, ast.ImportFrom) and (
                 (node.module or "").rsplit(".", 1)[-1] in ("procs", "privileged")
-                or any(a.name in ("procs", "privileged") and a.asname not in (None, a.name) for a in node.names)):
+                or any(a.name in ("procs", "privileged") and a.asname not in (None, a.name) for a in node.names)) \
+                or isinstance(node, ast.Import) and any(a.name.rsplit(".", 1)[-1] in ("procs", "privileged")
+                                                        for a in node.names):
             outside(node, "procs and privileged are imported as themselves: " + ast.unparse(node))
+        if isinstance(node, ast.Attribute) and node.attr in ("procs", "privileged"):
+            outside(node, f"{node.attr} read other than by its own name: " + ast.unparse(node))
+        # A wrapper only called by its name, which is how its calls are found.
+        call = m.parents.get(node)
+        if wrapper_named(node) and not (isinstance(call, ast.Call) and call.func is node):
+            outside(node, f"a wrapper used other than by calling it: {ast.unparse(call or node)}")
         if isinstance(node, ast.Name) and node.id in ("procs", "privileged") and not is_procs:
             parent = m.parents.get(node)
             grand = m.parents.get(parent)
@@ -410,6 +444,8 @@ def pycalls(m):
         f, fn = node.func, m.enclosing(node)
         receiver = f.value.id if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) else None
         if receiver == "procs" and f.attr in PY_SPAWNERS:
+            if any(k.arg is None for k in node.keywords):
+                outside(node, "a command with **keywords, whose env= this reader cannot read: " + ast.unparse(node))
             env = next((k.value for k in node.keywords if k.arg == "env"), None)
             if env is not None and not is_priv and any(isinstance(n, ast.Constant) and isinstance(n.value, str)
                                                        and ROOT_RE.search(n.value) for n in ast.walk(env)):
@@ -417,9 +453,8 @@ def pycalls(m):
             argv = node.args[0] if node.args else None
             argvs = [m.words(e, fn) for e in ([argv.body, argv.orelse] if isinstance(argv, ast.IfExp) else [argv])]
             shown = None
-        elif (isinstance(f, ast.Name) and f.id in wrappers and "." not in wrappers[f.id][1]
-              or isinstance(f, ast.Attribute) and f.attr in wrappers and receiver not in modules):
-            file, qual, prog = wrappers[f.id if isinstance(f, ast.Name) else f.attr]
+        elif wrapper_named(f):
+            file, qual, prog = wrapper_named(f)
             target = m.project.get(file)
             defs = [n for n in ast.walk(target.tree) if isinstance(n, ast.FunctionDef)
                     and f"{target.qualname(n)}.{n.name}".removeprefix("(top level).") == qual] if target else []

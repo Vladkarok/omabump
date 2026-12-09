@@ -48,6 +48,7 @@ import os
 import shutil
 import subprocess
 import enum
+import omabump.privileged
 
 from . import privileged, procs
 from .privileged import unstage
@@ -89,6 +90,7 @@ def a(x):
     procs.run(["git", "status"] if x else ["sh", "-c", x])
     procs.run(["git", "status"], env={"GIT_CONFIG_PARAMETERS": "'alias.status=!sudo id'"})
     procs.fg(**x)
+    x.procs.run(["git", "status"])
     r = procs.run
     privileged.unstage(x)
     f = privileged.forget
@@ -118,6 +120,7 @@ def calls(clone, x):
     clone.git("-c", "alias.x=!sudo id", "x")
     clone.git("submodule", "foreach", x)
     clone.git(*x)
+    x.retry(clone.git, "submodule", "foreach", x)
 '''
 PKGS = '''\
 from . import procs
@@ -136,6 +139,7 @@ class Clone:
 FOUND = '''\
 (top level)	OUTSIDE: only procs.py starts processes; this imports a module this reader has not vouched for (IMPORTS): import subprocess
 (top level)	OUTSIDE: only procs.py starts processes; this imports a module this reader has not vouched for (IMPORTS): import enum
+(top level)	OUTSIDE: procs and privileged are imported as themselves: import omabump.privileged
 (top level)	OUTSIDE: procs and privileged are imported as themselves: from .privileged import unstage
 (top level)	OUTSIDE: procs and privileged are imported as themselves: from . import procs as pr
 (top level)	OUTSIDE: procs and privileged are imported as themselves: from .procs import fg
@@ -163,6 +167,8 @@ a	OUTSIDE: makepkg -si: makepkg -si
 a	OUTSIDE: sh runs the code it is handed: sh -c {x}
 a	OUTSIDE: an env= that names root: procs.run(['git', 'status'], env={'GIT_CONFIG_PARAMETERS': "'alias.status=!sudo id'"})
 a	OUTSIDE: a command whose argv is not written at the call: procs.fg(**x)
+a	OUTSIDE: a command with **keywords, whose env= this reader cannot read: procs.fg(**x)
+a	OUTSIDE: procs read other than by its own name: x.procs
 a	OUTSIDE: procs used other than by calling it: procs.run
 a	privileged.unstage(x)
 a	OUTSIDE: privileged used other than by calling it: privileged.forget
@@ -174,7 +180,8 @@ gitw	OUTSIDE: a function that hands its *args to git, not in WRAPPERS with it: g
 via	OUTSIDE: a function that hands its *args to git, not in WRAPPERS with it: clone.git(*args)
 calls	OUTSIDE: git with an argument that names root: clone.git('-c', 'alias.x=!sudo id', 'x')
 calls	OUTSIDE: git with a subcommand other than those it runs (GIT_SUBCOMMANDS): clone.git('submodule', 'foreach', x)
-calls	OUTSIDE: git with an option before its subcommand this reader does not allow: clone.git(*x)'''
+calls	OUTSIDE: git with an option before its subcommand this reader does not allow: clone.git(*x)
+calls	OUTSIDE: a wrapper used other than by calling it: x.retry(clone.git, 'submodule', 'foreach', x)'''
 
 # codex and agy as the reviews see them. STUB_CODEX=refuse makes codex
 # answer as OpenAI's filter does, STUB_CODEX=hang has it write its pid to

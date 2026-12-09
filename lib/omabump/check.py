@@ -427,6 +427,10 @@ def main(argv):
             # not change it (bash's EXIT trap), nor cuts the lock's settling
             # of the record short.
             procs.ignore_signals()
+            if c.status_done:
+                # A signal just after status.json said the check completed:
+                # its record says so too.
+                lock.completed()
             if c.tmp is not None and not c.status_done and not opts.local:
                 # The run dies half way: the EXIT trap's write.
                 try:
