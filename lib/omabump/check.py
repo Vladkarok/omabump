@@ -77,17 +77,52 @@ def lock_open(path):
     return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o666)
 
 
+class _GaveUp(Exception):
+    """The wait for a lock ran out (SIGALRM)."""
+
+
+_waiting = False
+
+
+def _give_up(signum, frame):
+    if _waiting:
+        raise _GaveUp
+
+
+def _take(fd):
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except BlockingIOError:
+        return False
+
+
 def flock(fd, wait=0.0):
-    """flock -n (wait 0) or flock -w WAIT on fd."""
-    deadline = time.monotonic() + wait
-    while True:
+    """flock -n (wait 0) or flock -w WAIT on fd. As flock(1)'s, the wait
+    sleeps in the kernel and ends the moment the lock is let go, for every
+    run that waits on it at once (--follow counts on that), until SIGALRM
+    ends it."""
+    global _waiting
+    if _take(fd):
+        return True
+    if wait <= 0:
+        return False
+    old = signal.signal(signal.SIGALRM, _give_up)
+    try:
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return True
-        except BlockingIOError:
-            if time.monotonic() >= deadline:
-                return False
-            time.sleep(0.05)
+            _waiting = True
+            signal.setitimer(signal.ITIMER_REAL, wait)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        finally:
+            _waiting = False
+            signal.setitimer(signal.ITIMER_REAL, 0)
+    except _GaveUp:
+        pass
+    finally:
+        signal.signal(signal.SIGALRM, old)
+    # Taken, or the alarm came first (maybe just as it was taken): a lock
+    # this fd holds is taken again at once.
+    return _take(fd)
 
 
 def close(fd):
@@ -321,10 +356,11 @@ class Checker:
         "started" on stdout and becomes the same check without it, under
         the deadline (timeout, as the panel runs every other check). That
         check takes the lock as a plain one does: when another check took
-        it first, it exits 75 and leaves the answer to that one. The few
-        tens of ms it takes to start let every run that waited for the
-        same check, or started with this one (another monitor's bar),
-        reach the lock together: the first to take it checks for all."""
+        it first, it exits 75 and leaves the answer to that one. Every run
+        that waited for the same check wakes when it ends (flock), and the
+        few tens of ms the check takes to start let them, and a run that
+        started with this one (another monitor's bar), reach the lock
+        together: the first to take it checks for all."""
         o = self.o
         self.locks.follow()
         sys.stdout.write("started\n")
