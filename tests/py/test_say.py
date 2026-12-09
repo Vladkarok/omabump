@@ -131,12 +131,10 @@ class Parts(Scratch):
 
     def test_parts_cat(self):
         self.assertEqual(i18n.parts_cat(), [])
-        self.assertEqual(i18n.parts_cat("", []), [])
-        self.assertIsNone(i18n.parts_cat([], None, self.EXAMPLE))
-        self.assertEqual(i18n.parts_cat(self.EXAMPLE[:1], "", self.EXAMPLE[1:2]), self.EXAMPLE[:2])
+        self.assertEqual(i18n.parts_cat([], []), [])
+        self.assertEqual(i18n.parts_cat(self.EXAMPLE[:1], [], self.EXAMPLE[1:2]), self.EXAMPLE[:2])
 
-    def test_say_parts_of_none_or_nothing(self):
-        self.assertEqual(self.say_parts("en", None), "")
+    def test_say_parts_of_nothing(self):
         self.assertEqual(self.say_parts("en", []), "")
 
 

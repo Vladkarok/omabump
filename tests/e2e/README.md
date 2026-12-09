@@ -88,7 +88,7 @@ tests/e2e/lab shell-check --update        # first bring the guest to current Oma
 
 ### shots
 
-`tests/e2e/shots/base.json` is a status.json (schemaVersion 1) modeled on a real one: sixteen rows, all current. Each entry of `tests/e2e/shots/scenarios.json` patches one row (`target`, `patch`), may set widget settings (`buildAhead`, `mutedApps`, `skippedVersions`, over the defaults) and moves that row to the top of the list, so it sits at a known place. Omabump's own row always comes last, so its scenario keeps three rows only (`only`) and gives the row's and the button's position itself (`row`, `button`).
+`tests/e2e/shots/base.json` is a status.json (schemaVersion 2) modeled on a real one: sixteen rows, all current, their facts only. The harness writes each fixture through the checker's own `state.Status.to_json` (`harness/desk.py`'s `fixture`), which adds what the panel reads, each row's view and the check's failures, so a fixture shows what a check would write; `tests/e2e/test_harness.py` checks that every fixture builds, with a view on every row. Each entry of `tests/e2e/shots/scenarios.json` patches one row (`target`, `patch`), may set widget settings (`buildAhead`, `mutedApps`, `skippedVersions`, over the defaults) and moves that row to the top of the list, so it sits at a known place. Omabump's own row always comes last, so its scenario keeps three rows only (`only`) and gives the row's and the button's position itself (`row`, `button`).
 
 | Shot scenario | The target row |
 |---|---|

@@ -4,7 +4,7 @@
   "world": {
     "settings": {"showCli": false},
     "status": {
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "checkedAt": "$NOW-50",
       "startedAt": "$NOW-60",
       "checking": false,

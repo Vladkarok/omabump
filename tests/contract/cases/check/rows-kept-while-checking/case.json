@@ -36,7 +36,7 @@
       "ct-probe": "1.0-1"
     },
     "status": {
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "checkedAt": "2026-01-01T00:10:00+00:00",
       "startedAt": "2026-01-01T00:09:00+00:00",
       "inventoryAt": "2026-01-01T00:09:00+00:00",

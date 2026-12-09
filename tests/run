@@ -61,7 +61,7 @@ PARTS = {
     "py": Part(python("tests/py/run"), "py unit"),
     # Omabump's own Update from the last bash release to this tree.
     "self-switch": Part(python("tests/contract/self-switch"), "self-switch"),
-    # Model.js under node, and where it repeats a rule of lib/omabump.
+    # Model.js under node: the panel's own part, on views as the checker writes them.
     "model": Part(bash("model")),
     # The QML: qmltestrunner, qmllint, the checker run as Main.qml runs it.
     "qml": Part(bash("qml")),

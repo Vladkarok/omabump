@@ -219,12 +219,6 @@ class Route(unittest.TestCase):
             self.assertIs(apps.route(source), apps.NO_ROUTE, source)
         self.assertEqual(dataclasses.astuple(apps.NO_ROUTE), ("", "", "", False, "", False))
 
-    def test_row_section_by_source_desktop_for_none_or_another(self):
-        objs = [{"source": "shell"}, {"source": "repo"}, {"source": "vendor-pkg"}, {"source": "indicator"},
-                {"source": "mise"}, {"source": "self"}, {"source": 1}, {}]
-        self.assertEqual([apps.row_section(o) for o in objs],
-                         ["desktop", "desktop", "desktop", "desktop", "cli", "plugin", "desktop", "desktop"])
-
     def test_string_versions_on_the_exact_routes(self):
         self.assertEqual([r for r in apps.ROUTES if apps.string_versions(r)], ["mise", "self"])
 

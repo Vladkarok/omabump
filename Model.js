@@ -4,8 +4,17 @@
 // Panel.qml bind to these, and tests/model.test.mjs runs them under node.
 // Nothing here may touch QML types or Quickshell; values in, values out.
 //
-// The bar hands lists over as a QVariantList, which Array.isArray does not
-// accept, so lists from the settings are read by index (isList).
+// The checker decides what each row shows and offers, and writes it into
+// status.json as the row's view (lib/omabump/view.py, docs/internals.md's
+// status.json): its section, its actions, its second line, its card. What
+// is left here is the panel's own: the words, in the user's language;
+// what the user's settings change between checks (mute, skip, Show CLI
+// tools, Build now's setting), which no check has read yet; the layout,
+// the keys and the cursor; and this shell's checks.
+//
+// The bar hands lists over as a QVariantList, and a list kept in a QML
+// property reads back as a QML sequence, which Array.isArray does not
+// accept: lists are read by index (isList), never by Array's methods.
 
 // --- text --------------------------------------------------------------------
 
@@ -16,7 +25,6 @@
 // without it, catalogTranslator over en.json):
 //   tr.t(key)       the string for key (a plural entry's "other" form)
 //   tr.tn(key, n)   the form of a plural entry for the count n
-//   tr.has(key)     whether the catalogs hold key
 //   tr.num(n)       the number n written the language's way
 //   tr.date(sec)    the moment sec (epoch seconds) written the language's way
 // Model.js picks the key and the arguments; fill puts them in the string's
@@ -40,10 +48,33 @@ function say(tr, key, args) { return fill(tr.t(key), args) }
 // digits) its %1, args after it.
 function sayCount(tr, key, n, args) { return fill(tr.tn(key, n), [tr.num(n)].concat(args || [])) }
 
-// A note the panel made itself ({key, args}, as skipToggled and
-// buildOffNote give it), in the language; "" for none.
-function noteText(tr, note) {
-  return note && typeof note.key === "string" ? say(tr, note.key, isList(note.args) ? note.args : []) : ""
+// A text the checker wrote, or a note the panel made itself (skipToggled's,
+// buildOffNote's), in the language: a string as it is, or a part {key,
+// args}. An argument is a string, {date: epoch seconds}, or {parts: [...]}
+// (a whole note). "" for none.
+function partText(tr, part) {
+  if (typeof part === "string") return part
+  if (!part || typeof part !== "object" || typeof part.key !== "string") return ""
+  var args = []
+  var list = isList(part.args) ? part.args : []
+  for (var i = 0; i < list.length; i++) {
+    var arg = list[i]
+    if (typeof arg === "string") args.push(arg)
+    else if (arg && typeof arg === "object" && isList(arg.parts)) args.push(partsText(tr, arg.parts))
+    else if (arg && typeof arg === "object") args.push(tr.date(Number(arg.date)))
+  }
+  return say(tr, part.key, args)
+}
+
+// What a note's clauses are joined with, as the checker joins them in its
+// English fields: each clause is a whole sentence of its own.
+var clauseJoin = "; "
+
+// A note, a list of parts, in the language: its clauses joined.
+function partsText(tr, parts) {
+  var out = []
+  if (isList(parts)) for (var i = 0; i < parts.length; i++) out.push(partText(tr, parts[i]))
+  return out.join(clauseJoin)
 }
 
 // A catalog's text as an object, {} for anything else: what
@@ -67,36 +98,20 @@ function englishPlural(n) { return Math.abs(Math.trunc(Number(n) || 0)) === 1 ? 
 // shell without Commons.Translations (Omarchy before 4.5.0): en.json alone,
 // by englishPlural, numbers as JavaScript writes them; date is the
 // panel's. tests/model.test.mjs builds its translators with it too.
-// A catalog value the translator can word: a string, or plural forms with
-// an "other".
-function usable(v) {
-  return typeof v === "string" && v.length > 0 || !!v && typeof v === "object" && typeof v.other === "string" && v.other.length > 0
-}
-
-// The highest %n hole of a string: how many arguments it needs.
-function holesOf(text) {
-  var max = 0, re = /%([0-9]+)/g, found
-  while ((found = re.exec(String(text))) !== null) max = Math.max(max, Number(found[1]))
-  return max
-}
-
 function catalogTranslator(layers, date) {
   function value(layer, key) {
     var v = layer.strings ? layer.strings[key] : undefined
     return typeof v === "string" || (v && typeof v === "object") ? v : undefined
   }
-  function first(key) {
-    for (var i = 0; i < layers.length; i++) {
-      var v = value(layers[i], key)
-      if (v !== undefined) return v
-    }
-    return undefined
-  }
   return {
     t: function(key) {
-      var v = first(key)
-      if (v && typeof v === "object") v = v.other
-      return typeof v === "string" && v.length > 0 ? v : key
+      for (var i = 0; i < layers.length; i++) {
+        var v = value(layers[i], key)
+        if (v === undefined) continue
+        if (v && typeof v === "object") v = v.other
+        return typeof v === "string" && v.length > 0 ? v : key
+      }
+      return key
     },
     tn: function(key, n) {
       for (var i = 0; i < layers.length; i++) {
@@ -109,7 +124,6 @@ function catalogTranslator(layers, date) {
       }
       return key
     },
-    has: function(key) { return usable(first(key)) },
     num: function(n) { return String(n) },
     date: date
   }
@@ -119,6 +133,13 @@ function catalogTranslator(layers, date) {
 
 function isList(value) {
   return !!value && typeof value === "object" && typeof value.length === "number"
+}
+
+// Whether the list (an array or a QML sequence) holds value.
+function listHas(list, value) {
+  if (!isList(list)) return false
+  for (var i = 0; i < list.length; i++) if (list[i] === value) return true
+  return false
 }
 
 function setting(settings, name, fallback) {
@@ -214,7 +235,7 @@ function appFor(apps, pkg) {
 // A row's label by pkg, from the last check, else the pkg itself.
 function appName(apps, pkg) {
   var app = appFor(apps, pkg)
-  return app ? String(app.label || pkg) : pkg
+  return app ? String(app.label) : pkg
 }
 
 function isMuted(muted, app) { return !!app && muted.indexOf(String(app.pkg)) !== -1 }
@@ -224,24 +245,20 @@ function skippedVersion(skipped, app) {
   return app && Object.prototype.hasOwnProperty.call(skipped, app.pkg) ? skipped[app.pkg] : ""
 }
 
-// Whether a skip of version still applies to the row. The checker decides
-// (row_skipped in lib/omabump/rules.py, by vercmp or by string) and writes
-// the answer as the row's skipped; the panel compares no versions. Until a
-// check has read a new skip, the row's newest version being the skipped
-// one stands in for that answer: K stores exactly that, so a skip shows at
-// once. A newer release comes with skipped false and another newest
-// version, and an install of the skipped one with no update, so either
-// ends the skip.
-function skipHolds(app, version) {
-  version = String(version || "")
-  return version !== "" && app.updateAvailable === true
-    && (app.skipped === true || version === String(app.latest || ""))
-}
-
-// A row whose update the user skipped. There is a skip only while the
-// settings as they are now hold one, so an unskip shows at once too.
+// A row whose newer version the user skipped. The checker decides
+// whether the skip it read applies (row_skipped in lib/omabump/rules.py,
+// by vercmp or by string) and writes the answer as the row's skipped; the
+// panel compares no versions. Until a check has read a new skip, the
+// row's newest version being the skipped one stands in for that answer:
+// K stores exactly that, so a skip shows at once. A newer release comes
+// with skipped false and another newest version, and an install of the
+// skipped one with no newer version, so either ends the skip. There is a
+// skip only while the settings as they are now hold one, so an unskip
+// shows at once too.
 function isSkipped(skipped, app) {
-  return !!app && app.updateAvailable === true && skipHolds(app, skippedVersion(skipped, app))
+  var version = skippedVersion(skipped, app)
+  return !!app && app.newer !== "" && version !== ""
+    && (app.skipped === true || version === app.latest)
 }
 
 // A row that signals nothing: muted, or at a skipped version.
@@ -249,16 +266,12 @@ function isQuiet(muted, skipped, app) { return isMuted(muted, app) || isSkipped(
 
 // Whether the settings keep the skip of version for pkg: until the last
 // check or local refresh read that very skip and found it over (the row's
-// skipEnded, from skip_over in lib/omabump/rules.py), so a skip no run has
-// read yet stays whatever its version. Kept too while the last check
-// cannot tell: a row it did not list (hidden by Show CLI tools, not
-// installed now) and one that failed, is stale, is being checked, was not
-// checked or has no newest version.
+// skipOver), so a skip no run has read yet stays whatever its version, and
+// so does one for a row the last check did not list (hidden by Show CLI
+// tools, not installed now).
 function skipKept(apps, pkg, version) {
   var app = appFor(apps, pkg)
-  if (!app || app.checking === true || app.stale === true || app.unchecked === true
-    || String(app.error || "") !== "" || String(app.latest || "") === "") return true
-  return String(app.skipEnded || "") !== String(version)
+  return !app || app.skipOver !== String(version)
 }
 
 // The skips a settings write keeps: one goes once a run found it no
@@ -270,19 +283,6 @@ function liveSkips(apps, skips) {
   return out
 }
 
-// Whether every listed row from source is muted (and there is one). A
-// self-updating app takes no route of its source, so a failure of that
-// route (mise's inventory) is none of its business.
-function allMuted(apps, muted, source) {
-  var any = false
-  for (var i = 0; i < apps.length; i++) {
-    if (apps[i].source !== source || selfUpdating(apps[i])) continue
-    if (!isMuted(muted, apps[i])) return false
-    any = true
-  }
-  return any
-}
-
 // mutedApps after m on app: unmuted if it was muted, else muted.
 function mutedToggled(muted, app) {
   var list = muted.filter(function(pkg) { return pkg !== app.pkg })
@@ -292,13 +292,13 @@ function mutedToggled(muted, app) {
 
 // skippedVersions after K on app, as { skips }; { note } when its newest
 // version is not one the checker reads (skipVersionOk), the note as
-// noteText reads it; null with nothing to skip.
+// partText reads it; null with nothing to skip.
 function skipToggled(skipped, app) {
   var skips = {}
   for (var pkg in skipped) if (pkg !== app.pkg) skips[pkg] = skipped[pkg]
   if (!isSkipped(skipped, app)) {
-    if (app.updateAvailable !== true || String(app.latest || "") === "") return null
-    if (!skipVersionOk(String(app.latest))) return { note: { key: "row.skipRefused", args: [String(app.latest)] } }
+    if (app.newer === "" || app.latest === "") return null
+    if (!skipVersionOk(app.latest)) return { note: { key: "row.skipRefused", args: [app.latest] } }
     skips[app.pkg] = app.latest
   }
   return { skips: skips }
@@ -355,30 +355,26 @@ function count(apps, test) {
 }
 
 // Counts, the urgent icon and the bar icon's visibility leave quiet rows
-// out; quietCount says how many updates that hides.
+// out; quietCount says how many newer versions that hides. Each counts
+// rows by the newer version they have (the row's newer): one Update
+// installs, one only the vendor has (Omarchy's repo does not have it yet,
+// and there is no Update meanwhile: the second level, in the theme's
+// warning colour), or one with no install path (an indicator-only app, a
+// feed that failed with a newer version known).
 function updateCount(apps, muted, skipped) {
-  return count(apps, function(app) { return updatable(app) && !isQuiet(muted, skipped, app) })
+  return count(apps, function(app) { return app.newer === "update" && !isQuiet(muted, skipped, app) })
 }
 
-// The vendor's releases Omarchy's repo does not have yet, on rows with no
-// Update to offer meanwhile: the second level, apart from updateCount, in
-// the theme's warning colour. A row whose Update installs the repo's
-// package counts as an update, ahead or not.
 function aheadCount(apps, muted, skipped) {
-  return count(apps, function(app) { return aheadOnly(app) && !isQuiet(muted, skipped, app) })
+  return count(apps, function(app) { return app.newer === "ahead" && !isQuiet(muted, skipped, app) })
 }
 
-// Newer upstream releases with no install path (an indicator-only app, a
-// feed that failed with a newer version known). Not a release only the
-// vendor has: aheadCount counts those.
 function waitingCount(apps, muted, skipped) {
-  return count(apps, function(app) {
-    return app.updateAvailable === true && app.installable !== true && !ahead(app) && !isQuiet(muted, skipped, app)
-  })
+  return count(apps, function(app) { return app.newer === "waiting" && !isQuiet(muted, skipped, app) })
 }
 
 function quietCount(apps, muted, skipped) {
-  return count(apps, function(app) { return app.updateAvailable === true && isQuiet(muted, skipped, app) })
+  return count(apps, function(app) { return app.newer !== "" && isQuiet(muted, skipped, app) })
 }
 
 // Failed rows. Mute takes a row out of every signal, its failure too:
@@ -386,18 +382,17 @@ function quietCount(apps, muted, skipped) {
 // A skip silences one version, not the row, so a skipped row's failure
 // still counts.
 function errorCount(apps, muted) {
-  return count(apps, function(app) { return String(app.error || "") !== "" && !isMuted(muted, app) })
+  return count(apps, function(app) { return app.error !== "" && !isMuted(muted, app) })
 }
 
 function mutedErrorCount(apps, muted) {
-  return count(apps, function(app) { return String(app.error || "") !== "" && isMuted(muted, app) })
+  return count(apps, function(app) { return app.error !== "" && isMuted(muted, app) })
 }
 
-// mise rows on no backend Omabump queries: their newest version is
-// unknown, so no summary may call them current, muted or not (mute
-// silences an update, it does not make an unknown state known). So are
-// self-updating apps whose version is unknown or a pre-release the feed
-// cannot be compared with.
+// Rows whose newest version is unknown (a mise tool on no backend
+// Omabump queries, a self-updating app whose version is unknown or a
+// pre-release): no summary may call them current, muted or not (mute
+// silences an update, it does not make an unknown state known).
 function uncheckedCount(apps) {
   return count(apps, function(app) { return app.unchecked === true })
 }
@@ -411,7 +406,7 @@ function staleCount(apps, muted) {
 // Whether the bar shows its icon (Panel.qml's visible), s being Main.qml's
 // summary. Like the system update icon, it can stay out of the bar until
 // there is something to install (onlyWithUpdates). A failed check shows it
-// too, or a broken check would be invisible (a muted row's failure does
+// too, or a broken check would be invisible (a muted row's failure
 // does not, as mute promises). A release only the vendor has shows it too.
 // While the panel is open (IPC open/toggle) it shows, so the panel has an
 // anchor.
@@ -429,37 +424,93 @@ function barIconLevel(s) {
 
 // --- status.json -----------------------------------------------------------------
 
-// status.json as the widget reads it, or null while it is empty. Throws on
-// text that is not JSON.
+// The status.json schema this panel reads (STATUS_SCHEMA in
+// lib/omabump/state.py). A file of an older one, from a checker before
+// the rows' views, is no check to this panel: Main.qml starts one, which
+// writes the file anew.
+var schemaVersion = 2
+
+// What a file of another schemaVersion reads as: no check (current
+// false), from an older checker (older) or a newer one.
+function emptyStatus(older) {
+  return { current: false, older: older, apps: [], failures: [], checkedAt: "", checking: false, startedMs: 0,
+    inventoryMs: 0, pkgsFollowing: false, pkgsNoteParts: [], runError: "" }
+}
+
+// What each field of a row's view holds (VIEW_TYPES in
+// lib/omabump/view.py, which tests/qml.sh holds this to): "string",
+// "text" (a string or a part, worded by partText), "bool", "list" or
+// "object".
+var viewTypes = {
+  label: "string", section: "string", listed: "bool", icon: "string", iconLight: "string", installed: "text",
+  latest: "string", newer: "string", checking: "bool", stale: "bool", unchecked: "bool", error: "string",
+  skipped: "bool", skipOver: "string", line: "list", actions: "list", tips: "object", notes: "string",
+  card: "object"
+}
+// Each field's value when the view lacks it, or holds it as another type:
+// a damaged or hand-made file shows a row with nothing to say, never an
+// update or a failure it does not have.
+var emptyView = {
+  label: "", section: "desktop", listed: false, icon: "", iconLight: "", installed: "", latest: "", newer: "",
+  checking: false, stale: false, unchecked: false, error: "", skipped: false, skipOver: "", line: [], actions: [],
+  tips: {}, notes: "", card: { versions: [], lines: [] }
+}
+function isObject(x) { return !!x && typeof x === "object" && !Array.isArray(x) }
+function viewValueOk(type, value) {
+  if (type === "text") return typeof value === "string" || isObject(value) && typeof value.key === "string"
+  if (type === "list") return Array.isArray(value)
+  if (type === "object") return isObject(value)
+  return typeof value === (type === "bool" ? "boolean" : "string")
+}
+function viewOf(v) {
+  var out = {}
+  for (var key in viewTypes)
+    out[key] = viewValueOk(viewTypes[key], v[key]) ? v[key] : JSON.parse(JSON.stringify(emptyView[key]))
+  return out
+}
+
+// status.json as the widget reads it, or null while it is empty. A file
+// of another schemaVersion reads as emptyStatus. The rows
+// are their views, each with its pkg; a check that ran before Show CLI
+// tools was turned off still lists the CLI rows and mise's failure, which
+// the panel leaves out. Throws on text that is not JSON.
 function parseStatus(text, showCli) {
   if (String(text || "").trim() === "") return null
   var parsed = JSON.parse(String(text))
   var file = parsed && typeof parsed === "object" ? parsed : {}
-  // A check that ran before Show CLI tools was turned off still lists them.
-  // The rows status_apps in lib/omabump/state.py lists, but for an array
-  // row, which no checker writes (tests/model.sh).
-  var apps = (Array.isArray(file.apps) ? file.apps : []).filter(function(app) {
-    return !!app && typeof app === "object" && (showCli || rowSection(app) !== "cli")
-  })
+  var version = typeof file.schemaVersion === "number" ? file.schemaVersion : 0
+  if (version !== schemaVersion) return emptyStatus(version < schemaVersion)
+  var apps = []
+  var rows = Array.isArray(file.apps) ? file.apps : []
+  for (var i = 0; i < rows.length; i++) {
+    var row = rows[i]
+    if (!row || typeof row !== "object" || typeof row.pkg !== "string" || !row.view || typeof row.view !== "object") continue
+    var app = viewOf(row.view)
+    app.pkg = row.pkg
+    if (showCli || app.section !== "cli") apps.push(app)
+  }
+  var failures = []
+  var listed = Array.isArray(file.failures) ? file.failures : []
+  for (var j = 0; j < listed.length; j++) {
+    var f = listed[j]
+    if (f && typeof f === "object" && typeof f.text === "string" && (showCli || f.cli !== true)) failures.push(f)
+  }
   var started = file.startedAt ? new Date(file.startedAt).getTime() : NaN
   // When the installed versions were last read, by a check or a local
-  // refresh; a file from before the field has none.
+  // refresh.
   var inventory = file.inventoryAt ? new Date(file.inventoryAt).getTime() : NaN
   var pkgs = file.omarchyPkgs && typeof file.omarchyPkgs === "object" ? file.omarchyPkgs : {}
   return {
+    current: true,
     apps: apps,
+    failures: failures,
     checkedAt: file.checkedAt ? String(file.checkedAt) : "",
     checking: file.checking === true,
     startedMs: isFinite(started) ? started : 0,
     inventoryMs: isFinite(inventory) ? inventory : 0,
-    pkgsCommit: String(pkgs.commit || ""),
     // The user opted out of the pinned omarchy-pkgs commit (pins.json).
     pkgsFollowing: pkgs.following === true,
-    pkgsError: String(pkgs.error || ""),
-    pkgsNote: String(pkgs.note || ""),
-    // Its parts (partsKnown), null from a checker before them.
-    pkgsNoteParts: isList(pkgs.noteParts) ? pkgs.noteParts : null,
-    miseError: showCli ? String(file.miseError || "") : "",
+    pkgsNoteParts: isList(pkgs.noteParts) ? pkgs.noteParts : [],
     runError: String(file.runError || "")
   }
 }
@@ -598,19 +649,30 @@ function showCliRun(settingsReady, timerTicked, running) {
   return running ? "queue" : "wait"
 }
 
-// Why no summary may read as up to date, or "": the checker itself failed,
-// omarchy-pkgs could not be fetched, or mise could not list its tools. A
-// failure only muted rows share (every mise row muted; the omarchy-pkgs
-// fetch, which a check makes only for a row the vendor is ahead on, with
-// no such row left unmuted) signals nothing, like their own failures. f holds checkError,
-// runError, pkgsError and miseError. With errorCount, the rule the checker
-// retries a failed check by (check_failed in lib/omabump/state.py), save
-// this shell's own checkError: tests/model.sh sets the two side by side.
-function failureText(f, apps, muted) {
-  if (f.checkError !== "") return f.checkError
-  if (f.runError !== "") return f.runError
-  if (f.pkgsError !== "" && apps.some(function(app) { return app.ahead === true && !isMuted(muted, app) })) return f.pkgsError
-  if (f.miseError !== "" && !allMuted(apps, muted, "mise")) return f.miseError
+// Whether a failure of the check (parseStatus's failures, as the checker
+// writes them: failures in lib/omabump/state.py) counts: it does
+// unless it names rows and every one of them is muted or not listed. The
+// rule the checker retries a failed check by (check_failed in
+// lib/omabump/state.py).
+function failureCounts(failure, apps, muted) {
+  var rows = isList(failure.rows) ? failure.rows : []
+  if (rows.length === 0) return true
+  for (var i = 0; i < rows.length; i++) {
+    var app = appFor(apps, rows[i])
+    if (app && !isMuted(muted, app)) return true
+  }
+  return false
+}
+
+// Why no summary may read as up to date, or "": this shell's own check
+// failed (checkError), else the first failure of the check that counts
+// (the run itself; omarchy-pkgs, which a check fetches only for a row the
+// vendor is ahead on; mise's inventory). A failure only muted rows share
+// signals nothing, like their own failures.
+function failureText(checkError, failures, apps, muted) {
+  if (checkError !== "") return checkError
+  for (var i = 0; i < failures.length; i++)
+    if (failureCounts(failures[i], apps, muted)) return String(failures[i].text)
   return ""
 }
 
@@ -678,24 +740,24 @@ function localDue(nowMs, inventoryMs, intervalSec) {
 
 // --- rows ------------------------------------------------------------------------
 
-// An app installed as a copy that updates itself (the checker's
-// selfUpdating: its AppImage or its npm package): its own updater replaces
-// the copy, so the row has no Update and no Switch, whatever else it says.
-function selfUpdating(app) { return !!app && app.selfUpdating === true }
+// A row (app) is its view as the checker wrote it, with its pkg: label,
+// section, listed, icon, iconLight, installed, latest, newer, checking,
+// stale, unchecked, error, skipped, skipOver, line, actions,
+// tips, notes and card (docs/internals.md, status.json).
 
-function updatable(app) { return !!app && app.updateAvailable === true && app.installable === true && !selfUpdating(app) }
+// Whether the row offers action: "update", "build" or "switch".
+function offers(app, action) { return !!app && listHas(app.actions, action) }
 
-// The vendor has a release Omarchy's repo does not have yet (the checker's
-// ahead, from repo_derive in lib/omabump/rules.py).
-function ahead(app) { return !!app && app.ahead === true && !selfUpdating(app) }
+function updatable(app) { return offers(app, "update") }
+function switchable(app) { return offers(app, "switch") }
 
-// Ahead, with no Update meanwhile: the warning level (aheadCount).
-function aheadOnly(app) { return ahead(app) && !updatable(app) }
+function hasAction(app) { return !!app && isList(app.actions) && app.actions.length > 0 }
 
-// Build now could run for the row (the checker's buildable): it builds
-// Omarchy's own recipe at the vendor's version. Whether the buildAhead
-// setting lets it run is buildStep's to say.
-function buildable(app) { return ahead(app) && app.buildable === true }
+// What Enter does: "update" when the plugin can install the row, else
+// nothing.
+function primaryAction(app) {
+  return updatable(app) ? "update" : ""
+}
 
 // What b, or the row's Build now button, does: "" on a row Build now
 // cannot build; "build", in a terminal, while the buildAhead setting is on;
@@ -704,12 +766,12 @@ function buildable(app) { return ahead(app) && app.buildable === true }
 // the pkg of the row it was explained on), "enable", which turns the
 // setting on: the next press builds.
 function buildStep(app, buildAheadOn, explainedPkg) {
-  if (!buildable(app)) return ""
+  if (!offers(app, "build")) return ""
   if (buildAheadOn) return "build"
   return explainedPkg === app.pkg ? "enable" : "explain"
 }
 
-// The row's note while Build now is off and was asked for, as noteText
+// The row's note while Build now is off and was asked for, as partText
 // reads it; null without a row. Short: the row has five narrow lines
 // beside the button. The button's card says the rest (buildCard).
 function buildOffNote(app) {
@@ -721,54 +783,29 @@ function buildButtonText(tr, step) { return say(tr, step === "enable" ? "build.b
 
 // How the row's "→ newest" reads: "dim" on a quiet row, "urgent" for an
 // update Update installs, "warning" for a release only the vendor has,
-// else "plain". RowVersions.qml maps it to the theme's colours.
+// else "plain". RowVersions.qml and RowCard.qml map it to the theme's
+// colours.
 function latestTone(app, quiet) {
   if (quiet) return "dim"
-  if (updatable(app)) return "urgent"
-  return aheadOnly(app) ? "warning" : "plain"
+  if (!app) return "plain"
+  if (app.newer === "update") return "urgent"
+  return app.newer === "ahead" ? "warning" : "plain"
 }
 
-// Whether the row's route installs a package by the row's pkg, and so can
-// replace one installed under another name: the checker's switchRoute
-// (the route table's switch fact, lib/omabump/apps.py).
-function switchRoute(app) { return !!app && app.switchRoute === true }
-
-// Installed under another package name at a version the canonical package
-// matches (the checker's switchable): Switch replaces it.
-function switchable(app) { return !!app && app.switchable === true && !selfUpdating(app) }
-
-// An update exists but the plugin cannot install it: an indicator row, a
-// recipe without a watch, or a feed that failed with a newer version known.
-// Or a mise tool whose request holds it below a newer release. Not a
-// release omarchy-pkgs still holds (held): Update comes back by itself.
-// Not an AUR package omarchy update already updates (omarchyUpdate, its
-// note says so), nor an app that updates itself: those have a way to
-// update. Not a row no check has read (unchecked): a local refresh found a
-// mise tool at another version than its newest one was known for, and the
-// check it asked for says. Such a row has no action; its second line says
-// why (extraLine).
-function noRoute(app) {
-  if (!app || app.installable === true || app.source === "self" || app.held === true || ahead(app)
-    || app.omarchyUpdate === true || app.blocked === true || app.unchecked === true || selfUpdating(app)) return false
-  if (app.updateAvailable === true) return true
-  return app.source === "mise" && String(app.error || "") === ""
-    && String(app.latest || "") !== "" && app.latest !== app.installed
+// The tone of a version on the row's card: the checker's, the row's own
+// for "latest", and an update's or a vendor's release dim on a quiet row.
+function versionTone(app, tone, quiet) {
+  if (tone === "latest") return latestTone(app, quiet)
+  return quiet && (tone === "urgent" || tone === "warning") ? "dim" : String(tone)
 }
 
-function hasAction(app) { return updatable(app) || switchable(app) || buildable(app) }
-
-// What Enter does: "update" when the plugin can install the row, else
-// nothing.
-function primaryAction(app) {
-  return updatable(app) ? "update" : ""
-}
-
-// The rule for a release notes link the panel opens: notes_url_ok's in
-// lib/omabump/text.py, by the same expressions. https, a
-// host name of dotted labels whose last is no number, an optional port
-// from 1 to 65535, then a URL's plain characters only: no blank, control character, quote,
-// backslash, < or >, no user part, and no % but an escape of two hex
-// digits that is not a control character, % or \.
+// The rule for a release notes link the panel opens, checked again here
+// before the browser gets it: notes_url_ok's in lib/omabump/text.py, by
+// the same expressions. https, a host name of dotted labels whose last is
+// no number, an optional port from 1 to 65535, then a URL's plain
+// characters only: no blank, control character, quote, backslash, < or
+// >, no user part, and no % but an escape of two hex digits that is not a
+// control character, % or \.
 var notesUrlMax = 512
 function notesUrlOk(url) {
   return typeof url === "string" && url.length <= notesUrlMax
@@ -780,27 +817,11 @@ function notesUrlOk(url) {
 function notesPortOk(port) { return !port || Number(port[1]) >= 1 && Number(port[1]) <= 65535 }
 
 // The link to the release notes of the row's newer version (n, or the
-// row's button), or "": the checker's releaseNotes while it is for the
-// version the row offers (releaseNotesVersion, its latest) and that one
-// is newer than the installed one (release_notes_url in
-// lib/omabump/feeds.py).
-function notesUrl(app) {
-  if (!app || app.updateAvailable !== true) return ""
-  var version = String(app.releaseNotesVersion || "")
-  if (version === "" || version !== String(app.latest || "") || !notesUrlOk(app.releaseNotes)) return ""
-  return app.releaseNotes
-}
-
-// What the link opens, for the row's card and its button's: the newer
-// version's release notes, or, for a link to a changelog page rather than
-// one release's notes (the checker's releaseNotesChangelog), the
-// changelog.
-function notesText(tr, app) {
-  return app.releaseNotesChangelog === true ? say(tr, "row.changelogTip") : say(tr, "row.notesTip", [String(app.latest)])
-}
+// row's button), or "".
+function notesUrl(app) { return app && notesUrlOk(app.notes) ? app.notes : "" }
 
 // The row's note when the browser could not be asked to open the link
-// (Qt.openUrlExternally failed), as noteText reads it.
+// (Qt.openUrlExternally failed), as partText reads it.
 function notesFailedNote(app) { return app ? { key: "row.notesFailed", args: [] } : null }
 
 // A fresh list puts the cursor on the first row with something to do (else
@@ -823,126 +844,18 @@ function cursorIndex(rows, pkg, moved, muted, skipped) {
   return firstActionIndex(rows, muted, skipped)
 }
 
-// A row installed under another package name (chatgpt-desktop, z-code-bin)
-// that the plugin installs: Update replaces it when a newer version
-// exists, Switch does it at the same one. The checker writes the fields
-// and the widget says it (status.json schemaVersion 1).
-function switchClause(tr, app) {
-  if (!app || !switchRoute(app)) return ""
-  var name = String(app.installedName || "")
-  if (name === "" || name === app.pkg) return ""
-  if (updatable(app)) return say(tr, "row.switchClauseUpdate", [name, app.pkg])
-  if (switchable(app)) return say(tr, "row.switchClause", [name, app.pkg])
-  return ""
-}
+// The installed version as the row shows it.
+function installedText(tr, app) { return app ? partText(tr, app.installed) : "" }
 
-// What a note's clauses are joined with, as the checker joins them in its
-// English fields: each clause is a whole sentence of its own.
-var clauseJoin = "; "
-
-// Whether parts, a field the checker writes beside an English one
-// (noteParts beside note, buildNoteParts beside buildNote), can be read:
-// a list of {key, args}, every key one the catalogs hold and every argument
-// a string or {date: epoch seconds}. A status.json from a checker before
-// 0.3.0 has no parts, and one from a newer checker may name a key this
-// panel does not know: the English field stands in for those.
-function partsKnown(tr, parts) {
-  // isList, not Array.isArray: a list read from status.json reaches the
-  // panel as a QML sequence, which is no JS array.
-  if (!isList(parts)) return false
-  for (var i = 0; i < parts.length; i++) {
-    var part = parts[i]
-    if (!part || typeof part !== "object" || typeof part.key !== "string" || !tr.has(part.key) || !isList(part.args)) return false
-    // Fewer arguments than the string has holes: a checker that words the
-    // part otherwise. The English field then.
-    if (part.args.length < holesOf(tr.t(part.key))) return false
-    for (var j = 0; j < part.args.length; j++) {
-      var arg = part.args[j]
-      if (typeof arg !== "string" && !(arg && typeof arg === "object" && typeof arg.date === "number" && isFinite(arg.date))) return false
-    }
-  }
-  return true
-}
-
-// One part's argument as the language writes it.
-function partArg(tr, arg) { return typeof arg === "string" ? arg : tr.date(arg.date) }
-
-// One part in the language. short: the release-age hold (build.hold) as the
-// row's second line says it, by its end alone, so the date fits; the
-// tooltip keeps it whole.
-function partText(tr, part, short) {
-  var args = []
-  for (var i = 0; i < part.args.length; i++) args.push(partArg(tr, part.args[i]))
-  if (short && part.key === "build.hold") return say(tr, "build.holdShort", [args[1]])
-  return say(tr, part.key, args)
-}
-
-// The clauses of a field the checker writes, in the language: from its
-// parts when partsKnown, else the English field's own, split where the
-// checker joins them. first: only the first clause. short: as partText.
-function clauses(tr, parts, english, first, short) {
-  var out = []
-  var text = String(english || "")
-  // Parts that word nothing beside an English field that says something
-  // are not that field's twin (a checker's slip, a damaged file).
-  if (partsKnown(tr, parts) && (parts.length > 0 || text === "")) {
-    for (var i = 0; i < parts.length && (!first || i < 1); i++) out.push(partText(tr, parts[i], short))
-    return out
-  }
-  if (text === "") return out
-  return first ? [text.split(clauseJoin)[0]] : [text]
-}
-
-// The checker's note, and its build note (why Build now cannot run), in
-// the language. And status.json's omarchyPkgs note ({note, noteParts}).
-function checkerNote(tr, app) { return clauses(tr, app.noteParts, app.note, false, false).join(clauseJoin) }
-function pkgsNoteText(tr, pkgs) { return clauses(tr, pkgs.noteParts, pkgs.note, false, false).join(clauseJoin) }
-function buildNoteText(tr, app, short) { return clauses(tr, app.buildNoteParts, app.buildNote, false, short).join(clauseJoin) }
-
-// The row's whole note: the switch clause, then the checker's own.
-function fullNote(tr, app) {
-  var note = checkerNote(tr, app)
-  var clause = switchClause(tr, app)
-  if (clause === "") return note
-  return note !== "" ? clause + clauseJoin + note : clause
-}
-
-// The row's second line keeps the first clause, and of a switch only the
-// name it is installed as: the tooltip and the Switch button say the rest.
-function shortNote(tr, app) {
-  if (switchClause(tr, app) !== "") return say(tr, "row.installedAs", [String(app.installedName)])
-  return clauses(tr, app.noteParts, app.note, true, false).join("")
-}
-
-// The package release (-1) says nothing next to an upstream version, so
-// rows drop it unless it is the only difference. A self-updating copy's
-// version has none and shows as it is, or as unknown when the checker could
-// not read it.
-function installedText(tr, app) {
-  if (!app) return ""
-  var full = String(app.installed || "")
-  if (selfUpdating(app)) return full !== "" ? full : say(tr, "row.versionUnknown")
-  if (app.source === "mise") return full
-  var short = full.replace(/-[0-9.]+$/, "")
-  return app.updateAvailable === true && short === String(app.latest || "") ? full : short
-}
-
-// The second line of a row: exceptions only. actionNote is why the last
-// Skip did nothing (skipToggled's note), or what Build now does while it
-// is off (buildOffNote), as noteText reads it. A release only the vendor
-// has says why Build now cannot run for it, when it cannot (the build
-// note, a recipe's release-age hold by its end alone), else the note.
+// The second line of a row: exceptions only. A row being checked says so;
+// actionNote is why the last Skip did nothing (skipToggled's note), or
+// what Build now does while it is off (buildOffNote), or that the browser
+// could not be opened; else the checker's line.
 function extraLine(tr, app, actionNote) {
   if (!app) return ""
   if (app.checking === true) return say(tr, "common.checking")
-  if (actionNote) return noteText(tr, actionNote)
-  if (String(app.error || "") !== "") return say(tr, "row.checkFailed", [String(app.error)])
-  var build = aheadOnly(app) && !buildable(app) ? buildNoteText(tr, app, true) : ""
-  var note = build !== "" ? build : shortNote(tr, app)
-  if (note !== "") return note
-  if (noRoute(app)) return say(tr, "row.noRoute")
-  if (app.stale === true) return say(tr, "row.lastKnown")
-  return ""
+  if (actionNote) return partText(tr, actionNote)
+  return partsText(tr, app.line)
 }
 
 // --- the row's card ------------------------------------------------------------
@@ -959,137 +872,54 @@ function card(title, tag, versions, lines) {
 }
 function cardLine(key, text) { return { key: key, text: text } }
 
-// A row whose newest version is Omarchy's repo's (route_table's newest
-// repo): the checker writes the repo's version, or knows the vendor is
-// ahead of a repo without the app. Its card names the repo's and the
-// vendor's versions apart.
-function repoRoute(app) { return String(app.repoVersion || "") !== "" || ahead(app) }
+// What the items of a list on one line are joined with ("2 updates, check
+// failed"; "last known, skipped"): each item is whole on its own.
+var listJoin = ", "
 
-// The card's versions, the installed one first, in the row's own colours:
-// the installed one dim, the one Update installs as the row's "→ newest"
-// reads, one only the vendor has in the warning colour (dim on a quiet
-// row), any other plain. The newest one says when it is from an earlier
-// check (stale) or skipped.
-function cardVersions(tr, app, muted, skipped) {
-  var out = []
+// The card of a row under the pointer, the checker's (the row's card), in
+// the language, with what the settings change: a muted row's tag, the
+// tones of a quiet row, and on the newest version's line that it is from
+// an earlier check (stale) or skipped. null without a row.
+function rowCard(tr, app, muted, skipped) {
+  if (!app) return null
   var quiet = isQuiet(muted, skipped, app)
-  function add(labelKey, value, tone) { out.push({ label: say(tr, labelKey), value: value, tone: tone, tag: "" }) }
-  var itself = selfUpdating(app)
-  var name = String(app.installedName || "")
-  var installed = itself ? installedText(tr, app) : String(app.installed || "")
-  // Installed under another package name: said here unless the note says
-  // it (switchClause). A mise tool's or Omabump's own is no package.
-  var as = !itself && app.source !== "mise" && app.source !== "self" && name !== "" && name !== app.pkg && switchClause(tr, app) === ""
-  if (installed !== "") add("tip.labelInstalled", as ? say(tr, "tip.installedAs", [installed, name]) : installed, "dim")
-  // The copy that updates itself: its AppImage or its npm package.
-  if (itself && name !== "") add("tip.labelLocation", name, "dim")
-  var latest = String(app.latest || "")
-  if (repoRoute(app)) {
-    var repo = String(app.repoVersion || "")
-    var vendor = String(app.vendorVersion || "") || (app.versionFrom === "feed" ? latest : "")
-    if (repo !== "") add("tip.labelRepo", repo, !updatable(app) ? "plain" : quiet ? "dim" : "urgent")
-    if (vendor !== "") add("tip.labelVendor", vendor, !ahead(app) ? "plain" : quiet ? "dim" : "warning")
-    if (repo === "" && vendor === "" && latest !== "") add("tip.labelNewest", latest, latestTone(app, quiet))
-  } else if (latest !== "") {
-    var from = app.source === "self" ? "" : String(app.versionFrom || "")
-    add(from === "mise" ? "tip.labelMise" : from === "feed" ? "tip.labelVendor" : from === "repo" ? "tip.labelRepo" : "tip.labelNewest",
-      latest, latestTone(app, quiet))
-  }
   var tags = []
   if (app.stale === true) tags.push(say(tr, "tip.tagLastKnown"))
   if (isSkipped(skipped, app)) tags.push(say(tr, "row.skipped"))
-  // On the newest version's line; none without one.
-  for (var i = out.length - 1; i > 0 && tags.length > 0 && latest !== ""; i--)
-    if (out[i].value === latest) { out[i].tag = tags.join(listJoin); break }
-  return out
-}
-
-// What Update does on the row, by its route.
-function updateSentence(tr, app) {
-  var latest = String(app.latest || "")
-  if (app.source === "self") return say(tr, "tip.updatePlugin")
-  if (app.source === "mise") return say(tr, "tip.updateMise")
-  if (repoRoute(app) && String(app.repoVersion || "") !== "") return say(tr, "tip.updateRepo", [String(app.repoVersion)])
-  if (app.source === "vendor-pkg") return say(tr, "tip.updateVendorPkg", [latest])
-  return say(tr, "tip.update", [latest])
-}
-
-// The card's sentences: why the check failed, the row's note once (its
-// first clause is also why there is no Update, which is not said again),
-// then what each of the row's keys does, then, on a row with no Update,
-// that there is none, or, on a current row with nothing else to say, how
-// it updates. A self-updating copy's note already says that it updates
-// itself, and a held row's (note.notInRepo, first) that its Update is yet
-// to come.
-function cardLines(tr, app, pkgsCommit) {
-  var lines = []
-  var error = String(app.error || "")
-  if (error !== "") lines.push(cardLine("", say(tr, "row.checkFailed", [error])))
-  // Switch says itself what it replaces.
-  var switchOnly = switchable(app) && !updatable(app)
-  var note = switchOnly ? checkerNote(tr, app) : fullNote(tr, app)
-  if (note !== "") lines.push(cardLine("", note))
-  if (updatable(app)) lines.push(cardLine("Enter", updateSentence(tr, app)))
-  if (buildable(app)) {
-    var commit = String(pkgsCommit || "")
-    lines.push(cardLine("b", commit !== "" ? say(tr, "tip.buildAt", [commit.substring(0, 7)]) : say(tr, "tip.build")))
-  }
-  if (switchOnly) lines.push(cardLine("w", say(tr, "tip.switch", [String(app.installedName), String(app.pkg)])))
-  if (notesUrl(app) !== "") lines.push(cardLine("n", notesText(tr, app)))
-  if (ahead(app) && !buildable(app)) {
-    var why = buildNoteText(tr, app, false)
-    // A reason the note already gives, every clause of it, is not given
-    // twice.
-    var noteClauses = note.split(clauseJoin)
-    var told = why === "" || why.split(clauseJoin).every(function(c) { return noteClauses.indexOf(c) !== -1 })
-    lines.push(cardLine("", told ? say(tr, "tip.noBuild") : say(tr, "tip.noBuildWhy", [why])))
-  }
-  if (updatable(app)) return lines
-  var plain = ""
-  if (selfUpdating(app)) plain = note === "" ? say(tr, "tip.self") : ""
-  else if (app.source === "self") plain = app.installable !== true ? say(tr, "tip.pluginNoUpdate") : ""
-  else if (app.updateAvailable === true) plain = app.held !== true ? say(tr, "tip.noUpdate") : note === "" ? say(tr, "tip.noUpdateYet") : ""
-  else if (note === "" && error === "" && !switchOnly)
-    plain = app.source === "mise" ? say(tr, "tip.mise") : app.source === "vendor-pkg" ? say(tr, "tip.vendorPkg")
-      : repoRoute(app) ? say(tr, "tip.repo") : ""
-  if (plain !== "") lines.push(cardLine("", plain))
-  return lines
-}
-
-// The card of a row under the pointer; null without a row.
-function rowCard(tr, app, muted, skipped, pkgsCommit) {
-  if (!app) return null
-  return card(String(app.label || app.pkg), isMuted(muted, app) ? say(tr, "tip.tagMuted") : "",
-    cardVersions(tr, app, muted, skipped), cardLines(tr, app, pkgsCommit))
+  var made = app.card && typeof app.card === "object" ? app.card : {}
+  var versions = [], lines = []
+  var vs = isList(made.versions) ? made.versions : []
+  for (var i = 0; i < vs.length; i++)
+    versions.push({ label: say(tr, vs[i].label), value: partText(tr, vs[i].value),
+      tone: versionTone(app, vs[i].tone, quiet), tag: vs[i].newest === true ? tags.join(listJoin) : "" })
+  var ls = isList(made.lines) ? made.lines : []
+  for (var j = 0; j < ls.length; j++) lines.push(cardLine(String(ls[j].key), partsText(tr, ls[j].text)))
+  return card(String(app.label), isMuted(muted, app) ? say(tr, "tip.tagMuted") : "", versions, lines)
 }
 
 // The cards of a row's buttons: one short line, its key first. Update,
-// Build now (by buildStep), Switch, Skip and Mute.
+// Switch and the release notes say what the checker wrote for them (the
+// row's tips); Build now by buildStep, Skip and Mute by the settings.
 function buttonCard(key, text) { return card("", "", [], [cardLine(key, text)]) }
-// Update's names what it installs: on a repo row the repo's version, which
-// a vendor ahead of the repo makes other than the row's newest.
-function updateCard(tr, app) {
-  if (!app) return null
-  var repo = repoRoute(app) && String(app.repoVersion || "") !== ""
-  return buttonCard("Enter", say(tr, "row.updateTip", repo ? [String(app.installed), String(app.repoVersion)]
-    : [installedText(tr, app), String(app.latest)]))
+function tipCard(key, app, name, tr) {
+  var tip = app && app.tips && typeof app.tips === "object" ? app.tips[name] : undefined
+  return tip ? buttonCard(key, partText(tr, tip)) : null
 }
+function updateCard(tr, app) { return tipCard("Enter", app, "update", tr) }
 function buildCard(tr, app, step) {
   if (!app || step === "") return null
-  if (step === "enable") return buttonCard("b", say(tr, "build.tooltipEnable", [String(app.latest || "")]))
+  if (step === "enable") return buttonCard("b", say(tr, "build.tooltipEnable", [app.latest]))
   if (step === "explain") return buttonCard("b", say(tr, "build.tooltipExplain"))
-  return buttonCard("b", say(tr, "build.tooltip", [String(app.latest)]))
+  return buttonCard("b", say(tr, "build.tooltip", [app.latest]))
 }
-function switchCard(tr, app) {
-  return app ? buttonCard("w", say(tr, "row.switchTip", [String(app.installedName), String(app.pkg)])) : null
-}
+function switchCard(tr, app) { return tipCard("w", app, "switch", tr) }
 function skipCard(tr, skipped, app) {
   if (!app) return null
   return buttonCard("K", isSkipped(skipped, app) ? say(tr, "row.unskipTip", [skippedVersion(skipped, app)])
-    : say(tr, "row.skipTip", [String(app.latest)]))
+    : say(tr, "row.skipTip", [app.latest]))
 }
 function muteCard(tr, muted, app) { return buttonCard("m", say(tr, isMuted(muted, app) ? "row.unmuteTip" : "row.muteTip")) }
-function notesCard(tr, app) { return notesUrl(app) !== "" ? buttonCard("n", notesText(tr, app)) : null }
+function notesCard(tr, app) { return notesUrl(app) !== "" ? tipCard("n", app, "notes", tr) : null }
 
 // Where the card goes (RowCard.qml), in the window's pixels (the
 // panel's window covers the screen): beside the panel's card on the side
@@ -1139,36 +969,20 @@ function luminance(c) {
 
 // --- the panel's layout ------------------------------------------------------------
 
-// Omabump's own row (the plugin section's, rowSection) shows while a newer
-// release exists or its check failed; it hides while current.
-function selfRowShown(app) {
-  return !!app && rowSection(app) === "plugin" && (app.updateAvailable === true || String(app.error || "") !== "")
-}
-
-// The row's section: "desktop", "cli" (a CLI tool, of pacman or mise) or
-// "plugin" (Omabump itself). As route_section in lib/omabump/apps.py reads
-// it, which decides the rows a check counts: the one the row names, else
-// its source's, else desktop.
-var rowSections = ["desktop", "cli", "plugin"]
-function rowSection(app) {
-  if (!app) return "desktop"
-  if (rowSections.indexOf(app.section) !== -1) return app.section
-  return app.source === "mise" ? "cli" : app.source === "self" ? "plugin" : "desktop"
-}
-
 // The panel's rows by section (AppList.qml's three Repeaters): desktop apps,
-// then the CLI tools, then Omabump's own row (selfRowShown). rows is all of
-// them in that order, the one the keyboard cursor walks across sections,
-// and offsets says where each section starts in it. Only the rows apps
-// holds: parseStatus already left out mise rows while Show CLI tools is
-// off.
+// then the CLI tools, then Omabump's own row, each the rows the checker
+// lists (a row's listed: Omabump's own row hides while it is current).
+// rows is all of them in that order, the one the keyboard cursor walks
+// across sections, and offsets says where each section starts in it. Only
+// the rows apps holds: parseStatus already left out the CLI rows while
+// Show CLI tools is off.
 function panelLayout(apps) {
   var desktop = [], cli = [], plugin = []
   for (var i = 0; i < apps.length; i++) {
     var app = apps[i]
-    var section = rowSection(app)
-    if (section === "cli") cli.push(app)
-    else if (section === "plugin") { if (selfRowShown(app)) plugin.push(app) }
+    if (app.listed !== true) continue
+    if (app.section === "cli") cli.push(app)
+    else if (app.section === "plugin") plugin.push(app)
     else desktop.push(app)
   }
   return {
@@ -1235,11 +1049,11 @@ var hintJoin = " · "
 // The footer's keys for the cursor's row. buildStepNow is buildStep's
 // answer for it: b is listed only on a row that offers Build now. Not n:
 // the footer is full on a row with an update, and the row's card, which
-// follows the cursor, names it (cardLines).
+// follows the cursor, names it.
 function hintText(tr, settingsOpen, app, rowCount, muted, skipped, buildStepNow) {
   if (settingsOpen) return say(tr, "hint.settings")
   var quiet = []
-  if (app && app.updateAvailable === true) quiet.push(say(tr, isSkipped(skipped, app) ? "hint.unskip" : "hint.skip"))
+  if (app && app.newer !== "") quiet.push(say(tr, isSkipped(skipped, app) ? "hint.unskip" : "hint.skip"))
   if (app) quiet.push(say(tr, isMuted(muted, app) ? "hint.unmute" : "hint.mute"))
   var build = !buildStepNow ? [] : [say(tr, buildStepNow === "enable" ? "hint.buildEnable" : "hint.build")]
   var close = [say(tr, "hint.close")]
@@ -1287,10 +1101,8 @@ function intervalOptions(tr, choices, current) {
 // "1 ahead of the repo": the releases only the vendor has (aheadCount).
 function aheadText(tr, s) { return s.aheadCount > 0 ? sayCount(tr, "count.ahead", s.aheadCount) : "" }
 
-// What the items of a summary list are joined with ("2 updates, check
-// failed"), and the header's two counts ("2 updates · 1 ahead of the
-// repo"): each item is whole on its own.
-var listJoin = ", "
+// What the header's two counts are joined with ("2 updates · 1 ahead of
+// the repo"); a summary list's items are joined by listJoin.
 var headerJoin = " · "
 
 // What quiet rows hold back, in one wording for the header, the tooltip

@@ -39,6 +39,8 @@ ROUTES = {
     "mise": Route("exact", "mise", "mise", switch=False, section="cli", build=False),
     "self": Route("exact", "feed", "manifest", switch=False, section="plugin", build=False),
 }
+# The panel's sections, in its order: each row is in one (its route's).
+SECTIONS = ("desktop", "cli", "plugin")
 # The route of a source no route names: it has none of the facts.
 NO_ROUTE = Route("", "", "", switch=False, section="", build=False)
 
@@ -57,15 +59,6 @@ def route(source):
 
 def string_versions(source):
     return route(source).versions == "exact"
-
-
-def row_section(row):
-    """The section of a status.json row: the one it names, else its
-    source's, else desktop."""
-    s = row.get("section")
-    if s in ("desktop", "cli", "plugin"):
-        return s
-    return route(row.get("source")).section or "desktop"
 
 
 def _given(v):

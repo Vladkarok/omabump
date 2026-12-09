@@ -10,7 +10,7 @@
       }
     ],
     "status": null,
-    "calls": [{"filter": "^(?!uname -m$|git config )", "count": 0}],
+    "calls": [{"filter": "^(?!git config )", "count": 0}],
     "files": [{"path": "$STATE", "exists": false}]
   }
 }

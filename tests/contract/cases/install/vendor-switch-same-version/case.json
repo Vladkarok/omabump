@@ -36,7 +36,7 @@
       "ct-vendor-bin": "Name            : ct-vendor-bin\nVersion         : 2.0.0-1\nProvides        : None\nConflicts With  : None\n"
     },
     "status": {
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "apps": [
         {
           "pkg": "ct-vendor",

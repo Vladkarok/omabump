@@ -7,7 +7,7 @@
     "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
     "files": {
       "$STATE": {"dir": true},
-      "$STATE/status.json": "{\"schemaVersion\": 1, \"checkedAt\": \"2026-01-01T00:00:00+00:00\", \"startedAt\": \"2026-01-01T00:00:00+00:00\", \"checking\": false, \"apps\": [{\"pkg\": \"ct-repo\", \"source\": \"repo\", \"installed\": \"1.0-1\"}]}\n{\"schemaVersion\": 1, \"checkedAt\": \"2026-01-02T00:00:00+00:00\", \"startedAt\": \"2026-01-02T00:00:00+00:00\", \"checking\": false, \"apps\": [{\"pkg\": \"ct-repo\", \"source\": \"repo\", \"installed\": \"0.9-1\"}]}\n"
+      "$STATE/status.json": "{\"schemaVersion\": 2, \"checkedAt\": \"2026-01-01T00:00:00+00:00\", \"startedAt\": \"2026-01-01T00:00:00+00:00\", \"checking\": false, \"apps\": [{\"pkg\": \"ct-repo\", \"source\": \"repo\", \"installed\": \"1.0-1\"}]}\n{\"schemaVersion\": 2, \"checkedAt\": \"2026-01-02T00:00:00+00:00\", \"startedAt\": \"2026-01-02T00:00:00+00:00\", \"checking\": false, \"apps\": [{\"pkg\": \"ct-repo\", \"source\": \"repo\", \"installed\": \"0.9-1\"}]}\n"
     }
   },
   "expect": {

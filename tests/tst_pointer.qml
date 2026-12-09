@@ -122,10 +122,11 @@ Item {
     name: "Pointer"
     when: windowShown
 
-    // Row 2 has an update: the first row with something to do.
+    // Row 2 has an update (its view, as the checker writes it, offers
+    // Update): the first row with something to do.
     function sample() {
       return [{ pkg: "a" }, { pkg: "b" },
-        { pkg: "c", source: "omarchy", installed: "1-1", latest: "2", updateAvailable: true, installable: true }, { pkg: "d" }]
+        { pkg: "c", installed: "1", latest: "2", newer: "update", actions: ["update"] }, { pkg: "d" }]
     }
     // Where row i's middle is, in the window, at the list's scroll.
     function rowY(i) { return card.y + list.y + i * win.rowH + win.rowH / 2 - list.contentY }

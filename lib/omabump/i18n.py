@@ -22,16 +22,8 @@ def part(key, *args):
 
 
 def parts_cat(*parts):
-    """The clauses in order as one list; None (a note whose parts are not
-    known) when any of them is None. "" or [] adds nothing."""
-    out = []
-    for p in parts:
-        if p is None:
-            return None
-        if p == "":
-            continue
-        out.extend(p)
-    return out
+    """The clauses of several notes in order, as one note."""
+    return [p for clauses in parts for p in clauses]
 
 
 def language(path):
@@ -102,13 +94,17 @@ class Catalog:
         return fill(s, list(args))[:1000]
 
     def say_parts(self, parts):
-        """The note in the language, its clauses joined by "; "."""
+        """The note in the language, its clauses joined by "; ". An
+        argument is a string, {date: epoch seconds} or {parts: [...]}, a
+        whole note (as the rows' views have them, lib/omabump/view.py)."""
         out = []
-        for p in parts or []:
+        for p in parts:
             k = p.get("key")
             args = []
             for a in p.get("args") or []:
-                if isinstance(a, dict):
+                if isinstance(a, dict) and isinstance(a.get("parts"), list):
+                    args.append(self.say_parts(a["parts"]))
+                elif isinstance(a, dict):
                     args.append(time.strftime("%b %-d %H:%M", time.localtime(int(a.get("date")))))
                 else:
                     args.append(a)

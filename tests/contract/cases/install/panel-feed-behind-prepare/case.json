@@ -33,7 +33,7 @@
       "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar": {"package": "ct-vendor-2"}
     },
     "status": {
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "apps": [
         {
           "pkg": "ct-vendor",

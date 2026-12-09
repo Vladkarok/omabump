@@ -9,7 +9,7 @@
     ],
     "calls": [
       {"filter": "^sudo ", "count": 0},
-      {"filter": "^(?!uname -m$|git config |pacman -Q -- )", "count": 0}
+      {"filter": "^(?!git config |pacman -Q -- )", "count": 0}
     ]
   }
 }

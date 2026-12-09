@@ -37,7 +37,7 @@
     "stdout": [{"lastLine": "Would refuse: CT Vendor is not installed under another name; nothing to switch"}],
     "calls": [
       {"filter": "^sudo ", "count": 0},
-      {"filter": "^(?!uname -m$|git config |pacman -Q -- )", "count": 0}
+      {"filter": "^(?!git config |pacman -Q -- )", "count": 0}
     ]
   }
 }

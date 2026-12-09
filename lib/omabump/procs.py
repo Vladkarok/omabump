@@ -76,6 +76,16 @@ class Result:
     def etext(self):
         return self.err.decode("utf-8", "surrogateescape")
 
+    @property
+    def line(self):
+        """stdout without its trailing newlines, as $(...) reads it."""
+        return self.text.rstrip("\n")
+
+    @property
+    def eline(self):
+        """stderr without its trailing newlines."""
+        return self.etext.rstrip("\n")
+
 
 def _signal(proc, group, sig):
     try:

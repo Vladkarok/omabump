@@ -6,7 +6,8 @@ import tempfile
 import unittest
 
 from omabump import rules, state
-from unit_helpers import make_app
+from omabump.checkcore import now_iso
+from unit_helpers import make_app, tz
 from omabump.settings import Settings
 
 
@@ -58,8 +59,8 @@ class Skips(unittest.TestCase):
 
 class Status(unittest.TestCase):
     def test_row_order(self):
-        rows = [{"pkg": "self:omabump", "source": "self"}, {"pkg": "m", "source": "mise"},
-                {"pkg": "b", "source": "repo"}, {"pkg": "a", "source": "repo"}, {"pkg": "z", "source": "repo"}]
+        rows = [{"pkg": "self:omabump", "section": "plugin"}, {"pkg": "m", "section": "cli"},
+                {"pkg": "b", "section": "desktop"}, {"pkg": "a"}, {"pkg": "z", "section": "other"}]
         got = [r["pkg"] for r in state.row_order(rows, ["a", "m", "b"])]
         self.assertEqual(got, ["a", "b", "z", "m", "self:omabump"])
 
@@ -75,6 +76,18 @@ class Status(unittest.TestCase):
         self.assertFalse(state.run_recent(1000, 1001, 60))
         self.assertFalse(state.run_recent(1000, None, 60))
 
+    def test_date_epoch_reads_the_times_the_checker_writes(self):
+        self.assertEqual([state.date_epoch(t) for t in (
+            "2026-01-01T00:00:00+00:00", "2026-01-01T02:00:00+02:00", "2026-01-01T00:00:00Z",
+            "2025-12-31T19:00:00-05:00", "2026-01-01T00:00:00.500+00:00")], [1767225600] * 5)
+        with tz("Europe/Kyiv"):
+            self.assertEqual(state.date_epoch(now_iso(1767225600)), 1767225600)
+
+    def test_date_epoch_of_anything_else_is_unknown(self):
+        self.assertEqual([state.date_epoch(t) for t in (
+            "", "yesterday", "1767225600", "2026-01-01T00:00:00", "2026-01-01", "2026-13-01T00:00:00+00:00",
+            "2026-01-01T00:00:00+00:00 trailing", None, 5)], [None] * 9)
+
     def test_write_and_load(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "status.json")
@@ -88,8 +101,9 @@ class Status(unittest.TestCase):
             self.assertIsNone(state.status_load(path, finished=True))
             self.assertEqual(sorted(os.listdir(d)), ["status.json"])
             with open(path, "w") as f:
-                json.dump({"schemaVersion": 2, "apps": []}, f)
-            self.assertIsNone(state.status_load(path))
+                json.dump({"schemaVersion": 1, "apps": []}, f)
+            self.assertEqual(state.status_load(path).schema, 1)
+            self.assertIsNone(state.status_load(path, current=True))
 
 
 class Failures(unittest.TestCase):

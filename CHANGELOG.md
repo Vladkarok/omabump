@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+Changed
+
+- The checker decides what the panel shows of each row and writes it into `status.json` as the row's `view`, with the check's `failures`: the panel no longer works it out again from the row's facts. The panel looks and behaves the same. `status.json` is now `schemaVersion` 2. A file from 0.5.1 or before counts as no check: the first panel to read it after the update starts one, which starts from that file's facts and writes it anew. A panel of 0.5.1 still loaded until the shell restarts reads the new file as before.
+- The checker reads the machine's architecture from the kernel instead of running `uname -m`, and the times in `status.json` in process instead of with `date -d`. A time without its UTC offset, which no checker writes, now reads as no time.
+
 ## 0.5.1 (2026-12-09)
 
 Changed

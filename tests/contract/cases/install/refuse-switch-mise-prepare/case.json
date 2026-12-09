@@ -10,7 +10,7 @@
     "stdout": [{"lastLine": "Would refuse: --switch works for rows from Omarchy's repo and vendor rows only"}],
     "calls": [
       {"filter": "^sudo ", "count": 0},
-      {"filter": "^(?!uname -m$|git config |pacman -Q -- |mise settings ls |mise ls )", "count": 0}
+      {"filter": "^(?!git config |pacman -Q -- |mise settings ls |mise ls )", "count": 0}
     ]
   }
 }

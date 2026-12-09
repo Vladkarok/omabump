@@ -45,11 +45,11 @@ Item {
     return new Date(sec * 1000).toLocaleString(locale !== "" ? Qt.locale(locale) : Qt.locale(), format)
   }
 
+  // merged is passed so that tr's binding follows the merged catalog.
   function shellTranslator(c, merged, locale) {
     return {
       t: function(key) { return c.t(key) },
       tn: function(key, n) { return c.tn(key, n) },
-      has: function(key) { return Model.usable(merged[key]) },
       num: function(n) {
         try {
           return Commons.I18n.formatNumber(n)

@@ -20,7 +20,7 @@
       }
     ],
     "stdout": [{"equals": ""}],
-    "calls": [{"filter": "^(?!uname -m$|git config |pacman -Q -- )", "count": 0}],
+    "calls": [{"filter": "^(?!git config |pacman -Q -- )", "count": 0}],
     "files": [
       {"path": "$CACHE/locks", "exists": false},
       {"path": "$ROOT/world/installed", "lines": ["ct-repo 1.0-1"]}

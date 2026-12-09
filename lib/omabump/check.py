@@ -3,7 +3,6 @@ could be updated to, and record the result for the bar panel. Never
 installs anything. The Python port of bin/omabump-check; the comments
 there say why each step is as it is."""
 
-import datetime
 import fcntl
 import fnmatch
 import os
@@ -38,23 +37,6 @@ FULL_CHECK_EXIT, NO_STATUS_EXIT, PACMAN_BUSY_EXIT = 80, 81, 82
 NOT_DUE_EXIT, RETRY_SEC = 76, 300
 PKGS_BUSY_NOTE = "The omarchy-pkgs clone is busy with an update; Build now reads its recipe when asked"
 DAY_OLD_SEC = 1441 * 60
-
-
-_ISO = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([+-][0-9]{2}:[0-9]{2}|Z)")
-
-
-def date_epoch(text):
-    """The epoch seconds of a time status.json holds, None when it is no
-    time: in process for the times this checker writes, by `date -d` for
-    any other text."""
-    if _ISO.fullmatch(text):
-        try:
-            return int(datetime.datetime.fromisoformat(text).timestamp())
-        except ValueError:
-            pass
-    r = procs.run(["date", "-d", text, "+%s"], capture_err=False)
-    out = r.text.rstrip("\n")
-    return int(out) if r.rc == 0 and re.fullmatch(r"-?[0-9]{1,12}", out) else None
 
 
 # --- locks ------------------------------------------------------------------------
@@ -184,18 +166,6 @@ class Checker:
         self.rows = []
         self.signal_code = None
 
-    # --- signals -------------------------------------------------------------
-
-    def traps(self):
-        def handler(code):
-            def h(signum, frame):
-                procs.stop_all()
-                raise Exit(code)
-            return h
-        signal.signal(signal.SIGTERM, handler(143))
-        signal.signal(signal.SIGINT, handler(130))
-        signal.signal(signal.SIGHUP, handler(129))
-
     # --- the locks -----------------------------------------------------------
 
     def take_locks(self):
@@ -239,10 +209,16 @@ class Checker:
         run_s = None
         file_retry = failed = False
         status = state.status_load(env.status_file)
-        if status is not None:
+        # A file of an older schema (0.5.1's, or written by its checker
+        # still running when this release came in) is due at once, whatever
+        # the last attempt says: the panel shows nothing until a check of
+        # this release writes it. Its poll asks once a minute, and a run
+        # that finds the lock taken leaves on it.
+        outdated = status is not None and status.schema != state.STATUS_SCHEMA
+        if status is not None and not outdated:
             for at in (status.started_at, status.checked_at):
                 at = at.split("\n", 1)[0]
-                run_s = date_epoch(at) if at else None
+                run_s = state.date_epoch(at) if at else None
                 if run_s is not None:
                     break
             file_retry = status.retry
@@ -266,10 +242,10 @@ class Checker:
                 retried = True
             last_s = attempt_s
         window = int(o.interval)
-        if failed and not retried:
+        if failed and not retried and not outdated:
             window = min(window, RETRY_SEC)
             o.retry = True
-        if state.run_recent(now_s, last_s, window):
+        if not outdated and state.run_recent(now_s, last_s, window):
             close(self.check_fd)
             close(self.local_fd)
             self.check_fd = self.local_fd = None
@@ -330,7 +306,8 @@ class Checker:
         self.rows = []
         self.order = []
         self.mkrun()
-        self.traps()
+        # TERM, INT and HUP end the run by procs.Signalled (main).
+        procs.stop_on_signals()
         self.previous_at = previous.checked_at
         self.missing_line, self.missing_parts = missing_tools()
         self.repo_missing = None
@@ -439,8 +416,7 @@ class Checker:
         elif row.installable:
             body = self.say("notify.bodyOpen", row.installed)
         else:
-            why = row.note if row.note_parts is None else self.say_parts(row.note_parts)
-            body = self.say("notify.bodyNote", row.installed, upper_first(why))
+            body = self.say("notify.bodyNote", row.installed, upper_first(self.say_parts(row.note_parts)))
         return summary, body
 
     def announce(self, row, key, version, kind, shown, update, *opts):
@@ -624,13 +600,17 @@ def main(argv):
             c.run()
         except Exit as e:
             rc = e.code
+        except procs.Signalled as e:
+            # As a bash script killed by it: 143 for TERM, 130 for INT,
+            # 129 for HUP, and the commands it ran stopped with it.
+            procs.stop_all()
+            rc = 128 + e.signum
         except Exception:
             traceback.print_exc()
             rc = 1
         # The run's code is set: a second signal while it winds up does not
         # change it (bash's EXIT trap).
-        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-            signal.signal(sig, signal.SIG_IGN)
+        procs.ignore_signals()
         if c.tmp is not None and not c.status_done and not opts.local:
             # The run dies half way: the EXIT trap's write.
             try:

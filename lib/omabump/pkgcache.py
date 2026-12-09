@@ -73,7 +73,7 @@ def download(url, dest, max_time=1800, max_size="4G"):
 def package_line(path):
     """pacman -Qp: "<name> <full version>", or None."""
     r = procs.run(["pacman", "-Qp", "--", path], pass_err=True)
-    return r.text.rstrip("\n") if r.rc == 0 else None
+    return r.line if r.rc == 0 else None
 
 
 def clean_after_install(io, *files):

@@ -14,7 +14,7 @@ from .vercmp import newer
 class Row:
     """One row's facts, as the route read them and the rules derive them.
     from_ is where latest came from (feed, repo, mise); a parts field is
-    None when the note's parts are not known."""
+    its note's clauses (i18n.part), [] for none."""
     pkg: str
     source: str
     app: App
@@ -43,12 +43,12 @@ class Row:
     skip_end: str = ""
     blocked: str = ""
     hold_clause: str = ""
-    note_parts: list | None = dataclasses.field(default_factory=list)
+    note_parts: list = dataclasses.field(default_factory=list)
     repo_version: str = ""
     vendor_version: str = ""
     build_note: str = ""
     build_note_from: str = ""
-    build_note_parts: list | None = dataclasses.field(default_factory=list)
+    build_note_parts: list = dataclasses.field(default_factory=list)
     release_notes: str = ""
     release_notes_version: str = ""
     release_notes_changelog: bool = False
@@ -59,10 +59,10 @@ class Row:
     repo_new: bool = False
     route_ok: bool = False
     repo_why: str = ""
-    repo_why_parts: list | None = dataclasses.field(default_factory=list)
+    repo_why_parts: list = dataclasses.field(default_factory=list)
     build_reason: str = ""
     build_from: str = ""
-    build_reason_parts: list | None = dataclasses.field(default_factory=list)
+    build_reason_parts: list = dataclasses.field(default_factory=list)
 
 
 def row_have(installed, frm):
@@ -134,7 +134,7 @@ def self_row(row, have_7z, name, have, latest):
     elif latest and newer(latest, have):
         row.update = True
     row.note = (f"{why}; " if why else "") + f"Updates itself: {app.self_update_text(label)}"
-    row.note_parts = parts_cat(part(why_key) if why_key else "", self_update_parts(app, label))
+    row.note_parts = parts_cat(part(why_key) if why_key else [], self_update_parts(app, label))
 
 
 def build_why(row, may_build, blocked, missing_line, recipe_why, missing_parts, recipe_why_parts):
@@ -147,15 +147,10 @@ def build_why(row, may_build, blocked, missing_line, recipe_why, missing_parts, 
             part("note.updateOff", blocked)
     elif missing_line:
         row.build_from, row.build_reason = "tools", missing_line
-        row.build_reason_parts = _parts_or_none(missing_parts)
+        row.build_reason_parts = missing_parts
     elif recipe_why:
         row.build_from, row.build_reason = "recipe", recipe_why
-        row.build_reason_parts = _parts_or_none(recipe_why_parts)
-
-
-def _parts_or_none(p):
-    """A parts value, None for "" (no parts)."""
-    return None if p == "" else p
+        row.build_reason_parts = recipe_why_parts
 
 
 def repo_derive(row, repo_error):
@@ -204,7 +199,7 @@ def repo_derive(row, repo_error):
         row.note_parts = parts_cat(part("note.notInRepo"), row.note_parts)
     if not repo_version and row.repo_why:
         row.note = (f"{row.note}; " if row.note else "") + row.repo_why
-        row.note_parts = parts_cat(row.note_parts, _parts_or_none(row.repo_why_parts))
+        row.note_parts = parts_cat(row.note_parts, row.repo_why_parts)
     if row.repo_failed and (row.update or row.feed_error or not vendor_version):
         row.route_error = repo_error
 
@@ -294,7 +289,6 @@ def row_json(row):
     if not (notes and changelog):
         changelog = False
     app = row.app
-    section = app.section_given or route(row.source).section or "desktop"
     return {
         "pkg": row.pkg, "label": clean_text(row.label), "source": row.source,
         "installedName": clean_text(row.installed_name), "installed": clean_text(row.installed),
@@ -305,11 +299,11 @@ def row_json(row):
         "held": row.held, "omarchyUpdate": row.omarchy_update, "blocked": row.blocked != "",
         "selfUpdating": row.self_updating, "icon": app.icon, "iconLight": app.icon_light,
         "holdClause": clean_text(row.hold_clause), "unread": row.unread,
-        "section": section, "switchRoute": route(row.source).switch,
+        "section": app.section, "switchRoute": route(row.source).switch,
         "repoVersion": clean_text(row.repo_version), "vendorVersion": clean_text(row.vendor_version),
         "ahead": row.ahead, "buildable": row.buildable, "buildNote": clean_text(row.build_note),
         "buildNoteFrom": row.build_note_from, "noteParts": row.note_parts,
-        "buildNoteParts": row.build_note_parts if row.build_note_parts != "" else [],
+        "buildNoteParts": row.build_note_parts,
         "repoFailed": row.repo_failed, "releaseNotes": notes, "releaseNotesVersion": clean_text(notes_version),
         "releaseNotesChangelog": changelog,
     }

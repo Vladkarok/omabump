@@ -22,7 +22,7 @@ class AskedNow(Installed):
         r = procs.run(["pacman", "-Q", "--", name], capture_err=False)
         if r.rc != 0:
             return None
-        line = r.text.rstrip("\n")
+        line = r.line
         return line if line.split(" ", 1)[0] == name else None
 
 
@@ -57,7 +57,7 @@ class InstalledNow:
             r = procs.run(["pacman", "-Q", "--", name], capture_err=False)
             if r.rc != 0:
                 continue
-            line = r.text.rstrip("\n")
+            line = r.line
             if line.split(" ", 1)[0] == name:
                 return line
         return None

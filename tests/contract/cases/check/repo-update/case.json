@@ -22,12 +22,26 @@
     "exit": 0,
     "stderr": [{"equals": ""}],
     "status": [
-      {"q": ".schemaVersion", "equals": 1},
+      {"q": ".schemaVersion", "equals": 2},
       {"q": ".runError", "equals": ""},
       {"q": ".checking", "equals": false},
+      {"q": ".failures", "equals": []},
       {
         "row": "ct-repo",
         "fields": {
+          "view.section": "desktop",
+          "view.listed": true,
+          "view.newer": "update",
+          "view.installed": "1.0",
+          "view.actions": ["update"],
+          "view.line": [],
+          "view.tips": {"update": {"key": "row.updateTip", "args": ["1.0-1", "1.2-1"]}},
+          "view.card.versions": [
+            {"label": "tip.labelInstalled", "value": "1.0-1", "tone": "dim", "newest": false},
+            {"label": "tip.labelRepo", "value": "1.2-1", "tone": "urgent", "newest": false},
+            {"label": "tip.labelVendor", "value": "1.2", "tone": "plain", "newest": true}
+          ],
+          "view.card.lines": [{"key": "Enter", "text": [{"key": "tip.updateRepo", "args": ["1.2-1"]}]}],
           "installed": "1.0-1",
           "latest": "1.2",
           "versionFrom": "feed",
@@ -46,6 +60,8 @@
         "row": "self:omabump",
         "fields": {
           "source": "self",
+          "view.section": "plugin",
+          "view.actions": [],
           "installed": "$SELFVER",
           "note": "Local checkout, update it with git"
         }

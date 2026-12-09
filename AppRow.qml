@@ -16,6 +16,7 @@ import "." as Omabump
 CursorSurface {
   id: appRow
   property Omabump.PanelLook look: null
+  // The row: its view, as the checker wrote it, with its pkg.
   property var app: null
   // The row's place in the panel's cursor order (Model.panelLayout's rows).
   property int rowIndex: 0
@@ -30,11 +31,10 @@ CursorSurface {
   property Omabump.PointerGate pointerGate: null
   // Where the panel's card is, for this row's card (RowCard's frame).
   property var cardFrame: null
-  // The checker's settings and state, as Main.qml has them.
+  // The settings, as Main.qml reads them.
   property bool buildAhead: false
   property var mutedApps: []
   property var skippedVersions: ({})
-  property string pkgsCommit: ""
   // The panel's notes by pkg (Panel.qml's actionNotes), and the row whose
   // Build now was explained last.
   property var actionNotes: ({})
@@ -48,9 +48,9 @@ CursorSurface {
   // A button was pressed: update, build, switch, notes, skip or mute.
   signal actionRequested(string action)
 
-  readonly property bool hasUpdate: !!app && app.updateAvailable === true
+  readonly property bool hasUpdate: !!app && app.newer !== ""
   readonly property bool updatable: Model.updatable(app)
-  readonly property bool switchable: Model.switchable(app) && !updatable
+  readonly property bool switchable: Model.switchable(app)
   readonly property string buildStep: Model.buildStep(app, buildAhead, buildExplained)
   readonly property bool hasNotes: Model.notesUrl(app) !== ""
   // The text buttons the row shows: Update, Build now, Switch.
@@ -147,7 +147,7 @@ CursorSurface {
       if (button === "skip") return Model.skipCard(tr, appRow.skippedVersions, app)
       if (button === "mute") return Model.muteCard(tr, appRow.mutedApps, app)
       if (button === "notes") return Model.notesCard(tr, app)
-      return Model.rowCard(tr, app, appRow.mutedApps, appRow.skippedVersions, appRow.pkgsCommit)
+      return Model.rowCard(tr, app, appRow.mutedApps, appRow.skippedVersions)
     }
   }
 
@@ -184,8 +184,8 @@ CursorSurface {
         x: Math.round((parent.width - fallbackInk.tightBoundingRect.width) / 2 - fallbackInk.tightBoundingRect.x)
         y: Math.round((parent.height - fallbackInk.tightBoundingRect.height) / 2 - fallbackInk.tightBoundingRect.y - baselineOffset)
         visible: mark.status !== Image.Ready
-        text: !appRow.app ? "" : Model.rowSection(appRow.app) === "cli" ? appRow.look.cliMark
-          : Model.rowSection(appRow.app) === "plugin" ? appRow.look.glyph : appRow.look.appMark
+        text: !appRow.app ? "" : appRow.app.section === "cli" ? appRow.look.cliMark
+          : appRow.app.section === "plugin" ? appRow.look.glyph : appRow.look.appMark
         color: appRow.look.foreground
         font.family: appRow.look.fontFamily
         font.pixelSize: Style.font.icon
@@ -207,7 +207,7 @@ CursorSurface {
       Text {
         textFormat: Text.PlainText
         Layout.fillWidth: true
-        text: appRow.app ? String(appRow.app.label || appRow.app.pkg) + (appRow.muted ? "  󰖁" : "") : ""
+        text: appRow.app ? appRow.app.label + (appRow.muted ? "  󰖁" : "") : ""
         color: appRow.muted ? appRow.look.dim : appRow.look.foreground
         font.family: appRow.look.fontFamily
         font.pixelSize: Style.font.body

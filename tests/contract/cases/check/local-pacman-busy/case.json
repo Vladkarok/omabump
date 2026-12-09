@@ -7,7 +7,7 @@
     "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
     "installed": {"ct-repo": "1.2-1"},
     "status": {
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "checkedAt": "$NOW-600",
       "startedAt": "$NOW-610",
       "checking": false,

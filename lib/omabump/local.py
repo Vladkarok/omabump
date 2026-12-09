@@ -4,7 +4,7 @@ bin/omabump-check)."""
 
 import shutil
 
-from . import state
+from . import procs, state
 from .apps import SELF_APP, apps_table, route
 from .checkcore import Exit, err, now_iso
 from .i18n import NOT_CHECKED
@@ -17,7 +17,7 @@ from .text import clean_text
 
 
 def _parts(v):
-    return v if isinstance(v, list) else None
+    return v if isinstance(v, list) else []
 
 
 def local_refresh(c):
@@ -29,12 +29,12 @@ def local_refresh(c):
         raise Exit(82)
     if env.pacman_busy():
         busy()
-    previous = state.status_load(env.status_file, finished=True)
+    previous = state.status_load(env.status_file, finished=True, current=True)
     if previous is None:
         err("omabump-check: no status.json of a finished check to start from; a full check is needed")
         raise Exit(81)
     c.mkrun()
-    c.traps()
+    procs.stop_on_signals()
     at = now_iso()
     table = apps_table(env.shipped_apps, env.user_apps, err)
     mise = Mise(env, None)

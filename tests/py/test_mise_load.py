@@ -240,7 +240,7 @@ class Environment(Scratch):
         for k, v in attrs.items():
             setattr(m, k, v)
         with self.bin_path():
-            return m.run(*args).text.rstrip("\n")
+            return m.run(*args).line
 
     def test_asdf_and_vfox_disabled_in_home(self):
         self.assertEqual(self.mise('echo "$MISE_DISABLE_BACKENDS|$PWD|$*"\n', "ls", "--json"),

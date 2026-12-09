@@ -21,6 +21,10 @@ sys.path.insert(0, HERE)
 
 import harness  # noqa: E402
 from harness import desk, vm  # noqa: E402
+from omabump import state, view  # noqa: E402 (lib/, on the path harness.desk gives)
+
+# Every field of a row's view, as the checker writes it.
+VIEW_FIELDS = sorted(view.row_view({"pkg": "x"}))
 
 # A child that starts a grandchild ($1: what the grandchild runs), writes
 # its pid to $2 and waits.
@@ -108,8 +112,14 @@ class Shots(unittest.TestCase):
     def test_every_fixture_builds(self):
         for name in desk.names():
             sc = desk.scenario(name)
-            apps = desk.fixture(sc)["apps"]
+            status = desk.fixture(sc)
+            apps = status["apps"]
             self.assertTrue(apps, name)
+            # The panel reads only this schema, and of a row only its view.
+            self.assertEqual(status["schemaVersion"], state.STATUS_SCHEMA, name)
+            self.assertIsInstance(status["failures"], list, name)
+            for row in apps:
+                self.assertEqual(sorted(row.get("view", {})), VIEW_FIELDS, f"{name}: {row['pkg']}")
             if not sc.get("only") and not sc.get("keepOrder"):
                 self.assertEqual(apps[0]["pkg"], sc["target"], name)
             self.assertEqual(len(desk.select_keys(sc)), 17)

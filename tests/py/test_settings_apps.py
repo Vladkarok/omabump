@@ -75,7 +75,5 @@ class Table(Scratch):
     def test_routes(self):
         self.assertEqual(apps.route("repo").newest, "repo")
         self.assertEqual(apps.route("nope").newest, "")
-        self.assertEqual(apps.row_section({"source": "mise"}), "cli")
-        self.assertEqual(apps.row_section({"source": "repo", "section": "cli"}), "cli")
         self.assertEqual(apps.App("p", "repo", section_given="cli").section, "cli")
         self.assertEqual(apps.SELF_APP.section, "plugin")

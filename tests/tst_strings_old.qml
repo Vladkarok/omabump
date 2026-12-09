@@ -26,7 +26,6 @@ Item {
       compare(translator.catalogs, null)
       compare(Model.sayCount(translator.tr, "count.updates", 1), "1 update")
       compare(bound.text, "2 updates")
-      compare(translator.tr.has("count.updates"), true)
       compare(translator.tr.t("count.nothing"), "count.nothing")
       compare(translator.tr.date(0), new Date(0).toLocaleString(Qt.locale(), "yyyy"))
       compare(translator.i18nValue("rightToLeft", false), false)

@@ -30,8 +30,6 @@ Item {
     function test_words_through_them() {
       compare(Model.sayCount(translator.tr, "count.updates", 1), "#1 stub update")
       compare(bound.text, "#2 stub updates")
-      compare(translator.tr.has("count.updates"), true)
-      compare(translator.tr.has("count.nothing"), false)
       compare(translator.tr.date(0), new Date(0).toLocaleString(Qt.locale("de-DE"), "yyyy"))
       compare(translator.i18nValue("rightToLeft", false), true)
     }
