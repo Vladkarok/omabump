@@ -6,8 +6,9 @@ import calendar
 import os
 import unittest
 
-from omabump import i18n, state, view
-from unit_helpers import ROOT, tz
+from omabump import i18n, row, state, view
+from omabump.settings import Settings
+from unit_helpers import ROOT, Given, make_app, tz
 
 EN = i18n.Catalog(os.path.join(ROOT, "i18n"), os.path.join(ROOT, "no-language-file"))
 
@@ -155,10 +156,23 @@ class Actions(unittest.TestCase):
 
 
 class Installed(unittest.TestCase):
+    @staticmethod
+    def repo_row(installed, vendor, repo_version):
+        """The view of a repo row as a check derives it (row.derive): the
+        vendor's feed names vendor, Omarchy's repo has repo_version."""
+        app = make_app({"pkg": "app", "label": "App", "source": "repo",
+                        "feed": {"type": "github-release", "repo": "ex/app"}})
+        given = Given(latest=vendor, repo_version=repo_version)
+        return typed(view.row_view(row.derive(app, ("app", installed), row.Stored.read({}), given,
+                                              Settings()).to_json()))
+
     def test_no_pkgrel_unless_it_is_the_only_difference(self):
-        self.assertEqual([v(UPDATE)["installed"], v(installed="1.0.0-2", updateAvailable=True)["installed"],
-                          v(installed="1.0.0-2")["installed"], v(source="mise", installed="2.0-1")["installed"]],
-                         ["1.0.0", "1.0.0-2", "1.0.0", "2.0-1"])
+        rel_only, new_ver, current = (self.repo_row("1.0.0-1", "1.0.0", "1.0.0-2"),
+                                      self.repo_row("1.0.0-1", "1.1.0", "1.1.0-1"),
+                                      self.repo_row("1.0.0-2", "1.0.0", "1.0.0-2"))
+        self.assertEqual([(r["installed"], r["latest"], r["newer"]) for r in (rel_only, new_ver, current)],
+                         [("1.0.0-1", "1.0.0-2", "update"), ("1.0.0", "1.1.0", "update"), ("1.0.0", "1.0.0", "")])
+        self.assertEqual(v(source="mise", installed="2.0-1")["installed"], "2.0-1")
 
     def test_a_self_updating_copys_as_it_is_or_unknown(self):
         self.assertEqual([say(v(APPIMAGE, installed=i)["installed"]) for i in ("0.1.0", "0.1.1-nightly.1", "", "1.0-1")],
