@@ -19,23 +19,10 @@ omarchy-pkgs runs, and its clone is not touched.
 
 from . import pkgcache, staging, switch
 from .output import AlreadyInstalled
-from .tools import REPO_TOOLS, tools_find, tools_line
+from .tools import repo_missing, require_tools
 from .rules import switch_target_ok
 from .signature import package_signature
 from .vercmp import newer
-
-
-def require_tools(run, tools, what):
-    """Ends the run, saying what to install, when a tool it needs is
-    missing."""
-    line = tools_line(tools_find(tools))
-    if not line:
-        return
-    first, rest = line.split(";", 1)
-    run.io.err(f"omabump: {what} needs tools that are missing.")
-    run.io.err(first)
-    run.io.err(f"Install them with:{rest}")
-    run.io.exit(1)
 
 
 def install(run):
@@ -45,7 +32,7 @@ def install(run):
     installs the repo's package over one installed under another name, at
     the same or a newer version, the conflict read from the verified
     package. Returns the full version installed."""
-    require_tools(run, REPO_TOOLS, "Update from Omarchy's repo")
+    require_tools(run, repo_missing(), "Update from Omarchy's repo")
     run.io.out("Reading Omarchy's repo database...")
     repo = run.repo
     if not repo.load(run.net, run.net.arch):

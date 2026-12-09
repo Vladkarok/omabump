@@ -1,13 +1,13 @@
 """The tools a route needs on this machine: what Update on a repo row
-(REPO_TOOLS) and Build now (OMARCHY_TOOLS) lack, and the line and parts
-that say so."""
+(REPO_TOOLS) and Build now (OMARCHY_TOOLS) lack, as a note (parts), and
+what the installer says of it (require_tools)."""
 
 import os
 import shutil
 import sys
 
 from . import procs
-from .i18n import part, parts_cat
+from .i18n import english, part, parts_cat
 
 OMARCHY_TOOLS = (("makepkg", "base-devel"), ("git", "git"), ("jq", "jq"), ("python3", "python"),
                  ("bsdtar", "libarchive"), ("vercmp", "pacman"), ("curl", "curl"), ("sudo", "base-devel"))
@@ -36,14 +36,9 @@ def tools_find(tools, extra=()):
     return missing, pkgs
 
 
-def tools_line(found):
-    missing, pkgs = found
-    if not missing:
-        return ""
-    return f"Missing: {', '.join(missing)}; sudo pacman -S --needed {' '.join(pkgs)}"
-
-
 def tools_parts(found):
+    """The note of tools_find's answer: what is missing, and the packages
+    that install it; [] for nothing missing."""
     missing, pkgs = found
     if not missing:
         return []
@@ -51,11 +46,21 @@ def tools_parts(found):
 
 
 def missing_tools():
-    """(line, parts) of what building a recipe lacks."""
-    found = tools_find(OMARCHY_TOOLS, ["python3"] if _python_old() else [])
-    return tools_line(found), tools_parts(found)
+    """The note (parts) of what building a recipe lacks, [] for none."""
+    return tools_parts(tools_find(OMARCHY_TOOLS, ["python3"] if _python_old() else []))
 
 
 def repo_missing():
-    found = tools_find(REPO_TOOLS)
-    return tools_line(found), tools_parts(found)
+    """The note (parts) of what Update on a repo row lacks, [] for none."""
+    return tools_parts(tools_find(REPO_TOOLS))
+
+
+def require_tools(run, parts, what):
+    """Ends the run, saying what to install, when parts (missing_tools'
+    or repo_missing's note) says a tool it needs is missing."""
+    if not parts:
+        return
+    run.io.err(f"omabump: {what} needs tools that are missing.")
+    run.io.err(english(parts[:1]))
+    run.io.err(f"Install them with: {english(parts[1:])}")
+    run.io.exit(1)

@@ -107,8 +107,10 @@ class Row:
             "release_notes": notes, "release_notes_version": clean_text(notes_version),
             "release_notes_changelog": changelog,
         }
-        # The Row's fields by name, its lists copies.
-        facts = dataclasses.asdict(self)
+        # The Row's fields by name, its lists copies; the app is left out
+        # (asdict would copy it whole), and getattr by a name read from a
+        # table is what tests/sudo-surface.py refuses.
+        facts = dataclasses.asdict(dataclasses.replace(self, app=None))
         out = {}
         for name, (key, kind) in ROW_FIELDS.items():
             if name == "checking":
@@ -250,13 +252,13 @@ class Here:
     def repo_tools(self):
         """The note (parts) of what the repo route lacks, [] for none."""
         if self._repo_tools is None:
-            self._repo_tools = repo_missing()[1]
+            self._repo_tools = repo_missing()
         return self._repo_tools
 
     def build_tools(self):
         """The note (parts) of what building a recipe lacks, [] for none."""
         if self._build_tools is None:
-            self._build_tools = missing_tools()[1]
+            self._build_tools = missing_tools()
         return self._build_tools
 
     def own_clone(self):

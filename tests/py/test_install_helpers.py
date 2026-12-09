@@ -15,12 +15,13 @@ import stat
 import subprocess
 import tarfile
 import tempfile
+import types
 import unittest
 from unittest import mock
 
 from omabump import env as envmod
 from unit_helpers import make_app
-from omabump import output, pkgs, route_build, route_vendor, settings, signature, staging, switch
+from omabump import output, pkgs, route_build, route_vendor, settings, signature, staging, switch, tools
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DEFAULT_PATHS = ("/var/cache/omabump", "0", "/var/lib/pacman/db.lck", "/usr/bin", "/var/lib/pacman/local",
@@ -1016,6 +1017,41 @@ class InstallReaders(unittest.TestCase):
                            ("a\xc2\x9bb".encode("latin-1").decode("utf-8"), "a?b"), ("cr\r\nlf", "cr lf"),
                            ("\x07bell\x7f", "bell"), ("é ", "é"), ("", "")):
             self.assertEqual(output.one_line(text + "\n"), want, repr(text))
+
+
+# --- missing tools -------------------------------------------------------------
+
+
+class RequireTools(unittest.TestCase):
+    """tools.require_tools: what the installer says when a route lacks a
+    tool, worded from the note's parts, byte for byte as the lines it wrote
+    from its own text before (\"Missing: <tools>\" and \"Install them with:
+    sudo pacman -S --needed <packages>\")."""
+
+    def said(self, found, what="Update from Omarchy's repo"):
+        lines, codes = [], []
+
+        class Io:
+            def err(self, line):
+                lines.append(line)
+
+            def exit(self, code):
+                codes.append(code)
+
+        tools.require_tools(types.SimpleNamespace(io=Io()), tools.tools_parts(found), what)
+        return lines, codes
+
+    def test_the_three_lines_and_exit_1(self):
+        self.assertEqual(self.said((["sudo", "gpg", "vercmp"], ["base-devel", "gnupg", "pacman"])),
+                         (["omabump: Update from Omarchy's repo needs tools that are missing.",
+                           "Missing: sudo, gpg, vercmp",
+                           "Install them with: sudo pacman -S --needed base-devel gnupg pacman"],
+                          [1]))
+        self.assertEqual(self.said((["makepkg"], ["base-devel"]), "building Omarchy's recipe")[0][1:],
+                         ["Missing: makepkg", "Install them with: sudo pacman -S --needed base-devel"])
+
+    def test_nothing_missing_says_nothing(self):
+        self.assertEqual(self.said(([], [])), ([], []))
 
 
 # --- the self route -----------------------------------------------------------
