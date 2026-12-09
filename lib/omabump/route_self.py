@@ -179,7 +179,8 @@ def merge(run, before, target, validate):
                 self_undo(run, before, "the update stopped part way")
             if rc != 0:
                 self_undo(run, before, f"git merge --ff-only {target} failed")
-            rc = procs.fg(validate + [run.env.plugin_dir], stdin=procs.DEVNULL)
+            rc = procs.fg(["omarchy-plugin-validate", run.env.plugin_dir] if validate == ["omarchy-plugin-validate"]
+                          else ["omarchy", "plugin", "validate", run.env.plugin_dir], stdin=procs.DEVNULL)
             if stopped:
                 self_undo(run, before, "the update stopped part way")
             if rc != 0:

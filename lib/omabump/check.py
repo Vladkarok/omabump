@@ -12,7 +12,7 @@ import time
 import traceback
 
 from . import due, local, procs, state
-from .check_lock import ANSWERED_EXIT, CheckLock, Moment, NoCheck
+from .check_lock import CheckLock, Moment, NoCheck
 from .apps import SELF_APP, apps_table, route
 from .env import Env
 from .feeds import FeedError, Net, feed_version
@@ -201,7 +201,7 @@ class Checker:
 
     # --- the run -------------------------------------------------------------
 
-    def run(self):
+    def start(self):
         env, o = self.env, self.o
         msg = env.paths_load()
         if msg:
@@ -412,7 +412,7 @@ def main(argv):
         c = Checker(env, opts, pins, lock)
         try:
             try:
-                c.run()
+                c.start()
             except Exit as e:
                 rc = e.code
             except procs.Signalled as e:
