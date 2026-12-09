@@ -1,0 +1,101 @@
+{
+  "about": "mise outdated --bump: a newer version the mise settings hold back (requested latest): refused, saying so, no mise install",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "mise:ct-tool"
+    ]
+  },
+  "world": {
+    "apps": [
+      {
+        "pkg": "mise:ct-tool",
+        "label": "CT Tool",
+        "source": "mise",
+        "tool": "ct-tool"
+      }
+    ],
+    "files": {
+      "$ROOT/mise-ls.json": {
+        "json": {
+          "ct-tool": [
+            {
+              "version": "1.0.0",
+              "active": true,
+              "installed": true
+            }
+          ]
+        }
+      }
+    },
+    "commands": {
+      "mise": [
+        {
+          "args": "settings ls --all --json",
+          "stdoutJson": {
+            "disable_backends": [],
+            "disable_tools": [
+              "mine"
+            ],
+            "use_versions_host": true
+          }
+        },
+        {
+          "args": "config ls --json",
+          "stdoutJson": [
+            {
+              "path": "/etc/mise/x.toml",
+              "tools": [
+                "ct-tool",
+                "ct-unused"
+              ]
+            }
+          ]
+        },
+        {
+          "args": "ls --json --backend aqua --backend github --backend ubi",
+          "stdoutJson": {}
+        },
+        {
+          "glob": "ls --json*",
+          "stdoutFrom": "$ROOT/mise-ls.json"
+        },
+        {
+          "args": "outdated --json -- ct-tool",
+          "stdoutJson": {}
+        },
+        {
+          "args": "outdated --bump --json -- ct-tool",
+          "stdoutJson": {
+            "ct-tool": {
+              "latest": "1.1.0",
+              "bump": "1.1.0",
+              "requested": "latest"
+            }
+          }
+        },
+        {
+          "glob": "install -- ct-tool@*"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {
+        "lastLine": "omabump: CT Tool is held back at 1.0.0 by your mise settings (1.1.0 exists); mise up would not move it. See mise settings."
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^mise (install|up) ",
+        "count": 0
+      },
+      {
+        "filter": "^sudo ",
+        "count": 0
+      }
+    ]
+  }
+}
