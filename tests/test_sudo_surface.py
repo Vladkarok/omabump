@@ -48,6 +48,8 @@ import subprocess as sp
 from subprocess import run
 from .procs import fg
 from os import system, path
+from os import *
+from subprocess import PIPE
 from . import procs as pr
 
 K = 10
@@ -79,6 +81,8 @@ def a(x):
     subprocess.run(["git status"], shell=True)
     kw = {"shell": True}
     subprocess.run(["git"], **kw)
+    r = subprocess.run
+    r(["sudo", "id"])
     os.system("git status")
     privileged.unstage(x)
     f = privileged.forget
@@ -147,6 +151,7 @@ FOUND = '''\
 (top level)\tOUTSIDE: a way to run commands imported other than as its module: from subprocess import run
 (top level)\tOUTSIDE: a way to run commands imported other than as its module: from .procs import fg
 (top level)\tOUTSIDE: a way to run commands imported other than as its module: from os import system, path
+(top level)\tOUTSIDE: a way to run commands imported other than as its module: from os import *
 (top level)\tOUTSIDE: a way to run commands imported other than as its module: from . import procs as pr
 a\tOUTSIDE: sudo id
 a\tOUTSIDE: /usr/bin/doas id
@@ -169,6 +174,7 @@ a\tOUTSIDE: sudo id
 a\tOUTSIDE: su id
 a\tOUTSIDE: a command this reader cannot follow: subprocess.run(['git status'], shell=True)
 a\tOUTSIDE: a command this reader cannot follow: subprocess.run(['git'], **kw)
+a\tOUTSIDE: a way to run commands used as a value: r = subprocess.run
 a\tOUTSIDE: a command this reader cannot follow: os.system('git status')
 a\tprivileged.unstage(x)
 a\tOUTSIDE: privileged used as a value: privileged.forget

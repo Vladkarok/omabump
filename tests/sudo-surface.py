@@ -275,10 +275,8 @@ def py_spawner_import(node):
                    for a in node.names)
     if isinstance(node, ast.ImportFrom):
         module = (node.module or "").rsplit(".", 1)[-1]
-        if module == "os":
-            return any(("os", a.name) in PY_SPAWNERS for a in node.names)
         if module in SPAWN_MODULE_NAMES:
-            return True
+            return any(a.name == "*" or (module, a.name) in PY_SPAWNERS for a in node.names)
         return any(a.name in SPAWN_MODULE_NAMES and a.asname not in (None, a.name) for a in node.names)
     return False
 
@@ -500,6 +498,14 @@ def pycalls(path, src, name=None, project=None):
         if py_spawner_import(node):
             found.append((path, pf.qualname(node), "OUTSIDE: a way to run commands imported other than as its "
                           "module: " + ast.unparse(node), node.lineno))
+        # module.function of a spawner other than called as written (run =
+        # subprocess.run; partial(subprocess.run, ...)): its calls go unread.
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) \
+                and (node.value.id, node.attr) in PY_SPAWNERS and base not in PY_SPAWN_MODULES:
+            parent = pf.parents.get(node)
+            if not (isinstance(parent, ast.Call) and parent.func is node):
+                found.append((path, pf.qualname(node), "OUTSIDE: a way to run commands used as a value: "
+                              + ast.unparse(parent if parent is not None else node), node.lineno))
         if not is_priv and isinstance(node, ast.Name) and node.id == "privileged":
             parent = pf.parents.get(node)
             grand = pf.parents.get(parent)
