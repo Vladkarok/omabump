@@ -66,6 +66,7 @@ Strings in `world` and `run`, and paths in `expect.files`, may use these placeho
 | `$UID` | the uid the runner runs as, also `stagingOwner` |
 | `$NOW`, `$NOW-<secs>` | a timestamp, now or that many seconds ago, as `date -Iseconds` writes it in UTC |
 | `$SELFVER` | the version in the tested plugin's `manifest.json` |
+| `$BOOTID` | this boot's id (`/proc/sys/kernel/random/boot_id`), as the checker's `check-run` record names it |
 
 In output and the call log, a staging run directory's random name reads `run.<RUN>`. The literal `run.XXXXXXXXXX` of a `--prepare` line stays as it is. In expected values (`status`, a file's `json`), only `$NOW`, `$SELFVER` and `$UID` are filled in, because the values read back already have their paths turned into placeholders.
 

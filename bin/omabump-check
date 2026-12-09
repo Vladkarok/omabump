@@ -7,7 +7,7 @@
 #   omabump-check --follow [--no-notify] [--no-cli]
 #   omabump-check --if-due --interval SEC [--no-notify] [--no-cli]
 #   omabump-check --local [--no-cli]
-#   omabump-check --help
+#   omabump-check --help | -h
 #
 # This launcher only finds python3 and execs it, so that the checker gets
 # the caller's signals itself (the shell's `timeout` sends TERM to this

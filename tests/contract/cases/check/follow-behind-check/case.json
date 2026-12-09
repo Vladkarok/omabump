@@ -3,7 +3,7 @@
   "run": {"cmd": "check", "args": ["--follow", "--no-notify"], "timeout": 60},
   "world": {
     "settings": {"showCli": false},
-    "files": {"$STATE/check-run": "1 done\n"},
+    "files": {"$STATE/check-run": "$BOOTID 1 1 done\n"},
     "locks": [{"path": "$STATE/.check.lock", "releaseAfter": 1.5}]
   },
   "expect": {
@@ -14,6 +14,6 @@
       {"q": ".runError", "equals": ""},
       {"q": ".checking", "equals": false}
     ],
-    "files": [{"path": "$STATE/check-run", "contains": " done\n"}]
+    "files": [{"path": "$STATE/check-run", "contains": " 0 done\n"}]
   }
 }

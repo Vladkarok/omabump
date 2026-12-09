@@ -81,7 +81,10 @@ sha256sum sha512sum sha1sum md5sum base64 od xxd hexdump
 gzip zstd xz bzip2 tar file kill
 """.split()
 
-PLACEHOLDER_ORDER = ["STAGING", "PKGDB", "BIN", "SYS", "PLUGIN", "STATE", "CACHE", "CONFIG", "HOME", "ROOT"]
+PLACEHOLDER_ORDER = ["STAGING", "PKGDB", "BIN", "SYS", "PLUGIN", "STATE", "CACHE", "CONFIG", "HOME", "ROOT", "BOOTID"]
+# This boot's id ($BOOTID), as the checker's check-run record names it.
+with open("/proc/sys/kernel/random/boot_id", encoding="ascii") as _f:
+    BOOT_ID = _f.read().strip()
 
 
 def fail_setup(msg):
@@ -169,7 +172,7 @@ class World:
         return {"STAGING": self.staging, "PKGDB": self.pkgdb, "BIN": self.bin, "SYS": self.sys,
                 "PLUGIN": self.plugin, "STATE": self.state, "CACHE": self.cache,
                 "CONFIG": self.config, "HOME": self.home, "ROOT": self.root, "UID": str(self.uid),
-                "SELFVER": self.selfver}
+                "SELFVER": self.selfver, "BOOTID": BOOT_ID}
 
     def expand(self, value):
         """$NAME placeholders in a case's strings, recursively."""
@@ -177,7 +180,7 @@ class World:
             ph = self.ph()
             value = re.sub(r"\$NOW(?:-(\d+))?\b", lambda m: time.strftime(
                 "%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(self.now - int(m.group(1) or 0))), value)
-            return re.sub(r"\$(STAGING|PKGDB|BIN|SYS|PLUGIN|STATE|CACHE|CONFIG|HOME|ROOT|UID|SELFVER)\b",
+            return re.sub(r"\$(STAGING|PKGDB|BIN|SYS|PLUGIN|STATE|CACHE|CONFIG|HOME|ROOT|UID|SELFVER|BOOTID)\b",
                           lambda m: ph[m.group(1)], value)
         if isinstance(value, list):
             return [self.expand(v) for v in value]

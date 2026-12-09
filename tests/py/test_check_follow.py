@@ -7,8 +7,10 @@ and three at once behind a check that holds the lock, one of them held
 back (SIGSTOP) until the others are done, and two started together with
 the lock free: one check runs for all of them, the others exit
 ANSWERED_EXIT. Follow: the wait that runs out, where a real run would wait
-its whole 11 min; the lock a run hands to its check; the check-run record;
-and an alarm of the process's own that the wait keeps."""
+its whole 11 min; the lock a run hands to its check; the check-run record,
+whose moments a change of the wall clock does not move, and whose check
+answers only a run that wants no more CLI tools than it read; and an alarm
+of the process's own that the wait keeps."""
 
 import contextlib
 import fcntl
@@ -36,11 +38,18 @@ class Follow(Scratch):
         self.addCleanup(os.close, fd)
         return fd
 
-    def checker(self):
-        env = types.SimpleNamespace(state_dir=self.dir, run_file=self.path("check-run"), plugin_dir=ROOT)
-        c = check.Checker(env, check.parse(["--follow"]), None)
+    def checker(self, *args):
+        env = types.SimpleNamespace(state_dir=self.dir, run_file=self.path("check-run"), plugin_dir=ROOT,
+                                    shell_json=self.path("shell.json"))
+        c = check.Checker(env, check.parse(["--follow", *args]), None)
         self.addCleanup(c.locks.close)
         return c
+
+    def record(self, c, offset_ns, done, with_cli=True, boot=None):
+        """A check-run record of a check that started offset_ns after c was
+        asked for."""
+        began = check.Moment(c.asked.boot if boot is None else boot, c.asked.ns + offset_ns)
+        check.write_run(c.env.run_file, check.Run(began, with_cli, done))
 
     def run_out(self, c):
         """c.follow() with its wait cut to 0.2 s: the exit, the waits asked
@@ -60,7 +69,7 @@ class Follow(Scratch):
     def test_a_lock_held_past_the_wait_by_a_check_from_before_the_request_runs_nothing_and_exits_75(self):
         self.held()
         c = self.checker()
-        check.write_run(c.env.run_file, c.asked_ns - 1, False)
+        self.record(c, -1, False)
         code, waits, err = self.run_out(c)
         self.assertEqual((code, waits), (75, [660]))
         self.assertIn("held the lock for over 11 min; no check ran", err)
@@ -68,20 +77,34 @@ class Follow(Scratch):
     def test_a_lock_held_past_the_wait_by_a_check_from_after_the_request_answers_it(self):
         self.held()
         c = self.checker()
-        check.write_run(c.env.run_file, c.asked_ns + 1, False)
+        self.record(c, 1, False)
         code, _, err = self.run_out(c)
         self.assertEqual(code, check.ANSWERED_EXIT)
         self.assertIn("started after this one was asked for is running; no check ran", err)
+        c = self.checker()
+        self.record(c, 1, True)
+        self.assertIn("has completed; no check ran", self.run_out(c)[2])
 
     def test_once_it_holds_the_lock_a_completed_check_from_after_the_request_answers_it(self):
         c = self.checker()
-        check.write_run(c.env.run_file, c.asked_ns + 1, True)
+        self.record(c, 1, True)
         code, _, err = self.run_out(c)
         self.assertEqual(code, check.ANSWERED_EXIT)
         self.assertIn("has completed; no check ran", err)
         # And it let the lock go.
         self.assertIsNone(c.locks.check_fd)
         fcntl.flock(self.held(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_no_answer_from_a_check_of_another_boot_or_without_the_cli_tools_this_run_would_read(self):
+        for args, record in (([], {"boot": "another-boot"}), ([], {"with_cli": False}),
+                             (["--no-cli"], {"boot": ""})):
+            c = self.checker(*args)
+            self.record(c, 1, True, **record)
+            self.assertFalse(c.answers(check.read_run(c.env.run_file), c.o.with_cli is not False), (args, record))
+        # A check without them answers a run that would not read them.
+        c = self.checker("--no-cli")
+        self.record(c, 1, True, with_cli=False)
+        self.assertTrue(c.answers(check.read_run(c.env.run_file), False))
 
     def test_a_wait_that_ends_keeps_the_lock_for_the_check(self):
         locks = check.Locks(self.dir)
@@ -115,14 +138,21 @@ class Follow(Scratch):
     def test_the_check_run_record(self):
         path = self.path("check-run")
         self.assertIsNone(check.read_run(path))
-        check.write_run(path, 123, False)
-        self.assertEqual(check.read_run(path), (123, False))
-        check.write_run(path, 456, True)
-        self.assertEqual(check.read_run(path), (456, True))
-        for text in ("", "456", "456 done extra", "x done", "456 ok", "-1 done"):
+        now = check.Moment.now()
+        self.assertRegex(now.boot, r"^[0-9a-f-]{36}$")
+        for run in (check.Run(now, True, False), check.Run(check.Moment(now.boot, 7), False, True)):
+            check.write_run(path, run)
+            self.assertEqual(check.read_run(path), run)
+        self.assertEqual(os.listdir(self.dir), ["check-run"])
+        for text in ("", "456 done", f"{now.boot} 456 1 done extra", f"{now.boot} x 1 done", f"{now.boot} 4 2 done",
+                     f"{now.boot} 456 1 ok", f"{now.boot} -1 1 done"):
             with open(path, "w") as f:
                 f.write(text)
             self.assertIsNone(check.read_run(path), text)
+        # Ordered only within one known boot.
+        self.assertTrue(check.Moment("b", 2).after(check.Moment("b", 1)))
+        self.assertFalse(check.Moment("b", 2).after(check.Moment("c", 1)))
+        self.assertFalse(check.Moment("", 2).after(check.Moment("", 1)))
 
     def test_the_wait_keeps_an_alarm_of_the_process(self):
         fired = []
@@ -180,6 +210,15 @@ class Followers(Scratch):
             time.sleep(0.02)
         self.fail(f"{n} runs never waited on the lock")
 
+    def stopped(self, pid):
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            with open(f"/proc/{pid}/stat") as f:
+                if f.read().rsplit(")", 1)[1].split()[0] == "T":
+                    return
+            time.sleep(0.01)
+        self.fail(f"{pid} never stopped")
+
     def ends(self, runs):
         out = []
         for p in runs:
@@ -192,7 +231,7 @@ class Followers(Scratch):
         self.assertEqual(codes, [0] + [check.ANSWERED_EXIT] * (len(ends) - 1), ends)
         for rc, stdout, _ in ends:
             self.assertEqual(stdout, "started\n" if rc == 0 else "", ends)
-        self.assertEqual(check.read_run(self.path(STATE, "check-run"))[1], True)
+        self.assertTrue(check.read_run(self.path(STATE, "check-run")).done)
 
     def behind_a_check(self, n):
         holder = self.hold()
@@ -212,6 +251,9 @@ class Followers(Scratch):
         runs = [self.follower() for _ in range(3)]
         self.waiting(3)
         os.kill(runs[2].pid, signal.SIGSTOP)
+        # Stopped before the lock goes: a run the signal finds just as it is
+        # let go may take the lock first and stop holding it.
+        self.stopped(runs[2].pid)
         os.close(holder)
         first = self.ends(runs[:2])
         os.kill(runs[2].pid, signal.SIGCONT)
@@ -223,10 +265,11 @@ class Followers(Scratch):
     def test_one_asked_for_while_a_check_runs_gets_one_of_its_own(self):
         # The check that held the lock started before it was asked for.
         holder = self.hold()
-        check.write_run(self.path(STATE, "check-run"), time.time_ns(), False)
+        began = check.Moment.now()
+        check.write_run(self.path(STATE, "check-run"), check.Run(began, True, False))
         run = self.follower()
         self.waiting(1)
-        check.write_run(self.path(STATE, "check-run"), time.time_ns() - 10 ** 9, True)
+        check.write_run(self.path(STATE, "check-run"), check.Run(began, True, True))
         os.close(holder)
         self.assertEqual([rc for rc, _, _ in self.ends([run])], [0])
 
