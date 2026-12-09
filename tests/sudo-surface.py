@@ -52,6 +52,16 @@ PY_SPAWNERS = {
 # Modules that run commands for the others: their own spawning is the one
 # every call above goes through, so its argv is the caller's.
 PY_SPAWN_MODULES = {"procs.py"}
+# os's exec and spawn functions take the file they run apart from its argv:
+# where each finds them, (file, argv), or (file, None) for the l forms,
+# whose argv is the arguments after the file (less the env of an e form).
+OS_FILE_ARGV = {
+    "execv": (0, 1), "execve": (0, 1), "execvp": (0, 1), "execvpe": (0, 1),
+    "spawnv": (1, 2), "spawnve": (1, 2), "spawnvp": (1, 2), "spawnvpe": (1, 2),
+    "posix_spawn": (0, 1), "posix_spawnp": (0, 1),
+    "execl": (0, None), "execle": (0, None), "execlp": (0, None), "execlpe": (0, None),
+    "spawnl": (1, None), "spawnlp": (1, None),
+}
 UNKNOWN = object()
 
 
@@ -197,6 +207,26 @@ def py_spawner(call):
     return isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and (f.value.id, f.attr) in PY_SPAWNERS
 
 
+def py_argvs(pf, call, scope):
+    """Each argv a spawning call may run, as pf.words gives them, or None
+    where it has none this reader can see. For os's exec and spawn
+    functions the first word is the file they run, not argv[0]."""
+    at = OS_FILE_ARGV.get(call.func.attr) if call.func.value.id == "os" else None
+    if at is None:
+        argv = call.args[0] if call.args else next((k.value for k in call.keywords if k.arg in ("args", "argv")),
+                                                    None)
+        return None if argv is None else pf.words(argv, scope)
+    file_at, argv_at = at
+    args = call.args
+    if len(args) <= max(file_at, argv_at or 0) or any(isinstance(a, ast.Starred)
+                                                       for a in args[:max(file_at, argv_at or 0) + 1]):
+        return [UNKNOWN]
+    file = args[file_at]
+    if argv_at is None:
+        return [[file] + args[file_at + 2:len(args) - call.func.attr.endswith("e")]]
+    return [elts if elts is UNKNOWN or not elts else [file] + elts[1:] for elts in pf.words(args[argv_at], scope)]
+
+
 def py_makepkg_flags(pf, elts, scope, path_name):
     """Why makepkg with these words may run sudo itself, or None."""
     skip = False
@@ -256,14 +286,13 @@ def pycalls(path, src, name=None):
         if not isinstance(node, ast.Call) or not py_spawner(node) or base in PY_SPAWN_MODULES:
             continue
         scope = pf.enclosing(node)
-        argv = node.args[0] if node.args else next((k.value for k in node.keywords if k.arg in ("args", "argv")),
-                                                    None)
         where = pf.qualname(node)
-        if argv is None:
+        argvs = py_argvs(pf, node, scope)
+        if argvs is None:
             found.append((path, where, "OUTSIDE: a command with no argv this reader can see: " + ast.unparse(node),
                           node.lineno))
             continue
-        for elts in pf.words(argv, scope):
+        for elts in argvs:
             if elts is UNKNOWN or not elts or isinstance(elts[0], ast.Starred):
                 found.append((path, where, "OUTSIDE: a command this reader cannot follow: " + ast.unparse(node),
                               node.lineno))

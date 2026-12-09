@@ -366,13 +366,12 @@ class Checker:
         self.locks.follow()
         sys.stdout.write("started\n")
         sys.stdout.flush()
-        argv = ["timeout", "-k", str(KILL_AFTER_SEC), str(CHECK_DEADLINE_SEC),
-                os.path.join(self.env.plugin_dir, "bin", "omabump-check")]
-        argv += ["--no-notify"] * (o.notify is False) + ["--no-cli"] * (o.with_cli is False)
+        flags = ["--no-notify"] * (o.notify is False) + ["--no-cli"] * (o.with_cli is False)
         try:
-            os.execvp(argv[0], argv)
+            os.execvp("timeout", ["timeout", "-k", str(KILL_AFTER_SEC), str(CHECK_DEADLINE_SEC),
+                                  os.path.join(self.env.plugin_dir, "bin", "omabump-check"), *flags])
         except OSError as e:
-            err(f"omabump-check: {argv[0]}: {e.strerror}")
+            err(f"omabump-check: timeout: {e.strerror}")
             raise Exit(1)
 
     def cleanup(self):

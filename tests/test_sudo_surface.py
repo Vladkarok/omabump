@@ -57,6 +57,10 @@ def a(x):
     procs.run(["git", *x])
     procs.run(["sudo" if x else "true", "id"])
     procs.run([os.environ["X"], "id"])
+    os.execvp("sudo", ["true", "id"])
+    os.execvp("timeout", ["timeout", "9", *x])
+    os.execl("/bin/doas", "doas", "id")
+    os.spawnvp(os.P_WAIT, "true", x)
 
 
 def b():
@@ -93,6 +97,8 @@ a\tOUTSIDE: privileged used as a value: privileged.forget
 a\tOUTSIDE: {shutil.which('su')} -c id
 a\tOUTSIDE: {'sudo' if x else 'true'} id
 a\tOUTSIDE: a command word this reader cannot follow: {os.environ['X']} id
+a\tOUTSIDE: sudo id
+a\tOUTSIDE: /bin/doas id
 mk\tOUTSIDE: makepkg -s through mk: makepkg --config c {*args}
 K.m\tprivileged.make_run_dir('/x')'''
 
