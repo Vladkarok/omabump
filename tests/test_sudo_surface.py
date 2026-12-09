@@ -76,6 +76,20 @@ def a(x):
     os.execvp("nohup", ["nohup", "makepkg", "-si"])
     subprocess.run(["true", "id"], executable="su")
     procs.run(["timeout", "-k", str(K), os.path.join(x, "bin", "omabump-check")])
+    procs.run(["env", "-S", f"{x} 2>/dev/null"])
+    procs.run(["sh", "-c", "makepkg -si"])
+    subprocess.run(["sudo id"], shell=True, executable="/bin/bash")
+    procs.run(["sudo-rs", "id"])
+
+
+def g(cmd):
+    y = "true"
+    procs.run(["timeout", "5", cmd, y])
+
+
+def h():
+    y = "sudo"
+    g(str(y))
 
 
 def b():
@@ -124,6 +138,11 @@ a\tOUTSIDE: doas behind a wrapper: {w} 60 doas id
 a\tOUTSIDE: a command this reader cannot follow: os.execl('/usr/bin/makepkg', *x)
 a\tOUTSIDE: makepkg behind a wrapper: nohup makepkg -si
 a\tOUTSIDE: su id
+a\tOUTSIDE: a wrapped shell string this reader cannot follow: env -S {f'{x} 2>/dev/null'}
+a\tOUTSIDE: a shell string that runs root: sh -c makepkg -si
+a\tOUTSIDE: a command this reader cannot follow: subprocess.run(['sudo id'], shell=True, executable='/bin/bash')
+a\tOUTSIDE: sudo-rs id
+g\tOUTSIDE: sudo behind a wrapper: timeout 5 {cmd} {y}
 mk\tOUTSIDE: makepkg -s through mk: makepkg --config c {*args}
 K.m\tprivileged.make_run_dir('/x')'''
 

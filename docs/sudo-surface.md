@@ -14,8 +14,10 @@ Omabump runs a command as root only through `lib/omabump/privileged.py`, which h
 - No script in `bin/` names `sudo`, `doas`, `pkexec`, `run0`, `su` or `makepkg`.
 
 **What fails whatever the tables say**
-- A command run anywhere else, through `procs`, `subprocess`, `os.system`, `os.exec*`, `os.spawn*` or `pty.spawn`, whose first word is, or may be, `sudo`, `doas`, `pkexec`, `run0` or `su`. This counts the word as a constant, as a path, through `shutil.which`, or through a variable or a parameter followed to what is assigned or passed to it in that file.
-- A `bash -c` or `sh -c` string that names one of them.
+- A command run anywhere else, through `procs`, `subprocess`, `os.system`, `os.exec*`, `os.spawn*` or `pty.spawn`, whose first word is, or may be, `sudo`, `sudo-rs`, `doas`, `pkexec`, `run0`, `su` or `systemd-run`. This counts the word as a constant, as a path, through `shutil.which`, or through a variable or a parameter followed to what is assigned or passed to it in that file. For `os.exec*` and `os.spawn*`, and for `executable=`, the word is the file run, not `argv[0]`.
+- A `bash -c` or `sh -c` string that names one of them, or makepkg.
+- A wrapper (`timeout`, `env`, `nice`, `setsid` and the others in `WRAPPERS`) with any word after it that the reader cannot read to a constant, or one that names one of them or makepkg. A path known only by its file name (`os.path.join(dir, "name")`) counts as read, except in a string a shell or `env -S` splits.
+- `shell=True`.
 - makepkg with `-s`, `-i` or `-r`, including through a wrapper's `*args` whose callers pass one, or pass something other than a constant.
 - A command whose first word the reader cannot follow to a constant.
 - `privileged` imported by name or under another name, or used other than by calling one of its functions.
