@@ -16,7 +16,7 @@ from . import procs, repo, state
 from .apps import SELF_APP, apps_table, route
 from .installed import Installed
 from .mise import Mise
-from .row import Here, Stored, derive, not_checked
+from .row import Here, MiseNewest, Newest, RepoReading, Stored, derive, not_checked
 from .rules import row_past
 from .text import clean_text
 
@@ -122,41 +122,35 @@ def refreshed(app, got, stored_row, readings, settings):
 
 
 class Kept:
-    """The readings a local refresh makes (row.derive's Readings): what
-    the last check read from the network, as its stored row says, and the
-    machine's own answers (here) read again. A mise tool's newest version
-    is known only while the tool is at it. Nothing is read again, so the
-    row stays as stale as it was, with the error it had."""
+    """The readings a local refresh makes (row.Readings): what the last
+    check read from the network, as its stored row says, and the machine's
+    own answers (here) read again. A mise tool's newest version is known
+    only while the tool is at it. Nothing is read again, so the row stays
+    as stale as it was, with the error it had."""
     repo_error = ""
 
     def __init__(self, here):
         self.here = here
 
-    @staticmethod
-    def _as_it_was(row, stored):
-        row.stale, row.feed_error = stored.stale, stored.error
-
     def mise(self, row, stored):
+        as_it_was = dict(stale=stored.stale, feed_error=stored.error)
         same = row.installed_name == stored.installed_name
         if same and stored.latest and row.installed == stored.latest:
             # At the version the last check offered: current.
-            row.latest, row.from_, row.route_ok = row.installed, "mise", True
-        else:
-            row.latest, row.from_ = (stored.latest, stored.version_from) if same else ("", "")
-            row.unchecked = True
-        self._as_it_was(row, stored)
+            return MiseNewest(row.installed, "mise", route_ok=True, **as_it_was)
+        if same:
+            return MiseNewest(stored.latest, stored.version_from, unchecked=True, **as_it_was)
+        return MiseNewest(unchecked=True, **as_it_was)
 
     def newest(self, row, stored):
-        row.latest, row.from_ = stored.latest, stored.version_from
-        self._as_it_was(row, stored)
+        return Newest(stored.latest, stored.version_from, stored.stale, stored.error)
 
     def repo(self, row, stored):
-        row.vendor_version = stored.vendor
-        row.repo_version, row.repo_failed = stored.repo_version, stored.repo_failed
-        row.repo_why, row.repo_why_parts = "", []
-        self._as_it_was(row, stored)
-        if not row.repo_version and not row.repo_failed:
-            row.repo_why, row.repo_why_parts = repo.why_again(stored.note_parts, row.pkg)
+        why, why_parts = "", []
+        if not stored.repo_version and not stored.repo_failed:
+            why, why_parts = repo.why_again(stored.note_parts, row.pkg)
+        return RepoReading(stored.vendor, stored.repo_version, stored.repo_failed, why, why_parts, stored.stale,
+                           stored.error)
 
     def recipe(self, row, stored):
         if stored.build_note_from == "recipe":

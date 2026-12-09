@@ -8,9 +8,10 @@ the last check stored; tests/py/test_rules_state.py holds a few repo rows
 and the skips; tests/py/test_quiet_skips.py the rest of the skips."""
 
 import json
+import typing
 import unittest
 
-from omabump import apps, mise, row, rules
+from omabump import apps, check, local, mise, row, rules
 from omabump.settings import Settings
 from unit_helpers import FakeHere, Given, make_app
 
@@ -36,6 +37,30 @@ def fields(row, *names):
 
 
 ROW_FIELDS = ("updateAvailable", "installable", "held", "switchable", "unchecked", "note")
+
+
+class Readings(unittest.TestCase):
+    """The check's readings (check.Fresh), the local refresh's
+    (local.Kept) and these tests' (Given) are adapters of one interface,
+    row.Readings: each has its members, and each reading returns the type
+    the interface names, which derive takes on the row whole."""
+
+    def test_each_adapter_has_the_interface(self):
+        for adapter in (check.Fresh(FakeHere(), None, None, None, False, 0), local.Kept(FakeHere()), Given()):
+            with self.subTest(type(adapter).__name__):
+                self.assertIsInstance(adapter, row.Readings)
+
+    def test_each_reading_returns_its_type(self):
+        app = make_app({**R_ENTRY, "source": "repo"})
+        r = row.Row(app.pkg, app.source, app, app.label)
+        stored = row.Stored.read({"pkg": app.pkg, "latest": "2", "versionFrom": "feed", "repoVersion": "1"})
+        mise_answer = {"latest": "2", "from": "mise", "note": "", "note_parts": [], "route_ok": True,
+                       "mise_update": True, "feed_error": "", "unchecked": False}
+        for adapter in (local.Kept(FakeHere()), Given(latest="2", mise=mise_answer)):
+            for name in ("mise", "newest", "repo", "recipe"):
+                want = typing.get_type_hints(getattr(row.Readings, name))["return"]
+                with self.subTest(f"{type(adapter).__name__}.{name}"):
+                    self.assertIsInstance(getattr(adapter, name)(r, stored), typing.get_origin(want) or want)
 
 
 class Versions(unittest.TestCase):

@@ -21,7 +21,7 @@ from .mise import Mise
 from .notify import Notifications
 from .pkgs import Recipes
 from .repo import Repo, repo_has_no
-from .row import Here, Stored, derive, kept_stale
+from .row import Here, MiseNewest, Newest, RepoReading, Stored, derive, kept_stale
 from .rules import vendor_ahead
 from .settings import load_pins, load_quiet
 from .text import clean_text
@@ -419,10 +419,10 @@ class Checker:
 
 
 class Fresh:
-    """The readings a check makes (row.derive's Readings): the feeds,
-    mise outdated, Omarchy's repo database (fetched at the first repo row)
-    and, while Build now's setting is on, the recipes of the rows it could
-    build. A reading that fails leaves the version the last check read,
+    """The readings a check makes (row.Readings): the feeds, mise
+    outdated, Omarchy's repo database (fetched at the first repo row) and,
+    while Build now's setting is on, the recipes of the rows it could
+    build. A reading that fails gives the version the last check read,
     stale."""
 
     def __init__(self, here, net, mise, recipes, build_ahead, now):
@@ -434,44 +434,38 @@ class Fresh:
     def repo_error(self):
         return self.repo_db.error
 
-    @staticmethod
-    def _last_known(row, stored):
-        row.latest, row.from_, row.stale = stored.latest, stored.version_from, True
-
     def mise(self, row, stored):
         m = self.mise_.row(row.installed_name, row.installed)
-        row.latest, row.from_, row.note, row.note_parts = m["latest"], m["from"], m["note"], m["note_parts"]
-        row.route_ok, row.mise_update = m["route_ok"], m["mise_update"]
-        row.feed_error, row.unchecked = m["feed_error"], m["unchecked"]
-        if row.feed_error:
-            self._last_known(row, stored)
-            if stored.installed == row.installed:
-                row.mise_update = stored.update
+        answer = dict(note=m["note"], note_parts=m["note_parts"], route_ok=m["route_ok"], unchecked=m["unchecked"])
+        if m["feed_error"]:
+            # The last known version, and mise's offer of it while the
+            # same version is installed.
+            return MiseNewest(stored.latest, stored.version_from, True, m["feed_error"], **answer,
+                              mise_update=stored.installed == row.installed and stored.update)
+        return MiseNewest(m["latest"], m["from"], **answer, mise_update=m["mise_update"])
 
     def newest(self, row, stored):
         tag = []
         try:
-            row.latest, row.from_, row.feed_read = feed_version(row.app, self.net, tag), "feed", True
-            row.feed_tag = tag[0] if tag else ""
+            latest = feed_version(row.app, self.net, tag)
         except FeedError as e:
-            row.feed_error = str(e)
-            self._last_known(row, stored)
+            return Newest(stored.latest, stored.version_from, True, str(e))
+        return Newest(latest, "feed", feed_read=True, feed_tag=tag[0] if tag else "")
 
     def repo(self, row, stored):
-        row.vendor_version = row.latest if not row.feed_error else stored.vendor
+        vendor = row.latest if not row.feed_error else stored.vendor
         db = self.repo_db
         if not db.state:
             db.load(self.net, self.net.arch)
         found = db.lookup(row.pkg)
-        row.repo_version = found[0] if found else ""
-        row.repo_why, row.repo_why_parts, row.repo_failed = "", [], False
+        version = found[0] if found else ""
+        why, why_parts = "", []
         if db.state == "none":
-            row.repo_why, row.repo_why_parts = db.error, db.error_parts
-        elif db.state == "ready":
-            if not row.repo_version:
-                row.repo_why, row.repo_why_parts = repo_has_no(row.pkg)
-        else:
-            row.repo_failed = True
+            why, why_parts = db.error, db.error_parts
+        elif db.state == "ready" and not version:
+            why, why_parts = repo_has_no(row.pkg)
+        return RepoReading(vendor, version, db.state not in ("none", "ready"), why, why_parts, row.stale,
+                           row.feed_error)
 
     def recipe(self, row, stored):
         if (self.build_ahead and row.app.build_allowed and not row.blocked and not self.here.build_tools()[0]
