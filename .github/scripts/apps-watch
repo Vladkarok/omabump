@@ -1,103 +1,139 @@
-#!/bin/bash
-# shellcheck disable=SC2016 # the report is Markdown: backticks in it are text, not commands
-# Compares the agent list in Omarchy's bin/omarchy-install-ai-cli (the
-# `case "$agent" in` block, lines like "claude) package=claude-code ;;") with
-# apps.json, and prints, as Markdown:
-#
-#   - every package Omarchy installs that no apps.json entry has as its pkg
-#     (news: Omabump does not list it);
-#   - beside those, for information, every CLI entry of apps.json (section
-#     "cli", source not mise) whose pkg Omarchy's list does not name. Such
-#     entries alone are no news.
-#
-# The file is read as text and never sourced or run; only lines of exactly
-# that shape count. A file with no such line is news too: Omarchy's list has
-# moved or changed shape.
-#
-# Prints nothing and exits 0 when there is nothing to report. Exits 3 with the
-# report on stdout when there is (as pin-watch does). Anything else is an
-# error. Used by .github/workflows/apps-watch.yml; runs the same from a
-# terminal.
-#
-# The file comes from the default branch of omacom/omarchy through gh, or from
-# the file APPS_WATCH_SOURCE names; APPS_WATCH_APPS names another apps.json.
-set -euo pipefail
-shopt -s inherit_errexit
+#!/usr/bin/env -S python3 -I
+"""Compares the agent list in Omarchy's bin/omarchy-install-ai-cli (the
+`case "$agent" in` block, lines like "claude) package=claude-code ;;") with
+apps.json, and prints, as Markdown:
 
-repo=omacom/omarchy
-path=bin/omarchy-install-ai-cli
-plugin_dir=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
-apps=${APPS_WATCH_APPS:-$plugin_dir/apps.json}
-[[ -r $apps ]] || { echo "apps-watch: cannot read $apps" >&2; exit 1; }
-# Read below through mapfile, which cannot see jq fail: a file jq could not
-# read would be an empty list, and every package Omarchy installs missing.
-jq -e 'type == "array" and all(.[]; type == "object")' "$apps" >/dev/null 2>&1 \
-  || { echo "apps-watch: $apps is not a JSON array of objects" >&2; exit 1; }
+  - every package Omarchy installs that no apps.json entry has as its pkg
+    (news: Omabump does not list it);
+  - beside those, for information, every CLI entry of apps.json (section
+    "cli", source not mise) whose pkg Omarchy's list does not name. Such
+    entries alone are no news.
 
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+The file is read as text and never sourced or run; only lines of exactly
+that shape count. A file with no such line is news too: Omarchy's list has
+moved or changed shape.
 
-if [[ -n ${APPS_WATCH_SOURCE:-} ]]; then
-  [[ -r $APPS_WATCH_SOURCE ]] || { echo "apps-watch: cannot read $APPS_WATCH_SOURCE" >&2; exit 1; }
-  cp -- "$APPS_WATCH_SOURCE" "$work/source"
-  from=$APPS_WATCH_SOURCE
-else
-  branch=$(timeout 60 gh api "repos/$repo" --jq .default_branch </dev/null) \
-    || { echo "apps-watch: cannot read $repo's default branch" >&2; exit 1; }
-  [[ $branch =~ ^[A-Za-z0-9._/-]+$ && $branch != *..* ]] || { echo "apps-watch: bad default branch '$branch'" >&2; exit 1; }
-  timeout 60 gh api -H "Accept: application/vnd.github.raw+json" "repos/$repo/contents/$path?ref=$branch" >"$work/source" </dev/null \
-    || { echo "apps-watch: cannot read $path on $branch" >&2; exit 1; }
-  from="$repo@$branch"
-fi
+Prints nothing and exits 0 when there is nothing to report. Exits 3 with the
+report on stdout when there is (as pin-watch does). Anything else is an
+error. Used by .github/workflows/apps-watch.yml; runs the same from a
+terminal.
 
+The file comes from the default branch of omacom/omarchy through gh, or from
+the file APPS_WATCH_SOURCE names; APPS_WATCH_APPS names another apps.json.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+
+REPO = "omacom/omarchy"
+PATH = "bin/omarchy-install-ai-cli"
+PLUGIN_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 # "agent) package=name ;;" lines, as text: agent and package of lowercase
 # letters, digits and + . _ - only. Anything else is left out, unrun.
-rc=0
-grep -E '^[[:space:]]*[a-z0-9+._-]+\)[[:space:]]*package=[a-z0-9+._-]+[[:space:]]*;;[[:space:]]*$' -- "$work/source" >"$work/lines" || rc=$?
-(( rc < 2 )) || { echo "apps-watch: grep failed on the source" >&2; exit 1; }
-sed -E 's/^[[:space:]]*([a-z0-9+._-]+)\)[[:space:]]*package=([a-z0-9+._-]+)[[:space:]]*;;[[:space:]]*$/\1 \2/' "$work/lines" >"$work/map"
+_S = r"[ \t\v\f\r]*"
+MAP_LINE = re.compile(rf"{_S}([a-z0-9+._-]+)\){_S}package=([a-z0-9+._-]+){_S};;{_S}")
+BRANCH = re.compile(r"[A-Za-z0-9._/-]+")
 
-if [[ ! -s $work/map ]]; then
-  printf "## Omarchy's list has moved or changed shape\n\n"
-  printf 'No line like `claude) package=claude-code ;;` was found in `%s` (%s). Check where Omarchy installs its coding agents now, and teach `.github/scripts/apps-watch` that.\n' "$path" "$from"
-  exit 3
-fi
 
-mapfile -t omarchy_pkgs < <(awk '{ print $2 }' "$work/map" | sort -u)
-# shellcheck disable=SC2034 # read through absent's nameref
-mapfile -t have < <(jq -r '.[] | .pkg // empty' "$apps" | sort -u)
-mapfile -t cli < <(jq -r '.[] | select(.section == "cli" and .source != "mise") | .pkg // empty' "$apps" | sort -u)
+class Error(Exception):
+    pass
 
-# The names among $2... that are not in the array named $1.
-absent() {
-  local -n set=$1
-  shift
-  local x y found
-  for x; do
-    found=0
-    for y in "${set[@]}"; do
-      [[ $x == "$y" ]] && { found=1; break; }
-    done
-    (( found )) || echo "$x"
-  done
-}
-mapfile -t missing < <(absent have "${omarchy_pkgs[@]}")
-mapfile -t extra < <(absent omarchy_pkgs "${cli[@]}")
 
-# An entry Omarchy's list does not name is no news by itself: Pi comes with
-# the base install, so the list never names its package. It is said only
-# beside a missing package, where the two may be one rename.
-(( ${#missing[@]} )) || exit 0
+def gh(*args):
+    r = subprocess.run(["timeout", "60", "gh", *args], stdin=subprocess.DEVNULL, capture_output=True)
+    if r.returncode != 0:
+        sys.stderr.buffer.write(r.stderr)
+        return None
+    return r.stdout
 
-agent_of() { awk -v p="$1" '$2 == p { printf "%s%s", (n++ ? ", " : ""), $1 }' "$work/map"; }
-printf "## Omarchy's agent list and apps.json differ\n\n"
-printf 'Compared `%s` (%s) with `apps.json`.\n' "$path" "$from"
-if (( ${#missing[@]} )); then
-  printf "\n### Installed by Omarchy, not in apps.json\n\n"
-  for p in "${missing[@]}"; do printf -- '- `%s` (agent: %s)\n' "$p" "$(agent_of "$p")"; done
-fi
-if (( ${#extra[@]} )); then
-  printf "\n### In apps.json as a CLI, no longer named by Omarchy (for information)\n\n"
-  for p in "${extra[@]}"; do printf -- '- `%s`\n' "$p"; done
-fi
-exit 3
+
+def read_apps(path):
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        raise Error(f"cannot read {path}") from None
+    # A file it could not read would be an empty list, and every package
+    # Omarchy installs missing.
+    try:
+        apps = json.loads(data)
+    except ValueError:
+        apps = None
+    if not isinstance(apps, list) or not all(isinstance(a, dict) for a in apps):
+        raise Error(f"{path} is not a JSON array of objects")
+    return apps
+
+
+def read_source():
+    """The file's text, and where it came from."""
+    path = os.environ.get("APPS_WATCH_SOURCE")
+    if path:
+        try:
+            with open(path, "rb") as f:
+                return f.read(), path
+        except OSError:
+            raise Error(f"cannot read {path}") from None
+    out = gh("api", f"repos/{REPO}", "--jq", ".default_branch")
+    if out is None:
+        raise Error(f"cannot read {REPO}'s default branch")
+    branch = out.decode(errors="replace").rstrip("\n")
+    if not BRANCH.fullmatch(branch) or ".." in branch:
+        raise Error(f"bad default branch '{branch}'")
+    text = gh("api", "-H", "Accept: application/vnd.github.raw+json", f"repos/{REPO}/contents/{PATH}?ref={branch}")
+    if text is None:
+        raise Error(f"cannot read {PATH} on {branch}")
+    return text, f"{REPO}@{branch}"
+
+
+def pkg(entry):
+    """An entry's pkg as jq -r '.pkg // empty' prints it, or None."""
+    v = entry.get("pkg")
+    if v is None or v is False:
+        return None
+    return v if isinstance(v, str) else json.dumps(v)
+
+
+def report(source, origin, apps):
+    """The report, or "" when there is no news."""
+    agents = [m.groups() for m in map(MAP_LINE.fullmatch, source.decode(errors="replace").split("\n")) if m]
+    if not agents:
+        return ("## Omarchy's list has moved or changed shape\n\n"
+                f"No line like `claude) package=claude-code ;;` was found in `{PATH}` ({origin}). Check where Omarchy "
+                "installs its coding agents now, and teach `.github/scripts/apps-watch` that.\n")
+    omarchy = sorted({p for _, p in agents})
+    have = {p for p in map(pkg, apps) if p is not None}
+    cli = sorted({p for p in (pkg(a) for a in apps if a.get("section") == "cli" and a.get("source") != "mise")
+                  if p is not None})
+    missing = [p for p in omarchy if p not in have]
+    # An entry Omarchy's list does not name is no news by itself: Pi comes
+    # with the base install, so the list never names its package. It is
+    # said only beside a missing package, where the two may be one rename.
+    if not missing:
+        return ""
+    extra = [p for p in cli if p not in omarchy]
+    out = ["## Omarchy's agent list and apps.json differ\n\n", f"Compared `{PATH}` ({origin}) with `apps.json`.\n",
+           "\n### Installed by Omarchy, not in apps.json\n\n"]
+    for p in missing:
+        out.append(f"- `{p}` (agent: {', '.join(a for a, q in agents if q == p)})\n")
+    if extra:
+        out.append("\n### In apps.json as a CLI, no longer named by Omarchy (for information)\n\n")
+        out += [f"- `{p}`\n" for p in extra]
+    return "".join(out)
+
+
+def main():
+    try:
+        apps = read_apps(os.environ.get("APPS_WATCH_APPS") or os.path.join(PLUGIN_DIR, "apps.json"))
+        text = report(*read_source(), apps)
+    except Error as e:
+        print(f"apps-watch: {e}", file=sys.stderr)
+        return 1
+    sys.stdout.write(text)
+    return 3 if text else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

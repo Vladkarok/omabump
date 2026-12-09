@@ -4,7 +4,7 @@
 // layout, the keys and this shell's checks. What a row shows and offers
 // is the checker's (lib/omabump/view.py, tests/py/test_view.py): the rows
 // here are views as it writes them. Prints TAP, which tests/model.sh hands
-// to tests/run.sh; exits non-zero when any test fails.
+// to tests/run; exits non-zero when any test fails.
 import assert from "node:assert/strict"
 import fs from "node:fs"
 import path from "node:path"

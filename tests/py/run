@@ -1,60 +1,28 @@
 #!/usr/bin/env -S python3 -I
 """The unit tests of lib/omabump (tests/py/test_*.py), with unittest, as
-TAP: one line per test, exit 1 when any fails.
+TAP through tests/tap.py: one line per test, or per subtest of a test that
+has them, exit 1 when any fails.
 
     python3 -I tests/py/run [<test name pattern>...]
 """
 
 import os
 import sys
-import traceback
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), "lib"))
+sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
-
-class Tap(unittest.TestResult):
-    def __init__(self):
-        super().__init__()
-        self.n = 0
-
-    def _line(self, test, ok, why=""):
-        self.n += 1
-        name = f"{test.__class__.__module__}.{test.__class__.__name__}.{test._testMethodName}"
-        print(f"{'ok' if ok else 'not ok'} {self.n} - {name}")
-        for line in why.rstrip("\n").split("\n") if why else []:
-            print(f"#   {line}")
-        sys.stdout.flush()
-
-    def addSuccess(self, test):
-        super().addSuccess(test)
-        self._line(test, True)
-
-    def addFailure(self, test, err):
-        super().addFailure(test, err)
-        self._line(test, False, "".join(traceback.format_exception_only(err[0], err[1])))
-
-    def addError(self, test, err):
-        super().addError(test, err)
-        self._line(test, False, "".join(traceback.format_exception(*err))[-2000:])
-
-    def addSkip(self, test, reason):
-        super().addSkip(test, reason)
-        self.n += 1
-        print(f"ok {self.n} - {test.id()} # SKIP {reason}")
+from tap import run_suite  # noqa: E402
 
 
 def main():
     loader = unittest.TestLoader()
     if len(sys.argv) > 1:
         loader.testNamePatterns = [f"*{p}*" for p in sys.argv[1:]]
-    suite = loader.discover(HERE, pattern="test_*.py", top_level_dir=HERE)
-    print(f"1..{suite.countTestCases()}")
-    result = Tap()
-    suite.run(result)
-    return 0 if result.wasSuccessful() else 1
+    return run_suite(loader.discover(HERE, pattern="test_*.py", top_level_dir=HERE))
 
 
 if __name__ == "__main__":

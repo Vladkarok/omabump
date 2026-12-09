@@ -1,9 +1,10 @@
-# shellcheck shell=bash disable=SC2154 # root and the helpers come from tests/run.sh
-# Sourced by tests/run.sh: where Main.qml and Model.js meet the checker
-# (lib/omabump), the protocol between them: the command lines Model.js
-# builds, run against the checker; the exits and words it reads; the
-# fields of status.json it reads. The QML itself needs a shell to run, so
-# the rest reads it, lints it and runs its parts under qmltestrunner.
+# shellcheck shell=bash disable=SC2154 # root and the helpers come from tests/part.sh
+# Sourced by tests/part.sh for tests/run's qml part: where Main.qml and
+# Model.js meet the checker (lib/omabump), the protocol between them: the
+# command lines Model.js builds, run against the checker; the exits and
+# words it reads; the fields of status.json it reads. The QML itself needs
+# a shell to run, so the rest reads it, lints it and runs its parts under
+# qmltestrunner.
 
 # The widget's QML: Panel.qml (the entry point), the parts it is drawn
 # with, Main.qml (the checker's side) and the translator.

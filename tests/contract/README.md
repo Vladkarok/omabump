@@ -7,7 +7,7 @@ Black-box cases for `bin/omabump-check` and `bin/omabump-install`, the checker a
     python3 -I tests/contract/run -v --keep check/notify
     python3 -I tests/contract/self-switch [-v] [--keep]   # Omabump's own Update from the last bash release to this tree
 
-The output is TAP, and the exit status is 1 when any case fails. `-v` prints the output and the call log of each case that fails. `--keep` keeps each case's scratch directory (`.tests/contract.*` in the checkout), with the run's `out`, `err` and `rc` in it. `--list` lists the cases. `bash tests/run.sh contract` runs the suite as one part of the test run, one test per case.
+The output is TAP, and the exit status is 1 when any case fails. `-v` prints the output and the call log of each case that fails. `--keep` keeps each case's scratch directory (`.tests/contract.*` in the checkout), with the run's `out`, `err` and `rc` in it. `--list` lists the cases. `tests/run contract` runs the suite as one part of the test run, one test per case.
 
 The runner needs Python 3 (standard library only), `jq` and `bsdtar` on the host, and `git` for a case with `realGit`. It never needs root, sudo or the network. It never touches `/var`, `/usr` or your home: root's paths come from a `paths.json` it writes into its copy of the plugin (see [docs/sudo-surface.md](../../docs/sudo-surface.md)).
 
