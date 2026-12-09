@@ -174,13 +174,15 @@ def _checkout(run, commit):
     commit has it (a failure there is not the run's)."""
     clone = run.clone
     clone.base = commit
-    for args in (("checkout", "-q", "-f", "--detach", commit), ("clean", "-qfdx", "--", ".")):
-        r = clone.git(*args)
+
+    def shown(r):
         if r.out or r.err:
             procs.flush()
             os.write(2, r.out + r.err)
         if r.rc != 0:
             run.io.die(f"could not check out omarchy-pkgs {commit[:12]}")
+    shown(clone.git("checkout", "-q", "-f", "--detach", commit))
+    shown(clone.git("clean", "-qfdx", "--", "."))
     try:
         yield
     except BaseException:
