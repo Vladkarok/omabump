@@ -89,7 +89,7 @@ def install(run):
     try:
         vendor = feed_version(run.app, run.net)
     except FeedError:
-        vendor = run.now.panel_row("vendorVersion")
+        vendor = run.now.panel().vendor_version
     if not version_ok(vendor):
         vendor = ""
     run.io.out(f"The vendor's newest release: {vendor or 'not known'}")

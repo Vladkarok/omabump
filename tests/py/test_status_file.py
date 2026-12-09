@@ -1,6 +1,6 @@
 """omabump.state: status.json written, read and checked in one place
 (status_load, Status, the two writers), and the field the
-installer reads of it (InstalledNow.panel_row); tests/py/test_rules_state.py holds row_order and
+installer reads of it (InstalledNow.panel); tests/py/test_rules_state.py holds row_order and
 check_failed."""
 
 import json
@@ -74,28 +74,28 @@ class Load(Scratch):
 
 
 class Field(Scratch):
-    """A field of the app's row, as the installer reads it
-    (installed_now.InstalledNow.panel_row)."""
+    """The app's row as the installer reads it (InstalledNow.panel, a
+    Stored), and the version the panel showed, which it prints
+    (InstalledNow.shown)."""
 
-    def field(self, doc, pkg, name):
+    def now(self, doc, pkg):
         path = self.put("status.json", doc)
-        now = InstalledNow(types.SimpleNamespace(status_file=path), None, pkg, "repo", pkg, "1")
-        return now.panel_row(name)
+        return InstalledNow(types.SimpleNamespace(status_file=path), None, pkg, "repo", pkg, "1")
 
-    def test_a_text_field_and_nothing_for_a_flag(self):
-        doc = {"schemaVersion": 2, "apps": [{"pkg": "a", "latest": "1", "updateAvailable": True}]}
-        self.assertEqual((self.field(doc, "a", "latest"), self.field(doc, "a", "updateAvailable")), ("1", ""))
+    def test_its_fields_read_once(self):
+        doc = {"schemaVersion": 2, "apps": [{"pkg": "a", "latest": "1", "updateAvailable": True, "installed": 5}]}
+        self.assertEqual(self.now(doc, "a").panel(), Stored(pkg="a", latest="1", update=True))
 
-    def test_nothing_from_another_schema_version_a_missing_row_or_a_number(self):
-        self.assertEqual(self.field({"schemaVersion": 3, "apps": [{"pkg": "a", "latest": "1"}]}, "a", "latest"), "")
+    def test_nothing_from_another_schema_version_or_a_missing_row(self):
+        self.assertEqual(self.now({"schemaVersion": 3, "apps": [{"pkg": "a", "latest": "1"}]}, "a").panel(), Stored())
         # 0.5.1's file holds the same facts.
-        self.assertEqual(self.field({"schemaVersion": 1, "apps": [{"pkg": "a", "latest": "1"}]}, "a", "latest"), "1")
-        self.assertEqual(self.field(ST_OK, "c", "latest"), "")
-        self.assertEqual(self.field({"schemaVersion": 2, "apps": [{"pkg": "a", "n": 5}]}, "a", "n"), "")
+        self.assertEqual(self.now({"schemaVersion": 1, "apps": [{"pkg": "a", "latest": "1"}]}, "a").panel().latest, "1")
+        self.assertEqual(self.now(ST_OK, "c").panel(), Stored())
 
-    def test_one_line_terminal_safe(self):
-        doc = {"schemaVersion": 2, "apps": [{"pkg": "a", "note": "x\x1b[2J\nsecond"}]}
-        self.assertEqual(self.field(doc, "a", "note"), "x^[[2J")
+    def test_the_version_shown_on_one_line_terminal_safe(self):
+        now = self.now({"schemaVersion": 2, "apps": [{"pkg": "a", "latest": "2\x1b[2J\nsecond"}]}, "a")
+        now.panel_reached("1")
+        self.assertEqual(now.shown, "2^[[2J")
 
 
 class Write(Scratch):

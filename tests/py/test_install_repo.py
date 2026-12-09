@@ -9,16 +9,18 @@ import unittest
 
 from omabump.installed_now import InstalledNow
 from omabump.output import AlreadyInstalled, Output, Stop
+from omabump.row import Stored
 from omabump.signature import status_verdict
 
 
 class FakeNow(InstalledNow):
-    """What is installed, answered from a dict, and the panel's row given."""
+    """What is installed, answered from a dict, and the panel's row given
+    (a status.json row, read as the installer reads it)."""
 
     def __init__(self, have, panel=None, pkg="rpapp", installed_name="rpapp", installed="1.0.0-1", switch=False):
         super().__init__(None, Output(), pkg, "repo", installed_name, installed, switch)
         self.have = have
-        self.row = panel or {}
+        self.row = Stored.read(panel or {})
 
     def package(self, *names):
         for name in names:
