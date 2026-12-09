@@ -84,9 +84,9 @@ class Locks:
         self.state_dir = state_dir
         self.check_fd = self.local_fd = None
 
-    def _local(self):
+    def _open_local(self):
+        # tests/qml.sh reads the waits on it as flock(self.local_fd, N).
         self.local_fd = lock_open(os.path.join(self.state_dir, ".local.lock"))
-        return self.local_fd
 
     def take(self, o):
         """The locks the run's mode takes (o: Options); exits 75 when
@@ -97,7 +97,8 @@ class Locks:
         check runs."""
         self.check_fd = lock_open(os.path.join(self.state_dir, ".check.lock"))
         if o.local:
-            if not flock(self._local()) or not flock(self.check_fd):
+            self._open_local()
+            if not flock(self.local_fd) or not flock(self.check_fd):
                 err("omabump-check: a check or another local refresh is running; no local refresh ran")
                 raise Exit(75)
         elif o.wait:
@@ -107,12 +108,14 @@ class Locks:
                     err("omabump-check: the running check held the lock for over 11 min; no check ran")
                     raise Exit(75)
         elif o.if_due:
-            flock(self._local(), 130)
+            self._open_local()
+            flock(self.local_fd, 130)
             if not flock(self.check_fd):
                 err("omabump-check: another check is running and will write status.json; no check ran")
                 raise Exit(75)
         elif not flock(self.check_fd):
-            flock(self._local(), 130)
+            self._open_local()
+            flock(self.local_fd, 130)
             if not flock(self.check_fd):
                 err("omabump-check: another check is running and will write status.json; no check ran "
                     "(--wait runs one after it)")
