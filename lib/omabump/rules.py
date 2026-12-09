@@ -8,6 +8,9 @@ from .i18n import part, parts_cat
 from .text import full_version_ok, upstream_part, version_ok
 from .vercmp import newer
 
+# The clause a held row's note starts with (the row's holdClause).
+HOLD_CLAUSE = part("note.notInRepo")
+
 
 def row_have(installed, frm):
     return upstream_part(installed) if frm == "feed" else installed
@@ -32,7 +35,6 @@ def apply_blocked(row):
     if not row.blocked:
         return
     row.route_ok = False
-    row.note = f"Update off: {row.blocked}" + (f"; {row.note}" if row.note else "")
     row.note_parts = parts_cat(part("note.updateOff", row.blocked), row.note_parts)
 
 
@@ -57,46 +59,43 @@ def self_update_parts(app, label):
 
 
 def self_updating_row(row, have_7z, name, have, latest):
-    """Sets update, unchecked, note and note_parts of a copy that updates
+    """Sets update, unchecked and note_parts of a copy that updates
     itself."""
     app, label = row.app, row.label
-    why = why_key = ""
+    why = ""
     row.update = row.unchecked = False
     if have == "":
         row.unchecked = True
         if name == app.npm_package:
-            why, why_key = "Version unknown: its package.json names none", "note.versionUnknownNpm"
+            why = "note.versionUnknownNpm"
         elif have_7z():
-            why, why_key = "Version unknown: 7z could not read it from the AppImage", "note.versionUnknown7z"
+            why = "note.versionUnknown7z"
         else:
-            why, why_key = ("Version unknown: install 7zip to read it (sudo pacman -S --needed 7zip)",
-                            "note.versionUnknownNo7z")
+            why = "note.versionUnknownNo7z"
     elif not ("0" <= have[0] <= "9"):
         row.unchecked = True
-        why, why_key = "Not a release number, not compared with the feed's", "note.notRelease"
+        why = "note.notRelease"
     elif not version_ok(have):
         row.unchecked = True
-        why, why_key = "Pre-release build, not compared with the feed's stable releases", "note.preRelease"
+        why = "note.preRelease"
     elif latest and newer(latest, have):
         row.update = True
-    row.note = (f"{why}; " if why else "") + f"Updates itself: {app.self_update_text(label)}"
-    row.note_parts = parts_cat(part(why_key) if why_key else [], self_update_parts(app, label))
+    row.note_parts = parts_cat(part(why) if why else [], self_update_parts(app, label))
 
 
-def build_why(row, may_build, blocked, missing_line, recipe_why, missing_parts, recipe_why_parts):
-    row.build_reason, row.build_from, row.build_reason_parts = "", "", []
+def build_why(row, may_build, blocked, missing_parts, recipe_parts):
+    """Why Build now could not run for row (build_from, and its note as
+    build_reason_parts), from the most basic reason on: the entry, Update
+    off, the tools missing (missing_parts), the recipe (recipe_parts)."""
+    row.build_from, row.build_reason_parts = "", []
     if not may_build:
-        row.build_from, row.build_reason, row.build_reason_parts = "entry", "Not in Omarchy's repo yet", \
-            part("note.notInRepo")
+        row.build_from, row.build_reason_parts = "entry", part("note.notInRepo")
     elif blocked:
-        row.build_from, row.build_reason, row.build_reason_parts = "off", f"Update off: {blocked}", \
-            part("note.updateOff", blocked)
-    elif missing_line:
-        row.build_from, row.build_reason = "tools", missing_line
-        row.build_reason_parts = missing_parts
-    elif recipe_why:
-        row.build_from, row.build_reason = "recipe", recipe_why
-        row.build_reason_parts = recipe_why_parts
+        row.build_from, row.build_reason_parts = "off", part("note.updateOff", blocked)
+    elif missing_parts:
+        row.build_from, row.build_reason_parts = "tools", missing_parts
+    elif recipe_parts:
+        row.build_from, row.build_reason_parts = "recipe", recipe_parts
 
 
 def repo_derive(row, repo_error):
@@ -105,7 +104,7 @@ def repo_derive(row, repo_error):
     (installable), is held for the repo or Build now could build, and its
     note."""
     row.repo_new = row.ahead = row.buildable = row.held = False
-    row.build_note = row.build_note_from = row.hold_clause = ""
+    row.build_note_from = ""
     row.build_note_parts = []
     repo_up = upstream_part(row.repo_version) if row.repo_version else ""
     installed, repo_version, vendor_version = row.installed, row.repo_version, row.vendor_version
@@ -135,18 +134,14 @@ def repo_derive(row, repo_error):
         if not row.ahead:
             row.stale = False
     if row.ahead:
-        if not row.build_reason:
+        if not row.build_from:
             row.buildable = True
         else:
-            row.build_note, row.build_note_from = row.build_reason, row.build_from
-            row.build_note_parts = row.build_reason_parts
+            row.build_note_from, row.build_note_parts = row.build_from, row.build_reason_parts
     if row.ahead and not row.repo_new and row.route_ok and repo_version:
         row.held = True
-        row.hold_clause = "Not in Omarchy's repo yet"
-        row.note = row.hold_clause + (f"; {row.note}" if row.note else "")
-        row.note_parts = parts_cat(part("note.notInRepo"), row.note_parts)
-    if not repo_version and row.repo_why:
-        row.note = (f"{row.note}; " if row.note else "") + row.repo_why
+        row.note_parts = parts_cat(HOLD_CLAUSE, row.note_parts)
+    if not repo_version and row.repo_why_parts:
         row.note_parts = parts_cat(row.note_parts, row.repo_why_parts)
     if row.repo_failed and (row.update or row.feed_error or not vendor_version):
         row.route_error = repo_error
@@ -209,7 +204,7 @@ def row_derive(row, settings, have_7z, repo_error):
     run, and its mute and skip."""
     row.update = row.mise_update
     row.repo_new = row.ahead = row.buildable = False
-    row.build_note = row.build_note_from = row.hold_clause = ""
+    row.build_note_from = ""
     row.build_note_parts = []
     row.installable = row.route_ok
     if row.self_updating:

@@ -402,25 +402,25 @@ class Mise:
     # --- a row ----------------------------------------------------------------
 
     def skip_note(self, key):
+        """The note (parts) of a tool the check does not ask about."""
         if self.backend_error:
-            return f"Update check skipped: {self.backend_error}", part("note.checkSkippedBackendList")
+            return part("note.checkSkippedBackendList")
         if ":" in key:
-            b = key.split(":", 1)[0]
-            return f"Update check skipped: {b} backend", part("note.checkSkippedBackend", b)
-        return "Update check skipped: not on a backend Omabump queries", part("note.checkSkippedNoBackend")
+            return part("note.checkSkippedBackend", key.split(":", 1)[0])
+        return part("note.checkSkippedNoBackend")
 
     def row(self, key, have):
-        """mise_row: a dict of latest, from, note, note_parts, route_ok (mise up
+        """mise_row: a dict of latest, from, note_parts, route_ok (mise up
         can install the newest version), mise_update, request (what the
         mise config asks for, on a pinned row: the installer's refusal
         names it), feed_error, unchecked, state."""
-        r = {"latest": "", "from": "mise", "note": "", "note_parts": [], "route_ok": True,
+        r = {"latest": "", "from": "mise", "note_parts": [], "route_ok": True,
              "mise_update": False, "request": "", "feed_error": "", "unchecked": False}
         if key not in self.safe:
             r["route_ok"] = False
             r["from"] = ""
             r["unchecked"] = True
-            r["note"], r["note_parts"] = self.skip_note(key)
+            r["note_parts"] = self.skip_note(key)
         elif self.held.get(key):
             r["feed_error"] = self.held[key]
         elif self.error:
@@ -444,11 +444,9 @@ class Mise:
                 req = field(self.bump, key, "requested")
                 r["request"] = req
                 if req == "latest":
-                    r["note"], r["note_parts"] = (f"Held back by your mise settings, {latest} exists",
-                                                  part("note.miseHeld", latest))
+                    r["note_parts"] = part("note.miseHeld", latest)
                 else:
-                    r["note"], r["note_parts"] = (f"Pinned to {req}, {latest} exists",
-                                                  part("note.misePinned", req, latest))
+                    r["note_parts"] = part("note.misePinned", req, latest)
             else:
                 r["latest"] = have
         if r["unchecked"]:

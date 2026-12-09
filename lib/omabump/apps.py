@@ -94,7 +94,7 @@ class Route:
 
     def can_install(self, row, here):
         """Sets what the route can do for row on this machine (offline):
-        row.route_ok, the note that says why not (row.note, row.note_parts),
+        row.route_ok, the note that says why not (row.note_parts),
         row.omarchy_update, and row.route_error for a source no route names.
         here is the machine (row.Here). A mise row's answer comes with its
         newest version (Mise.row) instead."""
@@ -103,36 +103,33 @@ class Route:
 
 
 def _repo_ready(row, here):
-    row.note, row.note_parts = here.repo_tools()
-    row.route_ok = not row.note
+    row.note_parts = here.repo_tools()
+    row.route_ok = not row.note_parts
 
 
 def _vendor_ready(row, here):
     app = row.app
     if not (here.has("sudo") and here.has("curl")):
-        row.note = "Missing: sudo or curl; sudo pacman -S --needed base-devel curl"
         row.note_parts = parts_cat(part("note.missingSudoCurl"), part("note.installWith", "base-devel curl"))
     elif not per_arch(app.vendor_pkg, here.arch).startswith("https://"):
-        row.note = f"No https vendor package for {here.arch}"
         row.note_parts = part("note.noVendorPkg", here.arch)
     elif not (app.checksum and app.checksum.declared):
-        row.note, row.note_parts = "No published checksum for the vendor package", part("note.noChecksum")
+        row.note_parts = part("note.noChecksum")
     else:
         row.route_ok = True
 
 
 def _indicator_ready(row, here):
     app = row.app
-    row.note, row.note_parts = "No supported install path", part("note.noInstallPath")
+    row.note_parts = part("note.noInstallPath")
     if here.from_sync_repo(row.installed_name):
         row.omarchy_update = True
-        row.note, row.note_parts = "Updates with omarchy update", part("note.omarchyUpdate")
+        row.note_parts = part("note.omarchyUpdate")
     elif app.has_feed and app.feed.type == "aur-rpc":
         if here.from_aur(row.installed_name):
             row.omarchy_update = True
-            row.note, row.note_parts = "Updates with omarchy update (AUR)", part("note.omarchyUpdateAur")
+            row.note_parts = part("note.omarchyUpdateAur")
         else:
-            row.note += ", version from AUR"
             row.note_parts = part("note.noInstallPathAur")
 
 
@@ -140,7 +137,7 @@ def _own_ready(row, here):
     if here.own_clone():
         row.route_ok = True
     else:
-        row.note, row.note_parts = "Local checkout, update it with git", part("note.localCheckout")
+        row.note_parts = part("note.localCheckout")
 
 
 def _no_route_ready(row, here):

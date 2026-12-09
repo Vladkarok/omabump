@@ -17,7 +17,8 @@ import shutil
 from . import pkgcache, privileged, procs, staging, switch
 from .feeds import FeedError, feed_version
 from .output import AlreadyInstalled
-from .pkgs import recipe_blocker_text
+from .i18n import english
+from .pkgs import recipe_blocker_parts
 from .rules import row_newer, vendor_ahead
 from .settings import load_quiet
 from .signature import KeyError_, KeyringNotMade, keyring_drop, recipe_fingerprints, recipe_keyring
@@ -268,7 +269,7 @@ def _recipe_keys(run, base):
         run.io.err(why)
         run.io.die(f"could not read the {pkg} recipe at {base[:12]}")
     if blocker:
-        run.io.refuse(f"{recipe_blocker_text(blocker, pkg)}; wait for the [omarchy] repo")
+        run.io.refuse(f"{english(recipe_blocker_parts(blocker, pkg))}; wait for the [omarchy] repo")
     rc, text, why = run.clone.file(base, pkg, "PKGBUILD")
     if rc:
         if why:

@@ -9,6 +9,7 @@ is the check's own reading of it (Mise.row), here for the one tool.
 
 import re
 
+from .i18n import english
 from .mise import Mise, active
 from .text import tool_name_ok
 
@@ -32,8 +33,8 @@ def install(run):
     m = mise.row(tool, run.installed)
     state, latest = m["state"], m["latest"]
     if state == "unchecked":
-        run.io.refuse(f"{m['note']}; Omabump updates mise tools on mise's own backends only. Update {tool} with "
-                      "mise up yourself.")
+        run.io.refuse(f"{english(m['note_parts'])}; Omabump updates mise tools on mise's own backends only. "
+                      f"Update {tool} with mise up yourself.")
     elif state == "error":
         run.io.die(m["feed_error"])
     elif state == "pinned":

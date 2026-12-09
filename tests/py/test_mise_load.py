@@ -9,6 +9,7 @@ import unittest
 from unittest import mock
 
 from omabump import mise, procs
+from omabump.i18n import english
 from unit_helpers import Scratch, ServedNet, make_app
 
 TABLE = [make_app(e) for e in [{"pkg": "mise:a", "source": "mise", "tool": ["a", "npm:a"]},
@@ -102,7 +103,8 @@ class Load(Scratch):
 
     def row(self, m, key, have):
         r = m.row(key, have)
-        return "|".join([r["latest"], str(r["route_ok"]).lower(), str(r["mise_update"]).lower(), r["note"],
+        return "|".join([r["latest"], str(r["route_ok"]).lower(), str(r["mise_update"]).lower(),
+                         english(r["note_parts"]),
                          r["feed_error"]])
 
     def test_outdated_and_bump_name_only_the_selected_keys_on_safe_backends(self):
