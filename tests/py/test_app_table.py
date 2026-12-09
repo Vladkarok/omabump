@@ -1,7 +1,6 @@
 """omabump.apps and the name rules of omabump.text: the app table built from
 apps.json and the user's file, the rules each entry is held to, its
-sources and the routes (tests/run.sh's apps_table, the app table's sources
-and route groups)."""
+sources and the routes."""
 
 import dataclasses
 import unittest

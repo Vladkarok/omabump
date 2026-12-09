@@ -1,7 +1,6 @@
 """omabump-check: compare each installed app with the newest version it
 could be updated to, and record the result for the bar panel. Never
-installs anything. The Python port of bin/omabump-check; the comments
-there say why each step is as it is."""
+installs anything."""
 
 import fcntl
 import fnmatch

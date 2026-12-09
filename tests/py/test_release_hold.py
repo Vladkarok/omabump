@@ -1,9 +1,7 @@
 """The recipe release-age hold: a recipe's min_release_age read from the
 omarchy-pkgs clone (pkgs.Clone.release_age, with real git), the first
 sighting of a version (pkgs.seen_since) and the window Build now waits
-for (pkgs.build_hold). tests/run.sh's recipe release-age hold group and
-build_hold_clause, and tests/check.sh's release age in a blob-less
-clone."""
+for (pkgs.build_hold), also in a blob-less clone."""
 
 import json
 import os

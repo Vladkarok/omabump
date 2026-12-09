@@ -1,8 +1,7 @@
 """omabump.rules: what is known about an app made a row (row_derive,
 repo_derive, self_row, row_json), the Update and Switch rules
-(update_blocked, switch_target_ok, vendor_ahead) and build_why
-(tests/run.sh's rows group and the repo rows of its Omarchy's repo
-group). tests/py/test_rules_state.py holds a few repo rows and the skips;
+(update_blocked, switch_target_ok, vendor_ahead) and build_why.
+tests/py/test_rules_state.py holds a few repo rows and the skips;
 tests/py/test_quiet_skips.py the rest of the skips."""
 
 import json

@@ -1,6 +1,5 @@
 """omabump.settings.load_quiet and the mute, skip and notification rules
-of omabump.rules (tests/run.sh's mute and skip settings, read from
-shell.json, and notifications and skips groups)."""
+of omabump.rules, read from shell.json."""
 
 import os
 import re

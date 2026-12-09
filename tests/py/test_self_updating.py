@@ -1,6 +1,6 @@
 """omabump.installed on apps that update themselves: an AppImage or an npm
 package under your home, read and never run, and which copy of an app
-counts as installed (tests/run.sh's apps that update themselves)."""
+counts as installed."""
 
 import os
 import shutil

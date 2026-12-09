@@ -1,8 +1,7 @@
 """omabump.repo: Omarchy's repo [omarchy], its Server from pacman-conf and
 its database (repo_server_find, repo_entry_ok, repo_db_entries, repo_load,
 repo_lookup), and the URL of a package file in it (repo_file_url, in
-route_repo). tests/run.sh's Omarchy's repo group; its signature checks
-are tests/py/test_install_helpers.py's PackageSignature and StatusVerdict,
+route_repo). Its signature checks are tests/py/test_install_helpers.py's PackageSignature and StatusVerdict,
 its repo rows tests/py/test_rows.py's RepoRow."""
 
 import hashlib
