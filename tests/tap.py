@@ -13,6 +13,7 @@ to its end and every check of it is one line, as in a bash part.
 
 import importlib.util
 import os
+import subprocess
 import sys
 import traceback
 import unittest
@@ -27,6 +28,25 @@ def scratch():
     if not path or not os.path.isdir(path):
         raise RuntimeError("OMABUMP_TEST_SCRATCH names no directory: run the part through tests/run")
     return path
+
+
+class Ran:
+    """A finished command: its exit status, and its output as a shell's
+    $(...) holds it, trailing line breaks dropped."""
+
+    def __init__(self, rc, out, err):
+        self.rc, self.out, self.err = rc, out, err
+
+
+def run(argv, *, env=None, cwd=None, timeout=60, merge=True, input=None):
+    """argv run to its end, with nothing on stdin unless input says, its
+    stderr merged into out unless merge is false (then in err)."""
+    full = dict(os.environ, **(env or {}))
+    r = subprocess.run(argv, env=full, cwd=cwd, timeout=timeout, input=input,
+                       stdin=None if input is not None else subprocess.DEVNULL,
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT if merge else subprocess.PIPE,
+                       text=True, errors="replace")
+    return Ran(r.returncode, r.stdout.rstrip("\n"), (r.stderr or "").rstrip("\n"))
 
 
 class Checks(unittest.TestCase):
@@ -124,4 +144,6 @@ def main(paths):
 
 
 if __name__ == "__main__":
+    # The test files import this module as tap: the one already running.
+    sys.modules["tap"] = sys.modules[__name__]
     sys.exit(main(sys.argv[1:]))

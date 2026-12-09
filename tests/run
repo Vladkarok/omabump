@@ -68,7 +68,7 @@ PARTS = {
     "sudo-surface": Part(bash("sudo-surface")),
     # The workflows' scripts, .github/scripts.
     "pin-watch": Part(bash("pin-watch")),
-    "apps-watch": Part(bash("apps-watch")),
+    "apps-watch": Part(unittests("tests/workflows/test_apps_watch.py")),
     "live-canary": Part(bash("live-canary")),
     # bash -n and shellcheck of the bash that is left.
     "lint": Part(unittests("tests/lint.py")),
