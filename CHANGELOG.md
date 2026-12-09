@@ -16,6 +16,7 @@ Fixed
 - A widget in the bar's centerBegin, centerEnd or tray section had its mute, skip, Notify, Show CLI tools and Build now settings ignored by the check and by Update: only left, center and right were read. Every section is now.
 - A row whose newer version differs only by its pkgrel showed the installed version without it (`1.0.0 → 1.0.0-2`). It now shows both whole (`1.0.0-1 → 1.0.0-2`).
 - A check read the recipes Build now would build after it had let go of the omarchy-pkgs clone, so a Build now started meanwhile could change the clone under the read. The check now holds the clone's lock while it reads each recipe.
+- Update on a vendor row stopped with a checksum error when an earlier run's download of the same file no longer matched the vendor's checksum (the vendor had published the file again), until you removed it by hand. It now removes that file and downloads it again, as the repo route does.
 
 ## 0.5.1 (2026-12-09)
 
