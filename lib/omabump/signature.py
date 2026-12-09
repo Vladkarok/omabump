@@ -114,8 +114,8 @@ def package_signature(sig, file, env):
     lines must hold no BADSIG, ERRSIG, EXPSIG, EXPKEYSIG or REVKEYSIG, and
     one signature a GOODSIG, a VALIDSIG of class 00 (01 is over canonical
     text, 02 a standalone one that does not cover the file) and full or
-    ultimate trust. An armored signature is refused, as pacman-key refuses
-    one. pacman's keyring is env.gpg_home's, gpg env.tool_dir's. On a
+    ultimate trust, by a key the keyring has not disabled. An armored
+    signature is refused, as pacman-key refuses one. pacman's keyring is env.gpg_home's, gpg env.tool_dir's. On a
     failure gpg's own words go to stderr, terminal-safe."""
     home, said = env.gpg_home()
     if home is None:
@@ -143,8 +143,30 @@ def package_signature(sig, file, env):
         os.write(2, term_safe_bytes(r.err))
         return Verdict(False, error=error)
     _, fpr, uid = verdict
+    why = _key_disabled(env, home, fpr)
+    if why:
+        return Verdict(False, error=why)
     signer = term_safe((f"{uid}, " if uid else "") + f"key {fpr}").replace("\t", " ").replace("\n", " ")
     return Verdict(True, signer=signer)
+
+
+def _key_disabled(env, home, fpr):
+    """Why the key fpr names may not sign for pacman, or "": pacman-key
+    disables a key it revokes from its keyring, and gpg still verifies a
+    signature by it (the disabled state shows only on stderr), so its
+    listing is read: a primary key with D in its capabilities is
+    disabled, as pacman's gpgme sees it. A listing gpg cannot give
+    refuses too."""
+    r = procs.run([f"{env.tool_dir}/gpg", "--homedir", home, "--batch", "--no-tty", "--no-permission-warning",
+                   "--with-colons", "--list-keys", "--", fpr], timeout=60, kill_after=5, env=procs.tool_env())
+    pubs = [line.split(":") for line in r.text.split("\n") if line.startswith("pub:")]
+    if r.rc or not pubs:
+        procs.flush()
+        os.write(2, term_safe_bytes(r.err))
+        return f"gpg could not list the signing key {term_safe(fpr)} in pacman's keyring"
+    if any(len(f) > 11 and "D" in f[11] for f in pubs):
+        return f"the signing key {term_safe(fpr)} is disabled in pacman's keyring, as pacman-key leaves a revoked one"
+    return ""
 
 
 # --- the keys a recipe's sources are signed with --------------------------------

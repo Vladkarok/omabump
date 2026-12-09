@@ -18,7 +18,7 @@ import os
 import re
 import shutil
 
-from . import pkgcache, privileged, procs, staging, switch
+from . import pkgcache, pkgs, privileged, procs, staging, switch
 from .feeds import FeedError, feed_version
 from .output import AlreadyInstalled
 from .i18n import english
@@ -145,7 +145,7 @@ def write_makepkg_conf(run):
     (bin/sync-upstream, the recipe's hook, makepkg reading the recipe) may
     have left at its path is not what makepkg reads."""
     c = run.env.cache_dir
-    os.makedirs(c, exist_ok=True)
+    os.makedirs(c, mode=0o700, exist_ok=True)
     _write_fresh(f"{c}/makepkg.conf", MAKEPKG_CONF)
 
 
@@ -367,6 +367,25 @@ def _clone_lock(run):
         run.clone.drop_lock()
 
 
+def _drop_index(clone):
+    """Removes the clone's index, so the checkout after it has git make it
+    again from the commit: code that ran in the clone could mark a file
+    there skip-worktree or assume-unchanged, and checkout -f leaves such a
+    file as it found it. False when it is there and cannot be removed."""
+    git_dir = os.path.join(clone.env.pkgs_dir, ".git")
+    if pkgs.clone_config_why_not(git_dir) is not None:
+        # Not a clone git runs in (a .git that is a link among them): the
+        # git call after this refuses, and nothing is removed through it.
+        return True
+    try:
+        os.unlink(os.path.join(git_dir, "index"))
+    except FileNotFoundError:
+        pass
+    except OSError:
+        return False
+    return True
+
+
 @contextlib.contextmanager
 def _checkout(run, commit):
     """The clone's work tree detached at commit, cleaned, for the block;
@@ -381,6 +400,8 @@ def _checkout(run, commit):
             os.write(2, r.out + r.err)
         if r.rc != 0:
             run.io.die(f"could not check out omarchy-pkgs {commit[:12]}")
+    if not _drop_index(clone):
+        run.io.die(f"could not check out omarchy-pkgs {commit[:12]}")
     shown(clone.git("checkout", "-q", "-f", "--detach", commit))
     shown(clone.git("clean", "-qfdx", "--", "."))
     try:
@@ -389,6 +410,7 @@ def _checkout(run, commit):
         procs.ending()
         raise
     finally:
+        _drop_index(clone)
         if clone.git("checkout", "-q", "-f", "--detach", commit).rc == 0:
             clone.git("clean", "-qfdx", "--", f"pkgbuilds/{run.pkg}")
 
@@ -399,7 +421,7 @@ def _keyring(run, base, fprs):
     for the block; it goes after, as it does when making it fails or is
     stopped part way, unless its directory could not be made: one of that
     name may be another run's."""
-    os.makedirs(run.env.cache_dir, exist_ok=True)
+    os.makedirs(run.env.cache_dir, mode=0o700, exist_ok=True)
     home = os.path.join(run.env.cache_dir, temp_name("gnupg."))
     try:
         recipe_keyring(run.clone, base, run.pkg, home, fprs)

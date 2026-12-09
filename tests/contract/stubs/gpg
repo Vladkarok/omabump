@@ -4,13 +4,21 @@
 # signature (class 00) by a key the keyring trusts fully;
 # "untrusted:<sha256>" a good one by a key it does not trust (exit 0, as
 # gpg does); "text:<sha256>" a good one of class 01 by a trusted key;
-# anything else a bad one (exit 1). --import and --list-keys (a build's
+# anything else a bad one (exit 1). --list-keys -- <fpr> (the signer's key
+# in pacman's keyring) lists it as one primary key, disabled (D) when
+# world/gpg-key-disabled is there. --import and --list-keys (a build's
 # keyring) succeed with nothing; any other call fails loudly with 99.
 # shellcheck source=_lib.sh
 source "$(dirname "$0")/_lib.sh"
 log gpg "$@"
 case " $* " in
   *" --verify -- "*) ;;
+  *" --list-keys -- "*)
+    caps=scESC
+    [[ ! -f $W/gpg-key-disabled ]] || caps=scESCD
+    echo "pub:f:4096:1:F0134EE680CAC571:1788804152:::f:::$caps::::::23::0:"
+    echo "fpr:::::::::${*: -1}:"
+    exit 0 ;;
   *" --import "*) exit 0 ;;
   *" --list-keys "*) exit 0 ;;
   *) echo "gpg stub: unexpected $*" >&2; exit 99 ;;

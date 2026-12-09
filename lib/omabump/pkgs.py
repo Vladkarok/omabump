@@ -182,7 +182,7 @@ class Clone:
         cannot be opened reads as busy, as a failed `exec 8>` makes
         its flock fail."""
         try:
-            os.makedirs(self.env.cache_dir, exist_ok=True)
+            os.makedirs(self.env.cache_dir, mode=0o700, exist_ok=True)
         except OSError:
             pass
         try:

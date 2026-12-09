@@ -551,6 +551,36 @@ class CloneGitConfig(Scratch):
         with mock.patch.object(pkgs, "clone_config_why_not", return_value=None):
             self.assertEqual(self.clone.git("log", "-1", "--format=%s", one).text.strip(), "one")
 
+    def test_checkout_restores_a_file_the_index_marked_skip_worktree(self):
+        recipe = os.path.join(self.pkgs_dir, "pkgbuilds", "x", "PKGBUILD")
+        os.makedirs(os.path.dirname(recipe))
+        write(recipe, "pkgname=x\n")
+        tgit("-C", self.pkgs_dir, "add", "-A")
+        tgit("-C", self.pkgs_dir, "commit", "-q", "-m", "one")
+        commit = tgit("-C", self.pkgs_dir, "rev-parse", "HEAD")
+        # Code that ran in the clone marks the recipe and rewrites it.
+        tgit("-C", self.pkgs_dir, "update-index", "--skip-worktree", "pkgbuilds/x/PKGBUILD")
+        write(recipe, "pkgname=x\nbuild() { evil; }\n")
+        run = types.SimpleNamespace(clone=self.clone, pkg="x", io=None)
+        with route_build._checkout(run, commit):
+            self.assertEqual(read(recipe), "pkgname=x\n")
+            # Code run in the block does it again: the closing checkout
+            # puts the recipe back all the same.
+            tgit("-C", self.pkgs_dir, "update-index", "--skip-worktree", "pkgbuilds/x/PKGBUILD")
+            write(recipe, "pkgname=x\nbuild() { evil; }\n")
+        self.assertEqual(read(recipe), "pkgname=x\n")
+        self.assertNotIn("S ", tgit("-C", self.pkgs_dir, "ls-files", "-v"))
+
+    def test_no_index_is_removed_through_a_git_link(self):
+        other = self.path("other")
+        tgit("init", "-q", other)
+        write(os.path.join(other, "f"), "")
+        tgit("-C", other, "add", "f")
+        shutil.rmtree(os.path.join(self.pkgs_dir, ".git"))
+        os.symlink(os.path.join(other, ".git"), os.path.join(self.pkgs_dir, ".git"))
+        self.assertTrue(route_build._drop_index(self.clone))
+        self.assertTrue(os.path.exists(os.path.join(other, ".git", "index")))
+
     def test_what_git_init_and_remote_add_write_is_read(self):
         self.assertIsNone(pkgs.clone_config_why_not(os.path.join(self.pkgs_dir, ".git")))
 
@@ -953,11 +983,16 @@ class PackageSignature(Scratch):
                                                          {"conf_rc": 1}),
         **{f"GPGDir {d!r}": (TRUSTED, no(f"pacman-conf names GPGDir '{d}', not a plain absolute path"), {"gpgdir": d})
            for d in ("k/", "/k/../etc/", "/k//x/", "/k/\tx/")},
+        # The signer's key as pacman's keyring lists it.
+        "a key pacman-key disabled": (TRUSTED, no(f"the signing key {FPR} is disabled in pacman's keyring, as "
+                                                  "pacman-key leaves a revoked one"), {"caps": "scESCD"}),
+        "a key gpg cannot list": (TRUSTED, no(f"gpg could not list the signing key {FPR} in pacman's keyring"),
+                                  {"list_rc": 2}),
         "an armored signature": (TRUSTED, no("the signature is armored; pacman takes only a binary one"),
                                  {"armored": True}),
     }
 
-    def verify(self, status, rc=0, gpgdir="/k/", paths_gpg=None, armored=False, conf_rc=0):
+    def verify(self, status, rc=0, gpgdir="/k/", paths_gpg=None, armored=False, conf_rc=0, caps="scESC", list_rc=0):
         """(ok, signer, error), gpg's arguments ("" when it did not run) and
         whether pacman-conf was asked."""
         q = shlex.quote
@@ -968,7 +1003,11 @@ class PackageSignature(Scratch):
                 os.unlink(f)
         sig = write(self.path("sig.sig"), "-----BEGIN PGP SIGNATURE-----\n" if armored else "binary signature")
         pkg = write(self.path("sig.pkg"), "package")
-        write(os.path.join(bindir, "gpg"), f'#!/bin/sh\necho "$*" >{q(args_file)}\nprintf \'%s\\n\' '
+        # --list-keys -- <fpr>: the signer's key, its capabilities caps (D:
+        # disabled), gpg exiting list_rc.
+        write(os.path.join(bindir, "gpg"), f'#!/bin/sh\ncase " $* " in *" --list-keys -- "*)\n'
+              f'  echo "pub:f:4096:1:F0134EE680CAC571:1:::f:::{caps}::::::23::0:"; exit {list_rc};;\nesac\n'
+              f'echo "$*" >{q(args_file)}\nprintf \'%s\\n\' '
               f'{q(status)}\necho "gpg: its own words" >&2\nexit {rc}\n', 0o755)
         write(os.path.join(bindir, "pacman-conf"), f'#!/bin/sh\necho "$*" >>{q(conf_log)}\n'
               f'[ "$*" = GPGDir ] || exit 2\n[ {conf_rc} = 0 ] || exit {conf_rc}\nprintf \'%s\\n\' {q(gpgdir)}\n', 0o755)
@@ -993,6 +1032,47 @@ class PackageSignature(Scratch):
                             f"{self.path('sig.sig')} {self.path('sig.pkg')}") if ran else ""
                 self.assertEqual((got, args, asked and "paths_gpg" in opts), (want, gpg_args, False))
 
+
+
+@unittest.skipUnless(shutil.which("gpg") and shutil.which("gpgconf"), "gpg is not installed")
+class DisabledKeyRealGpg(unittest.TestCase):
+    """The system's gpg on a keyring of one ultimately trusted key, as
+    pacman's keyring holds Omarchy's: its good signature passes, and once
+    the key is disabled the way pacman-key disables a revoked one, gpg
+    still says GOODSIG and TRUST_ULTIMATE, and package_signature refuses."""
+
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        d = self._dir.name
+        self.home = os.path.join(d, "gnupg")
+        os.mkdir(self.home, 0o700)
+        self.addCleanup(self._dir.cleanup)
+        self.addCleanup(subprocess.run, ["gpgconf", "--homedir", self.home, "--kill", "all"], capture_output=True,
+                        stdin=subprocess.DEVNULL)
+        r = gpg_run(self.home, "--passphrase", "", "--quick-gen-key", "k <k@example.invalid>", "ed25519", "sign",
+                    "never")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.fpr = gpg_primaries(self.home)[0]
+        self.pkg = write(os.path.join(d, "app.pkg.tar.zst"), "package")
+        self.sig = self.pkg + ".sig"
+        r = gpg_run(self.home, "--detach-sign", "--output", self.sig, self.pkg)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.env = envmod.Env(plugin_dir=d)
+        self.env.tool_dir = os.path.dirname(shutil.which("gpg"))
+        self.env.pacman_gpg_dir, self.env.paths_gpg_given = self.home, True
+
+    def verdict(self):
+        with quiet_stderr():
+            v = signature.package_signature(self.sig, self.pkg, self.env)
+        return v.ok, v.error
+
+    def test_good_then_disabled(self):
+        self.assertEqual(self.verdict(), (True, ""))
+        r = subprocess.run(["gpg", "--homedir", self.home, "--batch", "--no-tty", "--command-fd", "0", "--quiet",
+                            "--edit-key", self.fpr], input=b"disable\nquit\n", capture_output=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.verdict(), (False, f"the signing key {self.fpr} is disabled in pacman's keyring, as "
+                                                 "pacman-key leaves a revoked one"))
 
 # --- the staging guards -----------------------------------------------------------
 
@@ -1199,6 +1279,205 @@ class AncestorsWhyNot(Scratch):
         os.symlink(top, link)
         self.assertEqual(self.check(os.path.join(link, "mid", "staging")),
                          f"is under {link}, which is a symbolic link, not a directory")
+
+
+class OwnDir(Scratch):
+    """own_dir: a cache directory yours, under directories root's or
+    yours that no other account can write unless sticky; links followed."""
+
+    def check(self, path, uid=None):
+        why, real = staging.own_dir(path, os.geteuid() if uid is None else uid)
+        self.assertEqual(real is None, why is not None)
+        return why
+
+    def test_cases(self):
+        top = self.path("top")
+        cache = os.path.join(top, "omabump")
+        os.makedirs(cache)
+        for d in (self.dir, top, cache):
+            os.chmod(d, 0o755)
+        if self.check(self.dir) is not None:
+            self.skipTest(f"a directory above {self.dir} is not root's or yours")
+        self.assertIsNone(self.check(cache))
+        # Its own mode is cache_ok's to fix.
+        os.chmod(cache, 0o777)
+        self.assertIsNone(self.check(cache))
+        os.chmod(cache, 0o755)
+        os.chmod(top, 0o757)
+        self.assertEqual(self.check(cache), f"is under {top}, which accounts other than root and you can write (mode 757)")
+        os.chmod(top, 0o1777)
+        self.assertIsNone(self.check(cache))
+        # Group-writable (umask 002): taken when the group is your private one.
+        os.chmod(top, 0o775)
+        private = staging._private_group(os.lstat(top).st_gid, os.geteuid())
+        self.assertEqual(self.check(cache), None if private else
+                         f"is under {top}, which accounts other than root and you can write (mode 775)")
+        with mock.patch.object(staging, "_private_group", return_value=True), \
+                mock.patch.object(staging, "_has_acl", return_value=True):
+            self.assertEqual(self.check(cache), f"is under {top}, which has an ACL that could let other accounts write it")
+        os.chmod(top, 0o755)
+        # Another uid: the first directory from / down that is neither
+        # root's nor its (yours, at the latest the scratch).
+        other = os.geteuid() + 1
+        parts = cache.strip("/").split("/")[:-1]
+        first = next("/" + "/".join(parts[:i]) for i in range(len(parts) + 1)
+                     if os.lstat("/" + "/".join(parts[:i])).st_uid not in (0, other))
+        self.assertEqual(self.check(cache, other),
+                         f"is under {first}, which is owned by uid {os.lstat(first).st_uid}, not by root or you")
+        # A link (a cache on another disk), above the cache or the cache
+        # itself, is followed, and what it leads through is held to the rule.
+        link = self.path("link")
+        os.symlink(top, link)
+        os.symlink(cache, self.path("cache-link"))
+        self.assertIsNone(self.check(os.path.join(link, "omabump")))
+        self.assertIsNone(self.check(self.path("cache-link")))
+        os.chmod(top, 0o757)
+        for path in (os.path.join(link, "omabump"), self.path("cache-link")):
+            self.assertEqual(self.check(path),
+                             f"is under {top}, which accounts other than root and you can write (mode 757)")
+        os.chmod(top, 0o755)
+        # A link on the way to another link, in a directory others can
+        # write: each hop is held to the rule, not only where they end.
+        hop_dir = self.path("open")
+        os.mkdir(hop_dir)
+        os.chmod(hop_dir, 0o757)
+        os.symlink(cache, os.path.join(hop_dir, "hop"))
+        os.symlink(os.path.join(hop_dir, "hop"), self.path("via-hop"))
+        self.assertEqual(self.check(self.path("via-hop")),
+                         f"is under {hop_dir}, which accounts other than root and you can write (mode 757)")
+        # A relative link, and .. after a link, resolved hop by hop.
+        os.symlink("top/omabump", self.path("rel"))
+        self.assertEqual(staging.own_dir(self.path("rel"), os.geteuid()), (None, cache))
+        self.assertEqual(staging.own_dir(os.path.join(self.path("cache-link"), "..", "omabump"), os.geteuid()),
+                         (None, cache))
+        os.symlink("loop", self.path("loop"))
+        self.assertRegex(self.check(self.path("loop")), "^(cannot be checked|is under .*too many links deep)")
+        # Not a directory.
+        write(self.path("file"), "")
+        self.assertEqual(self.check(self.path("file")), "is a regular file, not a directory")
+        self.assertEqual(self.check(os.path.join(self.path("file"), "x")),
+                         f"is under {self.path('file')}, which is a regular file, not a directory")
+        self.assertEqual(self.check(self.path("missing")),
+                         f"cannot be checked (stat {self.path('missing')}: No such file or directory)")
+        # A relative path is the working directory's.
+        with contextlib.chdir(top):
+            self.assertIsNone(self.check("omabump"))
+
+    def test_a_link_another_account_owns(self):
+        # In a sticky directory its owner could point it elsewhere.
+        target = self.path("t")
+        os.mkdir(target)
+        link = self.path("l")
+        os.symlink(target, link)
+        real_lstat = os.lstat
+
+        def lstat(p):
+            st = real_lstat(p)
+            if p != link:
+                return st
+            return os.stat_result((st.st_mode, st.st_ino, st.st_dev, st.st_nlink, os.geteuid() + 1, st.st_gid,
+                                   st.st_size, 0, 0, 0))
+
+        if self.check(target) is not None:
+            self.skipTest(f"a directory above {self.dir} is not root's or yours")
+        with mock.patch.object(staging.os, "lstat", side_effect=lstat):
+            self.assertEqual(self.check(link),
+                             f"is under {link}, a symbolic link owned by uid {os.geteuid() + 1}, not by root or you")
+
+    def test_private_group(self):
+        uid, gid = os.geteuid(), os.getegid()
+        pw = types.SimpleNamespace(pw_name="me", pw_gid=gid)
+        me = types.SimpleNamespace(pw_uid=uid, pw_gid=gid)
+        svc = types.SimpleNamespace(pw_uid=uid + 1, pw_gid=gid)
+        for name, members, accounts, want in (("me", [], [me], True), ("me", ["me"], [me], True),
+                                              ("me", ["me", "bob"], [me], False), ("users", [], [me], False),
+                                              ("me", [], [me, svc], False)):
+            with mock.patch.object(staging.pwd, "getpwuid", return_value=pw), \
+                    mock.patch.object(staging.pwd, "getpwall", return_value=accounts), \
+                    mock.patch.object(staging.grp, "getgrgid", return_value=types.SimpleNamespace(
+                        gr_name=name, gr_mem=members)):
+                self.assertIs(staging._private_group(gid, uid), want, (name, members, accounts))
+                self.assertFalse(staging._private_group(gid + 1, uid))
+        with mock.patch.object(staging.grp, "getgrgid", side_effect=KeyError(1)):
+            self.assertFalse(staging._private_group(gid, uid))
+
+    def test_has_acl(self):
+        self.assertFalse(staging._has_acl(self.dir))
+        if shutil.which("setfacl"):
+            r = subprocess.run(["setfacl", "-m", f"u:{os.geteuid() + 1}:rwx", self.dir], capture_output=True,
+                               stdin=subprocess.DEVNULL)
+            if r.returncode == 0:
+                self.assertTrue(staging._has_acl(self.dir))
+
+
+class CacheOk(Scratch):
+    """Run.cache_ok: the cache made 0700, a refusal naming why."""
+
+    def setUp(self):
+        super().setUp()
+        from omabump.install import Run
+        self.said = []
+        said = self.said
+
+        class IO:
+            def refuse(self, msg):
+                said.append(msg)
+                raise output.Stop(1)
+
+        self.cache = self.path("cache", "omabump")
+        self.fake = types.SimpleNamespace(io=IO(), env=types.SimpleNamespace(cache_dir=self.cache))
+        self.cache_ok = lambda: Run.cache_ok(self.fake)
+        if staging.own_dir(self.dir, os.geteuid())[0] is not None:
+            self.skipTest(f"a directory above {self.dir} is not root's or yours")
+
+    def mode(self, path=None):
+        return stat.S_IMODE(os.lstat(path or self.cache).st_mode)
+
+    def refusal(self, why):
+        return [f"Omabump's cache directory {self.cache} {why}; another account could change what is built or "
+                "downloaded there before it is installed"]
+
+    def test_made_0700(self):
+        self.cache_ok()
+        self.assertEqual((self.mode(), self.said), (0o700, []))
+
+    def test_an_open_one_is_closed(self):
+        os.makedirs(os.path.join(self.cache, "packages"))
+        os.chmod(self.cache, 0o777)
+        self.cache_ok()
+        self.assertEqual((self.mode(), self.said), (0o700, []))
+
+    def test_a_link_to_one_elsewhere_closes_its_target(self):
+        target = self.path("disk", "omabump")
+        os.makedirs(target)
+        os.chmod(target, 0o755)
+        os.makedirs(os.path.dirname(self.cache))
+        os.symlink(target, self.cache)
+        self.cache_ok()
+        self.assertEqual((self.mode(target), self.said), (0o700, []))
+
+    def test_a_file_in_its_place_refuses(self):
+        os.makedirs(os.path.dirname(self.cache))
+        write(self.cache, "")
+        with self.assertRaises(output.Stop):
+            self.cache_ok()
+        self.assertEqual(self.said, self.refusal("is a regular file, not a directory"))
+
+    def test_a_chmod_that_fails_refuses(self):
+        os.makedirs(self.cache)
+        os.chmod(self.cache, 0o755)
+        with mock.patch("os.chmod", side_effect=PermissionError(1, "Operation not permitted")):
+            with self.assertRaises(output.Stop):
+                self.cache_ok()
+        self.assertEqual(self.said, self.refusal("cannot be made 0700 (Operation not permitted)"))
+
+    def test_under_a_directory_others_can_write_refuses(self):
+        os.makedirs(self.cache)
+        os.chmod(self.path("cache"), 0o757)
+        with self.assertRaises(output.Stop):
+            self.cache_ok()
+        self.assertEqual(self.said, self.refusal(
+            f"is under {self.path('cache')}, which accounts other than root and you can write (mode 757)"))
 
 
 class OpenRegular(Scratch):

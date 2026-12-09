@@ -462,6 +462,8 @@ class World:
             self.wfile("makepkg-owner", w["makepkgOwner"])
         if w.get("gpgGoodOutsideStaging"):
             self.wfile("gpg-good-outside-staging", "")
+        if w.get("gpgKeyDisabled"):
+            self.wfile("gpg-key-disabled", "")
         if "makepkgInstalls" in w:
             self.wfile("makepkg-installs", "".join(f"{n} {v}\n" for n, v in w["makepkgInstalls"].items()))
         if w.get("pacmanKeep"):

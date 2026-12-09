@@ -52,7 +52,7 @@ PY_SPAWNERS = {"run", "start", "fg", "become"}
 # one more for a reviewer to vouch for here.
 IMPORTS = {
     "base64", "binascii", "collections", "contextlib", "dataclasses", "datetime", "decimal", "errno", "fcntl",
-    "fnmatch", "hashlib", "json", "os", "re", "secrets", "shutil", "signal", "stat", "string", "sys", "time",
+    "fnmatch", "grp", "hashlib", "json", "os", "pwd", "re", "secrets", "shutil", "signal", "stat", "string", "sys", "time",
     "traceback", "typing", "unicodedata",
     "omabump",  # the package, as a launcher imports it
 }

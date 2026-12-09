@@ -28,7 +28,9 @@ Every root command is privileged's; the guards they rely on are here.
 import contextlib
 import dataclasses
 import errno
+import grp
 import os
+import pwd
 import re
 import secrets
 import stat
@@ -177,6 +179,112 @@ def ancestors_why_not(path, owner):
         # allowed: nobody else can add a name below it.
         open_above = (d, mode) if mode & 0o022 else None
     return None
+
+
+def own_dir(path, uid):
+    """(why, real): why another account could put another directory where
+    path is, or None when none could, and the directory path then leads
+    to. path must be a directory owned by uid; each directory on the way
+    to it owned by root or uid and writable by no other account unless it
+    is sticky. A group-writable one counts as yours only when its group
+    is your user private group (umask 002's) and no ACL could let another
+    account write it. A link on the way (a cache on another disk) is
+    followed one hop at a time: it must be root's or uid's, and sits in a
+    directory already held to the rule, so no other account can point it
+    elsewhere; where it leads is held to the rule as well. What path's own mode lets others
+    do is the caller's to fix."""
+    if not path.startswith("/"):
+        path = os.getcwd() + "/" + path
+    todo = [c for c in path.split("/") if c not in ("", ".")]
+    done = []
+    hops = 0
+    why = _way_why_not("/", uid)
+    if why:
+        return why, None
+    while todo:
+        c = todo.pop(0)
+        if c == "..":
+            # done holds no link: each was lstat'ed a directory.
+            if done:
+                done.pop()
+            continue
+        d = "/" + "/".join(done + [c])
+        try:
+            st = os.lstat(d)
+        except OSError as e:
+            return f"cannot be checked (stat {d}: {e.strerror})", None
+        if stat.S_ISLNK(st.st_mode):
+            # In a sticky directory, the account that owns a link can
+            # point it elsewhere.
+            if st.st_uid not in (0, uid):
+                return f"is under {d}, a symbolic link owned by uid {st.st_uid}, not by root or you", None
+            hops += 1
+            try:
+                target = os.readlink(d)
+            except OSError as e:
+                return f"cannot be checked (readlink {d}: {e.strerror})", None
+            if hops > 40:
+                return f"is under {d}, a symbolic link too many links deep", None
+            if target.startswith("/"):
+                done = []
+            todo = [x for x in target.split("/") if x not in ("", ".")] + todo
+            continue
+        last = not todo
+        if not stat.S_ISDIR(st.st_mode):
+            kind = _TYPES.get(stat.S_IFMT(st.st_mode), "weird file")
+            return (f"is a {kind}, not a directory" if last else
+                    f"is under {d}, which is a {kind}, not a directory"), None
+        if last:
+            return (None, d) if st.st_uid == uid else (f"is owned by uid {st.st_uid}, not by you", None)
+        why = _way_why_not(d, uid, st)
+        if why:
+            return why, None
+        done.append(c)
+    return "is /, not a directory of yours", None
+
+
+def _way_why_not(d, uid, st=None):
+    """Why another account could change what the directory d, on the way
+    to one of yours, holds (own_dir), or None."""
+    if st is None:
+        try:
+            st = os.lstat(d)
+        except OSError as e:
+            return f"cannot be checked (stat {d}: {e.strerror})"
+    if st.st_uid not in (0, uid):
+        return f"is under {d}, which is owned by uid {st.st_uid}, not by root or you"
+    mode = stat.S_IMODE(st.st_mode)
+    if mode & stat.S_ISVTX:
+        return None
+    if mode & 0o002 or (mode & 0o020 and not _private_group(st.st_gid, uid)):
+        return f"is under {d}, which accounts other than root and you can write (mode {mode:o})"
+    if mode & 0o020 and _has_acl(d):
+        return f"is under {d}, which has an ACL that could let other accounts write it"
+    return None
+
+
+def _private_group(gid, uid):
+    """Whether gid is uid's user private group: its own group, named as
+    the account is, with no other account in it, as a listed member or by
+    its own group (of the accounts the system lists)."""
+    try:
+        pw = pwd.getpwuid(uid)
+        gr = grp.getgrgid(gid)
+    except KeyError:
+        return False
+    if gid != pw.pw_gid or gr.gr_name != pw.pw_name or any(m != pw.pw_name for m in gr.gr_mem):
+        return False
+    return all(p.pw_gid != gid or p.pw_uid == uid for p in pwd.getpwall())
+
+
+def _has_acl(d):
+    """Whether the directory d carries an access ACL (named users or
+    groups beyond its mode bits); one that cannot be read counts as one."""
+    try:
+        os.getxattr(d, "system.posix_acl_access", follow_symlinks=False)
+    except OSError as e:
+        return e.errno not in (errno.ENODATA, errno.ENOTSUP, errno.EOPNOTSUPP)
+    return True
 
 
 def staging_why_not(run):
