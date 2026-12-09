@@ -300,9 +300,10 @@ class ForegroundSignals(unittest.TestCase):
         self._dir = tempfile.TemporaryDirectory()
         self.addCleanup(self._dir.cleanup)
         self.bin = self._dir.name
-        # A sudo that asks: no child, waits for an answer.
+        # A sudo that asks: no child, waits for an answer. Its output goes
+        # nowhere, so that the child python's pipes close when it ends.
         with open(os.path.join(self.bin, "sudo"), "w") as f:
-            f.write(f"#!/bin/sh\necho $$ >{self.bin}/sudo.pid\nexec sleep 30\n")
+            f.write(f"#!/bin/sh\necho $$ >{self.bin}/sudo.pid\nexec sleep 30 >/dev/null 2>&1\n")
         os.chmod(os.path.join(self.bin, "sudo"), 0o755)
 
     def sudo_after(self):
@@ -310,12 +311,15 @@ class ForegroundSignals(unittest.TestCase):
         child python has ended."""
         with open(os.path.join(self.bin, "sudo.pid")) as f:
             pid = int(f.read())
+        # An ended one may be a zombie until whoever adopted it reaps it.
         try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
+            with open(f"/proc/{pid}/stat") as f:
+                running = f.read().rsplit(")", 1)[1].split()[0] != "Z"
+        except FileNotFoundError:
             return pid, False
-        os.kill(pid, signal.SIGKILL)
-        return pid, True
+        if running:
+            os.kill(pid, signal.SIGKILL)
+        return pid, running
 
     def test_a_term_while_sudo_starts_ends_the_run_and_leaves_sudo_alone(self):
         # The TERM comes as Popen returns, before fg is waiting on the
@@ -365,7 +369,7 @@ class ForegroundSignals(unittest.TestCase):
     def test_sudo_k_is_never_ended(self):
         # sudo -k drops the credential: a TERM meanwhile leaves it to do so.
         with open(os.path.join(self.bin, "sudo"), "w") as f:
-            f.write(f"#!/bin/sh\necho $$ >{self.bin}/sudo.pid\nkill -TERM $PPID\nexec sleep 10\n")
+            f.write(f"#!/bin/sh\necho $$ >{self.bin}/sudo.pid\nkill -TERM $PPID\nexec sleep 10 >/dev/null 2>&1\n")
         rc, out, err = child_py(
             "procs.stop_on_signals()\n"
             "try:\n"
