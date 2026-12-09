@@ -1,6 +1,6 @@
 """omabump.due: whether a check is due (--if-due), from status.json and the
 attempt record, and the retry of a failed one. tests/shared-rules.json
-holds run_recent to the panel's Model.localDue."""
+holds run_recent to the panel's Scheduler.localDue."""
 
 import unittest
 

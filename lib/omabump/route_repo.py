@@ -64,7 +64,7 @@ def install(run):
         # The vendor ahead of the repo, which usually catches up soon; or a
         # repo version the last check saw that the repo no longer has.
         said, hint = "the vendor's feed shows", "It usually follows within the hour."
-        if run.now.panel_row("versionFrom") == "repo":
+        if run.now.panel().version_from == "repo":
             said, hint = "the repo had at the last check", ""
         if run.app.build_allowed:
             hint = (hint + " " if hint else "") + ("Build now (b in the panel) builds it from Omarchy's recipe "

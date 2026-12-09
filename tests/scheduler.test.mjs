@@ -12,7 +12,7 @@ import { test, same, done } from "./tap.mjs"
 
 const s = loadModel("Scheduler.js")
 const T0 = Date.parse("2026-12-09T12:00:00Z")
-const config = { checkScript: "/c", lockPath: "/l" }
+const config = { checkScript: "/c" }
 
 // status.json as Model.parseStatus reads it: a check's that completed,
 // with fields over it.
@@ -21,14 +21,14 @@ function status(fields) {
 }
 
 // What a step started, in a word: "-" for nothing, "local", or "check"
-// with "wait" (waitScript first) and "if-due" (--if-due); for ipc, its
+// with "wait" (--follow) and "if-due" (--if-due); for ipc, its
 // answer first ("ok: check wait").
 function word(r) {
   let w = "-"
   if (r.start && r.start.process === "local") w = "local"
   else if (r.start) {
     const c = Array.from(r.start.command)
-    w = ["check", c[0] === "bash" ? "wait" : "", c.includes("--if-due") ? "if-due" : ""].filter(Boolean).join(" ")
+    w = ["check", c.includes("--follow") ? "wait" : "", c.includes("--if-due") ? "if-due" : ""].filter(Boolean).join(" ")
   }
   return r.answer ? r.answer + (r.start ? ": " + w : "") : w
 }
@@ -109,35 +109,34 @@ function started() {
 // --- the checker's protocol ---------------------------------------------------------
 
 test("the checker's protocol: its exits, its words, and a deadline that ends a check before anyone stops waiting for it", () => {
-  same([s.lockBusyExit, s.notDueExit, s.noStartExit, s.localFullExit, s.localNoStatusExit, s.localRetryExit],
-    [75, 76, -1, 80, 81, 82])
+  same([s.lockBusyExit, s.notDueExit, s.answeredExit, s.noStartExit, s.localFullExit, s.localNoStatusExit,
+    s.localRetryExit], [75, 76, 77, -1, 80, 81, 82])
+  // --follow's answer, whether it said startedWord or not, is the check
+  // that started after the request: nothing ran, and that one answers.
+  same([s.checkOutcome(77, true), s.checkOutcome(77, false)], ["left", "left"])
   same([s.startedWord, s.dueWord, s.checkDeadlineSec, s.killAfterSec, s.lockWaitSec, s.localDeadlineSec],
     ["started", "due", 600, 10, 660, 120])
   same([s.pollSec, s.localIntervalSec, s.ipcThrottleMs, s.staleMs], [60, 300, 60000, 600000])
   assert.ok(s.checkDeadlineSec + s.killAfterSec <= s.lockWaitSec)
 })
 
-test("waitScript: built from lockBusyExit and startedWord, as it was written out", () => {
-  same(s.waitScript,
-    'flock -E 75 -w "$2" "$1" true 2>/dev/null; (( $? == 75 )) && exit 75; echo started; shift 2; exec "$@"')
-})
-
 test("checkCommand: the checker under the deadline, its flags by the settings", () => {
-  const o = { wait: false, ifDue: false, intervalSec: 3600, notify: true, showCli: true }
-  same(s.checkCommand("/c", "/l", o), ["timeout", "-k", "10", "600", "/c"])
-  same(s.checkCommand("/c", "/l", Object.assign({}, o, { notify: false, showCli: false })),
+  const o = { follow: false, ifDue: false, intervalSec: 3600, notify: true, showCli: true }
+  same(s.checkCommand("/c", o), ["timeout", "-k", "10", "600", "/c"])
+  same(s.checkCommand("/c", Object.assign({}, o, { notify: false, showCli: false })),
     ["timeout", "-k", "10", "600", "/c", "--no-notify", "--no-cli"])
-  same(s.checkCommand("/c", "/l", Object.assign({}, o, { ifDue: true, intervalSec: 900 })),
+  same(s.checkCommand("/c", Object.assign({}, o, { ifDue: true, intervalSec: 900 })),
     ["timeout", "-k", "10", "600", "/c", "--if-due", "--interval", "900"])
 })
 
-test("checkCommand: a wait for the lock comes before the deadline, and the checker never gets --wait", () => {
-  const o = { wait: true, ifDue: false, intervalSec: 3600, notify: true, showCli: false }
-  same(s.checkCommand("/c", "/l", o),
-    ["bash", "-c", s.waitScript, "omabump-wait", "/l", "660", "timeout", "-k", "10", "600", "/c", "--no-cli"])
-  for (const wait of [false, true]) for (const ifDue of [false, true]) for (const flag of [false, true]) {
-    const command = s.checkCommand("/c", "/l", { wait, ifDue, intervalSec: 60, notify: flag, showCli: flag })
+test("checkCommand: a wait for the lock is the checker's (--follow), which sets the deadline after it; never --wait", () => {
+  const o = { follow: true, ifDue: false, intervalSec: 3600, notify: true, showCli: false }
+  same(s.checkCommand("/c", o), ["/c", "--follow", "--no-cli"])
+  for (const follow of [false, true]) for (const ifDue of [false, true]) for (const flag of [false, true]) {
+    const command = s.checkCommand("/c", { follow, ifDue, intervalSec: 60, notify: flag, showCli: flag })
     assert.ok(!command.includes("--wait"), JSON.stringify(command))
+    assert.equal(command[0] === "timeout", !follow, JSON.stringify(command))
+    assert.ok(!(command.includes("--follow") && command.includes("--if-due")), JSON.stringify(command))
   }
 })
 
@@ -175,7 +174,7 @@ test("poll: the commands carry the settings as the last settings event had them"
     command: ["timeout", "-k", "10", "600", "/c", "--no-notify", "--if-due", "--interval", "900"] })
   w.play(["exit 76", "-"])
   same(w.step("refresh").start.command,
-    ["bash", "-c", s.waitScript, "omabump-wait", "/l", "660", "timeout", "-k", "10", "600", "/c", "--no-notify"])
+    ["/c", "--follow", "--no-notify"])
 })
 
 test("poll: a failed check is retried by the checker's --if-due, every poll asks", () => {
@@ -381,6 +380,22 @@ test("refresh: a wait that gave up (exit 75 before started) ran nothing, and say
   same(w.state.errorOutcome, "")
 })
 
+test("refresh: answered by a check that started after it (exit 77) ran nothing: no error, no log, the last check stands", () => {
+  const w = started().play(["refresh", "check wait"])
+  const before = [w.state.lastCheckEndMs, w.state.errorOutcome]
+  const out = w.step("+2m exit 77")
+  same([out.log, w.state.check, w.state.lastCheckEndMs, w.state.errorOutcome], [false, "idle", ...before])
+  // A Refresh pressed while it waited runs after it, and waits in turn:
+  // the check that answered the first may have started before it. So does
+  // an IPC refresh. One the run's own check answers (it said started after
+  // the press) runs nothing more, and neither does one after a wait that
+  // gave up.
+  started().play(["refresh", "check wait", "refresh", "-", "exit 77", "check wait", "said started", "-", "exit 0", "-"])
+  started().play(["refresh", "check wait", "ipc", "ok", "exit 77", "check wait"])
+  started().play(["refresh", "check wait", "refresh", "-", "said started", "-", "exit 77", "-"])
+  started().play(["refresh", "check wait", "refresh", "-", "+11m exit 75", "-"])
+})
+
 test("errors: a failed check says so until a check completes; a run that left on the lock or found none due keeps it", () => {
   const w = started().play(["refresh", "check wait", "said started", "-", "exit 3", "-"])
   same([w.state.errorOutcome, w.state.errorExit], ["failed", 3])
@@ -438,7 +453,7 @@ test("cli: a change before the poll's first tick starts nothing; that tick reads
 test("cli: a change with nothing running checks again after any check holding the lock", () => {
   const w = started()
   same(w.step("cli off").start.command,
-    ["bash", "-c", s.waitScript, "omabump-wait", "/l", "660", "timeout", "-k", "10", "600", "/c", "--no-cli"])
+    ["/c", "--follow", "--no-cli"])
 })
 
 test("cli: a change while this shell's check runs is queued behind it; a change of another setting starts nothing", () => {

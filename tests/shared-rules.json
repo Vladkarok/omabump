@@ -1,7 +1,7 @@
 {
   "about": [
-    "Where the panel (Model.js) and the checker (lib/omabump) each apply one rule to the same input,",
-    "the cases both sides' tests read (tests/model.test.mjs, tests/py/test_shared_rules.py):",
+    "Where the panel (Model.js, Scheduler.js) and the checker (lib/omabump) each apply one rule to the same input,",
+    "the cases both sides' tests read (tests/model.test.mjs, tests/scheduler.test.mjs, tests/py/test_shared_rules.py):",
     "skipVersion, the skips a settings write may hold (skip_version_ok, Model.skipVersionOk);",
     "quiet, what each keeps of the widget's settings entry (load_quiet; Model.mutedApps and skippedVersions);",
     "failures, whether a failure of the check counts (state.failure_counts; Model.parseStatus and failureText);",

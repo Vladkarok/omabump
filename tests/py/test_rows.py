@@ -8,11 +8,14 @@ the last check stored; tests/py/test_rules_state.py holds a few repo rows
 and the skips; tests/py/test_quiet_skips.py the rest of the skips."""
 
 import json
+import os
+import re
+import typing
 import unittest
 
-from omabump import apps, mise, row, rules
+from omabump import apps, check, local, mise, row, rules, state
 from omabump.settings import Settings
-from unit_helpers import FakeHere, Given, make_app
+from unit_helpers import ROOT, FakeHere, Given, make_app
 
 # A vendor package and its checksum, so the vendor route can install.
 R_ENTRY = {"pkg": "r-app", "label": "R <App>", "icon": "assets/r.svg", "build": True,
@@ -36,6 +39,69 @@ def fields(row, *names):
 
 
 ROW_FIELDS = ("updateAvailable", "installable", "held", "switchable", "unchecked", "note")
+
+
+class Readings(unittest.TestCase):
+    """The check's readings (check.Fresh), the local refresh's
+    (local.Kept) and these tests' (Given) are adapters of one interface,
+    row.Readings: each has its members, and each reading returns the type
+    the interface names, which derive takes on the row whole."""
+
+    def test_each_adapter_has_the_interface(self):
+        for adapter in (check.Fresh(FakeHere(), None, None, None, False, 0), local.Kept(FakeHere()), Given()):
+            with self.subTest(type(adapter).__name__):
+                self.assertIsInstance(adapter, row.Readings)
+
+    def test_each_reading_returns_its_type(self):
+        app = make_app({**R_ENTRY, "source": "repo"})
+        r = row.Row(app.pkg, app.source, app, app.label)
+        stored = row.Stored.read({"pkg": app.pkg, "latest": "2", "versionFrom": "feed", "repoVersion": "1"})
+        mise_answer = {"latest": "2", "from": "mise", "note": "", "note_parts": [], "route_ok": True,
+                       "mise_update": True, "feed_error": "", "unchecked": False}
+        for adapter in (local.Kept(FakeHere()), Given(latest="2", mise=mise_answer)):
+            for name in ("mise", "newest", "repo", "recipe"):
+                want = typing.get_type_hints(getattr(row.Readings, name))["return"]
+                with self.subTest(f"{type(adapter).__name__}.{name}"):
+                    self.assertIsInstance(getattr(adapter, name)(r, stored), typing.get_origin(want) or want)
+
+
+class RowSchema(unittest.TestCase):
+    """row.Stored is the one list of a status.json row's fields
+    (row.ROW_FIELDS): Row.to_json writes those fields, each of its type,
+    Stored.read reads back what it wrote, state.StatusRow types them, and
+    docs/internals.md lists them."""
+    FILE = {key: kind for key, kind in row.ROW_FIELDS.values()}
+
+    def rows(self):
+        mise_answer = {"latest": "2", "from": "mise", "note": "Pinned to 1, 2 exists", "note_parts": [{"key": "k"}],
+                       "route_ok": False, "mise_update": False, "feed_error": "", "unchecked": False}
+        for source in ("repo", "vendor-pkg", "indicator"):
+            yield source, derived(source, "r-app", "1.0-1", "2.0", repo_version="1.5-1", tag="v2.0")
+        yield "feed error", derived("vendor-pkg", "r-app", "1.0-1", "", feed_error="offline")
+        app = make_app({"pkg": "mise:t", "label": "T", "source": "mise", "section": "cli"})
+        yield "mise", row.derive(app, ("t", "1"), NO_STORED, Given(mise=mise_answer), Settings()).to_json()
+
+    def test_row_to_json_writes_every_field_of_its_type_but_checking(self):
+        for name, r in self.rows():
+            with self.subTest(name):
+                self.assertEqual(sorted(r), sorted(set(self.FILE) - {"checking"}))
+                self.assertEqual({k: type(v).__name__ for k, v in r.items() if type(v) is not self.FILE[k]}, {})
+
+    def test_stored_reads_back_what_row_to_json_wrote(self):
+        for name, r in self.rows():
+            stored = row.Stored.read(r)
+            with self.subTest(name):
+                self.assertEqual({key: getattr(stored, attr) for attr, (key, _) in row.ROW_FIELDS.items()},
+                                 {**r, "checking": False})
+
+    def test_status_row_types_the_fields_and_the_view(self):
+        self.assertEqual(typing.get_type_hints(state.StatusRow), {**self.FILE, "view": dict})
+
+    def test_docs_list_the_fields_and_the_view(self):
+        with open(os.path.join(ROOT, "docs", "internals.md"), encoding="utf-8") as f:
+            table = f.read().split("\nA row:\n", 1)[1].split("\n\n", 1)[0]
+        listed = re.findall(r"`(\w+)`", "\n".join(line.split(" | ", 1)[0] for line in table.splitlines()))
+        self.assertEqual(sorted(listed), sorted([*self.FILE, "view"]))
 
 
 class Versions(unittest.TestCase):

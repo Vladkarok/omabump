@@ -1,0 +1,14 @@
+{
+  "about": "--follow with no check holding the lock: says started, then checks under its own deadline, exit 0",
+  "run": {"cmd": "check", "args": ["--follow", "--no-notify"], "timeout": 60},
+  "world": {"settings": {"showCli": false}},
+  "expect": {
+    "exit": 0,
+    "stdout": [{"equals": "started\n"}],
+    "stderr": [{"equals": ""}],
+    "status": [
+      {"q": ".runError", "equals": ""},
+      {"q": ".checking", "equals": false}
+    ]
+  }
+}

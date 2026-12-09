@@ -12,8 +12,6 @@ password on the terminal, pacman asks before it installs. Each returns the
 command's exit status.
 """
 
-import subprocess
-
 from . import procs
 
 
@@ -48,7 +46,7 @@ def unstage(staged):
 def unstage_unattended(staged):
     """unstage, for a run that is ending: never asks for a password."""
     return procs.fg(["sudo", "-n", "rm", "-f", "-d", "--", staged, _parent(staged)],
-                    stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    stdin=procs.DEVNULL, stderr=procs.DEVNULL)
 
 
 def unstage_recorded(staged):
@@ -64,8 +62,8 @@ def remove_orphan_link(link):
 
 def forget():
     """sudo -k: the credential this terminal cached goes; never asks."""
-    return procs.fg(["sudo", "-k"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL)
+    return procs.fg(["sudo", "-k"], stdin=procs.DEVNULL, stdout=procs.DEVNULL,
+                    stderr=procs.DEVNULL)
 
 
 def makepkg_build(config, recipe_dir, env):

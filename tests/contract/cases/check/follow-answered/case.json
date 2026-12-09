@@ -1,0 +1,17 @@
+{
+  "about": "--follow behind a check, and once it holds the lock the check-run record says a check that started after it was asked for has completed: that one answers it, exit 77 without a word on stdout, nothing run or written",
+  "run": {"cmd": "check", "args": ["--follow", "--no-notify"], "timeout": 60},
+  "world": {
+    "settings": {"showCli": false},
+    "files": {"$STATE/check-run": "$BOOTID 9999999999999999999 1 done\n"},
+    "locks": [{"path": "$STATE/.check.lock", "releaseAfter": 1.5}]
+  },
+  "expect": {
+    "exit": 77,
+    "stdout": [{"equals": ""}],
+    "stderr": [{"equals": "omabump-check: a check that started after this one was asked for has completed; no check ran\n"}],
+    "status": null,
+    "files": [{"path": "$STATE/check-run", "equals": "$BOOTID 9999999999999999999 1 done\n"}],
+    "calls": [{"filter": "^(curl|pacman|pacman-conf|mise) |^git (?!config )", "count": 0}]
+  }
+}

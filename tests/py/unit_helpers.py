@@ -12,6 +12,7 @@ import unittest
 from unittest import mock
 
 from omabump import apps, feeds, procs, repo
+from omabump.row import MiseNewest, Newest, RepoReading
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -166,12 +167,11 @@ class FakeHere:
 
 
 class Given:
-    """row.derive's Readings with what the network said given, as a check
-    leaves it on the row: the feed's newest version (latest), or with
-    feed_error the last known one, stale; mise's answer (a dict as
-    Mise.row makes it); Omarchy's repo ("ready" with repo_version, "none"
-    or "failed", whose error is repo_error); and why the recipe cannot
-    build (recipe)."""
+    """row.Readings with what the network said given, as a check reads it:
+    the feed's newest version (latest), or with feed_error the last known
+    one, stale; mise's answer (a dict as Mise.row makes it); Omarchy's repo
+    ("ready" with repo_version, "none" or "failed", whose error is
+    repo_error); and why the recipe cannot build (recipe)."""
 
     def __init__(self, here=None, latest="", feed_error="", tag="", mise=None, repo_state="ready", repo_version="",
                  repo_error="", recipe=""):
@@ -182,26 +182,23 @@ class Given:
 
     def mise(self, row, stored):
         m = self.mise_answer
-        row.latest, row.from_, row.note, row.note_parts = m["latest"], m["from"], m["note"], m["note_parts"]
-        row.route_ok, row.mise_update = m["route_ok"], m["mise_update"]
-        row.feed_error, row.unchecked = m["feed_error"], m["unchecked"]
+        return MiseNewest(m["latest"], m["from"], feed_error=m["feed_error"], note=m["note"],
+                          note_parts=m["note_parts"], route_ok=m["route_ok"], mise_update=m["mise_update"],
+                          unchecked=m["unchecked"])
 
     def newest(self, row, stored):
-        row.latest, row.from_ = self.latest, "feed"
         if self.feed_error:
-            row.feed_error, row.stale = self.feed_error, True
-        else:
-            row.feed_read, row.feed_tag = True, self.tag
+            return Newest(self.latest, "feed", stale=True, feed_error=self.feed_error)
+        return Newest(self.latest, "feed", feed_read=True, feed_tag=self.tag)
 
     def repo(self, row, stored):
-        row.vendor_version = row.latest
-        row.repo_version = self.repo_version if self.repo_state == "ready" else ""
-        row.repo_failed = self.repo_state == "failed"
-        row.repo_why, row.repo_why_parts = "", []
+        version = self.repo_version if self.repo_state == "ready" else ""
+        why, why_parts = "", []
         if self.repo_state == "none":
-            row.repo_why, row.repo_why_parts = repo.no_repo()
-        elif self.repo_state == "ready" and not row.repo_version:
-            row.repo_why, row.repo_why_parts = repo.repo_has_no(row.pkg)
+            why, why_parts = repo.no_repo()
+        elif self.repo_state == "ready" and not version:
+            why, why_parts = repo.repo_has_no(row.pkg)
+        return RepoReading(row.latest, version, self.repo_state == "failed", why, why_parts, row.stale, row.feed_error)
 
     def recipe(self, row, stored):
         return (self.recipe_why, []) if self.recipe_why else ("", [])

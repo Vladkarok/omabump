@@ -9,7 +9,7 @@ An entry of the app table: the shipped `apps.json` with the user's `~/.config/om
 _Avoid_: entry (fine for the JSON object), package
 
 **Row**:
-One app as the last check found it on this machine: an element of status.json's `apps` and one line of the panel. An app that is not installed has no row. Owner: `row.py` (`Row`, `Stored` reads a stored one, `derive` makes one from its readings, `Row.to_json` writes it), `rules.py` (`row_derive`, the rules), `state.py` (`StatusRow`) stores it.
+One app as the last check found it on this machine: an element of status.json's `apps` and one line of the panel. An app that is not installed has no row. Owner: `row.py` (`Row`, `Stored` reads a stored one and is the one list of a row's fields, `derive` makes one from its readings, `Row.to_json` writes it), `rules.py` (`row_derive`, the rules), `state.py` (`StatusRow`) stores it.
 _Avoid_: item, app (in Python, `App` is the table entry; see ambiguities)
 
 **Row id**:
@@ -219,7 +219,7 @@ A black-box test in `tests/contract/cases`: a `case.json` with the `world` (stub
 A file in the plugin directory that moves root's paths (the staging directory, pacman's database, `/usr/bin`) for the contract tests. The shipped plugin has none. Owner: `env.py`.
 
 **Shared rules**:
-`tests/shared-rules.json`: the cases both the checker and `Model.js` must answer alike, for the rules each still applies (skip versions, settings, failures, whether a run is recent, release notes links).
+`tests/shared-rules.json`: the cases both the checker and the panel (`Model.js`, `Scheduler.js`) must answer alike, for the rules each still applies (skip versions, settings, failures, whether a run is recent, release notes links).
 
 **Lab**:
 The disposable lab VM where `tests/e2e/lab` runs the unmodified plugin against a fake Omarchy repo, feed and omarchy-pkgs, and drives the real panel.
@@ -238,7 +238,7 @@ A weekly CI workflow that runs Omabump's code against the real mise, every feed 
 
 - **"Update"** means five things. The action (`omabump-install <pkg>`, the button) is the glossary's meaning. `updateAvailable` is a fact true for any newer version, ahead included, while the panel's "N updates" counts only rows whose view says `newer: update`. `omarchy update` is Omarchy's system update, which a row reports as "Updates with omarchy update" (`omarchyUpdate`). A self-updating app "updates itself". Omabump's own Update is the self route.
 - **"self"** is both Omabump (source `self`, `route_self.py`, `self:omabump`, `tests/contract/self-switch`) and an app that updates itself (`selfUpdating`, `self_updating_row`, `self_update_parts`, `App.self_update`, the `selfUpdate` field). Say "Omabump's own" and "self-updating".
-- **"refresh"** is the local refresh (`--local`, offline), but also the panel's Refresh button, `r` and IPC `refresh`, which run a full check, and the installer's `check_again` after an install, which runs `omabump-check --wait`, a full check too (its `--prepare` line still calls it "the panel's refresh").
+- **"refresh"** is the local refresh (`--local`, offline), but also the panel's Refresh button, `r` and IPC `refresh`, which run a full check (`omabump-check --follow`: one that started after the request, by whichever run took the lock), and the installer's `check_again` after an install, which runs `omabump-check --wait`, a full check too (its `--prepare` line still calls it "the panel's refresh").
 - **"hold" / "held" / "waiting"**: `held` is a repo row waiting for Omarchy's repo; a release-age hold is the recipe's `min_release_age`; "Held back by your mise settings" (`note.miseHeld`) is a mise request; the view's `newer: waiting` is a newer version with no install path, not a row waiting for the repo.
 - **"blocked" / "blocker"**: `blocked` is Update off (`updateBlocked`); a recipe blocker (`Clone.blocker`, `buildNoteFrom: recipe`) is a recipe that cannot follow its vendor.
 - **"pin"**: the omarchy-pkgs commit in `pins.json`, and a mise tool "Pinned to 0.96" by the user's own mise request (`note.misePinned`).

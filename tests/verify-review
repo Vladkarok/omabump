@@ -130,20 +130,36 @@ def review_bash_era(sha, reviewer):
 
 def privileged_modules(sha, tree):
     """The modules with privileged calls, found by this checkout's reader,
-    and the calls that reach root outside privileged.py (an OUTSIDE line,
-    which the sudo-surface part fails on) as "file: command"."""
+    with procs.py, through which every command starts (the reader leaves
+    it to the reviewer), and the lines the sudo-surface part fails on (an
+    OUTSIDE line: a way to root outside privileged.py, or a command or
+    API the reader cannot vouch for) as "file: what"."""
     modules = sorted(glob.glob("lib/omabump/*.py", root_dir=tree))
     r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tests", "sudo-surface.py"), "pycalls", *modules],
                        cwd=tree, stdin=subprocess.DEVNULL, capture_output=True, text=True)
     if r.returncode != 0:
         raise Die(f"tests/sudo-surface.py could not read lib/omabump at {sha[:12]}")
     rows = [line.split("\t") for line in r.stdout.split("\n") if line]
-    files = sorted({row[0] for row in rows if row[0]})
+    files = {row[0] for row in rows if row[0]}
     if not files:
         raise Die(f"no privileged calls found in lib/omabump at {sha[:12]}")
+    if os.path.exists(os.path.join(tree, "lib", "omabump", "procs.py")):
+        files.add("lib/omabump/procs.py")
+    # The launchers' lines the part fails on, the launcher among the files.
+    launchers = sorted(glob.glob("bin/*", root_dir=tree))
+    if launchers:
+        r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tests", "sudo-surface.py"), "launchers",
+                            *launchers], cwd=tree, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        if r.returncode != 0:
+            raise Die(f"tests/sudo-surface.py could not read bin/ at {sha[:12]}")
+        launched = [line.split("\t") for line in r.stdout.split("\n") if line]
+        rows += launched
+        files |= {row[0] for row in launched}
     outside = [f"{row[0]}: {row[2].removeprefix('OUTSIDE: ')}" for row in rows
                if len(row) > 2 and row[2].startswith("OUTSIDE: ")]
-    return files, outside
+    excepted = [f"{row[0]}: {row[2].removeprefix('EXCEPTED: ')}" for row in rows
+                if len(row) > 2 and row[2].startswith("EXCEPTED: ")]
+    return sorted(files), outside, excepted
 
 
 def say(text):
@@ -255,15 +271,20 @@ def main(args):
         export(sha, tree)
         if not os.path.exists(os.path.join(tree, "lib", "omabump", "privileged.py")):
             return review_bash_era(sha, reviewer)
-        files, outside = privileged_modules(sha, tree)
+        files, outside, excepted = privileged_modules(sha, tree)
         with open(os.path.join(ROOT, "tests", "verify-review.prompt")) as f:
             prompt = f.read().rstrip("\n")
         prompt = prompt.replace("@COMMIT@", sha).replace("@FILES@", "\n".join(f"- {f}" for f in files))
         if outside:
-            say(f"{sha[:12]} reaches root outside lib/omabump/privileged.py:")
+            say(f"{sha[:12]} has lines tests/sudo-surface.py fails on:")
             print("\n".join(f"  {o}" for o in outside), file=sys.stderr, flush=True)
-            prompt += ("\n\nNot every root command at this commit is privileged.py's: these reach root\n"
-                       "outside it, and need the closest reading of all:\n" + "\n".join(f"- {o}" for o in outside))
+            prompt += ("\n\nNot all of this commit passes tests/sudo-surface.py: these lines may reach\n"
+                       "root, or start what that test cannot vouch for, and need the closest reading\n"
+                       "of all:\n" + "\n".join(f"- {o}" for o in outside))
+        if excepted:
+            prompt += ("\n\ntests/sudo-surface.py accepts these as exceptions (EXCEPTIONS there, each with its\n"
+                       "reason): check that the reason still holds for the code as it is:\n"
+                       + "\n".join(f"- {o}" for o in excepted))
         if not Review(sha, tree, files, prompt).run(reviewer):
             raise Die(f"not every review of {sha[:12]} finished: what is printed above, if anything, is all there is")
         return 0

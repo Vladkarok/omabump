@@ -9,6 +9,7 @@ from . import procs, state
 from .apps import string_versions
 from .installed import Installed
 from .output import AlreadyInstalled
+from .row import Stored
 from .rules import row_newer
 from .text import term_safe
 from .vercmp import newer
@@ -24,15 +25,6 @@ class AskedNow(Installed):
             return None
         line = r.line
         return line if line.split(" ", 1)[0] == name else None
-
-
-def _field(row, name):
-    """A text field of a status.json row on one line, terminal-safe; ""
-    for anything that is not text."""
-    v = row.get(name)
-    if not isinstance(v, str):
-        return ""
-    return term_safe(v.split("\n", 1)[0])
 
 
 class InstalledNow:
@@ -109,14 +101,10 @@ class InstalledNow:
         self.io.die(f"{why}; {after}")
 
     def panel(self):
-        """This app's row in the last check's status.json, read now; {}
-        when there is none."""
+        """This app's row in the last check's status.json, read now
+        (row.Stored), with nothing in it when there is none."""
         status = state.status_load(self.env.status_file)
-        return status.row(self.pkg) if status is not None else {}
-
-    def panel_row(self, name):
-        """One field of the panel's row, as _field reads it."""
-        return _field(self.panel(), name)
+        return Stored.read(status.row(self.pkg) if status is not None else {})
 
     def panel_reached(self, have):
         """True when the version installed now has reached the one the
@@ -125,14 +113,12 @@ class InstalledNow:
         strings: they have reached it at the same version, at one that
         moved since the check, or when the row offered no update."""
         row = self.panel()
-        self.shown = _field(row, "latest")
+        self.shown = term_safe(row.latest)
         if not self.shown:
             return True
         if string_versions(self.source):
-            return (have == self.shown or have != _field(row, "installed")
-                    or row.get("updateAvailable") is not True)
-        frm = "repo" if _field(row, "versionFrom") == "repo" else "feed"
-        return not row_newer(self.shown, have, frm)
+            return have == self.shown or have != term_safe(row.installed) or not row.update
+        return not row_newer(self.shown, have, "repo" if row.version_from == "repo" else "feed")
 
     def nothing_newer(self, have, what, said, hint=""):
         """The route reaches nothing newer than have, yet Update was

@@ -1,0 +1,12 @@
+{
+  "about": "--follow with another mode (--wait): exit 2 with the usage, no wait, nothing written",
+  "run": {"cmd": "check", "args": ["--follow", "--wait"]},
+  "world": {"locks": ["$STATE/.check.lock"]},
+  "expect": {
+    "exit": 2,
+    "stdout": [{"equals": ""}],
+    "stderr": [{"regex": "^usage: omabump-check "}],
+    "status": null,
+    "calls": [{"filter": "^(curl|pacman|pacman-conf|mise) |^git (?!config )", "count": 0}]
+  }
+}

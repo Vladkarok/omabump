@@ -6,33 +6,18 @@ what the route can do on this machine; Update off; the newest version; on
 a repo row the repo's version and why Build now could not run; the rules
 (rules.row_derive); the release notes link; the error. The installed
 version is read by the caller (installed.Installed). The rest comes from
-Readings, whose two adapters are the check's (check.Fresh: the feeds,
-mise, Omarchy's repo and the recipes, read now) and the local refresh's
-(local.Kept: what the last check read of them, from its stored row). What
-the machine itself says (Here: the tools, 7z, Omabump's own clone, which
-repo a package came from) both read now, offline.
-
-Readings is any object with:
-
-    here            a Here
-    repo_error      why Omarchy's repo could not be read ("" when it was)
-    mise(row, stored)    sets a mise row's latest, from_, note and
-                         note_parts, route_ok, mise_update, unchecked,
-                         stale and feed_error
-    newest(row, stored)  sets latest and from_ from the feed (or what is
-                         last known), stale and feed_error; feed_read and
-                         feed_tag when the feed was read
-    repo(row, stored)    sets a repo row's vendor_version, repo_version,
-                         repo_failed, repo_why and repo_why_parts
-    recipe(row, stored)  (clause, parts): why Omarchy's recipe cannot build
-                         the vendor's release, ("", []) for no reason known
-
-stored is the row the last check left for the app (Stored), empty for
-none."""
+Readings (a typed interface: each reading returns a Newest, MiseNewest or
+RepoReading, which derive takes on the row), whose two adapters are the
+check's (check.Fresh: the feeds, mise, Omarchy's repo and the recipes,
+read now) and the local refresh's (local.Kept: what the last check read
+of them, from its stored row). What the machine itself says (Here: the
+tools, 7z, Omabump's own clone, which repo a package came from) both read
+now, offline."""
 
 import dataclasses
 import re
 import shutil
+from typing import Protocol, runtime_checkable
 
 from . import procs
 from .apps import App, route
@@ -147,24 +132,20 @@ def _parts(v):
     return [p for p in v if isinstance(p, dict) and isinstance(p.get("key"), str)] if isinstance(v, list) else []
 
 
-_TEXTS = {"pkg": "pkg", "label": "label", "source": "source", "section": "section", "installed_name": "installedName",
-          "installed": "installed", "latest": "latest", "version_from": "versionFrom", "repo_version": "repoVersion",
-          "vendor_version": "vendorVersion", "build_note": "buildNote", "build_note_from": "buildNoteFrom",
-          "hold_clause": "holdClause", "note": "note", "error": "error", "skip_ended": "skipEnded", "icon": "icon",
-          "icon_light": "iconLight", "release_notes": "releaseNotes", "release_notes_version": "releaseNotesVersion"}
-_FLAGS = {"switch_route": "switchRoute", "repo_failed": "repoFailed", "update": "updateAvailable",
-          "installable": "installable", "ahead": "ahead", "buildable": "buildable", "held": "held",
-          "switchable": "switchable", "stale": "stale", "unchecked": "unchecked", "unread": "unread",
-          "skipped": "skipped", "blocked": "blocked", "omarchy_update": "omarchyUpdate",
-          "self_updating": "selfUpdating", "release_notes_changelog": "releaseNotesChangelog", "checking": "checking"}
-
-
 @dataclasses.dataclass(frozen=True)
 class Stored:
-    """A row as status.json holds it, each field read once: a text as its
-    first line ("" when it is no text), a flag True only when it is true,
-    a list of parts without what is no part. vendor_given is whether the
-    row has a vendorVersion at all (rows from before 0.2.0 do not)."""
+    """A row of status.json as the checker reads it, and the one list of a
+    row's fields: each field here is one of the file's, named in camelCase
+    (or by its "json" metadata), of its type: a text (str), a flag (bool)
+    or a list of parts (list). Row.to_json writes these fields,
+    state.StatusRow types them with the row's view, and docs/internals.md
+    lists them: tests/py/test_rows.py holds all three to them.
+
+    Each is read once: a text as its first line ("" when it is no text), a
+    flag True only when it is true, a list of parts without what is no
+    part. vendor_given, no field of the file, is whether the row has a
+    vendorVersion at all (rows from before 0.2.0 do not). checking marks a
+    row a running check carried over from the last one (state.write_check)."""
     pkg: str = ""
     label: str = ""
     source: str = ""
@@ -175,7 +156,7 @@ class Stored:
     version_from: str = ""
     repo_version: str = ""
     vendor_version: str = ""
-    vendor_given: bool = False
+    vendor_given: bool = dataclasses.field(default=False, metadata={"json": None})
     build_note: str = ""
     build_note_from: str = ""
     hold_clause: str = ""
@@ -190,7 +171,7 @@ class Stored:
     build_note_parts: list = dataclasses.field(default_factory=list)
     switch_route: bool = False
     repo_failed: bool = False
-    update: bool = False
+    update: bool = dataclasses.field(default=False, metadata={"json": "updateAvailable"})
     installable: bool = False
     ahead: bool = False
     buildable: bool = False
@@ -209,11 +190,9 @@ class Stored:
     @classmethod
     def read(cls, r):
         """The Stored of a status.json row (a dict; {} for no row)."""
-        fields = {a: _text(r.get(k)) for a, k in _TEXTS.items()}
-        fields.update({a: r.get(k) is True for a, k in _FLAGS.items()})
         v = r.get("vendorVersion")
-        return cls(**fields, vendor_given=v is not None and v is not False, note_parts=_parts(r.get("noteParts")),
-                   build_note_parts=_parts(r.get("buildNoteParts")))
+        return cls(**{name: _READ_AS[kind](r.get(key)) for name, (key, kind) in ROW_FIELDS.items()},
+                   vendor_given=v is not None and v is not False)
 
     @property
     def vendor(self):
@@ -223,6 +202,22 @@ class Stored:
         if self.vendor_given:
             return self.vendor_version
         return self.latest if self.version_from == "feed" else ""
+
+
+def _json_name(f):
+    """A Stored field's name in status.json, None for one that is none."""
+    if "json" in f.metadata:
+        return f.metadata["json"]
+    head, *rest = f.name.split("_")
+    return head + "".join(w.capitalize() for w in rest)
+
+
+# How Stored.read reads a field of each type.
+_READ_AS = {str: _text, bool: lambda v: v is True, list: _parts}
+# A row's fields, from Stored: {name on Stored: (name in status.json, type)}.
+ROW_FIELDS = {f.name: (_json_name(f), f.type) for f in dataclasses.fields(Stored) if _json_name(f)}
+if not all(kind in _READ_AS for _, kind in ROW_FIELDS.values()):
+    raise TypeError("a field of row.Stored is no str, bool or list")
 
 
 def kept_stale(r, error):
@@ -277,13 +272,91 @@ class Here:
         return procs.run(["pacman", "-Qqm", "--", name], capture_err=False).rc == 0
 
 
+# --- the readings ----------------------------------------------------------------------
+
+
+@dataclasses.dataclass(frozen=True)
+class Newest:
+    """A row's newest version as a reading has it: latest and where it came
+    from (from_); stale and feed_error when it is the last known one, for
+    the feed could not be read (now or by the last check); feed_read and
+    feed_tag (the tag it named) when the feed was read now."""
+    latest: str = ""
+    from_: str = ""
+    stale: bool = False
+    feed_error: str = ""
+    feed_read: bool = False
+    feed_tag: str = ""
+
+
+@dataclasses.dataclass(frozen=True)
+class MiseNewest(Newest):
+    """A mise row's newest version, with what only mise says of it: a note
+    and its parts (a pin, a request held back, a check skipped), whether
+    Update can install it (route_ok), whether mise offers it (mise_update)
+    and whether it was asked at all (unchecked)."""
+    note: str = ""
+    note_parts: list = dataclasses.field(default_factory=list)
+    route_ok: bool = False
+    mise_update: bool = False
+    unchecked: bool = False
+
+
+@dataclasses.dataclass(frozen=True)
+class RepoReading:
+    """A repo row's versions in Omarchy's repo and the vendor's: the repo's
+    (repo_version, "" when it has none), whether the repo could not be read
+    (repo_failed), why it has none (repo_why, repo_why_parts), and the
+    vendor's newest (vendor_version). stale and feed_error are the row's
+    once this reading is taken: the check's leave what its feed reading
+    said, the local refresh's are the stored row's."""
+    vendor_version: str = ""
+    repo_version: str = ""
+    repo_failed: bool = False
+    repo_why: str = ""
+    repo_why_parts: list = dataclasses.field(default_factory=list)
+    stale: bool = False
+    feed_error: str = ""
+
+
+@runtime_checkable
+class Readings(Protocol):
+    """What derive reads of an app besides its installed version: each
+    reading returned for the row derived so far (row, which a reading
+    reads and never changes) and the row the last check left for the app
+    (stored, a Stored, empty for none)."""
+    here: Here
+    # Why Omarchy's repo could not be read ("" when it was).
+    repo_error: str
+
+    def mise(self, row: Row, stored: Stored) -> MiseNewest:
+        """A mise row's newest version."""
+
+    def newest(self, row: Row, stored: Stored) -> Newest:
+        """The newest version from the app's feed, or the last known one."""
+
+    def repo(self, row: Row, stored: Stored) -> RepoReading:
+        """A repo row's versions, after its newest (feed) reading."""
+
+    def recipe(self, row: Row, stored: Stored) -> tuple[str, list]:
+        """(clause, parts): why Omarchy's recipe cannot build the vendor's
+        release, ("", []) for no reason known."""
+
+
+def _take(row, reading):
+    """Sets on row each field of a reading, by its name (as asdict has
+    them: a reading's lists are copies)."""
+    for name, value in dataclasses.asdict(reading).items():
+        setattr(row, name, value)
+
+
 # --- the derivation --------------------------------------------------------------------
 
 
-def derive(app, got, stored, readings, settings):
+def derive(app, got, stored: Stored, readings: Readings, settings):
     """The Row of app installed as got ((installed name, version)), from
-    readings (see the module's doc), the last check's stored row (Stored)
-    and the user's settings (mute and skip)."""
+    readings, the last check's stored row (Stored) and the user's settings
+    (mute and skip)."""
     here = readings.here
     row = Row(app.pkg, app.source, app, app.label)
     row.installed_name, row.installed = got
@@ -293,13 +366,13 @@ def derive(app, got, stored, readings, settings):
     if not row.self_updating:
         r.can_install(row, here)
         if r.newest == "mise":
-            readings.mise(row, stored)
+            _take(row, readings.mise(row, stored))
     row.blocked = update_blocked(app, row.self_updating)
     apply_blocked(row)
     if r.newest == "feed" or (r.newest == "repo" and app.has_feed):
-        readings.newest(row, stored)
+        _take(row, readings.newest(row, stored))
     if row.repo_route:
-        readings.repo(row, stored)
+        _take(row, readings.repo(row, stored))
         recipe_why, recipe_parts = readings.recipe(row, stored)
         tools_line, tools_parts = here.build_tools()
         build_why(row, app.build_allowed, row.blocked, tools_line, recipe_why, tools_parts, recipe_parts)

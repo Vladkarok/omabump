@@ -4,8 +4,10 @@
 # Python, lib/omabump (lib/omabump/check.py says what it does).
 #
 #   omabump-check [--no-notify] [--no-cli] [--wait] [--retry]
+#   omabump-check --follow [--no-notify] [--no-cli]
 #   omabump-check --if-due --interval SEC [--no-notify] [--no-cli]
 #   omabump-check --local [--no-cli]
+#   omabump-check --help | -h
 #
 # This launcher only finds python3 and execs it, so that the checker gets
 # the caller's signals itself (the shell's `timeout` sends TERM to this
