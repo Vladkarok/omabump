@@ -3,9 +3,10 @@ known about the app (derive), and written back (Row.to_json).
 
 derive makes every row the same way, in one order: the installed version;
 what the route can do on this machine; Update off; the newest version; on
-a repo row the repo's version and why Build now could not run; the rules
-(rules.row_derive); the release notes link; the error. The installed
-version is read by the caller (installed.Installed). The rest comes from
+a repo row the repo's version; the rules (a newer version, Update, the
+hold, Build now and the recipe it needs read, Switch, mute and skip); the
+release notes link; the error. The installed version is read by the
+caller (installed.Installed). The rest comes from
 Readings (a typed interface: each reading returns a Newest, MiseNewest or
 RepoReading, which derive takes on the row), whose two adapters are the
 check's (check.Fresh: the feeds, mise, Omarchy's repo and the recipes,
@@ -22,10 +23,12 @@ from typing import Protocol, runtime_checkable
 from . import procs
 from .apps import App, route
 from .feeds import release_notes_url
-from .i18n import NOT_CHECKED, english
-from .rules import HOLD_CLAUSE, apply_blocked, build_why, row_derive, row_quiet, update_blocked
-from .text import clean_text
+from .i18n import NOT_CHECKED, english, part, parts_cat
+from .rules import (HOLD_CLAUSE, row_newer, row_quiet, self_update_parts, switch_target_ok, update_blocked,
+                    vendor_ahead)
+from .text import clean_text, upstream_part, version_ok
 from .tools import missing_tools, repo_missing
+from .vercmp import newer
 
 
 @dataclasses.dataclass
@@ -78,8 +81,6 @@ class Row:
     repo_new: bool = False
     route_ok: bool = False
     repo_why_parts: list = dataclasses.field(default_factory=list)
-    build_from: str = ""
-    build_reason_parts: list = dataclasses.field(default_factory=list)
 
     @property
     def repo_route(self):
@@ -341,7 +342,9 @@ class Readings(Protocol):
 
     def recipe(self, row: Row, stored: Stored) -> list:
         """Why Omarchy's recipe cannot build the vendor's release, as a
-        note (parts), [] for no reason known."""
+        note (parts), [] for no reason known. Asked only of a row Build now
+        could build but for the recipe: ahead, its entry lets it build,
+        Update is not off and the build tools are there."""
 
 
 def _take(row, reading):
@@ -357,7 +360,9 @@ def _take(row, reading):
 def derive(app, got, stored: Stored, readings: Readings, settings):
     """The Row of app installed as got ((installed name, version)), from
     readings, the last check's stored row (Stored) and the user's settings
-    (mute and skip)."""
+    (mute and skip). Every rule that makes a row is here, in the order it
+    applies; rules.py holds the ones the installer and the notifications
+    apply too."""
     here = readings.here
     row = Row(app.pkg, app.source, app, app.label)
     row.installed_name, row.installed = got
@@ -368,14 +373,91 @@ def derive(app, got, stored: Stored, readings: Readings, settings):
         r.can_install(row, here)
         if r.newest == "mise":
             _take(row, readings.mise(row, stored))
+    # Update off: the route installs nothing, and the note says why first.
     row.blocked = update_blocked(app, row.self_updating)
-    apply_blocked(row)
+    if row.blocked:
+        row.route_ok = False
+        row.note_parts = parts_cat(part("note.updateOff", row.blocked), row.note_parts)
     if reads_feed(app):
         _take(row, readings.newest(row, stored))
-    if row.repo_route:
+
+    # Whether there is a newer version (update) and Update can install it
+    # (installable): as mise says on a mise row.
+    row.update, row.installable = row.mise_update, row.route_ok
+    if row.self_updating:
+        # Compared as it is, when its version is a release's; its note says
+        # how it updates.
+        have, why = row.installed, ""
+        if have == "":
+            why = ("note.versionUnknownNpm" if row.installed_name == app.npm_package
+                   else "note.versionUnknown7z" if here.has_7z() else "note.versionUnknownNo7z")
+        elif not ("0" <= have[0] <= "9"):
+            why = "note.notRelease"
+        elif not version_ok(have):
+            why = "note.preRelease"
+        row.unchecked = why != ""
+        row.update = not why and row.latest != "" and newer(row.latest, have)
+        row.note_parts = parts_cat(part(why) if why else [], self_update_parts(app, row.label))
+    elif row.repo_route:
         _take(row, readings.repo(row, stored))
-        build_why(row, app.build_allowed, row.blocked, here.build_tools(), readings.recipe(row, stored))
-    row_derive(row, settings, here.has_7z, readings.repo_error)
+        installed, repo_version, vendor = row.installed, row.repo_version, row.vendor_version
+        repo_up = upstream_part(repo_version) if repo_version else ""
+        row.repo_new = repo_version != "" and newer(repo_version, installed)
+        row.ahead = vendor_ahead(installed, repo_version, vendor, row.repo_failed)
+        # The newest version: the vendor's while it is ahead of the repo,
+        # else the repo's (its full version when its pkgrel moved).
+        if row.ahead:
+            row.latest, row.from_ = vendor, "feed"
+        elif row.repo_new:
+            if vendor == repo_up and newer(vendor, upstream_part(installed)):
+                row.latest, row.from_ = vendor, "feed"
+            else:
+                row.latest, row.from_ = repo_version, "repo"
+        elif vendor and (not repo_version or not newer(repo_up, vendor)):
+            row.latest, row.from_ = vendor, "feed"
+        elif repo_version:
+            row.latest, row.from_ = repo_version, "repo"
+        else:
+            row.latest, row.from_ = "", ""
+        # Update installs the repo's version; a repo that could not be read
+        # may have the vendor's.
+        row.update = row.repo_new or row.ahead or (row.repo_failed and vendor_ahead(installed, "", vendor))
+        row.installable = row.route_ok and row.repo_new
+        if row.feed_error and repo_version:
+            # The repo answered for the feed.
+            row.feed_error = ""
+            if not row.ahead:
+                row.stale = False
+        if row.ahead and not row.repo_new and row.route_ok and repo_version:
+            row.held = True
+            row.note_parts = parts_cat(HOLD_CLAUSE, row.note_parts)
+        if not repo_version and row.repo_why_parts:
+            row.note_parts = parts_cat(row.note_parts, row.repo_why_parts)
+        if row.repo_failed and (row.update or row.feed_error or not vendor):
+            row.route_error = readings.repo_error
+        # Build now builds a release ahead, unless a reason is in the way:
+        # the first of them, from the most basic on (buildNoteFrom). The
+        # recipe is read only when nothing before it is.
+        if row.ahead:
+            if not app.build_allowed:
+                row.build_note_from, row.build_note_parts = "entry", part("note.notInRepo")
+            elif row.blocked:
+                row.build_note_from, row.build_note_parts = "off", part("note.updateOff", row.blocked)
+            elif here.build_tools():
+                row.build_note_from, row.build_note_parts = "tools", here.build_tools()
+            elif recipe := readings.recipe(row, stored):
+                row.build_note_from, row.build_note_parts = "recipe", recipe
+            else:
+                row.buildable = True
+    elif row.latest and r.newest != "mise":
+        row.update = row_newer(row.latest, row.installed, row.from_)
+
+    # Switch installs the version the route offers under the app's own name
+    # over a package of another name, where Update does not.
+    target = row.repo_version if r.newest == "repo" else row.latest
+    row.switchable = (r.switch and not row.self_updating and row.installed_name != row.pkg and row.route_ok
+                      and not (row.update and row.installable) and switch_target_ok(row.installed, target))
+    row_quiet(row, settings, row.update, row.latest, row.installed)
     _release_notes(row, stored)
     row.error = error_text(app.table_error, row.route_error, row.feed_error)
     return row

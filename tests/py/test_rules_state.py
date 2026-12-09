@@ -1,4 +1,5 @@
-"""omabump.rules and omabump.state: the row rules and status.json."""
+"""omabump.rules and omabump.state: the skips, the notifications' rule and
+status.json (a repo row's rules: tests/py/test_rows.py's RepoRow)."""
 
 import json
 import os
@@ -8,34 +9,6 @@ import unittest
 from omabump import row, rules, state
 from unit_helpers import make_app, tz
 from omabump.settings import Settings
-
-
-def repo_row(installed, repo_version, vendor_version, repo_failed=False, route_ok=True):
-    r = row.Row("ct", "repo", make_app({"pkg": "ct"}), "CT")
-    r.installed_name, r.installed = "ct", installed
-    r.repo_version, r.vendor_version, r.repo_failed = repo_version, vendor_version, repo_failed
-    r.route_ok = route_ok
-    rules.repo_derive(r, "the repo failed")
-    return r
-
-
-class Repo(unittest.TestCase):
-    def test_repo_newer(self):
-        r = repo_row("1.0-1", "1.1-1", "1.1")
-        self.assertEqual((r.update, r.installable, r.latest, r.from_), (True, True, "1.1", "feed"))
-
-    def test_only_pkgrel_moved(self):
-        r = repo_row("1.1-1", "1.1-2", "1.1")
-        self.assertEqual((r.latest, r.from_), ("1.1-2", "repo"))
-
-    def test_vendor_ahead_holds(self):
-        r = repo_row("1.0-1", "1.0-1", "1.2")
-        self.assertEqual((r.ahead, r.held, r.update, r.installable, r.note_parts),
-                         (True, True, True, False, [{"key": "note.notInRepo", "args": []}]))
-
-    def test_repo_failed_is_never_ahead(self):
-        r = repo_row("1.0-1", "", "1.2", repo_failed=True)
-        self.assertEqual((r.ahead, r.update, r.route_error), (False, True, "the repo failed"))
 
 
 class Skips(unittest.TestCase):
