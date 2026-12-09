@@ -1,0 +1,64 @@
+{
+  "about": "the feeds read side by side make the same requests as one after another: each installed app's feed document once (Omabump's own row's too), the repo database once after one pacman-conf, nothing for an app not installed, a command feed run in its turn; the rows read them as before",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {"pkg": "ct-json", "label": "CT Json", "source": "indicator",
+       "feed": {"type": "json", "url": "https://vendor.example/ct-json.json"}},
+      {"pkg": "ct-gh", "label": "CT GitHub", "source": "indicator",
+       "feed": {"type": "github-release", "repo": "ct-org/ct-gh"}},
+      {"pkg": "ct-aur", "label": "CT AUR", "source": "indicator", "feed": {"type": "aur-rpc"}},
+      {"pkg": "ct-same", "label": "CT Same", "source": "indicator",
+       "feed": {"type": "json", "url": "https://vendor.example/ct-json.json"}},
+      {"pkg": "ct-cmd", "label": "CT Command", "source": "indicator", "feed": {"type": "command", "command": "echo 4.0"}},
+      {"pkg": "ct-gone", "label": "CT Gone", "source": "indicator",
+       "feed": {"type": "json", "url": "https://vendor.example/ct-gone.json"}},
+      {"pkg": "ct-repo", "label": "CT Repo", "source": "repo",
+       "feed": {"type": "latest-yml", "url": "https://vendor.example/ct-repo/latest.yml"}},
+      {"pkg": "ct-repo2", "label": "CT Repo 2", "source": "repo"}
+    ],
+    "installed": {"ct-json": "1.0-1", "ct-gh": "1.0-1", "ct-aur": "1.0-1", "ct-same": "1.0-1", "ct-cmd": "1.0-1",
+                  "ct-repo": "1.0-1", "ct-repo2": "1.0-1"},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-repo", "version": "1.2-1"}, {"name": "ct-repo2", "version": "1.1-1"}]
+    },
+    "http": {
+      "https://vendor.example/ct-json.json": {"bodyJson": {"version": "2.0"}},
+      "https://github.com/ct-org/ct-gh/releases/latest": {"status": 302, "redirect": "https://github.com/ct-org/ct-gh/releases/tag/v3.0"},
+      "https://aur.archlinux.org/rpc/v5/info?arg%5B%5D=ct-aur": {"bodyJson": {"results": [{"Version": "5.0-1"}]}},
+      "https://vendor.example/ct-repo/latest.yml": {"body": "version: 1.2\n"},
+      "https://github.com/vladkarok/omabump/releases/latest": {"status": 302, "redirect": "https://github.com/vladkarok/omabump/releases/tag/v$SELFVER"}
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stderr": [{"equals": ""}],
+    "status": [
+      {"q": ".runError", "equals": ""},
+      {"row": "ct-json", "fields": {"latest": "2.0", "error": ""}},
+      {"row": "ct-same", "fields": {"latest": "2.0", "error": ""}},
+      {"row": "ct-gh", "fields": {"latest": "3.0", "error": "", "releaseNotes": "https://github.com/ct-org/ct-gh/releases/tag/v3.0"}},
+      {"row": "ct-aur", "fields": {"latest": "5.0", "error": ""}},
+      {"row": "ct-cmd", "fields": {"latest": "4.0", "error": ""}},
+      {"row": "ct-gone", "absent": true},
+      {"row": "ct-repo", "fields": {"latest": "1.2", "repoVersion": "1.2-1", "updateAvailable": true, "error": ""}},
+      {"row": "ct-repo2", "fields": {"latest": "1.1-1", "repoVersion": "1.1-1", "updateAvailable": true, "error": ""}}
+    ],
+    "calls": [
+      {"filter": "^curl ", "count": 7},
+      {"filter": "^curl .* https://github\\.com/vladkarok/omabump/releases/latest$", "count": 1},
+      {"filter": "^curl .* https://vendor\\.example/ct-json\\.json$", "count": 2},
+      {"filter": "^curl .* https://github\\.com/ct-org/ct-gh/releases/latest$", "count": 1},
+      {"filter": "^curl .*ct-aur$", "count": 1},
+      {"filter": "^curl .* https://vendor\\.example/ct-repo/latest\\.yml$", "count": 1},
+      {"filter": "omarchy\\.db$", "count": 1},
+      {"filter": "ct-gone", "count": 0},
+      {"filter": "^curl .*api\\.github\\.com", "count": 0},
+      {"filter": "^pacman-conf --repo ", "count": 1},
+      {"inOrder": ["pacman-conf --repo omarchy Server", "curl * -fsSL https://pkgs.example/stable/x86_64/omarchy.db"]},
+      {"filter": "^(sudo|notify-send) ", "count": 0}
+    ]
+  }
+}

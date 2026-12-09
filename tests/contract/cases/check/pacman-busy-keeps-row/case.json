@@ -1,0 +1,39 @@
+{
+  "about": "a check while pacman is mid-transaction: a package pacman cannot name keeps the last check's row, stale, with why, and its feed is not fetched; an app not installed and never checked has no row",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "settings": {"showCli": false},
+    "pacmanBusy": true,
+    "apps": [
+      {"pkg": "ct-moving", "label": "CT Moving", "source": "repo",
+       "feed": {"type": "latest-yml", "url": "https://vendor.example/ct-moving/latest.yml"}},
+      {"pkg": "ct-never", "label": "CT Never", "source": "repo"}
+    ],
+    "installed": {},
+    "status": {
+      "schemaVersion": 2,
+      "checkedAt": "$NOW-3600",
+      "startedAt": "$NOW-3600",
+      "checking": false,
+      "omarchyPkgs": {"commit": "", "following": false, "error": "", "note": ""},
+      "apps": [
+        {"pkg": "ct-moving", "label": "CT Moving", "source": "repo", "installedName": "ct-moving",
+         "installed": "1.0-1", "latest": "1.1", "versionFrom": "feed", "updateAvailable": true,
+         "installable": true, "error": "", "note": ""}
+      ]
+    },
+    "http": {"https://vendor.example/ct-moving/latest.yml": {"body": "version: 1.2\n"}}
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {"q": ".checking", "equals": false},
+      {"row": "ct-moving", "fields": {
+        "installed": "1.0-1", "latest": "1.1", "stale": true, "installable": false,
+        "error": "pacman was in the middle of a transaction, so the installed version was not read"}},
+      {"row": "ct-never", "absent": true},
+      {"q": "[.apps[] | select(.checking == true)] | length", "equals": 0}
+    ],
+    "calls": [{"filter": "ct-moving/latest\\.yml", "count": 0}]
+  }
+}

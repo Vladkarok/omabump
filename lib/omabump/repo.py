@@ -160,19 +160,28 @@ class Repo:
         self.error = english(self.error_parts)
         return 1
 
-    def load(self, net, arch):
+    def db_request(self):
+        """curl's arguments for the database and its size limit, once
+        server_find found the Server (Net.prefetch's request)."""
+        return ["-fsSL", f"{self.server}/{REPO_NAME}.db"], REPO_DB_MAX
+
+    def load(self, net, arch, server_rc=None):
         """repo_load: the database, fetched into memory (8 MB at most)
-        and listed with bsdtar from its stdin. True when it was read."""
+        and listed with bsdtar from its stdin. True when it was read.
+        server_rc: server_find's answer when the caller asked it already."""
         self.entries = {}
-        self.error = ""
-        rc = self.server_find()
+        if server_rc is None:
+            self.error = ""
+            server_rc = self.server_find()
+        rc = server_rc
         if rc == 2:
             self.state = "failed"
             return False
         if rc:
             self.state = "none"
             return False
-        r = net.fetch(["-fsSL", f"{self.server}/{REPO_NAME}.db"], max_size=REPO_DB_MAX)
+        args, max_size = self.db_request()
+        r = net.fetch(args, max_size=max_size)
         if r.rc:
             self.state = "failed"
             self.error = f"could not fetch Omarchy's repo database from {self.server} (curl exit {r.rc})"
