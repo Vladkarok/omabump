@@ -65,7 +65,7 @@ PARTS = {
     # The QML: qmltestrunner, qmllint, the checker run as Main.qml runs it.
     "qml": Part(bash("qml")),
     # Every privileged call against docs/sudo-surface.md; tests/verify-review.
-    "sudo-surface": Part(bash("sudo-surface")),
+    "sudo-surface": Part(unittests("tests/test_sudo_surface.py")),
     # The workflows' scripts, .github/scripts.
     "pin-watch": Part(unittests("tests/workflows/test_pin_watch.py")),
     "apps-watch": Part(unittests("tests/workflows/test_apps_watch.py")),

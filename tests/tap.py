@@ -94,11 +94,16 @@ class Tap(unittest.TestResult):
     def name(test):
         return test.id().removeprefix("__main__.")
 
+    def label(self, subtest):
+        """A subtest's line names it by its message, and its test then has
+        no line of its own."""
+        self.with_subtests.add(subtest.test_case.id())
+        msg = subtest._message
+        return msg if isinstance(msg, str) else self.name(subtest)
+
     def addSubTest(self, test, subtest, err):
         super().addSubTest(test, subtest, err)
-        self.with_subtests.add(test.id())
-        msg = subtest._message
-        self.line(msg if isinstance(msg, str) else self.name(subtest), err is None, self.why(err) if err else "")
+        self.line(self.label(subtest), err is None, self.why(err) if err else "")
 
     def addSuccess(self, test):
         super().addSuccess(test)
@@ -116,7 +121,8 @@ class Tap(unittest.TestResult):
     def addSkip(self, test, reason):
         super().addSkip(test, reason)
         self.n += 1
-        print(f"ok {self.n} - {self.name(test)} # SKIP {reason}", flush=True)
+        name = self.label(test) if hasattr(test, "test_case") else self.name(test)
+        print(f"ok {self.n} - {name} # SKIP {reason}", flush=True)
 
 
 def load(path):

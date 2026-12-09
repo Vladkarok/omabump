@@ -1,4 +1,4 @@
-"""The places Omabump runs something as root, for tests/sudo-surface.sh.
+"""The places Omabump runs something as root, for tests/test_sudo_surface.py.
 
   python3 -I tests/sudo-surface.py pycalls <python file>...
       one line per privileged call of lib/omabump: file, enclosing function,
