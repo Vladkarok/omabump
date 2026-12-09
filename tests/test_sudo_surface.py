@@ -61,6 +61,7 @@ import logging.config
 import string
 import sys as s2
 import dataclasses
+import fcntl
 import sys
 import typing
 import gc
@@ -167,6 +168,9 @@ def spawns(x):
     procs.run(["git", "fetch", "--upload-pack", x, "origin"])
     procs.run(["git", "submodule", "foreach", "id"])
     procs.run(["git", "log", "-c", x])
+    up = "--upload-pack=id"
+    procs.run(["git", "fetch", up, "origin"])
+    fcntl.ioctl(0, 0x5412, b"s")
     procs.run(["git", "status"], env={**os.environ, "GIT_CONFIG_PARAMETERS": "'alias.status=!sudo id'"})
 
 
@@ -367,6 +371,8 @@ spawns	OUTSIDE: git with an option before its subcommand this reader does not al
 spawns	OUTSIDE: only procs.py starts processes; this reads a module's private name: dataclasses._FuncBuilder
 spawns	OUTSIDE: git with an option that runs a command: git fetch --upload-pack {x} origin
 spawns	OUTSIDE: git with a subcommand other than those it runs (GIT_SUBCOMMANDS): git submodule foreach id
+spawns	OUTSIDE: git with an option that runs a command: git fetch {up} origin
+spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: fcntl.ioctl
 spawns	OUTSIDE: an env= that names root: procs.run(['git', 'status'], env={**os.environ, 'GIT_CONFIG_PARAMETERS': "'alias.status=!sudo id'"})
 mk2	OUTSIDE: makepkg with an argument this reader cannot know: makepkg --config c {*args}
 by_another_name	OUTSIDE: a wrapper with *args used as a value: w = mk2
@@ -457,7 +463,9 @@ class SudoSurface(Checks):
         write(os.path.join(self.dir, "bin", "none"), "#!/bin/bash\nexec python3 -m omabump.check\n")
         # A program that goes on in a part joined to it is not read whole.
         write(os.path.join(self.dir, "bin", "joined"), "#!/bin/bash\nexec python3 -I -c 'import sys'\"import os\"\n")
-        r = surface("launchers", *(os.path.join(self.dir, "bin", n) for n in ("spawns", "none", "joined")))
+        # Run by another interpreter than bash, as root among them.
+        write(os.path.join(self.dir, "bin", "rootsh"), "#!/usr/bin/env -S sudo bash\nset -euo pipefail\n")
+        r = surface("launchers", *(os.path.join(self.dir, "bin", n) for n in ("spawns", "none", "joined", "rootsh")))
         self.same("sudo surface: a launcher's python3 -c program is held to the same rule, a privileged call in it "
                   "fails, so does a line the launchers do not have, and a launcher with no program",
                   "(top level)\tOUTSIDE: a launcher line this reader does not allow: python3 -c \"import os\"\t3\n"
@@ -465,7 +473,8 @@ class SudoSurface(Checks):
                   "import subprocess\t2\n"
                   "(top level)\tOUTSIDE: a launcher's own: privileged.forget()\t4\n"
                   "(top level)\tOUTSIDE: no python3 -I -c program this reader can find\t0\n"
-                  "(top level)\tOUTSIDE: no python3 -I -c program this reader can find\t0",
+                  "(top level)\tOUTSIDE: no python3 -I -c program this reader can find\t0\n"
+                  "(top level)\tOUTSIDE: a launcher not run by #!/bin/bash: #!/usr/bin/env -S sudo bash\t1",
                   "\n".join("\t".join(line.split("\t")[1:]) for line in r.out.split("\n")))
         write(os.path.join(self.dir, "py", "lost.py"), "def f(:\n")
         self.refuse("sudo surface: the Python reader fails on a module it cannot parse",

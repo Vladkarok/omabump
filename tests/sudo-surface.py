@@ -87,12 +87,13 @@ SPAWN_MODULES = {"subprocess", "_posixsubprocess", "posix", "pty", "multiprocess
 # system), these start a process or reach a module or name past this
 # reader: os's exec, spawn, fork, system and popen, asyncio's
 # subprocesses, sys.modules, a builtin's exec and eval (len.__self__.exec),
+# fcntl.ioctl (TIOCSTI types into the terminal),
 # a frame's namespaces, and the dunders that hand one out.
 SPAWN_ATTR = re.compile(
     r"_?exec[lv]?p?e?|eval|_?spawn[lv]p?e?f?|meta_path|path_hooks|path_importer_cache|posix_spawnp?|system|popen|fork|forkpty|startfile|"
     r"create_subprocess_(exec|shell)|subprocess_(exec|shell)|ProcessPoolExecutor|modules|"
     r"attrgetter|methodcaller|getattr_static|getmembers|getmembers_static|get_referents|get_referrers|_getframe|f_builtins|f_globals|f_locals|f_back|"
-    r"gi_frame|cr_frame|ag_frame|tb_frame|bltns|gi_code|cr_code|ag_code|f_code|CodeType|FunctionType|LambdaType|"
+    r"gi_frame|cr_frame|ag_frame|tb_frame|bltns|ioctl|gi_code|cr_code|ag_code|f_code|CodeType|FunctionType|LambdaType|"
     # string's and typing's lookups of a name or code given as text.
     r"Formatter|get_field|get_value|vformat|get_type_hints|ForwardRef|_eval_type|evaluate_forward_ref|"
     r"__(dict|globals|builtins|import|getattribute|subclasses|loader|spec|code|closure|self|func|"
@@ -536,13 +537,13 @@ def _const(e):
     return e.value if isinstance(e, ast.Constant) and isinstance(e.value, str) else None
 
 
-def rule_pacman(pf, argv):
+def rule_pacman(pf, argv, read=None):
     if not ((_const(argv[1]) if len(argv) > 1 else None) or "").startswith("-Q"):
         return "pacman other than a query (-Q...)"
     return None
 
 
-def rule_makepkg(pf, argv):
+def rule_makepkg(pf, argv, read=None):
     skip = False
     for e in argv[1:]:
         if skip:
@@ -558,7 +559,7 @@ def rule_makepkg(pf, argv):
     return None
 
 
-def rule_mise(pf, argv):
+def rule_mise(pf, argv, read=None):
     words = [_const(e) for e in argv[1:3]]
     if not words:
         return None
@@ -569,7 +570,7 @@ def rule_mise(pf, argv):
     return None
 
 
-def rule_git(pf, argv):
+def rule_git(pf, argv, read=None):
     # Before the subcommand only -C (any directory), --no-pager and -c with
     # a value this reader knows whole: -c and --config-env set any git
     # configuration, an alias, a hook or an ssh command among them.
@@ -596,15 +597,17 @@ def rule_git(pf, argv):
     for e in rest:
         if isinstance(e, ast.Starred):
             return "git with arguments this reader cannot know"
-        head = _const(e) if _const(e) is not None else (
-            e.values[0].value if isinstance(e, ast.JoinedStr) and e.values
-            and isinstance(e.values[0], ast.Constant) else "")
-        if GIT_RUNS.match(head):
+        # Every value this reader can read (a variable, a parameter, a
+        # constant of another module), and an f-string's constant start.
+        heads = [v for v in (read(e) if read else [_const(e)]) if v is not None]
+        if isinstance(e, ast.JoinedStr) and e.values and isinstance(e.values[0], ast.Constant):
+            heads.append(e.values[0].value)
+        if any(GIT_RUNS.match(h) for h in heads):
             return "git with an option that runs a command"
     return None
 
 
-def rule_omarchy(pf, argv):
+def rule_omarchy(pf, argv, read=None):
     if [_const(e) for e in argv[1:3]] != ["plugin", "validate"]:
         return "omarchy other than plugin validate"
     return None
@@ -663,7 +666,8 @@ def py_program(pf, project, word, argv, scope, is_priv):
         if any(v is not None and ROOT_RE.search(v) for v in arg_values(pf, project, e, scope)):
             return "outside", f"{word} with an argument that names root"
     rule = RULES.get(word)
-    why = next((w for a in flats(pf, project, argv, scope) if (w := rule(pf, a))), None) if rule else None
+    read = lambda e: arg_values(pf, project, e, scope)  # noqa: E731
+    why = next((w for a in flats(pf, project, argv, scope) if (w := rule(pf, a, read))), None) if rule else None
     if why:
         # privileged.py's makepkg -s is a row of its inventory.
         return ("row", "") if is_priv and word == "makepkg" else ("outside", why)
@@ -681,8 +685,12 @@ def flats(pf, project, argv, scope, depth=0):
             owner, at = written_in(pf, project, e, scope)
             ws = owner.words(e.value, at)
             if ws and UNKNOWN not in ws and len(ws) <= 8:
-                alts = [x for w in ws for x in flats(owner, project, w, at, depth + 1)]
-        outs = [o + a for o in outs for a in alts][:64]
+                expanded = [x for w in ws for x in flats(owner, project, w, at, depth + 1)]
+                # Past 64 argvs, the *list stays as it is: a rule fails
+                # closed on it rather than reading only some of them.
+                if len(outs) * len(expanded) <= 64:
+                    alts = expanded
+        outs = [o + a for o in outs for a in alts]
     return outs
 
 
@@ -819,6 +827,7 @@ def pycalls(path, src, name=None, project=None, launcher=False):
 LAUNCHER_PROGRAM = re.compile(r"python3 -I -c '([^']*)'(?=[ \t\n;&|)]|$)")
 
 
+LAUNCHER_SHEBANG = "#!/bin/bash"
 # The lines a launcher may have but its comments, the program (PROGRAM)
 # among them: what it is is these and the program it hands python3.
 LAUNCHER_LINES = [re.compile(p) for p in (
@@ -837,6 +846,10 @@ def launchers(path, src):
     LAUNCHER_LINES."""
     if "\x00" in src:
         return [(path, "(top level)", "OUTSIDE: a NUL in a launcher", 0)]
+    # The interpreter of the whole launcher: bash, as written.
+    if src.split("\n", 1)[0] != LAUNCHER_SHEBANG:
+        return [(path, "(top level)", f"OUTSIDE: a launcher not run by {LAUNCHER_SHEBANG}: "
+                 + src.split("\n", 1)[0], 1)]
     # The programs, but one in a comment.
     matches = [m for m in LAUNCHER_PROGRAM.finditer(src)
                if not src[src.rfind("\n", 0, m.start()) + 1:m.start()].lstrip().startswith("#")]

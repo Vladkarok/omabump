@@ -159,9 +159,11 @@ def _handed_lock(path):
             return fd
     except OSError:
         pass
-    # A lock of another file (the state directory made anew) is let go:
-    # only an fd inherited as the lock is (Python opens none inheritable),
-    # never stdin, stdout or stderr.
+    # A lock of another file (the state directory made anew) is closed
+    # here, for the commands the check starts not to inherit it (the
+    # timeout that execs this check holds it until the check ends): only an
+    # fd inherited as the lock is (Python opens none inheritable), never
+    # stdin, stdout or stderr.
     try:
         if fd > 2 and os.get_inheritable(fd):
             close(fd)
@@ -686,17 +688,20 @@ def main(argv):
                 c.write_status(state.STOPPED, f"The check stopped early (exit {rc})")
             except Exception:
                 pass
-        if c.began is not None and not c.status_done:
+        run = read_run(env.run_file) if c.began is not None else None
+        if run is not None and run.began == c.began and not run.done:
             # Under the lock still: a check that did not complete answers
-            # no --follow run, not even one whose wait runs out. One that
-            # did keeps its record, whatever ends it after, and so does an
-            # earlier check, whose record this one never replaced.
-            run = read_run(env.run_file)
-            if run is not None and run.began == c.began:
-                try:
+            # no --follow run, not even one whose wait runs out; one that
+            # did (a signal just after status.json said so) says it did.
+            # An earlier check's record, which this one never replaced,
+            # stays as it is.
+            try:
+                if c.status_done:
+                    write_run(env.run_file, Run(c.began, c.with_cli, True))
+                else:
                     os.unlink(env.run_file)
-                except OSError:
-                    pass
+            except OSError:
+                pass
     finally:
         c.cleanup()
     return rc
