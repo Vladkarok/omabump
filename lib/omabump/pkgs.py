@@ -15,8 +15,9 @@ from .i18n import english, part
 from .text import term_safe
 
 PKGS_URL = "https://github.com/omacom/omarchy-pkgs.git"
-# A key of yours git forwards to the clone's calls: http.* only, one word.
-HTTP_KEY = re.compile(r"http\.[^\s\x00-\x1f\x7f]+")
+# A key of yours git forwards to the clone's calls: http.* only, with no
+# control character (a URL subsection may hold a space).
+HTTP_KEY = re.compile(r"http\.[^\x00-\x1f\x7f]+")
 
 GIT_SAFE = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "protocol.allow=never",
             "-c", "protocol.https.allow=always", "-c", "gc.auto=0", "-c", "maintenance.auto=false"]
@@ -144,7 +145,8 @@ class Clone:
                 # newline, which must not start a key of its own. A key
                 # written with no value ("sslVerify" alone) has no newline
                 # and means true; handed on empty it would read as false.
-                r = procs.run(["git", "config", scope, "--null", "--get-regexp", r"^http\."], capture_err=False)
+                r = procs.run(["git", "config", scope, "--includes", "--null", "--get-regexp", r"^http\."],
+                              capture_err=False)
                 for rec in r.text.split("\0"):
                     key, nl, value = rec.partition("\n")
                     if HTTP_KEY.fullmatch(key):

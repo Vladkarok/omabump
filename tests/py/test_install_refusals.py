@@ -139,11 +139,14 @@ class Refusals(unittest.TestCase):
         # A tool name is how mise names a tool; an entry under a source
         # that runs sudo is never found by one (it could be a name a
         # shipped repo entry installs).
-        apps = APPS + [{**APPS[0], "pkg": "vend", "installed": ["vend"], "tool": "vtool"}]
+        apps = [{**APPS[2], "tool": ["testtool", "rpapp-bin"]}] + APPS[:2] + APPS[3:] + [
+            {**APPS[0], "pkg": "vend", "installed": ["vend"], "tool": "vtool"}]
         self.put(".config/omarchy/omabump/apps.json", json.dumps(apps))
         self.assertEqual(self.found("testtool"), "mise:testtool")
         self.assertEqual(self.found("testapp-bin"), "testapp")
         self.assertEqual(self.found("vtool"), "omabump: vtool is not in the app table")
+        # An installed name wins over an earlier mise entry's tool.
+        self.assertEqual(self.found("rpapp-bin"), "rpapp")
 
     def test_update_blocked(self):
         self.installed = {"blockedapp": "1.0-1"}
