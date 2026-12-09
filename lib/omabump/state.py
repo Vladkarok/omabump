@@ -19,8 +19,11 @@ from typing import TypedDict
 
 from . import apps, jsonio, view
 
-# 2 since the panel reads each row's view: a file of 1 counts as no check.
+# 2 since the panel reads each row's view. A file of 1 (0.5.1 and before)
+# holds the same facts without the views: the checker and the installer
+# read its facts, but it is no check for the panel, --if-due or --local.
 STATUS_SCHEMA = 2
+FACTS_SCHEMAS = (1, 2)
 DUE_SLACK_SEC = 30
 _ALNUM = string.ascii_letters + string.digits
 
@@ -130,16 +133,18 @@ class Status:
     omarchy_pkgs: OmarchyPkgs = dataclasses.field(default_factory=OmarchyPkgs)
     mise_error: str = ""
     apps: list[StatusRow] = dataclasses.field(default_factory=list)
+    # The file's schemaVersion; to_json writes STATUS_SCHEMA whatever it is.
+    schema: int = STATUS_SCHEMA
 
     @classmethod
     def from_json(cls, doc):
         """The Status of a parsed status.json, or None when it is not one:
-        schemaVersion STATUS_SCHEMA and every row an object with a pkg. A
-        field of another type reads as not set."""
+        a schemaVersion of FACTS_SCHEMAS and every row an object with a pkg.
+        A field of another type reads as not set."""
         if not isinstance(doc, dict):
             return None
         apps, version = doc.get("apps"), doc.get("schemaVersion")
-        if isinstance(version, bool) or version != STATUS_SCHEMA or not isinstance(apps, list):
+        if isinstance(version, bool) or version not in FACTS_SCHEMAS or not isinstance(apps, list):
             return None
         if not all(isinstance(r, dict) and isinstance(r.get("pkg"), str) for r in apps):
             return None
@@ -147,7 +152,7 @@ class Status:
                    started_at=_text(doc.get("startedAt")), inventory_at=_text(doc.get("inventoryAt")),
                    run_error=_text(doc.get("runError")), retry=doc.get("retry") is True,
                    omarchy_pkgs=OmarchyPkgs.from_json(doc.get("omarchyPkgs")), mise_error=_text(doc.get("miseError")),
-                   apps=apps)
+                   apps=apps, schema=version)
 
     def to_json(self):
         """The file, with what the panel reads made from the facts: each
@@ -219,14 +224,17 @@ def save_json(value, path, tmpdir):
 # --- reading -----------------------------------------------------------------------
 
 
-def status_load(path, finished=False):
+def status_load(path, finished=False, current=False):
     """The Status in status.json when it is one (and, finished, no check
-    is running or was killed running), else None."""
+    is running or was killed running; current, of STATUS_SCHEMA), else
+    None. A file of schema 1 still holds the last check's facts, which a
+    check starts from and the installer reads; only current asks for a
+    check of this release."""
     try:
         status = Status.from_json(jsonio.read(path))
     except jsonio.JsonError:
         return None
-    if status is None or (finished and status.checking):
+    if status is None or (finished and status.checking) or (current and status.schema != STATUS_SCHEMA):
         return None
     return status
 

@@ -102,7 +102,8 @@ class Status(unittest.TestCase):
             self.assertEqual(sorted(os.listdir(d)), ["status.json"])
             with open(path, "w") as f:
                 json.dump({"schemaVersion": 1, "apps": []}, f)
-            self.assertIsNone(state.status_load(path))
+            self.assertEqual(state.status_load(path).schema, 1)
+            self.assertIsNone(state.status_load(path, current=True))
 
 
 class Failures(unittest.TestCase):

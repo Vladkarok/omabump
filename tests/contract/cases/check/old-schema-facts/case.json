@@ -1,0 +1,60 @@
+{
+  "about": "a check over 0.5.1's status.json (schema 1) starts from its facts: a feed that fails keeps the last known version, stale; the file is written anew, of schema 2, with the row's view",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-vendor",
+        "label": "CT Vendor",
+        "source": "vendor-pkg",
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/ct-vendor/latest.yml"},
+        "vendorPkg": "https://vendor.example/ct-vendor/ct-vendor-{version}-1-x86_64.pkg.tar",
+        "checksum": "feed"
+      }
+    ],
+    "installed": {"ct-vendor": "1.0.0-1"},
+    "http": {"https://vendor.example/ct-vendor/latest.yml": {"status": 503}},
+    "status": {
+      "schemaVersion": 1,
+      "checkedAt": "$NOW-3600",
+      "startedAt": "$NOW-3600",
+      "checking": false,
+      "omarchyPkgs": {"commit": "", "following": false, "error": "", "note": ""},
+      "apps": [
+        {
+          "pkg": "ct-vendor",
+          "label": "CT Vendor",
+          "source": "vendor-pkg",
+          "installedName": "ct-vendor",
+          "installed": "1.0.0-1",
+          "latest": "2.0.0",
+          "versionFrom": "feed",
+          "updateAvailable": true,
+          "installable": true,
+          "error": "",
+          "note": ""
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {"q": ".schemaVersion", "equals": 2},
+      {"q": ".runError", "equals": ""},
+      {
+        "row": "ct-vendor",
+        "fields": {
+          "latest": "2.0.0",
+          "stale": true,
+          "updateAvailable": true,
+          "installable": true,
+          "view.latest": "2.0.0",
+          "view.stale": true,
+          "view.newer": "update"
+        }
+      }
+    ]
+  }
+}

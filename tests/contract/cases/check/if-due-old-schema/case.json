@@ -1,0 +1,20 @@
+{
+  "about": "--if-due over 0.5.1's status.json (schema 1), its check a minute old with an hour's interval: due all the same, so the file is written anew, of schema 2",
+  "run": {"cmd": "check", "args": ["--no-notify", "--if-due", "--interval", "3600"]},
+  "world": {
+    "settings": {"showCli": false},
+    "status": {
+      "schemaVersion": 1,
+      "checkedAt": "$NOW-50",
+      "startedAt": "$NOW-60",
+      "checking": false,
+      "runError": "",
+      "omarchyPkgs": {"commit": "", "following": false, "error": "", "note": ""},
+      "apps": []
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [{"q": ".schemaVersion", "equals": 2}, {"q": ".checking", "equals": false}]
+  }
+}

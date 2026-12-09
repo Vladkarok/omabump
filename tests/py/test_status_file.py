@@ -25,10 +25,19 @@ class Load(Scratch):
     def test_a_file_of_schema_version_2(self):
         self.assertEqual(self.load(json.dumps(ST_OK)), ST_OK["apps"])
 
+    def test_a_file_of_schema_version_1_holds_facts_but_is_no_current_check(self):
+        """0.5.1 and before: a check starts from its facts and the installer
+        reads them; --if-due and --local, as the panel, find no check of
+        this release in it."""
+        path = self.put("status.json", '{"schemaVersion": 1, "apps": [{"pkg": "a", "latest": "1"}]}')
+        doc = state.status_load(path)
+        self.assertEqual((doc.schema, doc.apps), (1, [{"pkg": "a", "latest": "1"}]))
+        self.assertIsNone(state.status_load(path, current=True))
+        self.assertEqual(doc.to_json()["schemaVersion"], state.STATUS_SCHEMA)
+        self.assertEqual(state.status_load(self.put("status.json", json.dumps(ST_OK)), current=True).schema, 2)
+
     def test_no_status_json(self):
-        # A file of schema 1 (0.5.1 and earlier) counts as no check: the
-        # next check writes the file anew.
-        for text in ('{"schemaVersion": 1, "apps": []}', '{"schemaVersion": 3, "apps": []}', '{"apps": []}',
+        for text in ('{"schemaVersion": 0, "apps": []}', '{"schemaVersion": 3, "apps": []}', '{"apps": []}',
                      '{"schemaVersion": 2, "apps": [{"pkg": 1}]}',
                      '{"schemaVersion": 2, "apps": {}}', '{"schemaVersion": true, "apps": []}', "not json", ""):
             self.assertIsNone(self.load(text), text)
@@ -78,7 +87,9 @@ class Field(Scratch):
         self.assertEqual((self.field(doc, "a", "latest"), self.field(doc, "a", "updateAvailable")), ("1", ""))
 
     def test_nothing_from_another_schema_version_a_missing_row_or_a_number(self):
-        self.assertEqual(self.field({"schemaVersion": 1, "apps": [{"pkg": "a", "latest": "1"}]}, "a", "latest"), "")
+        self.assertEqual(self.field({"schemaVersion": 3, "apps": [{"pkg": "a", "latest": "1"}]}, "a", "latest"), "")
+        # 0.5.1's file holds the same facts.
+        self.assertEqual(self.field({"schemaVersion": 1, "apps": [{"pkg": "a", "latest": "1"}]}, "a", "latest"), "1")
         self.assertEqual(self.field(ST_OK, "c", "latest"), "")
         self.assertEqual(self.field({"schemaVersion": 2, "apps": [{"pkg": "a", "n": 5}]}, "a", "n"), "")
 

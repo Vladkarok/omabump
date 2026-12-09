@@ -29,7 +29,7 @@ def local_refresh(c):
         raise Exit(82)
     if env.pacman_busy():
         busy()
-    previous = state.status_load(env.status_file, finished=True)
+    previous = state.status_load(env.status_file, finished=True, current=True)
     if previous is None:
         err("omabump-check: no status.json of a finished check to start from; a full check is needed")
         raise Exit(81)

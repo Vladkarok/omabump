@@ -208,7 +208,7 @@ class Checker:
         now_s = int(time.time())
         run_s = None
         file_retry = failed = False
-        status = state.status_load(env.status_file)
+        status = state.status_load(env.status_file, current=True)
         if status is not None:
             for at in (status.started_at, status.checked_at):
                 at = at.split("\n", 1)[0]
