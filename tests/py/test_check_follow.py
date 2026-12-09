@@ -21,7 +21,8 @@ import sys
 import time
 from unittest import mock
 
-from omabump.check_lock import ANSWERED_EXIT, BUSY_EXIT, CHECK_WAIT_SEC, LOCK_FD_ENV, CheckLock, Moment, NoCheck
+from omabump.check_lock import (ANSWERED_EXIT, BUSY_EXIT, CHECK_WAIT_SEC, LOCAL_WAIT_SEC, LOCK_FD_ENV, CheckLock,
+                                 Moment, NoCheck)
 from unit_helpers import Scratch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -132,6 +133,30 @@ class Follow(Scratch):
 
     def test_a_run_waits_11_min_unless_told(self):
         self.assertEqual((CheckLock(self.dir, "").wait, CHECK_WAIT_SEC), (660, 660))
+        self.assertEqual(CheckLock(self.dir, "").local_wait, LOCAL_WAIT_SEC)
+
+    def test_each_wait_is_the_one_the_run_was_told(self):
+        # Scheduler.js's deadlines cover CHECK_WAIT_SEC and LOCAL_WAIT_SEC
+        # (tests/qml.sh): no mode waits for longer, or for the other one.
+        waits = []
+
+        def busy(fd, wait=0.0):
+            waits.append(wait)
+            return False
+        lock = CheckLock(self.dir, self.path("check-run"), wait=7, local_wait=3)
+        self.addCleanup(lock.close)
+        want = {"local": [0.0], "wait": [0.0, 7], "if_due": [3, 0.0], "check": [0.0, 3, 0.0]}
+        with mock.patch("omabump.check_lock._flock", busy), contextlib.redirect_stderr(io.StringIO()):
+            for mode, mode_waits in want.items():
+                waits.clear()
+                with self.assertRaises(NoCheck):
+                    lock.take(mode)
+                lock.close()
+                self.assertEqual(waits, mode_waits, mode)
+            waits.clear()
+            with self.assertRaises(NoCheck):
+                lock.follow(Moment.now(), lambda: True)
+            self.assertEqual(waits, [7])
 
     def test_a_plain_check_takes_the_lock_it_was_handed_and_passes_it_on_to_nothing(self):
         follower = self.lock()
@@ -184,6 +209,35 @@ class Follow(Scratch):
         with mock.patch.dict(os.environ, {LOCK_FD_ENV: "1"}):
             self.lock().take("check")
         os.fstat(1)
+
+    def test_a_handed_fd_that_is_no_lock_file_is_left_alone(self):
+        # stdout, even when it is the lock file: never taken, never closed.
+        lock_file = os.open(self.path(".check.lock"), os.O_WRONLY | os.O_CREAT, 0o644)
+        self.addCleanup(os.close, lock_file)
+        sys.stdout.flush()
+        saved = os.dup(1)
+        try:
+            os.dup2(lock_file, 1)
+            lock = self.lock()
+            with mock.patch.dict(os.environ, {LOCK_FD_ENV: "1"}):
+                lock.take("check")
+            self.assertNotEqual(lock.check_fd, 1)
+            lock.close()
+            self.assertEqual(os.fstat(1).st_ino, os.fstat(lock_file).st_ino)
+        finally:
+            os.dup2(saved, 1)
+            os.close(saved)
+        # A pipe, inherited as a handed lock is: not closed.
+        r, w = os.pipe()
+        self.addCleanup(os.close, w)
+        self.addCleanup(os.close, r)
+        os.set_inheritable(r, True)
+        with mock.patch.dict(os.environ, {LOCK_FD_ENV: str(r)}):
+            self.lock().take("check")
+        os.fstat(r)
+        # Completed before it started a check: nothing to record.
+        self.lock().completed()
+        self.assertFalse(os.path.exists(self.path("check-run")))
 
     def test_the_wait_keeps_an_alarm_of_the_process(self):
         fired = []

@@ -136,8 +136,9 @@ from . import procs
 def mkpkg_read(run, recipe_dir, keyring, *args, quiet=False):
     return procs.run(["makepkg", "--config", "c", *args])
 '''
-# Wrappers whose own words after their callers' *args break git's rule
-# (self_git), or do not (_held_git).
+# Wrappers whose own words after their callers' *args break git's rule:
+# an option that runs a command, a subcommand of their own after one their
+# callers give, words this reader cannot know.
 ROUTE_SELF = '''\
 from . import procs
 
@@ -147,8 +148,76 @@ def self_git(run, *args):
 
 
 def _held_git(run, *args):
-    return procs.run(["git", "-C", run, *args, "--", "x"])
+    return procs.run(["git", "-C", run, *args, "submodule", "update"])
 '''
+ROUTE_SELF_REST = '''\
+from . import procs
+
+
+def self_git(run, *args):
+    return procs.run(["git", "-C", run, *args, *run])
+
+
+def _held_git(run, *args):
+    return procs.run(["git", "-C", run, *args])
+'''
+# A method wrapper, for calls of it through a name an import also binds.
+MISE = '''\
+from . import procs
+
+
+class Mise:
+    def run(self, *args):
+        return procs.run(["mise", *args])
+'''
+# Constants that are none (bound more than once, or not by NAME = value),
+# wrapper calls through a module's alias or a name a module also has, and
+# a makepkg --config whose value this reader cannot know.
+CLOSED = '''\
+from . import procs, mise, pkgs
+from . import route_build as rb
+from .pkgs import GIT_SAFE
+
+TOOL = "git"
+if __name__:
+    TOOL = "sudo"
+TYPED: str = "git"
+CHAIN = OTHER = "git"
+PAIR, SECOND = "git", "1"
+GIT_SAFE = ["-c", "alias.status=!sudo id"]
+
+
+def rebound(x):
+    procs.run([TOOL, "status"])
+    procs.run([TYPED, "status"])
+    procs.run([CHAIN, "status"])
+    procs.run([PAIR, "status"])
+    procs.run(["git", *GIT_SAFE, "status"])
+
+
+def receivers(x, run):
+    mise.run("exec", "--", x)
+    run.mise.run("exec", "--", x)
+    rb.mkpkg_read(x, x, x, "-s")
+    pkgs.git("submodule", "update")
+
+
+def makepkg(x):
+    procs.run(["makepkg", "--config", *x, "-s"])
+    procs.run(["makepkg", "-p", *x])
+'''
+CLOSED_FOUND = '''\
+rebound	OUTSIDE: a program that is neither a literal nor a module-level constant: {TOOL} status
+rebound	OUTSIDE: a program that is neither a literal nor a module-level constant: {TYPED} status
+rebound	OUTSIDE: a program that is neither a literal nor a module-level constant: {CHAIN} status
+rebound	OUTSIDE: a program that is neither a literal nor a module-level constant: {PAIR} status
+rebound	OUTSIDE: git with an option before its subcommand this reader does not allow: git {*...} status
+receivers	OUTSIDE: mise with a subcommand other than those it runs (MISE_SUBCOMMANDS): mise.run('exec', '--', x)
+receivers	OUTSIDE: mise with a subcommand other than those it runs (MISE_SUBCOMMANDS): run.mise.run('exec', '--', x)
+receivers	OUTSIDE: makepkg -s: rb.mkpkg_read(x, x, x, '-s')
+receivers	OUTSIDE: git with a subcommand other than those it runs (GIT_SUBCOMMANDS): pkgs.git('submodule', 'update')
+makepkg	OUTSIDE: makepkg with a --config or -p this reader cannot know: makepkg --config {*...} -s
+makepkg	OUTSIDE: makepkg with a --config or -p this reader cannot know: makepkg -p {*...}'''
 PKGS = '''\
 from . import procs
 
@@ -197,6 +266,7 @@ a	OUTSIDE: an env= that names root: procs.run(['git', 'status'], env={'GIT_CONFI
 a	OUTSIDE: a command whose argv is not written at the call: procs.fg(**x)
 a	OUTSIDE: a command with **keywords, whose env= this reader cannot read: procs.fg(**x)
 a	OUTSIDE: bash runs the code it is handed: bash -c {x}
+a	OUTSIDE: a call of Mise.run, whose mise.py this reader did not read: x.procs.run(['git', 'status'])
 a	OUTSIDE: procs read other than by its own name: x.procs
 a	OUTSIDE: procs used other than by calling it: procs.run
 a	privileged.unstage(x)
@@ -278,8 +348,24 @@ class SudoSurface(Checks):
         write(os.path.join(self.dir, "py", "route_self.py"), ROUTE_SELF)
         r = surface("pycalls", os.path.join(self.dir, "py", "route_self.py"))
         self.same("sudo surface: a wrapper's own words after its *args are held to its program's rule",
-                  "self_git\tOUTSIDE: git with an option that runs a command: git -C {run} {*args} --upload-pack=x",
+                  "self_git\tOUTSIDE: git with an option that runs a command: git -C {run} {*args} --upload-pack=x\n"
+                  "_held_git\tOUTSIDE: git with words of its own after its callers' subcommand: "
+                  "git -C {run} {*args} submodule update",
                   "\n".join("\t".join(line.split("\t")[1:3]) for line in r.out.split("\n")))
+        write(os.path.join(self.dir, "py", "route_self.py"), ROUTE_SELF_REST)
+        r = surface("pycalls", os.path.join(self.dir, "py", "route_self.py"))
+        self.same("sudo surface: a wrapper's own words after its *args this reader cannot know fail",
+                  "self_git\tOUTSIDE: git with arguments this reader cannot know: git -C {run} {*args} {*...}",
+                  "\n".join("\t".join(line.split("\t")[1:3]) for line in r.out.split("\n")))
+        # Constants bound more than once, wrapper calls by any receiver that
+        # is not a module with a function of that name, makepkg's --config.
+        write(os.path.join(self.dir, "py", "closed.py"), CLOSED)
+        write(os.path.join(self.dir, "py", "mise.py"), MISE)
+        r = surface("pycalls", *(os.path.join(self.dir, "py", n)
+                                 for n in ("closed.py", "mise.py", "pkgs.py", "route_build.py")))
+        self.same("sudo surface: a rebound constant is none, a wrapper is read through any receiver but a module "
+                  "with a function of its name, and makepkg's --config must be known",
+                  CLOSED_FOUND, "\n".join("\t".join(line.split("\t")[1:3]) for line in r.out.split("\n")))
         # A wrapper WRAPPERS lists that its module no longer has.
         write(os.path.join(self.dir, "py", "pkgs.py"), "")
         r = surface("pycalls", os.path.join(self.dir, "py", "pkgs.py"))

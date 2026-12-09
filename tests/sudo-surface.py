@@ -28,16 +28,19 @@ through variables or chases a way around itself.
   - At each procs.run, procs.fg or procs.become the argv is written at the
     call: a list (or a choice of two with `if`), with lists and constants
     added to it, whose first word, the program, is a literal or a
-    module-level constant (a path counts when its file name is one). The
+    module-level constant (a path counts when its file name is one): a
+    name bound once in the module, by NAME = value or an import of one. The
     program is one of ALLOWED, or timeout followed by one, and its known
     words pass the program's rule; sudo and the other ROOT_WORDS run only
     in privileged.py, where each command is an inventory row.
   - A function that hands its *args to a command is a wrapper of WRAPPERS,
     with its program; each call of it, found by its name, passes words the
-    program's rule reads as if they were written at the procs call.
+    program's rule reads as if they were written at the procs call. Any
+    x.run(...) is Mise.run's, unless x is a module with a function run.
 """
 
 import ast
+import collections
 import re
 import sys
 
@@ -135,13 +138,58 @@ class Module:
         self.tree = ast.parse(src, path)
         self.parents = {c: n for n in ast.walk(self.tree) for c in ast.iter_child_nodes(n)}
         self.project = {self.name: self}
-        # Module-level names assigned once, and never declared global.
-        assigned = [n.targets[0].id for n in self.tree.body if isinstance(n, ast.Assign) and len(n.targets) == 1
-                    and isinstance(n.targets[0], ast.Name)]
-        rebound = {a for a in assigned if assigned.count(a) > 1} | {
-            name for n in ast.walk(self.tree) if isinstance(n, ast.Global) for name in n.names}
+        # How often each module-level name is bound, in any block at module
+        # level (if, for, with, try), by any form; a global statement or a
+        # walrus anywhere counts twice. A constant is a name bound once, by
+        # NAME = value or by an import.
+        self.binds = collections.Counter()
+        todo = list(self.tree.body)
+        while todo:
+            n = todo.pop()
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                self.binds[n.name] += 1
+                continue
+            if isinstance(n, (ast.Import, ast.ImportFrom)):
+                self.binds.update((a.asname or a.name).split(".")[0] for a in n.names)
+            elif isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Load):
+                self.binds[n.id] += 1
+            elif isinstance(n, ast.ExceptHandler) and n.name:
+                self.binds[n.name] += 1
+            elif isinstance(n, (ast.MatchAs, ast.MatchStar)) and n.name or isinstance(n, ast.MatchMapping) and n.rest:
+                self.binds[getattr(n, "name", None) or n.rest] += 1
+            todo += ast.iter_child_nodes(n)
+        for n in ast.walk(self.tree):
+            if isinstance(n, (ast.Global, ast.Nonlocal)):
+                self.binds.update(n.names * 2)
+            elif isinstance(n, ast.NamedExpr):
+                self.binds[n.target.id] += 2
         self.consts = {n.targets[0].id: n.value for n in self.tree.body if isinstance(n, ast.Assign)
-                       and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name) and n.targets[0].id not in rebound}
+                       and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name)
+                       and self.binds[n.targets[0].id] == 1}
+
+    def local(self, node):
+        """Whether a Name is a parameter or local of a function around it."""
+        fn = self.enclosing(node)
+        while fn is not None:
+            a = fn.args
+            if node.id in {p.arg for p in a.posonlyargs + a.args + a.kwonlyargs + [a.vararg, a.kwarg] if p} or any(
+                    isinstance(n, ast.Name) and n.id == node.id and not isinstance(n.ctx, ast.Load)
+                    for n in ast.walk(fn)):
+                return True
+            fn = self.enclosing(fn)
+        return False
+
+    def modules(self):
+        """The module-level names bound once, to a module, as the module's
+        last name: {"rb": "route_build"} for from . import route_build as rb."""
+        out = {}
+        for n in self.tree.body:
+            if isinstance(n, ast.Import) or isinstance(n, ast.ImportFrom) and n.level and not n.module:
+                for a in n.names:
+                    name = a.asname or a.name.split(".")[0]
+                    if self.binds[name] == 1:
+                        out[name] = (a.name if a.asname else name).rsplit(".", 1)[-1]
+        return out
 
     def enclosing(self, node):
         p = self.parents.get(node)
@@ -167,12 +215,9 @@ class Module:
         """The value node of a module-level constant a Name reads, here or
         imported by name from a module of the package (from .pkgs import
         GIT_SAFE); None for any other name, a function's own among them."""
-        name, fn = node.id, self.enclosing(node)
-        while fn is not None:
-            if name in {a.arg for a in fn.args.posonlyargs + fn.args.args + fn.args.kwonlyargs} or any(
-                    isinstance(n, ast.Name) and n.id == name and isinstance(n.ctx, ast.Store) for n in ast.walk(fn)):
-                return None
-            fn = self.enclosing(fn)
+        name = node.id
+        if self.local(node) or self.binds[name] != 1:
+            return None
         if name in self.consts:
             return self.consts[name]
         for node in self.tree.body:
@@ -257,6 +302,8 @@ def rule_pacman(m, items):
 def rule_makepkg(m, items):
     skip = False
     for i, item in enumerate(items[1:], 1):
+        if skip and item in (CALLER, REST):
+            return "makepkg with a --config or -p this reader cannot know"
         if item == CALLER:
             continue
         word = _w(m, items, i)
@@ -295,9 +342,14 @@ def _git_runs(m, e):
 
 
 def rule_git(m, items):
-    if CALLER in items:
-        # A wrapper's own words after its callers' are read here.
-        if any(e not in (CALLER, REST) and _git_runs(m, e) for e in items[items.index(CALLER):]):
+    caller = CALLER in items
+    if caller:
+        # A wrapper's own words after its callers' are read here: none
+        # unknown, none that runs a command.
+        after = items[items.index(CALLER) + 1:]
+        if REST in after:
+            return "git with arguments this reader cannot know"
+        if any(e != CALLER and _git_runs(m, e) for e in after):
             return "git with an option that runs a command"
         items = items[:items.index(CALLER)]
     # Before the subcommand only -C (any directory), --no-pager and -c with
@@ -317,6 +369,10 @@ def rule_git(m, items):
         else:
             break
     if i >= len(items):
+        # The subcommand is each caller's, read at its call; a wrapper's own
+        # words after it would be read as the subcommand's, unread here.
+        if caller and any(e != CALLER for e in after):
+            return "git with words of its own after its callers' subcommand"
         return None
     sub, rest = _w(m, items, i), items[i + 1:]
     if sub not in GIT_SUBCOMMANDS:
@@ -408,24 +464,31 @@ def pycalls(m):
     # The wrappers by the name they are called by; a module's function of
     # that name (procs.run, subprocess.run) is none.
     wrappers = {qual.rsplit(".", 1)[-1]: (file, qual, prog) for (file, qual), prog in WRAPPERS.items()}
-    modules = {"procs", "privileged"} | {(a.asname or a.name).split(".")[0] for n in ast.walk(m.tree)
-                                         if isinstance(n, ast.Import) or isinstance(n, ast.ImportFrom)
-                                         and n.level and not n.module for a in n.names}
+    modules = m.modules()
 
     def wrapper_named(node):
         """The wrapper a name reads: a function by its name, or as an
-        attribute of its module (route_build.mkpkg_read); a method as an
-        attribute of anything but a module, and of self only in its class."""
+        attribute of its module (route_build.mkpkg_read, rb.mkpkg_read) or
+        of anything not a module; a method as an attribute of anything but
+        a module that has a function of that name (procs.run,
+        subprocess.run), and of self only in its own class."""
         if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and "." not in wrappers.get(node.id, "..")[1]:
             return wrappers[node.id]
-        if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load) and node.attr in wrappers:
-            w, receiver = wrappers[node.attr], node.value.id if isinstance(node.value, ast.Name) else getattr(
-                node.value, "attr", None)
-            if "." not in w[1]:
-                return w if receiver == w[0].removesuffix(".py") else None
-            if receiver not in modules and (receiver != "self" or m.cls(node) == w[1].split(".")[0]):
+        if not (isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load) and node.attr in wrappers):
+            return None
+        w, v = wrappers[node.attr], node.value
+        mod = modules.get(v.id) if isinstance(v, ast.Name) and not m.local(v) else None
+        if mod is not None:
+            if mod == w[0].removesuffix(".py") and "." not in w[1]:
                 return w
-        return None
+            other = m.project.get(mod + ".py")
+            if other is None or any(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == node.attr
+                                    for n in other.tree.body):
+                return None
+            return w
+        if isinstance(v, ast.Name) and v.id == "self" and "." in w[1] and m.cls(node) != w[1].split(".")[0]:
+            return None
+        return w
     for node in ast.walk(m.tree):
         # procs and privileged as themselves, their commands called as
         # written: else a call goes unread.

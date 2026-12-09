@@ -20,6 +20,7 @@ import fcntl
 import os
 import re
 import signal
+import stat
 import sys
 import time
 
@@ -183,8 +184,16 @@ class CheckLock:
         if not re.fullmatch(r"[0-9]{1,6}", text):
             return None
         fd = int(text)
+        # Never stdin, stdout or stderr, nor what is no lock file at all (a
+        # pipe, a terminal): the variable is ignored, the fd left alone.
         try:
-            st, want = os.fstat(fd), os.stat(self._check_path)
+            st = os.fstat(fd)
+        except OSError:
+            return None
+        if fd <= 2 or not stat.S_ISREG(st.st_mode):
+            return None
+        try:
+            want = os.stat(self._check_path)
             if (st.st_dev, st.st_ino) == (want.st_dev, want.st_ino) and _flock(fd):
                 os.set_inheritable(fd, False)
                 return fd
@@ -193,10 +202,9 @@ class CheckLock:
         # A lock of another file (the state directory made anew) is closed
         # here, for the commands the check starts not to inherit it (the
         # timeout that execs this check holds it until the check ends): only
-        # an fd inherited as the lock is (Python opens none inheritable),
-        # never stdin, stdout or stderr.
+        # an fd inherited as the lock is (Python opens none inheritable).
         try:
-            if fd > 2 and os.get_inheritable(fd):
+            if os.get_inheritable(fd):
                 _close(fd)
         except OSError:
             pass
@@ -213,7 +221,7 @@ class CheckLock:
     def completed(self):
         """Records this run's check as done, once: it answers a --follow
         run asked for before it began."""
-        if not self._run.done:
+        if self._run is not None and not self._run.done:
             self._run = self._run._replace(done=True)
             _write_run(self.run_file, self._run)
 
