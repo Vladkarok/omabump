@@ -5,17 +5,24 @@ through guest/desk.
 
 A shot scenario (tests/e2e/shots/scenarios.json) patches one row of
 shots/base.json and may set the widget's settings; scene() puts it on the
-screen with the panel closed and the pointer away from it.
+screen with the panel closed and the pointer away from it. Both files hold
+the rows' facts only: what the panel shows of them, each row's view and the
+check's failures, is made by the checker's own code (lib/omabump) when a
+fixture is built, so a fixture shows what a check would write.
 """
 
 import json
 import os
 import re
 import subprocess
+import sys
 import time
 
 from . import vm
 from .vm import LAB, LabError, note
+
+sys.path.insert(0, os.path.join(vm.ROOT, "lib"))
+from omabump import state  # noqa: E402
 
 SHOTS_SRC = os.path.join(vm.HERE, "shots")
 DESK_OUT = "/tmp/omabump-desk"  # in the guest
@@ -49,7 +56,8 @@ def scenario(name):
 def fixture(sc):
     """The status.json the scenario sc shows: shots/base.json with the target
     row patched, moved to the front unless sc names the rows it keeps (only)
-    or asks to keep the order (keepOrder)."""
+    or asks to keep the order (keepOrder), written as the checker writes it
+    (state.Status.to_json: each row with its view, and the failures)."""
     status = _load("base.json")
     target = sc.get("target")
     apps = [a | sc.get("patch", {}) if a.get("pkg") == target else a for a in status["apps"]]
@@ -57,7 +65,10 @@ def fixture(sc):
         apps = [a for a in apps if a.get("pkg") in sc["only"]]
     elif not _jq_true(sc.get("keepOrder")):
         apps = [a for a in apps if a.get("pkg") == target] + [a for a in apps if a.get("pkg") != target]
-    return status | {"apps": apps}
+    parsed = state.Status.from_json(status | {"apps": apps})
+    if parsed is None:
+        raise LabError(f"shots scenario '{sc.get('name')}': not a status.json of schema {state.STATUS_SCHEMA}")
+    return parsed.to_json()
 
 
 def _jq_true(v):
