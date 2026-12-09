@@ -13,8 +13,10 @@ to its end and every check of it is one line, as in a bash part.
 
 import importlib.util
 import os
+import signal
 import subprocess
 import sys
+import time
 import traceback
 import unittest
 
@@ -47,6 +49,60 @@ def run(argv, *, env=None, cwd=None, timeout=60, merge=True, input=None):
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT if merge else subprocess.PIPE,
                        text=True, errors="replace")
     return Ran(r.returncode, r.stdout.rstrip("\n"), (r.stderr or "").rstrip("\n"))
+
+
+def processes(group=None, session=None):
+    """The pids of the live processes (zombies are not) in that process
+    group or session."""
+    found = []
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            with open(f"/proc/{entry}/stat", encoding="utf-8") as f:
+                # After the name: state, ppid, pgrp, session.
+                state, _, pgrp, sid = f.read().rsplit(")", 1)[1].split()[:4]
+        except (OSError, ValueError):
+            continue
+        if state != "Z" and (group is None or int(pgrp) == group) and (session is None or int(sid) == session):
+            found.append(int(entry))
+    return found
+
+
+def wait_for(ok, timeout=20):
+    """Whether ok() came true within timeout seconds."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if ok():
+            return True
+        time.sleep(0.05)
+    return ok()
+
+
+def stop_midway(argv, ready, *, env=None, cwd=None, sig=signal.SIGTERM, timeout=30):
+    """argv started in a session of its own and sent sig once ready() holds:
+    its exit status (a string when it never got that far), and the pids
+    left of its process group when it had ended. Those are killed on the
+    way out, whatever the test makes of them."""
+    proc = subprocess.Popen(argv, env=dict(os.environ, **(env or {})), cwd=cwd, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        if not wait_for(lambda: proc.poll() is not None or ready(), timeout):
+            return "never got ready", []
+        if proc.poll() is not None:
+            return f"ended before it was stopped, exit {proc.returncode}", []
+        proc.send_signal(sig)
+        try:
+            rc = proc.wait(timeout)
+        except subprocess.TimeoutExpired:
+            return f"still running {timeout} s after the signal", []
+        return rc, processes(group=proc.pid)
+    finally:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.wait()
 
 
 class Checks(unittest.TestCase):
@@ -138,15 +194,20 @@ def load(path):
     return module
 
 
+def run_suite(suite):
+    """The suite as TAP, its plan last (a test's subtests are only known as
+    it runs): 0 when every test passed, else 1. tests/py/run's too."""
+    result = Tap()
+    suite.run(result)
+    print(f"1..{result.n}", flush=True)
+    return 0 if result.wasSuccessful() else 1
+
+
 def main(paths):
     if not paths:
         print("usage: tap.py <test file>...", file=sys.stderr)
         return 2
-    suite = unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromModule(load(p)) for p in paths)
-    result = Tap()
-    suite.run(result)
-    print(f"1..{result.n}")
-    return 0 if result.wasSuccessful() else 1
+    return run_suite(unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromModule(load(p)) for p in paths))
 
 
 if __name__ == "__main__":
