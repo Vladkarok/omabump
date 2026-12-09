@@ -27,6 +27,7 @@ The guest's `~/.config/omarchy/omabump/apps.json` disables every shipped entry e
 | `harness/suite.py`, `harness/scenarios.py` | host | `run`: the assertions, TAP and `summary.json`; the scenarios, in the order they run |
 | `harness/desk.py`, `harness/shots.py`, `harness/shell_check.py` | host | the panel on the guest's desktop: `shots` and `shell-check` |
 | `weekly` | host | the weekly run and its GitHub issue; Python |
+| `test_harness.py` | host | the harness's unit tests, without the VM: every module imports, a command that runs out of time goes with all it started, the shot fixtures build (`python3 -I tests/e2e/test_harness.py`) |
 | `guest/world` | guest | bash: the fake world's verbs (`init`, `reset`, `publish`, `feed`, ...) |
 | `guest/desk` | guest | bash: the desktop's verbs (`restart`, `open`, `keys`, `point`, `shot`, ...) |
 | `guest/server.py` | guest | the fake internet, a systemd unit |

@@ -6,9 +6,11 @@ bytes it is given), never the host's stdin. A step the lab cannot go on
 without raises LabError, which ends the command with "lab: <why>".
 """
 
+import contextlib
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import time
@@ -48,17 +50,49 @@ def note(msg):
 def run(argv, timeout, *, data=None, stdout=subprocess.PIPE, stderr=None, cwd=None):
     """argv bounded as timeout(1) bounds it: (exit, stdout as text), exit 124
     when the time ran out and 127, as a shell has it, when argv[0] cannot
-    run."""
+    run.
+
+    argv runs in a process group of its own, and when the time runs out, or
+    the lab is stopped (Ctrl-C, TERM) while it runs, the whole group goes,
+    not only argv: an rsync's ssh transport, say, which would otherwise go
+    on in the guest after the lab released the VM's lock."""
     sys.stdout.flush()
     try:
-        p = subprocess.run(argv, input=data, stdin=None if data is not None else subprocess.DEVNULL,
-                           stdout=stdout, stderr=stderr, timeout=timeout, cwd=cwd)
-    except subprocess.TimeoutExpired as e:
-        return 124, _text(e.stdout)
+        p = subprocess.Popen(argv, stdin=subprocess.PIPE if data is not None else subprocess.DEVNULL,
+                             stdout=stdout, stderr=stderr, cwd=cwd, start_new_session=True)
     except OSError as e:
         note(f"{argv[0]}: {e.strerror}")
         return 127, ""
-    return p.returncode, _text(p.stdout)
+    try:
+        out, _ = p.communicate(data, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _end_group(p)
+        return 124, ""
+    except BaseException:
+        _end_group(p)
+        raise
+    return p.returncode, _text(out)
+
+
+def _end_group(p, grace=2):
+    """TERM to p's process group, and KILL to what is left of it once p has
+    exited or grace seconds passed; then p reaped. p stays a zombie until
+    then, so its group id cannot be reused by an unrelated group in between."""
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(p.pid, signal.SIGTERM)
+    deadline = time.monotonic() + grace
+    while time.monotonic() < deadline:
+        if os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None:
+            break
+        time.sleep(0.05)
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(p.pid, signal.SIGKILL)
+    # Its pipes may still be held by a process that left the group (an ssh
+    # master daemonizes): do not wait on them.
+    for f in (p.stdin, p.stdout, p.stderr):
+        if f:
+            f.close()
+    p.wait()
 
 
 def _text(b):
