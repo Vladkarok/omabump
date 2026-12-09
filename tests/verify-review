@@ -1,152 +1,283 @@
-#!/bin/bash
-# The review to run before filing a marketplace [Verify]: Codex, read-only,
-# on the whole modules of lib/omabump that run something as root at a
-# commit (HEAD by default): privileged.py and the modules that call it,
-# against the reviewer's threat model in tests/verify-review.prompt. See
-# docs/sudo-surface.md.
-#
-#   tests/verify-review [<commit>]
-#
-# The commit's tree is exported (git archive) into a repository of its own
-# under .tests/, so what is reviewed is exactly what will be filed, whatever
-# the working tree holds. Each reviewer's findings go to standard output and
-# to .tests/verify-review/<commit>.<reviewer>.md, its log beside them in
-# <commit>.<reviewer>.log (reviewer codex or neon). It takes several
-# minutes; VERIFY_REVIEW_TIMEOUT (seconds, default 1800) ends each review.
-# VERIFY_REVIEWER picks codex (the default; Neon reviews instead when
-# OpenAI's filter refuses), neon, or both (each reviews, and the run fails
-# when either does not). Codex's calls go to your ChatGPT plan.
-set -euo pipefail
+#!/usr/bin/env -S python3 -I
+"""The review to run before filing a marketplace [Verify]: Codex, read-only,
+on the whole modules of lib/omabump that run something as root at a commit
+(HEAD by default): privileged.py and the modules that call it, against the
+reviewer's threat model in tests/verify-review.prompt. See
+docs/sudo-surface.md.
 
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-die() { echo "verify-review: $*" >&2; exit 1; }
-(( $# <= 1 )) || die "usage: tests/verify-review [<commit>]"
-reviewer=${VERIFY_REVIEWER:-codex}
-case $reviewer in codex|neon|both) ;; *) die "VERIFY_REVIEWER is codex, neon or both" ;; esac
-sha=$(git -C "$root" rev-parse --verify --quiet "${1:-HEAD}^{commit}") || die "no commit '${1:-HEAD}'"
+    tests/verify-review [<commit>]
 
-out_dir=$root/.tests/verify-review
-mkdir -p "$out_dir"
-tree=$(mktemp -d -p "$out_dir" "tree.${sha:0:12}.XXXXXX")
-trap 'rm -rf "$tree"' EXIT
-git -C "$root" archive "$sha" | tar -x -C "$tree"
-# A repository of its own holding that one tree, so that git run in it
-# finds neither the checkout around it nor its working tree.
-git -C "$tree" -c init.defaultBranch=main init -q
-git -C "$tree" add -A
-git -C "$tree" -c user.name=verify-review -c user.email=verify-review@localhost -c commit.gpgsign=false \
-  commit -q --no-verify -m "Omabump at $sha" </dev/null
+The commit's tree is exported (git archive) into a repository of its own
+under .tests/, so what is reviewed is exactly what will be filed, whatever
+the working tree holds. Each reviewer's findings go to standard output and
+to .tests/verify-review/<commit>.<reviewer>.md, its log beside them in
+<commit>.<reviewer>.log (reviewer codex or neon). It takes several
+minutes; VERIFY_REVIEW_TIMEOUT (seconds, default 1800) ends each review.
+VERIFY_REVIEWER picks codex (the default; Neon reviews instead when
+OpenAI's filter refuses), neon, or both (each reviews, and the run fails
+when either does not). Codex's calls go to your ChatGPT plan.
+"""
 
-# A commit from before the Python installer (0.4.0 and older) reaches root
-# from bash, in bin/. It gets the review this checkout had then: the
-# commit bash_era's tests/verify-review, its prompt and its reader of bash,
-# run from a repository of their own under .tests/ that borrows this one's
-# objects, its findings and logs moved beside the others.
-bash_era=d57ca0d
-if [[ ! -e $tree/lib/omabump/privileged.py ]]; then
-  old=$(mktemp -d -p "$out_dir" "bash-era.XXXXXX")
-  trap 'rm -rf "$tree" "$old"' EXIT
-  mkdir -p "$old/tests"
-  for f in tests/verify-review tests/verify-review.prompt tests/sudo-surface.py; do
-    git -C "$root" show "$bash_era:$f" >"$old/$f" 2>/dev/null \
-      || die "${sha:0:12} has no lib/omabump/privileged.py, and the review of its time ($bash_era:$f) is not in this repository"
-  done
-  chmod +x "$old/tests/verify-review"
-  git -C "$old" init -q
-  printf '%s/objects\n' "$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)" \
-    >"$old/.git/objects/info/alternates"
-  echo "verify-review: ${sha:0:12} has no lib/omabump/privileged.py: reviewing its bin/ as $bash_era did" >&2
-  rc=0
-  VERIFY_REVIEWER=$reviewer "$old/tests/verify-review" "$sha" || rc=$?
-  for f in "$old/.tests/verify-review/${sha:0:12}".*; do
-    if [[ -e $f ]]; then mv -f -- "$f" "$out_dir/"; fi
-  done
-  echo "verify-review: its findings and logs are in $out_dir/${sha:0:12}.*" >&2
-  exit "$rc"
-fi
+import glob
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
 
-# The modules with privileged calls, found by this checkout's reader. A
-# module that reaches root outside privileged.py (an OUTSIDE line, which
-# tests/sudo-surface.sh fails on) is reviewed too, and named on its own.
-found=$(cd "$tree" && shopt -s nullglob && python3 -I "$root/tests/sudo-surface.py" pycalls lib/omabump/*.py) \
-  || die "tests/sudo-surface.py could not read lib/omabump at ${sha:0:12}"
-mapfile -t files < <(cut -f1 <<<"$found" | sed '/^$/d' | sort -u)
-(( ${#files[@]} )) || die "no privileged calls found in lib/omabump at ${sha:0:12}"
-mapfile -t outside < <(grep $'\tOUTSIDE: ' <<<"$found" | cut -f1,3 | sed 's/\tOUTSIDE: /: /')
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUT_DIR = os.path.join(ROOT, ".tests", "verify-review")
+# The commit whose review a bash-era commit gets: its script, prompt and
+# reader of bash.
+BASH_ERA = "d57ca0d"
 
-prompt=$(<"$root/tests/verify-review.prompt")
-prompt=${prompt//@COMMIT@/$sha}
-prompt=${prompt//@FILES@/$(printf -- '- %s\n' "${files[@]}")}
-if (( ${#outside[@]} )); then
-  echo "verify-review: ${sha:0:12} reaches root outside lib/omabump/privileged.py:" >&2
-  printf '  %s\n' "${outside[@]}" >&2
-  prompt+="
 
-Not every root command at this commit is privileged.py's: these reach root
-outside it, and need the closest reading of all:
-$(printf -- '- %s\n' "${outside[@]}")"
-fi
+class Die(Exception):
+    pass
 
-limit=${VERIFY_REVIEW_TIMEOUT:-1800}
-# Each reviewer's findings and log: one never overwrites the other's, and
-# a reviewer's own go only when it reviews again.
-codex_out=$out_dir/${sha:0:12}.codex.md codex_log=$out_dir/${sha:0:12}.codex.log
-neon_out=$out_dir/${sha:0:12}.neon.md neon_log=$out_dir/${sha:0:12}.neon.log
 
-# Codex (Sol), read-only, in the exported tree. Fails with 2 when OpenAI's
-# filter refused the review, which is no finding either way.
-review_codex() {
-  rm -f "$codex_out" "$codex_log"
-  echo "verify-review: ${sha:0:12} with Codex, ${files[*]}; log in $codex_log" >&2
-  timeout -k 30 "$limit" \
-    codex exec -s read-only -m gpt-6.2-sol -C "$tree" --skip-git-repo-check --ephemeral --color never \
-    -o "$codex_out" "$prompt" </dev/null >"$codex_log" 2>&1 && return 0
-  grep -q 'flagged for possible cybersecurity risk' "$codex_log" && return 2
-  return 1
-}
-# Gemini 4 Neon through Antigravity's agy, in plan mode, which reads files
-# but runs no commands; it is told where the tree is.
-review_neon() {
-  command -v agy >/dev/null || { echo "verify-review: agy is not installed" >&2; return 1; }
-  rm -f "$neon_out" "$neon_log"
-  echo "verify-review: ${sha:0:12} with Neon, ${files[*]}; log in $neon_log" >&2
-  (cd "$tree" && timeout -k 30 "$limit" \
-    agy --model gemini-4-neon-xhigh --mode plan --add-dir "$tree" --print-timeout "${limit}s" \
-    -p "The tree is at $tree. You cannot run commands: read the files.
+class Stopped(BaseException):
+    """TERM or HUP, raised so that the finally blocks clean up as bash's
+    EXIT trap did (tests/signals.py's, kept here so the script runs alone,
+    as its tests and the bash-era review copy it)."""
 
-$prompt" </dev/null >"$neon_out" 2>"$neon_log")
-}
-# Prints the findings $1 under a heading naming reviewer $2; fails when
-# there are none.
-show() {
-  [[ -s $1 ]] || { echo "verify-review: $2 wrote no findings; see its log" >&2; return 1; }
-  printf '# %s\n\n' "$2"
-  cat "$1"
-  echo
-}
+    def __init__(self, signum):
+        super().__init__(signum)
+        self.signum = signum
 
-failed=0 instead=0
-if [[ $reviewer != neon ]]; then
-  rc=0
-  review_codex || rc=$?
-  if (( rc == 0 )); then
-    show "$codex_out" Codex || failed=1
-  elif (( rc == 2 )); then
-    echo "verify-review: OpenAI's filter refused Codex's review; see $codex_log" >&2
-    if [[ $reviewer == codex ]]; then instead=1; else failed=1; fi
-  else
-    echo "verify-review: codex failed; see $codex_log" >&2
-    failed=1
-  fi
-fi
-# Neon reviews when asked for, and instead of a Codex the filter refused.
-if [[ $reviewer != codex ]] || (( instead )); then
-  (( ! instead )) || echo "verify-review: asking Neon instead" >&2
-  if review_neon; then
-    show "$neon_out" Neon || failed=1
-  else
-    if [[ -e $neon_log ]]; then echo "verify-review: Neon failed; see $neon_log" >&2; else echo "verify-review: Neon did not review" >&2; fi
-    failed=1
-  fi
-fi
-(( ! failed )) || die "not every review of ${sha:0:12} finished: what is printed above, if anything, is all there is"
+
+def stop_on_signals():
+    def on_signal(signum, frame):
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sig, signal.SIG_IGN)
+        raise Stopped(signum)
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, on_signal)
+
+
+def git(*args, cwd=ROOT, quiet=True):
+    """git in cwd with nothing on stdin, its stderr dropped when quiet: its
+    exit status and stdout."""
+    r = subprocess.run(["git", "-C", cwd, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                       stderr=subprocess.DEVNULL if quiet else None, text=True)
+    return r.returncode, r.stdout
+
+
+def reviewing(argv, **kw):
+    """argv run to its end, with nothing on stdin: its exit status. When the
+    run is stopped half way, argv gets TERM too (timeout hands it to the
+    reviewer) and is waited for, so that no review outlives the run."""
+    proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, **kw)
+    try:
+        return proc.wait()
+    except BaseException:
+        proc.terminate()
+        try:
+            proc.wait(40)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        raise
+
+
+def export(sha, tree):
+    """The commit's tree, as a repository of its own holding that one tree,
+    so that git run in it finds neither the checkout around it nor its
+    working tree."""
+    archive = subprocess.Popen(["git", "-C", ROOT, "archive", sha], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+    untar = subprocess.run(["tar", "-x", "-C", tree], stdin=archive.stdout)
+    archive.stdout.close()
+    if archive.wait() != 0 or untar.returncode != 0:
+        raise Die(f"could not export {sha[:12]}")
+    for args in (("-c", "init.defaultBranch=main", "init", "-q"), ("add", "-A"),
+                 ("-c", "user.name=verify-review", "-c", "user.email=verify-review@localhost", "-c",
+                  "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", f"Omabump at {sha}")):
+        if git(*args, cwd=tree, quiet=False)[0] != 0:
+            raise Die(f"could not make a repository of {sha[:12]}'s tree")
+
+
+def review_bash_era(sha, reviewer):
+    """A commit from before the Python installer (0.4.0 and older) reaches
+    root from bash, in bin/. It gets the review this checkout had then: the
+    commit BASH_ERA's tests/verify-review, its prompt and its reader of bash,
+    run from a repository of their own under .tests/ that borrows this one's
+    objects, its findings and logs moved beside the others."""
+    old = tempfile.mkdtemp(prefix="bash-era.", dir=OUT_DIR)
+    try:
+        os.makedirs(os.path.join(old, "tests"))
+        for f in ("tests/verify-review", "tests/verify-review.prompt", "tests/sudo-surface.py"):
+            rc, text = git("show", f"{BASH_ERA}:{f}")
+            if rc != 0:
+                raise Die(f"{sha[:12]} has no lib/omabump/privileged.py, and the review of its time ({BASH_ERA}:{f}) "
+                          "is not in this repository")
+            with open(os.path.join(old, f), "w") as out:
+                out.write(text)
+        os.chmod(os.path.join(old, "tests", "verify-review"), 0o755)
+        git("init", "-q", cwd=old, quiet=False)
+        common = git("rev-parse", "--path-format=absolute", "--git-common-dir")[1].strip()
+        with open(os.path.join(old, ".git", "objects", "info", "alternates"), "w") as f:
+            f.write(f"{common}/objects\n")
+        say(f"{sha[:12]} has no lib/omabump/privileged.py: reviewing its bin/ as {BASH_ERA} did")
+        sys.stdout.flush()
+        rc = reviewing([os.path.join(old, "tests", "verify-review"), sha], env=dict(os.environ, VERIFY_REVIEWER=reviewer))
+        for f in glob.glob(os.path.join(old, ".tests", "verify-review", f"{sha[:12]}.*")):
+            shutil.move(f, os.path.join(OUT_DIR, os.path.basename(f)))
+        say(f"its findings and logs are in {OUT_DIR}/{sha[:12]}.*")
+        return rc
+    finally:
+        shutil.rmtree(old, ignore_errors=True)
+
+
+def privileged_modules(sha, tree):
+    """The modules with privileged calls, found by this checkout's reader,
+    and the calls that reach root outside privileged.py (an OUTSIDE line,
+    which the sudo-surface part fails on) as "file: command"."""
+    modules = sorted(glob.glob("lib/omabump/*.py", root_dir=tree))
+    r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tests", "sudo-surface.py"), "pycalls", *modules],
+                       cwd=tree, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise Die(f"tests/sudo-surface.py could not read lib/omabump at {sha[:12]}")
+    rows = [line.split("\t") for line in r.stdout.split("\n") if line]
+    files = sorted({row[0] for row in rows if row[0]})
+    if not files:
+        raise Die(f"no privileged calls found in lib/omabump at {sha[:12]}")
+    outside = [f"{row[0]}: {row[2].removeprefix('OUTSIDE: ')}" for row in rows
+               if len(row) > 2 and row[2].startswith("OUTSIDE: ")]
+    return files, outside
+
+
+def say(text):
+    print(f"verify-review: {text}", file=sys.stderr, flush=True)
+
+
+class Review:
+    def __init__(self, sha, tree, files, prompt):
+        self.sha, self.tree, self.files, self.prompt = sha, tree, files, prompt
+        self.limit = os.environ.get("VERIFY_REVIEW_TIMEOUT") or "1800"
+
+    def paths(self, reviewer):
+        """A reviewer's findings and log: one never overwrites the other's,
+        and a reviewer's own go only when it reviews again."""
+        base = os.path.join(OUT_DIR, f"{self.sha[:12]}.{reviewer}")
+        return f"{base}.md", f"{base}.log"
+
+    def start(self, name, reviewer):
+        out, log = self.paths(reviewer)
+        for f in (out, log):
+            if os.path.exists(f):
+                os.remove(f)
+        say(f"{self.sha[:12]} with {name}, {' '.join(self.files)}; log in {log}")
+        return out, log
+
+    def codex(self):
+        """Codex (Sol), read-only, in the exported tree: 0 when it reviewed,
+        2 when OpenAI's filter refused the review, which is no finding
+        either way, 1 when it failed."""
+        out, log = self.start("Codex", "codex")
+        with open(log, "w") as f:
+            rc = reviewing(["timeout", "-k", "30", self.limit, "codex", "exec", "-s", "read-only", "-m", "gpt-6.2-sol",
+                            "-C", self.tree, "--skip-git-repo-check", "--ephemeral", "--color", "never", "-o", out,
+                            self.prompt], stdout=f, stderr=subprocess.STDOUT)
+        if rc == 0:
+            return 0
+        with open(log, errors="replace") as f:
+            return 2 if "flagged for possible cybersecurity risk" in f.read() else 1
+
+    def neon(self):
+        """Gemini 4 Neon through Antigravity's agy, in plan mode, which
+        reads files but runs no commands; it is told where the tree is.
+        Whether it reviewed."""
+        if not shutil.which("agy"):
+            say("agy is not installed")
+            return False
+        out, log = self.start("Neon", "neon")
+        with open(out, "w") as o, open(log, "w") as e:
+            return reviewing(["timeout", "-k", "30", self.limit, "agy", "--model", "gemini-4-neon-xhigh", "--mode", "plan",
+                              "--add-dir", self.tree, "--print-timeout", f"{self.limit}s", "-p",
+                              f"The tree is at {self.tree}. You cannot run commands: read the files.\n\n{self.prompt}"],
+                             cwd=self.tree, stdout=o, stderr=e) == 0
+
+    def show(self, name, reviewer):
+        """Prints the findings under a heading naming the reviewer; whether
+        there were any."""
+        out = self.paths(reviewer)[0]
+        if not os.path.isfile(out) or os.path.getsize(out) == 0:
+            say(f"{name} wrote no findings; see its log")
+            return False
+        with open(out, errors="replace") as f:
+            print(f"# {name}\n\n{f.read()}", flush=True)
+        return True
+
+    def run(self, reviewer):
+        """The reviews VERIFY_REVIEWER asks for; whether all finished."""
+        ok, instead = True, False
+        if reviewer != "neon":
+            rc = self.codex()
+            if rc == 0:
+                ok &= self.show("Codex", "codex")
+            elif rc == 2:
+                say(f"OpenAI's filter refused Codex's review; see {self.paths('codex')[1]}")
+                if reviewer == "codex":
+                    instead = True
+                else:
+                    ok = False
+            else:
+                say(f"codex failed; see {self.paths('codex')[1]}")
+                ok = False
+        # Neon reviews when asked for, and instead of a Codex the filter
+        # refused.
+        if reviewer != "codex" or instead:
+            if instead:
+                say("asking Neon instead")
+            if self.neon():
+                ok &= self.show("Neon", "neon")
+            else:
+                log = self.paths("neon")[1]
+                say(f"Neon failed; see {log}" if os.path.exists(log) else "Neon did not review")
+                ok = False
+        return ok
+
+
+def main(args):
+    if len(args) > 1:
+        raise Die("usage: tests/verify-review [<commit>]")
+    reviewer = os.environ.get("VERIFY_REVIEWER") or "codex"
+    if reviewer not in ("codex", "neon", "both"):
+        raise Die("VERIFY_REVIEWER is codex, neon or both")
+    rev = args[0] if args else "HEAD"
+    rc, sha = git("rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}")
+    if rc != 0:
+        raise Die(f"no commit '{rev}'")
+    sha = sha.strip()
+    os.makedirs(OUT_DIR, exist_ok=True)
+    tree = tempfile.mkdtemp(prefix=f"tree.{sha[:12]}.", dir=OUT_DIR)
+    try:
+        export(sha, tree)
+        if not os.path.exists(os.path.join(tree, "lib", "omabump", "privileged.py")):
+            return review_bash_era(sha, reviewer)
+        files, outside = privileged_modules(sha, tree)
+        with open(os.path.join(ROOT, "tests", "verify-review.prompt")) as f:
+            prompt = f.read().rstrip("\n")
+        prompt = prompt.replace("@COMMIT@", sha).replace("@FILES@", "\n".join(f"- {f}" for f in files))
+        if outside:
+            say(f"{sha[:12]} reaches root outside lib/omabump/privileged.py:")
+            print("\n".join(f"  {o}" for o in outside), file=sys.stderr, flush=True)
+            prompt += ("\n\nNot every root command at this commit is privileged.py's: these reach root\n"
+                       "outside it, and need the closest reading of all:\n" + "\n".join(f"- {o}" for o in outside))
+        if not Review(sha, tree, files, prompt).run(reviewer):
+            raise Die(f"not every review of {sha[:12]} finished: what is printed above, if anything, is all there is")
+        return 0
+    finally:
+        shutil.rmtree(tree, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    # TERM or HUP: the exported tree goes, as with bash's EXIT trap.
+    stop_on_signals()
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Die as e:
+        say(str(e))
+        sys.exit(1)
+    except Stopped as e:
+        sys.exit(128 + e.signum)

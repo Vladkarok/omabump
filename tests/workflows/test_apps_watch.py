@@ -1,0 +1,88 @@
+"""The apps-watch part of tests/run: .github/scripts/apps-watch against a
+source file and an apps.json of its own, so nothing reaches the network."""
+
+import json
+import os
+
+from tap import ROOT, Checks, run, scratch
+
+SCRIPT = os.path.join(ROOT, ".github", "scripts", "apps-watch")
+
+
+class AppsWatch(Checks):
+    def setUp(self):
+        self.dir = os.path.join(scratch(), "apps-watch")
+        os.makedirs(self.dir, exist_ok=True)
+        self.apps = os.path.join(self.dir, "apps.json")
+        self.source = os.path.join(self.dir, "source")
+
+    def write(self, path, text):
+        with open(path, "w") as f:
+            f.write(text)
+
+    def write_apps(self, apps):
+        self.write(self.apps, json.dumps(apps))
+
+    def watch(self):
+        return run([SCRIPT], env={"APPS_WATCH_SOURCE": self.source, "APPS_WATCH_APPS": self.apps}, cwd=self.dir)
+
+    def test_watch(self):
+        apps = [{"pkg": "claude-code", "source": "repo", "section": "cli"},
+                {"pkg": "cursor-cli", "source": "vendor-pkg", "section": "cli"},
+                {"pkg": "mise:old", "source": "mise", "section": "cli", "tool": "old"},
+                {"pkg": "claude-desktop", "source": "repo"}]
+        self.write_apps(apps)
+        listed = '#!/bin/bash\ncase "$agent" in\n  claude) package=claude-code ;;\n  cursor-agent) package=cursor-cli ;;\nesac\n'
+        self.write(self.source, listed)
+        r = self.watch()
+        self.same("apps-watch: every package present is no news", (0, ""), (r.rc, r.out))
+
+        self.write(self.source, listed + "  codex) package=openai-codex ;;\n")
+        r = self.watch()
+        self.same("apps-watch: a package missing from apps.json is news", 3, r.rc)
+        self.check("apps-watch: the report names it", "`openai-codex`" in r.out, r.out)
+
+        apps.append({"pkg": "gone-cli", "source": "repo", "section": "cli"})
+        self.write_apps(apps)
+        r = self.watch()
+        self.same("apps-watch: beside a missing package, a CLI entry Omarchy does not name is listed", 3, r.rc)
+        self.check("apps-watch: by its pkg", "`gone-cli`" in r.out, r.out)
+        self.refuse("apps-watch: a mise CLI entry is not listed", "mise:old" in r.out, r.out)
+        apps.append({"pkg": "openai-codex", "source": "repo", "section": "cli"})
+        self.write_apps(apps)
+        r = self.watch()
+        self.same("apps-watch: alone, such an entry is no news (Pi is in no list of Omarchy's)", (0, ""), (r.rc, r.out))
+
+        self.write(self.source, "#!/bin/bash\ninstall_agents() { :; }\n")
+        r = self.watch()
+        self.same("apps-watch: a source with no map lines is news", 3, r.rc)
+        self.check("apps-watch: it says the list moved or changed shape", "moved or changed shape" in r.out, r.out)
+
+        ran = os.path.join(self.dir, "ran")
+        self.write(self.source, f"  x) package=$(touch {ran}) ;;\n  y) package=bad;touch ;;\n  Z) package=upper ;;\n")
+        r = self.watch()
+        self.same("apps-watch: lines of another shape are not accepted", 3, r.rc)
+        self.check("apps-watch: and count as no list", "moved or changed shape" in r.out, r.out)
+        self.refuse("apps-watch: and nothing in them ran", os.path.exists(ran))
+        self.refuse("apps-watch: and none is named as a package", any(w in r.out for w in ("upper", "bad", "touch")), r.out)
+
+        self.write(self.source, f"  claude) package=claude-code ;;\n  x) package=$(touch {ran}) ;;\n")
+        r = self.watch()
+        self.same("apps-watch: a hostile line beside a good one is left out, the rest read, and nothing is missing",
+                  (0, ""), (r.rc, r.out))
+        self.refuse("apps-watch: and still did not run", os.path.exists(ran))
+
+        # An apps.json it cannot read, or not a list of entries: an error,
+        # never a report of every package missing.
+        self.write(self.source, "  claude) package=claude-code ;;\n")
+        self.write(self.apps, '[{"pkg": "claude-code"')
+        r = self.watch()
+        self.same("apps-watch: a malformed apps.json is an error, said so",
+                  (1, f"apps-watch: {self.apps} is not a JSON array of objects"), (r.rc, r.out))
+        self.write(self.apps, '{"pkg": "claude-code"}')
+        self.same("apps-watch: an apps.json that is no list is an error", 1, self.watch().rc)
+        self.write(self.apps, '["claude-code"]')
+        self.same("apps-watch: a list of other than entries is an error", 1, self.watch().rc)
+        self.write_apps(apps)
+        r = self.watch()
+        self.same("apps-watch: the good file again: no news", (0, ""), (r.rc, r.out))

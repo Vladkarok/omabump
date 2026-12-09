@@ -40,6 +40,10 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.dirname(HERE))
+
+from signals import Stopped, stop_on_signals  # noqa: E402
+
 CASES = os.path.join(HERE, "cases")
 STUBS = os.path.join(HERE, "stubs")
 PLUGIN_ID = "io.github.vladkarok.omabump"
@@ -106,6 +110,25 @@ def find_cases(filters):
                 out.append(Case(cid, dirpath))
     out.sort(key=lambda c: c.id)
     return out
+
+
+def kill_session(sid):
+    """SIGKILL to every process of the session a run started: the run, and
+    the process groups its commands made in it."""
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            with open(f"/proc/{entry}/stat", encoding="utf-8") as f:
+                fields = f.read().rsplit(")", 1)[1].split()
+        except (OSError, IndexError):
+            continue
+        # After the name: state, ppid, pgrp, session.
+        if len(fields) > 3 and fields[3] == str(sid):
+            try:
+                os.kill(int(entry), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
 
 
 class World:
@@ -728,6 +751,11 @@ class World:
             else:
                 out, err = proc.communicate()
             timed_out = True
+        except BaseException:
+            # The runner is stopped (TERM, HUP, Ctrl-C): nothing of the run
+            # may outlive it, a group a command of it made included.
+            kill_session(proc.pid)
+            raise
         finally:
             self.release_locks()
             if tty_thread is not None:
@@ -910,6 +938,38 @@ def judge(world, rc, out, err, timed_out):
     return problems, out, err, calls
 
 
+def run_case(n, case, scratch, args):
+    """One case, built in scratch, run and judged, as its TAP line: 1 when
+    it failed."""
+    world = World(case, scratch)
+    try:
+        world.build()
+        rc, out, err, timed_out = world.run()
+        problems, out, err, calls = judge(world, rc, out, err, timed_out)
+        if args.keep:
+            for name, text in (("out", out), ("err", err), ("rc", f"{rc}\n")):
+                with open(os.path.join(scratch, name), "w", encoding="utf-8") as f:
+                    f.write(text)
+    except Exception as e:  # a malformed case fails alone; the others still run
+        problems, out, err, calls = [f"setup: {type(e).__name__}: {e}"], "", "", []
+    about = case.spec.get("about", "")
+    if problems:
+        print(f"not ok {n} - {case.id}{' - ' + about if about else ''}")
+        for p in problems:
+            for line in p.split("\n"):
+                print(f"#   {line}")
+        if args.verbose:
+            for name, text in (("stdout", out), ("stderr", err), ("calls", "\n".join(calls))):
+                print(f"#   --- {name}:")
+                for line in text.rstrip("\n").split("\n")[-60:]:
+                    print(f"#   {line}")
+    else:
+        print(f"ok {n} - {case.id}{' - ' + about if about else ''}")
+    if args.keep:
+        print(f"#   kept {scratch}")
+    return 1 if problems else 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--keep", action="store_true", help="keep each case's scratch directory, and say where")
@@ -926,44 +986,27 @@ def main():
         print("tests/contract/run: no case matches", file=sys.stderr)
         return 2
     base = os.path.join(REPO, ".tests")
-    os.makedirs(base, exist_ok=True)
     print(f"1..{len(cases)}")
     failed = 0
-    for n, case in enumerate(cases, 1):
-        scratch = tempfile.mkdtemp(prefix="contract.", dir=base)
-        world = World(case, scratch)
-        try:
-            world.build()
-            rc, out, err, timed_out = world.run()
-            problems, out, err, calls = judge(world, rc, out, err, timed_out)
-            if args.keep:
-                for name, text in (("out", out), ("err", err), ("rc", f"{rc}\n")):
-                    with open(os.path.join(scratch, name), "w", encoding="utf-8") as f:
-                        f.write(text)
-        except Exception as e:  # a malformed case fails alone; the others still run
-            problems, out, err, calls = [f"setup: {type(e).__name__}: {e}"], "", "", []
-        about = case.spec.get("about", "")
-        if problems:
-            failed += 1
-            print(f"not ok {n} - {case.id}{' - ' + about if about else ''}")
-            for p in problems:
-                for line in p.split("\n"):
-                    print(f"#   {line}")
-            if args.verbose:
-                for name, text in (("stdout", out), ("stderr", err), ("calls", "\n".join(calls))):
-                    print(f"#   --- {name}:")
-                    for line in text.rstrip("\n").split("\n")[-60:]:
-                        print(f"#   {line}")
-        else:
-            print(f"ok {n} - {case.id}{' - ' + about if about else ''}")
-        if args.keep:
-            print(f"#   kept {scratch}")
-        else:
-            shutil.rmtree(scratch, ignore_errors=True)
+    # TERM or HUP: the run in progress and its scratch go, as on Ctrl-C.
+    stop_on_signals()
     try:
-        os.rmdir(base)
-    except OSError:
-        pass
+        for n, case in enumerate(cases, 1):
+            os.makedirs(base, exist_ok=True)
+            scratch = tempfile.mkdtemp(prefix="contract.", dir=base)
+            try:
+                failed += run_case(n, case, scratch, args)
+            finally:
+                if not args.keep:
+                    shutil.rmtree(scratch, ignore_errors=True)
+    except Stopped as e:
+        print("tests/contract/run: stopped", file=sys.stderr)
+        return e.status
+    finally:
+        try:
+            os.rmdir(base)
+        except OSError:
+            pass
     if failed:
         print(f"# {failed} of {len(cases)} cases failed")
         return 1
