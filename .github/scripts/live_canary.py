@@ -368,7 +368,14 @@ def bump(args):
         raise Usage("live-canary: bump takes a date as pins.json holds it")
     with open(path, encoding="utf-8") as f:
         pins = json.load(f)
-    pins.setdefault("omarchyPkgs", {}).update(commit=commit, date=date)
+    # As jq's .omarchyPkgs.commit = ...: null becomes an object, anything
+    # else that is no object cannot be edited.
+    pins = {} if pins is None else pins
+    pkgs = pins.get("omarchyPkgs") if isinstance(pins, dict) else None
+    if not isinstance(pins, dict) or not isinstance(pkgs, (dict, type(None))):
+        print(f"live-canary: {path} has no omarchyPkgs object to edit", file=sys.stderr)
+        return 1
+    pins["omarchyPkgs"] = {**(pkgs or {}), "commit": commit, "date": date}
     with open(path, "w", encoding="utf-8") as f:
         f.write(json.dumps(pins, indent=2, ensure_ascii=False) + "\n")
     return 0

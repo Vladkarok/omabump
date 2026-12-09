@@ -429,3 +429,11 @@ class LiveCanary(Checks):
         self.same("bump: a commit that is not 40-hex is refused", 2, self.lc("bump", pins, "HEAD", "2026-12-03T17:59:15Z").rc)
         self.same("bump: and a date not as pins.json holds it", 2, self.lc("bump", pins, C40, '2026-12-03"').rc)
         self.check("bump: a refused bump leaves the file alone", f'"commit": "{C40}"' in self.read("pins.json"))
+        self.write(pins, '{"omarchyPkgs": null}\n')
+        self.same("bump: a null omarchyPkgs becomes an object, as jq makes it",
+                  (0, f'{{\n  "omarchyPkgs": {{\n    "commit": "{C40}",\n    "date": "2026-12-03T17:59:15Z"\n  }}\n}}'),
+                  (self.lc("bump", pins, C40, "2026-12-03T17:59:15Z").rc, self.read("pins.json")))
+        self.write(pins, '{"omarchyPkgs": "x"}\n')
+        r = self.lc("bump", pins, C40, "2026-12-03T17:59:15Z")
+        self.same("bump: an omarchyPkgs that is no object is an error, the file left alone",
+                  (1, '{"omarchyPkgs": "x"}'), (r.rc, self.read("pins.json")))
