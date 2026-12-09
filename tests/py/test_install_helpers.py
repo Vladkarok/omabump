@@ -571,6 +571,22 @@ class CloneGitConfig(Scratch):
         self.assertEqual(read(recipe), "pkgname=x\n")
         self.assertNotIn("S ", tgit("-C", self.pkgs_dir, "ls-files", "-v"))
 
+    def test_checkout_removes_an_untracked_nested_git_repo(self):
+        recipe = os.path.join(self.pkgs_dir, "pkgbuilds", "x", "PKGBUILD")
+        os.makedirs(os.path.dirname(recipe))
+        write(recipe, "pkgname=x\n")
+        tgit("-C", self.pkgs_dir, "add", "-A")
+        tgit("-C", self.pkgs_dir, "commit", "-q", "-m", "one")
+        commit = tgit("-C", self.pkgs_dir, "rev-parse", "HEAD")
+        nested = os.path.join(self.pkgs_dir, "pkgbuilds", "x", "planted")
+        tgit("init", "-q", nested)
+        write(os.path.join(nested, "evil"), "1\n")
+        run = types.SimpleNamespace(clone=self.clone, pkg="x", io=None)
+        with route_build._checkout(run, commit):
+            self.assertFalse(os.path.exists(nested))
+            tgit("init", "-q", nested)
+        self.assertFalse(os.path.exists(nested))
+
     def test_no_index_is_removed_through_a_git_link(self):
         other = self.path("other")
         tgit("init", "-q", other)
@@ -1032,6 +1048,43 @@ class PackageSignature(Scratch):
                             f"{self.path('sig.sig')} {self.path('sig.pkg')}") if ran else ""
                 self.assertEqual((got, args, asked and "paths_gpg" in opts), (want, gpg_args, False))
 
+    def test_multi_signature_with_a_second_disabled_key_is_refused(self):
+        status = "\n".join([
+            "[GNUPG:] NEWSIG",
+            "[GNUPG:] GOODSIG 1111111111111111 Good <a@x>",
+            "[GNUPG:] VALIDSIG AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA 2026-01-01 1 0 4 0 1 8 00 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "[GNUPG:] TRUST_FULLY 0 pgp",
+            "[GNUPG:] NEWSIG",
+            "[GNUPG:] GOODSIG 2222222222222222 Disabled <d@x>",
+            "[GNUPG:] VALIDSIG BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB 2026-01-01 1 0 4 0 1 8 00 BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+            "[GNUPG:] TRUST_FULLY 0 pgp",
+        ])
+        self.assertEqual(signature._validsig_fprs(status, "A" * 40), ["A" * 40, "B" * 40])
+        bindir = self.path("bin-multi")
+        os.makedirs(bindir, exist_ok=True)
+        pkg, sig = self.path("m.pkg"), self.path("m.sig")
+        write(pkg, "pkg")
+        write(sig, "sig")
+        q = staging.shell_quote
+        gpg_script = (
+            "#!/bin/sh\n"
+            'case "$*" in\n'
+            '  *--list-keys*BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB*)\n'
+            '    printf "pub:u:4096:1:2222222222222222:1:::-:::scD:\\n"; exit 0 ;;\n'
+            '  *--list-keys*)\n'
+            '    printf "pub:u:4096:1:1111111111111111:1:::-:::scSC:\\n"; exit 0 ;;\n'
+            'esac\n'
+            f'printf "%s\\n" {q(status)}\n'
+        )
+        write(os.path.join(bindir, "gpg"), gpg_script, 0o755)
+        e = envmod.Env(plugin_dir=self.dir)
+        e.tool_dir = bindir
+        e.pacman_gpg_dir, e.paths_gpg_given = "/k/", True
+        with quiet_stderr():
+            v = signature.package_signature(sig, pkg, e)
+        self.assertFalse(v.ok)
+        self.assertIn("BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB is disabled", v.error)
+
 
 
 @unittest.skipUnless(shutil.which("gpg") and shutil.which("gpgconf"), "gpg is not installed")
@@ -1354,6 +1407,11 @@ class OwnDir(Scratch):
         self.assertEqual(staging.own_dir(self.path("rel"), os.geteuid()), (None, cache))
         self.assertEqual(staging.own_dir(os.path.join(self.path("cache-link"), "..", "omabump"), os.geteuid()),
                          (None, cache))
+        # Ending in .. or a link to . resolves to the final directory.
+        os.mkdir(os.path.join(cache, "sub"))
+        self.assertEqual(staging.own_dir(os.path.join(cache, "sub", ".."), os.geteuid()), (None, cache))
+        os.symlink(".", os.path.join(cache, "dot"))
+        self.assertEqual(staging.own_dir(os.path.join(cache, "dot"), os.geteuid()), (None, cache))
         os.symlink("loop", self.path("loop"))
         self.assertRegex(self.check(self.path("loop")), "^(cannot be checked|is under .*too many links deep)")
         # Not a directory.
@@ -1474,6 +1532,14 @@ class CacheOk(Scratch):
             with self.assertRaises(output.Stop):
                 self.cache_ok()
         self.assertEqual(self.said, self.refusal("cannot be made 0700 (Operation not permitted)"))
+
+    def test_a_chmod_silently_ignored_by_the_filesystem_refuses(self):
+        os.makedirs(self.cache)
+        os.chmod(self.cache, 0o755)
+        with mock.patch("os.chmod", lambda path, mode: None):
+            with self.assertRaises(output.Stop):
+                self.cache_ok()
+        self.assertEqual(self.said, self.refusal("is still mode 755 after chmod 0700 (filesystem may ignore permissions)"))
 
     def test_under_a_directory_others_can_write_refuses(self):
         os.makedirs(self.cache)

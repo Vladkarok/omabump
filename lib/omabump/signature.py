@@ -143,11 +143,25 @@ def package_signature(sig, file, env):
         os.write(2, term_safe_bytes(r.err))
         return Verdict(False, error=error)
     _, fpr, uid = verdict
-    why = _key_disabled(env, home, fpr)
-    if why:
-        return Verdict(False, error=why)
+    for key_fpr in _validsig_fprs(r.text, fpr):
+        why = _key_disabled(env, home, key_fpr)
+        if why:
+            return Verdict(False, error=why)
     signer = term_safe((f"{uid}, " if uid else "") + f"key {fpr}").replace("\t", " ").replace("\n", " ")
     return Verdict(True, signer=signer)
+
+
+def _validsig_fprs(text, first):
+    """Every distinct signing key fingerprint named on [GNUPG:] VALIDSIG
+    lines, starting with first."""
+    out = [first] if first else []
+    for line in text.split("\n"):
+        f = line.split()
+        if len(f) > 2 and f[0] == "[GNUPG:]" and f[1] == "VALIDSIG":
+            fpr = f[11] if len(f) > 11 and f[11] else f[2]
+            if fpr and fpr not in out:
+                out.append(fpr)
+    return out
 
 
 def _key_disabled(env, home, fpr):

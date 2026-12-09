@@ -403,7 +403,7 @@ def _checkout(run, commit):
     if not _drop_index(clone):
         run.io.die(f"could not check out omarchy-pkgs {commit[:12]}")
     shown(clone.git("checkout", "-q", "-f", "--detach", commit))
-    shown(clone.git("clean", "-qfdx", "--", "."))
+    shown(clone.git("clean", "-qffdx", "--", "."))
     try:
         yield
     except BaseException:
@@ -412,7 +412,7 @@ def _checkout(run, commit):
     finally:
         _drop_index(clone)
         if clone.git("checkout", "-q", "-f", "--detach", commit).rc == 0:
-            clone.git("clean", "-qfdx", "--", f"pkgbuilds/{run.pkg}")
+            clone.git("clean", "-qffdx", "--", f"pkgbuilds/{run.pkg}")
 
 
 @contextlib.contextmanager

@@ -37,7 +37,7 @@ The widget lands in the bar's right section. Move it with `omarchy bar move io.g
 
 Nothing changes until you press a button on a row. Update, Build now and Switch each open a floating terminal and run `bin/omabump-install` ([each route in detail](docs/internals.md#update-routes)):
 
-- **Update** (`bin/omabump-install <pkg>`), on a row from Omarchy's repo (the `repo` route): downloads the package Omarchy's repo publishes and checks it before sudo: its sha256 against the repo's database, its signature with gpg in pacman's keyring (the key must be one pacman trusts fully, which is how Omarchy's own key is there), and its name and version with `pacman -Qp`. It then copies it to a root-owned directory, checks the signature again on that copy, and installs it with `sudo pacman -U`. Nothing is built and no code from omarchy-pkgs runs. It is offered when the repo has a newer package than the one installed.
+- **Update** (`bin/omabump-install <pkg>`), on a row from Omarchy's repo (the `repo` route): downloads the package Omarchy's repo publishes (and any installed companion split package that moves with it, such as `opencode` and `opencode-desktop`) and checks each one before sudo: its sha256 against the repo's database, its signature with gpg in pacman's keyring (the key must be one pacman trusts fully and has not disabled, which is how Omarchy's own key is there), and its name and version with `pacman -Qp`. It then copies them to a root-owned directory, checks each copy again, and installs them together with `sudo pacman -U`. Nothing is built and no code from omarchy-pkgs runs. It is offered when the repo has a newer package than the one installed.
 - **Build now** (`b`, `bin/omabump-install --build <pkg>`), while the vendor has a release the repo does not: runs `bin/sync-upstream` and the recipe's upstream hook from the omarchy-pkgs commit this release pins ([why a pin](docs/internals.md#pinned-snapshots)), prints the recipe diff, builds the package with makepkg and installs it with `sudo pacman -U`. It runs Omarchy's build recipe as you, and the package is not signed by Omarchy. It is off until you turn it on ([Build now](#build-now)).
 - **vendor** rows (ZCode): download the vendor's own Arch package over HTTPS, check it against the checksum the vendor publishes, and install it with `sudo pacman -U`.
 - **mise** rows: `mise install <tool>@<version>`, with `MISE_MINIMUM_RELEASE_AGE=0` as Omarchy's own agent wrappers run it, so a `minimum_release_age` you set does not hold a release back. No sudo, and your mise config is not touched; when a lockfile keeps the old version, Update then runs `mise up <tool>`, which rewrites the lockfile.
@@ -45,11 +45,11 @@ Nothing changes until you press a button on a row. Update, Build now and Switch 
 - **Omabump's own row**: a git fast-forward of the plugin's clone to the release tag, after you answer y (see [Updating Omabump](#updating-omabump)).
 - **indicator** rows, and apps that update themselves, have no Update; the row says how the app updates.
 
-Everything but the install runs as you. sudo runs only in that visible terminal, to install a package you asked for:
+Everything but the install runs as you. sudo runs only in that visible terminal, to install the package you asked for (plus any installed companion split package declared in `apps.json`, such as `opencode` beside `opencode-desktop`):
 
-- `sudo install -d` makes `/var/cache/omabump`, root's and 0755, when it is not there. `sudo mkdir` makes the run's own directory in it, and `sudo install` copies the verified package there.
-- `sudo pacman -U` installs that copy, after pacman asks.
-- `sudo rm -f -d` removes the copy and its directory (`sudo -n` when the run is stopped before pacman starts; the next run for that app removes what a run stopped during pacman left).
+- `sudo install -d` makes `/var/cache/omabump`, root's and 0755, when it is not there. `sudo mkdir` makes the run's own directory in it, and `sudo install` copies each verified package there.
+- `sudo pacman -U` installs those copies in one transaction, after pacman asks.
+- `sudo rm -f -d` removes the copies and their directory (`sudo -n` when the run is stopped before pacman starts; the next run for that app removes what a run stopped during pacman left).
 - After a vendor install, `sudo rm` removes `/usr/bin/<pkg>` when it is a link no package owns to a file of the installed package ([why](docs/internals.md#vendor)). While the vendor build of ZCode is installed, `zcode` is not on PATH, so start it from the app launcher or run `/opt/ZCode/zcode`.
 - When the recipe's build dependencies are missing, Build now installs them before makepkg runs, in a step of its own that it prints first: `sudo -k pacman -S --asdeps --needed -- <dependencies>`, from your repos, after pacman asks. makepkg itself runs without `-s` and has no way to sudo.
 
