@@ -15,7 +15,7 @@ set -uo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 part=${1:?usage: tests/part.sh <part>}
-[[ $part =~ ^[a-z][a-z-]*$ && -f $root/tests/$part.sh ]] || { echo "tests/part.sh: no part '$part'" >&2; exit 2; }
+[[ $part =~ ^[a-z][a-z-]*$ && $part != part && -f $root/tests/$part.sh ]] || { echo "tests/part.sh: no part '$part'" >&2; exit 2; }
 scratch=${OMABUMP_TEST_SCRATCH:?run the part through tests/run}
 
 n=0 failed=0

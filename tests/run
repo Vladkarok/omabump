@@ -96,6 +96,21 @@ class Count:
         print(f"FAIL {self.n} - {name}{': ' + why if why else ''}", flush=True)
 
 
+class Stopped(BaseException):
+    """TERM or HUP to tests/run: the running part is stopped as on Ctrl-C."""
+
+    def __init__(self, signum):
+        super().__init__(signum)
+        self.signum = signum
+
+
+def on_signal(signum, frame):
+    # A second signal does not cut the clean-up of the first short.
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    raise Stopped(signum)
+
+
 def stop(proc):
     """TERM to the part's process group, KILL to what is left of it."""
     try:
@@ -124,6 +139,27 @@ def run_part(name, part, count, scratch):
     # A process group of its own, so a timeout or a Ctrl-C ends all of it.
     proc = subprocess.Popen(part.argv, cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True, errors="replace", process_group=0)
+    try:
+        rc, timed_out, seen, failed, planned, last = read_part(proc, part, label, count)
+    except BaseException:
+        stop(proc)
+        raise
+    # A part that died, or stopped half way, reported less than it planned.
+    tail = " | ".join(last)
+    if timed_out:
+        count.fail(f"{name} ran to the end", [f"timed out after {part.timeout} s", tail])
+    elif planned is None or planned != seen:
+        count.fail(f"{name} ran to the end", [f"exit {rc}, {seen} of {planned if planned is not None else '?'} tests reported", tail])
+    elif seen == 0:
+        count.fail(f"{name} ran tests", [f"exit {rc}", tail])
+    elif rc != 0 and not failed:
+        count.fail(f"{name} ended well", [f"exit {rc}", tail])
+
+
+def read_part(proc, part, label, count):
+    """The part's TAP, renumbered into count as it comes: its exit status,
+    whether it timed out, the tests it reported and failed, its plan and
+    its last lines."""
     timed_out = threading.Event()
 
     def on_timeout():
@@ -166,21 +202,9 @@ def run_part(name, part, count, scratch):
                 print(line, flush=True)
         flush()
         rc = proc.wait()
-    except BaseException:
-        stop(proc)
-        raise
     finally:
         timer.cancel()
-    # A part that died, or stopped half way, reported less than it planned.
-    tail = " | ".join(last)
-    if timed_out.is_set():
-        count.fail(f"{name} ran to the end", [f"timed out after {part.timeout} s", tail])
-    elif planned is None or planned != seen:
-        count.fail(f"{name} ran to the end", [f"exit {rc}, {seen} of {planned if planned is not None else '?'} tests reported", tail])
-    elif seen == 0:
-        count.fail(f"{name} ran tests", [f"exit {rc}", tail])
-    elif rc != 0 and not failed:
-        count.fail(f"{name} ended well", [f"exit {rc}", tail])
+    return rc, timed_out.is_set(), seen, failed, planned, last
 
 
 def main(args):
@@ -200,13 +224,16 @@ def main(args):
             return 2
     # Scratch space inside the checkout, never the system temp directory.
     top = os.path.join(ROOT, ".tests")
-    os.makedirs(top, exist_ok=True)
     count = Count()
+    signal.signal(signal.SIGTERM, on_signal)
+    signal.signal(signal.SIGHUP, on_signal)
     start = time.monotonic()
     try:
         for name in args or PARTS:
             print(f"# {name}", flush=True)
             part_start = time.monotonic()
+            # Each time: another run that ended may have removed it.
+            os.makedirs(top, exist_ok=True)
             scratch = tempfile.mkdtemp(dir=top)
             try:
                 run_part(name, PARTS[name], count, scratch)
@@ -216,6 +243,9 @@ def main(args):
     except KeyboardInterrupt:
         print("tests/run: stopped", file=sys.stderr)
         return 130
+    except Stopped as e:
+        print("tests/run: stopped", file=sys.stderr)
+        return 128 + e.signum
     finally:
         try:
             os.rmdir(top)
