@@ -102,7 +102,9 @@ def flock(fd, wait=0.0):
     """flock -n (wait 0) or flock -w WAIT on fd. As flock(1)'s, the wait
     sleeps in the kernel and ends the moment the lock is let go, for every
     run that waits on it at once (--follow counts on that), until SIGALRM
-    ends it."""
+    ends it. A wait therefore runs in the main thread of a process that
+    starts no other: signal.signal works there only, and only there does
+    the alarm reach the wait (the checker starts no thread)."""
     global _waiting
     if _take(fd):
         return True

@@ -133,6 +133,7 @@ test("checkCommand: a wait for the lock is the checker's (--follow), which sets 
     const command = s.checkCommand("/c", { follow, ifDue, intervalSec: 60, notify: flag, showCli: flag })
     assert.ok(!command.includes("--wait"), JSON.stringify(command))
     assert.equal(command[0] === "timeout", !follow, JSON.stringify(command))
+    assert.ok(!(command.includes("--follow") && command.includes("--if-due")), JSON.stringify(command))
   }
 })
 

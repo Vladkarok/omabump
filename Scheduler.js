@@ -108,14 +108,16 @@ var lockWaitSec = 660
 // holds the lock first (--follow), instead of leaving at once on it; the
 // checker then runs the check under the deadline itself. Otherwise the
 // run is under the deadline from the start. o.ifDue: run only when a check
-// is due, by o.intervalSec (--if-due). o.notify and o.showCli false pass
-// --no-notify and --no-cli. The panel never passes --wait.
+// is due, by o.intervalSec (--if-due); never with o.follow, which follows
+// a check that just ran (the checker refuses the two together). o.notify
+// and o.showCli false pass --no-notify and --no-cli. The panel never
+// passes --wait.
 function checkCommand(checkScript, o) {
   var command = o.follow ? [checkScript, "--follow"]
     : ["timeout", "-k", String(killAfterSec), String(checkDeadlineSec), checkScript]
   if (!o.notify) command.push("--no-notify")
   if (!o.showCli) command.push("--no-cli")
-  if (o.ifDue) command.push("--if-due", "--interval", String(o.intervalSec))
+  if (o.ifDue && !o.follow) command.push("--if-due", "--interval", String(o.intervalSec))
   return command
 }
 
@@ -125,8 +127,9 @@ function checkCommand(checkScript, o) {
 // "left": the checker found the lock taken and left the check to the one
 // holding it. The poll's run does not wait; a --follow run lost it, after
 // its wait, to a check that therefore started after the request, and so
-// did a queued run that did not wait: either way that check answers it. "notDue": the poll's or the panel's run found no check
-// due. "ok" or "failed" otherwise.
+// did a queued run that did not wait: either way that check answers it.
+// "notDue": the poll's or the panel's run found no check due. "ok" or
+// "failed" otherwise.
 function checkOutcome(exitCode, waited) {
   if (exitCode === lockBusyExit) return waited ? "notRun" : "left"
   if (exitCode === notDueExit) return "notDue"
