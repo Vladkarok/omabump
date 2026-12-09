@@ -21,6 +21,7 @@ when either does not). Codex's calls go to your ChatGPT plan.
 import glob
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -36,12 +37,47 @@ class Die(Exception):
     pass
 
 
+class Stopped(BaseException):
+    """TERM or HUP, raised so that the finally blocks clean up as bash's
+    EXIT trap did (tests/signals.py's, kept here so the script runs alone,
+    as its tests and the bash-era review copy it)."""
+
+    def __init__(self, signum):
+        super().__init__(signum)
+        self.signum = signum
+
+
+def stop_on_signals():
+    def on_signal(signum, frame):
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sig, signal.SIG_IGN)
+        raise Stopped(signum)
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, on_signal)
+
+
 def git(*args, cwd=ROOT, quiet=True):
     """git in cwd with nothing on stdin, its stderr dropped when quiet: its
     exit status and stdout."""
     r = subprocess.run(["git", "-C", cwd, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                        stderr=subprocess.DEVNULL if quiet else None, text=True)
     return r.returncode, r.stdout
+
+
+def reviewing(argv, **kw):
+    """argv run to its end, with nothing on stdin: its exit status. When the
+    run is stopped half way, argv gets TERM too (timeout hands it to the
+    reviewer) and is waited for, so that no review outlives the run."""
+    proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, **kw)
+    try:
+        return proc.wait()
+    except BaseException:
+        proc.terminate()
+        try:
+            proc.wait(40)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        raise
 
 
 def export(sha, tree):
@@ -83,8 +119,7 @@ def review_bash_era(sha, reviewer):
             f.write(f"{common}/objects\n")
         say(f"{sha[:12]} has no lib/omabump/privileged.py: reviewing its bin/ as {BASH_ERA} did")
         sys.stdout.flush()
-        rc = subprocess.run([os.path.join(old, "tests", "verify-review"), sha], stdin=subprocess.DEVNULL,
-                            env=dict(os.environ, VERIFY_REVIEWER=reviewer)).returncode
+        rc = reviewing([os.path.join(old, "tests", "verify-review"), sha], env=dict(os.environ, VERIFY_REVIEWER=reviewer))
         for f in glob.glob(os.path.join(old, ".tests", "verify-review", f"{sha[:12]}.*")):
             shutil.move(f, os.path.join(OUT_DIR, os.path.basename(f)))
         say(f"its findings and logs are in {OUT_DIR}/{sha[:12]}.*")
@@ -140,10 +175,9 @@ class Review:
         either way, 1 when it failed."""
         out, log = self.start("Codex", "codex")
         with open(log, "w") as f:
-            rc = subprocess.run(["timeout", "-k", "30", self.limit, "codex", "exec", "-s", "read-only", "-m",
-                                 "gpt-6.2-sol", "-C", self.tree, "--skip-git-repo-check", "--ephemeral", "--color",
-                                 "never", "-o", out, self.prompt], stdin=subprocess.DEVNULL, stdout=f,
-                                stderr=subprocess.STDOUT).returncode
+            rc = reviewing(["timeout", "-k", "30", self.limit, "codex", "exec", "-s", "read-only", "-m", "gpt-6.2-sol",
+                            "-C", self.tree, "--skip-git-repo-check", "--ephemeral", "--color", "never", "-o", out,
+                            self.prompt], stdout=f, stderr=subprocess.STDOUT)
         if rc == 0:
             return 0
         with open(log, errors="replace") as f:
@@ -158,11 +192,10 @@ class Review:
             return False
         out, log = self.start("Neon", "neon")
         with open(out, "w") as o, open(log, "w") as e:
-            return subprocess.run(["timeout", "-k", "30", self.limit, "agy", "--model", "gemini-4-neon-xhigh", "--mode",
-                                   "plan", "--add-dir", self.tree, "--print-timeout", f"{self.limit}s", "-p",
-                                   f"The tree is at {self.tree}. You cannot run commands: read the files.\n\n"
-                                   f"{self.prompt}"], cwd=self.tree, stdin=subprocess.DEVNULL, stdout=o,
-                                  stderr=e).returncode == 0
+            return reviewing(["timeout", "-k", "30", self.limit, "agy", "--model", "gemini-4-neon-xhigh", "--mode", "plan",
+                              "--add-dir", self.tree, "--print-timeout", f"{self.limit}s", "-p",
+                              f"The tree is at {self.tree}. You cannot run commands: read the files.\n\n{self.prompt}"],
+                             cwd=self.tree, stdout=o, stderr=e) == 0
 
     def show(self, name, reviewer):
         """Prints the findings under a heading naming the reviewer; whether
@@ -239,8 +272,12 @@ def main(args):
 
 
 if __name__ == "__main__":
+    # TERM or HUP: the exported tree goes, as with bash's EXIT trap.
+    stop_on_signals()
     try:
         sys.exit(main(sys.argv[1:]))
     except Die as e:
         say(str(e))
         sys.exit(1)
+    except Stopped as e:
+        sys.exit(128 + e.signum)

@@ -7,8 +7,9 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 
-from tap import ROOT, Checks, run, scratch
+from tap import ROOT, Checks, run, scratch, stop_midway
 
 SCRIPT = os.path.join(ROOT, ".github", "scripts", "pin-watch")
 
@@ -35,7 +36,7 @@ def has_line(text, pattern):
 
 class PinWatch(Checks):
     def setUp(self):
-        self.dir = os.path.join(scratch(), "pin-watch")
+        self.dir = tempfile.mkdtemp(prefix="pin-watch.", dir=scratch())
         self.up = os.path.join(self.dir, "up")
         self.plugin = os.path.join(self.dir, "plugin")
         os.makedirs(self.plugin)
@@ -143,6 +144,25 @@ class PinWatch(Checks):
                        {"pkg": "mise:x", "source": "mise", "tool": "x"}], f)
 
     # --- the report --------------------------------------------------------------
+
+    def test_stopped(self):
+        """TERM while omarchy-pkgs is cloned: its work directory goes, as
+        bash's EXIT trap took it, and the clone with it."""
+        self.build()
+        self.bump()
+        stub, tmp, mark = (os.path.join(self.dir, n) for n in ("bin", "tmp", "cloning"))
+        os.makedirs(stub)
+        os.makedirs(tmp)
+        with open(os.path.join(stub, "git"), "w") as f:
+            f.write(f'#!/bin/bash\nif [[ $1 == clone ]]; then echo $$ >"{mark}"; exec sleep 60; fi\n'
+                    f'exec {shutil.which("git")} "$@"\n')
+        os.chmod(os.path.join(stub, "git"), 0o755)
+        rc, left = stop_midway([self.script, "--repo", f"file://{self.up}", "--plugin-dir", self.plugin],
+                               lambda: os.path.exists(mark), cwd=self.dir,
+                               env={"PATH": f"{stub}:{os.environ['PATH']}", "TMPDIR": tmp})
+        self.same("pin-watch: TERM ends it as a shell has it", 143, rc)
+        self.same("pin-watch: TERM leaves no work directory", [], os.listdir(tmp))
+        self.same("pin-watch: and no clone running", [], left)
 
     def test_pin_watch(self):
         self.build()

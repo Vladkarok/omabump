@@ -18,10 +18,11 @@ import glob
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 
-from tap import ROOT, Checks, run, scratch
+from tap import ROOT, Checks, processes, run, scratch, stop_midway
 
 READER = os.path.join(ROOT, "tests", "sudo-surface.py")
 
@@ -96,10 +97,12 @@ mk\tOUTSIDE: makepkg -s through mk: makepkg --config c {*args}
 K.m\tprivileged.make_run_dir('/x')'''
 
 # codex and agy as the reviews see them. STUB_CODEX=refuse makes codex
-# answer as OpenAI's filter does; VR_PROMPT keeps the prompt it was given.
+# answer as OpenAI's filter does, STUB_CODEX=hang has it write its pid to
+# VR_MARK and never end; VR_PROMPT keeps the prompt it was given.
 CODEX = '''\
 #!/bin/bash
 echo "codex ran" >>"$VR_CALLS"
+if [[ ${STUB_CODEX:-} == hang ]]; then echo $$ >"$VR_MARK"; exec sleep 60; fi
 [[ -z ${VR_PROMPT:-} ]] || printf '%s\\n' "${@: -1}" >"$VR_PROMPT"
 if [[ ${STUB_CODEX:-} == refuse ]]; then echo "This request was flagged for possible cybersecurity risk."; exit 1; fi
 while (( $# )); do [[ $1 == -o ]] && { echo "codex findings" >"$2"; shift; }; shift; done
@@ -300,6 +303,23 @@ class VerifyReview(Checks):
         self.check("verify-review: and named as such", "  lib/omabump/bad.py: sudo id" in r.err.split("\n"), r.err)
         self.check("verify-review: in the prompt too", "- lib/omabump/bad.py: sudo id" in read(prompt).split("\n"),
                    read(prompt))
+
+    def test_stopped(self):
+        """TERM while Codex reviews: the reviewer is stopped and the
+        exported tree goes, as bash's EXIT trap took it."""
+        mark = os.path.join(self.dir, "reviewing")
+        rc, _ = stop_midway([os.path.join(self.repo, "tests", "verify-review")], lambda: os.path.exists(mark),
+                            env={"PATH": f"{self.bin}:{os.environ['PATH']}", "VR_CALLS": self.calls,
+                                 "STUB_CODEX": "hang", "VR_MARK": mark})
+        self.same("verify-review: TERM ends it as a shell has it", 143, rc)
+        out = os.path.join(self.repo, ".tests", "verify-review")
+        self.same("verify-review: TERM leaves no exported tree", [],
+                  [n for n in os.listdir(out) if n.startswith("tree.")] if os.path.isdir(out) else [])
+        codex = int(read(mark) or 0)
+        running = codex in processes()
+        if running:
+            os.kill(codex, signal.SIGKILL)
+        self.refuse("verify-review: TERM stops the reviewer too", running)
 
     def test_bash_era(self):
         """A commit from before lib/omabump/privileged.py (0.4.0's bin/) is

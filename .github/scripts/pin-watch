@@ -34,6 +34,7 @@ import datetime
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -69,6 +70,25 @@ PY_COMPUTED = re.compile(r"__file__|importlib|__import__|runpy|^\s*from\s+\.")
 
 class Error(Exception):
     """A failure the script names: "pin-watch: <text>", exit 1."""
+
+
+class Stopped(BaseException):
+    """TERM or HUP, raised so that the temporary directory goes on the way
+    out, as with bash's EXIT trap (tests/signals.py's, kept here as the
+    script imports nothing)."""
+
+    def __init__(self, signum):
+        super().__init__(signum)
+        self.signum = signum
+
+
+def stop_on_signals():
+    def on_signal(signum, frame):
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sig, signal.SIG_IGN)
+        raise Stopped(signum)
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, on_signal)
 
 
 class Exit(Exception):
@@ -524,8 +544,11 @@ def watch(args):
 
 def main():
     sys.stdout.reconfigure(errors="surrogateescape")
+    stop_on_signals()
     try:
         text, code = watch(sys.argv[1:])
+    except Stopped as e:
+        return 128 + e.signum
     except Error as e:
         print(f"pin-watch: {e}", file=sys.stderr)
         return 1

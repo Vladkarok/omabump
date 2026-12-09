@@ -51,6 +51,7 @@ need not be UTF-8.
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -67,6 +68,25 @@ PKGS_WEB = "https://github.com/omacom/omarchy-pkgs"
 USAGE = ("usage: live-canary mise|feeds|build [COMMIT] | output FILE | previous | report --now DIR [--previous FILE] "
          "[--state FILE] [--twice FILE] [--pin SHA] [--run-url URL] | pin-state | pin-action | pin-note | pin-body | "
          "bump (see live_canary.py)")
+
+
+class Stopped(BaseException):
+    """TERM or HUP, raised so that the temporary directory goes on the way
+    out, as with bash's EXIT trap (tests/signals.py's, kept here as the
+    script imports nothing)."""
+
+    def __init__(self, signum):
+        super().__init__(signum)
+        self.signum = signum
+
+
+def stop_on_signals():
+    def on_signal(signum, frame):
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sig, signal.SIG_IGN)
+        raise Stopped(signum)
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, on_signal)
 
 
 class Usage(Exception):
@@ -387,10 +407,13 @@ COMMANDS = {"previous": previous, "report": report, "pin-state": pin_state, "pin
 
 def main(argv):
     command = COMMANDS.get(argv[0] if argv else "")
+    stop_on_signals()
     try:
         if command is None:
             raise Usage()
         return command(argv[1:])
+    except Stopped as e:
+        return 128 + e.signum
     except Usage as e:
         print(str(e) or USAGE, file=sys.stderr)
         return 2

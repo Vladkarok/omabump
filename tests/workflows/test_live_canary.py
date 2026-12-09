@@ -6,9 +6,10 @@ only against the real world, in the workflow."""
 
 import os
 import re
+import signal
 import tempfile
 
-from tap import ROOT, Checks, run, scratch
+from tap import ROOT, Checks, run, scratch, stop_midway
 
 SCRIPT = os.path.join(ROOT, ".github", "scripts", "live-canary")
 RUN_URL = "https://github.com/o/r/actions/runs/7"
@@ -255,6 +256,28 @@ class LiveCanary(Checks):
         os.remove(self.path("runs"))
         r = self.lc("previous", env=env, merge=False)
         self.same("live-canary previous: gh failing: nothing failed before", (0, ""), (r.rc, r.out))
+
+    def test_previous_stopped(self):
+        """TERM while the earlier run's state downloads: the download
+        directory goes, as it would have with a shell's EXIT trap."""
+        tmp, mark = self.path("tmp"), self.path("downloading")
+        os.makedirs(tmp)
+        self.write(self.path("bin/gh"), '#!/bin/bash\ncase "$1 $2" in\n  "run list") printf "9\\n8\\n" ;;\n'
+                   f'  "run download") echo $$ >"{mark}"; exec sleep 60 ;;\nesac\n')
+        os.chmod(self.path("bin/gh"), 0o755)
+        env = {"PATH": f"{self.path('bin')}:{os.environ['PATH']}", "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "9",
+               "TMPDIR": tmp}
+        try:
+            rc, _ = stop_midway([SCRIPT, "previous"], lambda: os.path.exists(mark), env=env)
+        finally:
+            # timeout keeps gh in a process group of its own, as bash left it.
+            if os.path.exists(mark):
+                try:
+                    os.kill(int(self.read("downloading")), signal.SIGKILL)
+                except (ProcessLookupError, ValueError):
+                    pass
+        self.same("live-canary previous: TERM ends it as a shell has it", 143, rc)
+        self.same("live-canary previous: TERM leaves no download directory", [], os.listdir(tmp))
 
     # --- the checks: their arguments ----------------------------------------------------
 
