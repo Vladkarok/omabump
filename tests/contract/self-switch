@@ -255,6 +255,8 @@ def main():
         return 0
     base = os.path.join(REPO, ".tests")
     os.makedirs(base, exist_ok=True)
+    # TERM or HUP: the run in progress and the scratch go, as on Ctrl-C.
+    contract.stop_on_signals()
     old = tempfile.mkdtemp(prefix="self-switch.old.", dir=base)
     failed = n = 0
     try:
@@ -262,33 +264,38 @@ def main():
         for cid, about, spec in SCENARIOS:
             n += 1
             scratch = tempfile.mkdtemp(prefix="self-switch.", dir=base)
-            world = contract.World(Scenario(f"self-switch/{cid}", copy.deepcopy(spec)), scratch, plugin_src=old)
             try:
-                world.build()
-                commit_new_release(world)
-                problems = run_one(world, args)
-            except Exception as e:  # one scenario failing to build fails alone
-                problems = [f"setup: {type(e).__name__}: {e}"]
-            failed += report(n, cid, about, problems)
-            if cid == "merge-validated":
-                n += 1
-                if problems:
-                    failed += report(n, "new-installer", "this tree's installer after the switch",
-                                     ["merge-validated failed, so it did not run"])
-                else:
-                    # A fresh call log: the run before is judged already.
-                    open(os.path.join(world.world, "calls.log"), "w").close()
-                    world.case.spec.update(copy.deepcopy(NEW_INSTALLER))
-                    try:
-                        problems = run_one(world, args)
-                    except Exception as e:
-                        problems = [f"setup: {type(e).__name__}: {e}"]
-                    failed += report(n, "new-installer", "this tree's installer after the switch: already installed",
-                                     problems)
-            if args.keep:
-                print(f"#   kept {scratch}")
-            else:
-                shutil.rmtree(scratch, ignore_errors=True)
+                world = contract.World(Scenario(f"self-switch/{cid}", copy.deepcopy(spec)), scratch, plugin_src=old)
+                try:
+                    world.build()
+                    commit_new_release(world)
+                    problems = run_one(world, args)
+                except Exception as e:  # one scenario failing to build fails alone
+                    problems = [f"setup: {type(e).__name__}: {e}"]
+                failed += report(n, cid, about, problems)
+                if cid == "merge-validated":
+                    n += 1
+                    if problems:
+                        failed += report(n, "new-installer", "this tree's installer after the switch",
+                                         ["merge-validated failed, so it did not run"])
+                    else:
+                        # A fresh call log: the run before is judged already.
+                        open(os.path.join(world.world, "calls.log"), "w").close()
+                        world.case.spec.update(copy.deepcopy(NEW_INSTALLER))
+                        try:
+                            problems = run_one(world, args)
+                        except Exception as e:
+                            problems = [f"setup: {type(e).__name__}: {e}"]
+                        failed += report(n, "new-installer",
+                                         "this tree's installer after the switch: already installed", problems)
+                if args.keep:
+                    print(f"#   kept {scratch}")
+            finally:
+                if not args.keep:
+                    shutil.rmtree(scratch, ignore_errors=True)
+    except contract.Stopped as e:
+        print("tests/contract/self-switch: stopped", file=sys.stderr)
+        return e.status
     finally:
         shutil.rmtree(old, ignore_errors=True)
         try:

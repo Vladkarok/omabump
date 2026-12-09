@@ -1,0 +1,266 @@
+#!/usr/bin/env -S python3 -I
+"""Omabump's tests: the one entry that runs them all.
+
+    tests/run                every part, in order
+    tests/run <part>...      only those parts
+    tests/run --list         the parts
+    tests/run --bash-files   the bash scripts the lint part checks
+
+Each part is a program of its own that prints TAP (tests/contract/run,
+tests/py/run, tests/contract/self-switch; the Python parts through
+tests/tap.py; the bash ones through tests/part.sh). It runs in a fresh
+process, in a scratch directory of its own under .tests/ with every XDG
+directory pointing into it, from nothing an earlier part left, so one part
+runs the same alone. This file numbers the tests across the parts, prints a
+failure with its reasons, and counts a part that died, timed out or did
+not report every test it planned as a failure too. Nothing touches the
+network. Exits 1 when any test failed, 2 on a usage error.
+"""
+
+import collections
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TESTS = os.path.join(ROOT, "tests")
+sys.path.insert(0, TESTS)
+
+from lint import bash_files  # noqa: E402
+from signals import Stopped, stop_on_signals  # noqa: E402
+
+
+class Part:
+    def __init__(self, argv, label=None, timeout=600):
+        self.argv, self.label, self.timeout = argv, label, timeout
+
+
+def python(*args):
+    return [sys.executable, "-I", *(os.path.join(ROOT, a) for a in args)]
+
+
+def unittests(*files):
+    return python("tests/tap.py", *files)
+
+
+def bash(name):
+    return ["bash", os.path.join(TESTS, "part.sh"), name]
+
+
+# In order. A label leads the names of a runner's own tests.
+PARTS = {
+    # The black-box cases of bin/omabump-check and bin/omabump-install.
+    "contract": Part(python("tests/contract/run"), "contract", timeout=1800),
+    # lib/omabump's unit tests.
+    "py": Part(python("tests/py/run"), "py unit"),
+    # Omabump's own Update from the last bash release to this tree.
+    "self-switch": Part(python("tests/contract/self-switch"), "self-switch"),
+    # Model.js under node, and where it repeats a rule of lib/omabump.
+    "model": Part(bash("model")),
+    # The QML: qmltestrunner, qmllint, the checker run as Main.qml runs it.
+    "qml": Part(bash("qml")),
+    # Every privileged call against docs/sudo-surface.md; tests/verify-review.
+    "sudo-surface": Part(unittests("tests/test_sudo_surface.py")),
+    # The workflows' scripts, .github/scripts.
+    "pin-watch": Part(unittests("tests/workflows/test_pin_watch.py")),
+    "apps-watch": Part(unittests("tests/workflows/test_apps_watch.py")),
+    "live-canary": Part(unittests("tests/workflows/test_live_canary.py")),
+    # The lab's host harness without a VM: imports, vm.run's process groups, fixtures.
+    "lab-harness": Part(unittests("tests/e2e/test_harness.py")),
+    # tests/run and tests/contract/run themselves: plans, scratch, TERM.
+    "runner": Part(unittests("tests/test_runner.py")),
+    # bash -n and shellcheck of the bash that is left.
+    "lint": Part(unittests("tests/lint.py")),
+}
+
+TAP_LINE = re.compile(r"(ok|not ok)(?: [0-9]+)?(?: - (.*))?")
+# A plan of 0 counts only with its SKIP: the part said it had nothing to run.
+PLAN = re.compile(r"1\.\.([0-9]+)(\s+#\s*SKIP\b.*)?")
+
+
+class Count:
+    """The tests across the parts: their numbers, and the failures."""
+
+    def __init__(self):
+        self.n = 0
+        self.failed = 0
+
+    def ok(self, name):
+        self.n += 1
+        print(f"ok {self.n} - {name}", flush=True)
+
+    def fail(self, name, why=()):
+        self.n += 1
+        self.failed += 1
+        why = "; ".join(w for w in why if w)
+        print(f"FAIL {self.n} - {name}{': ' + why if why else ''}", flush=True)
+
+
+def stop(proc):
+    """TERM to the part's process group, KILL to what is left of it."""
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    try:
+        proc.wait(5)
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def run_part(name, part, count, scratch):
+    env = dict(os.environ)
+    # The notifications' language is the scratch config's, never the one
+    # the shell running the tests points at.
+    env.pop("OMARCHY_LANGUAGE_FILE", None)
+    env.update(XDG_CONFIG_HOME=os.path.join(scratch, "config"), XDG_STATE_HOME=os.path.join(scratch, "state"),
+               XDG_CACHE_HOME=os.path.join(scratch, "cache"), OMABUMP_TEST_SCRATCH=scratch)
+    os.makedirs(os.path.join(scratch, "config", "omarchy", "omabump"))
+    label = f"{part.label}: " if part.label else ""
+    # A process group of its own, so a timeout or a Ctrl-C ends all of it.
+    proc = subprocess.Popen(part.argv, cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True, errors="replace", process_group=0)
+    try:
+        rc, timed_out, seen, failed, planned, skipped, last = read_part(proc, part, label, count)
+    except BaseException:
+        stop(proc)
+        raise
+    # A part that died, or stopped half way, reported less than it planned.
+    tail = " | ".join(last)
+    if timed_out:
+        count.fail(f"{name} ran to the end", [f"timed out after {part.timeout} s", tail])
+    elif planned is None or planned != seen:
+        count.fail(f"{name} ran to the end", [f"exit {rc}, {seen} of {planned if planned is not None else '?'} tests reported", tail])
+    elif seen == 0 and not skipped:
+        count.fail(f"{name} ran tests", [f"exit {rc}", tail])
+    elif rc != 0 and not failed:
+        count.fail(f"{name} ended well", [f"exit {rc}", tail])
+
+
+def read_part(proc, part, label, count):
+    """The part's TAP, renumbered into count as it comes: its exit status,
+    whether it timed out, the tests it reported and failed, its plan,
+    whether that plan skipped the part, and its last lines."""
+    timed_out = threading.Event()
+
+    def on_timeout():
+        timed_out.set()
+        stop(proc)
+
+    timer = threading.Timer(part.timeout, on_timeout)
+    timer.start()
+    seen, failed, planned, skipped, last = 0, 0, None, False, collections.deque(maxlen=5)
+    pending = None  # [ok, name, why lines] of the last result line
+
+    def flush():
+        nonlocal pending
+        if pending:
+            ok, test, why = pending
+            if ok:
+                count.ok(label + test)
+            else:
+                count.fail(label + test, why)
+        pending = None
+
+    try:
+        for line in proc.stdout:
+            line = line.rstrip("\n")
+            last.append(line)
+            m = TAP_LINE.fullmatch(line)
+            if m:
+                flush()
+                seen += 1
+                failed += m.group(1) != "ok"
+                pending = [m.group(1) == "ok", m.group(2) or "", []]
+            elif line.startswith("#   ") and pending:
+                # tests/contract/run --keep says where a case's files are.
+                if not line.startswith("#   kept "):
+                    pending[2].append(line[4:])
+            elif plan := PLAN.fullmatch(line):
+                planned = int(plan.group(1))
+                skipped = planned == 0 and plan.group(2) is not None
+            else:
+                flush()
+                print(line, flush=True)
+        flush()
+        rc = proc.wait()
+    finally:
+        timer.cancel()
+    return rc, timed_out.is_set(), seen, failed, planned, skipped, last
+
+
+def make_scratch(top):
+    """A fresh directory in top. Another run that ends removes top when it
+    is empty, which can fall between making top and the directory in it:
+    then it is made again."""
+    for _ in range(9):
+        os.makedirs(top, exist_ok=True)
+        try:
+            return tempfile.mkdtemp(dir=top)
+        except FileNotFoundError:
+            pass
+    os.makedirs(top, exist_ok=True)
+    return tempfile.mkdtemp(dir=top)
+
+
+def main(args):
+    if args in (["-h"], ["--help"]):
+        print(__doc__.strip())
+        return 0
+    if args == ["--list"]:
+        print("\n".join(PARTS))
+        return 0
+    if args == ["--bash-files"]:
+        for f in bash_files(ROOT):
+            print(f)
+        return 0
+    for name in args:
+        if name not in PARTS:
+            print(f"tests/run: no part '{name}'; --list names them", file=sys.stderr)
+            return 2
+    # Scratch space inside the checkout, never the system temp directory.
+    top = os.path.join(ROOT, ".tests")
+    count = Count()
+    stop_on_signals()
+    start = time.monotonic()
+    try:
+        for name in args or PARTS:
+            print(f"# {name}", flush=True)
+            part_start = time.monotonic()
+            scratch = make_scratch(top)
+            try:
+                run_part(name, PARTS[name], count, scratch)
+            finally:
+                shutil.rmtree(scratch, ignore_errors=True)
+            print(f"# {name}: {time.monotonic() - part_start:.1f} s", flush=True)
+    except KeyboardInterrupt:
+        print("tests/run: stopped", file=sys.stderr)
+        return 130
+    except Stopped as e:
+        print("tests/run: stopped", file=sys.stderr)
+        return e.status
+    finally:
+        try:
+            os.rmdir(top)
+        except OSError:
+            pass
+    took = f"{time.monotonic() - start:.1f} s"
+    if count.failed:
+        print(f"{count.failed} of {count.n} tests failed ({took})")
+        return 1
+    print(f"all {count.n} tests passed ({took})")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

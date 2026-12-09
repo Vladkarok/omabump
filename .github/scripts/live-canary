@@ -1,129 +1,50 @@
 #!/bin/bash
-# shellcheck disable=SC2016 # the report is Markdown: backticks in it are text, not commands
-# Runs Omabump's own code against the real tools and services it depends on,
-# which the stub-based tests cannot see change (2026-12-04: mise 2026.12.2
-# dropped its ubi backend, `mise ls --backend ... ubi` failed and every mise
-# row broke). Used by .github/workflows/live-canary.yml, each check in a
-# fresh archlinux:latest container; runs the same in one by hand:
+# The live canary: Omabump's own code against the real tools and services it
+# depends on, which the stub-based tests cannot see change (2026-12-04: mise
+# 2026.12.2 dropped its ubi backend, `mise ls --backend ... ubi` failed and
+# every mise row broke). Used by .github/workflows/live-canary.yml, each
+# check in a fresh archlinux:latest container; runs the same in one by hand:
 #
 #   docker run --rm -v "$PWD":/src:ro archlinux:latest /src/.github/scripts/live-canary mise
 #
-#   live-canary mise     mise from Arch's repos; crush (the shipped mise:crush
-#                        entry, aqua backend) installed at an old version under
-#                        a "latest" request; then the checker's mise code
-#                        (lib/omabump/mise.py, through live_canary_probe.py)
-#                        must read it with no error, on an allowed backend,
-#                        with a newer version
-#   live-canary feeds    feed_version for every apps.json entry with a feed,
-#                        and Omabump's own; a feed that fails is asked again
-#                        once, after a pause
-#   live-canary build [COMMIT]
-#                        bin/omabump-install --build crush-bin, the real run:
-#                        the pinned omarchy-pkgs commit, bin/sync-upstream and
-#                        the recipe's hook, makepkg. sudo is a stub that
-#                        refuses all but the mkdir of the run's own staging
-#                        directory (pretended: nothing is made), so the run
-#                        ends at the next sudo call, which must be the
-#                        staging of the package it built. With a
-#                        40-hex COMMIT, at that omarchy-pkgs commit instead,
-#                        through the user's pins.json the plugin merges over
-#                        its own (a pin candidate). Either way the clone must
-#                        end at the commit asked for
-#
-# Run as root, a check installs what it needs with pacman, copies the plugin
-# to the home of a user "canary" and runs itself there as that user (makepkg
-# refuses root, and mise and the plugin keep their state in $HOME). Each
-# prints what it did; a problem is a line "FAIL <id>: <text>", the id being
-# the check's name, or feed:<pkg> for one feed, and the last line of a check
-# that ran to its end is "END <check>". Exits 0 when nothing failed, 1 when
-# something did.
-#
-# The workflow's reporting job uses the rest:
-#
+#   live-canary mise|feeds|build [COMMIT]
+#       the checks, live_canary_probe.py (which says what each does). Run
+#       as root, a check installs what it needs with pacman (Python among
+#       it: a bare container has none), copies the plugin to the home of a
+#       user "canary" and runs itself there as that user (makepkg refuses
+#       root, and mise and the plugin keep their state in $HOME). A problem
+#       is a line "FAIL <id>: <text>", and the last line of a check that ran
+#       to its end is "END <check>". Exits 0 when nothing failed, 1 when
+#       something did.
 #   live-canary output FILE
-#       FILE's last 30000 bytes as the step output "log", for $GITHUB_OUTPUT
-#   live-canary previous
-#       the ids that failed in the last completed scheduled run before this
-#       one, from its live-canary-state artifact (gh; GITHUB_REPOSITORY and
-#       GITHUB_RUN_ID name the run); nothing when there is none
-#   live-canary report --now DIR [--previous FILE] [--state FILE] [--twice FILE] [--pin SHA] [--run-url URL]
-#       DIR holds <check>.outcome (the check step's outcome: success, failure,
-#       or nothing when the job ended before it) and <check>.log for mise,
-#       feeds and build. Writes this run's failing ids to --state, those that
-#       failed in --previous as well to --twice, and prints the issue body.
-#       With --pin, the omarchy-pkgs commit the build check built, a failing
-#       build also leaves "pin:SHA" in --state, and counts as failing twice
-#       only when --previous holds the same line.
-#       Exits 0 when every check passed (nothing printed), 3 when an id
-#       failed here and in --previous (news: open or update the issue), 4
-#       when something failed but nothing twice in a row (the body goes to
-#       the run's summary only). Anything else is an error.
+#       FILE's last 30000 bytes as the step output "log", for
+#       $GITHUB_OUTPUT. Bash: it runs in the check's container, where
+#       Python may never have been installed.
+#   live-canary previous | report | pin-state | pin-action | pin-note | pin-body | bump ...
+#       the workflow's reporting job and the pin repair: live_canary.py,
+#       which says what each does.
 #
-# And the pin repair, which moves the omarchy-pkgs pin once it stops
-# building (docs/internals.md, "Pinned snapshots"):
-#
-#   live-canary pin-state --now DIR --twice FILE --event EVENT [--try true|false]
-#       What this run says of the pin: "broken" when the build check failed
-#       in this scheduled run and the scheduled run before it, "works" when
-#       it passed in a scheduled run, "try" when a person asked for a
-#       candidate (--try true on a manual run), nothing otherwise
-#   live-canary pin-action STATE PICKED COMMIT OUTCOME
-#       What the pin job does. STATE is pin-state's, PICKED the candidate
-#       job's result, COMMIT the candidate it picked (or nothing), OUTCOME
-#       the candidate build check's outcome. Prints pr, close,
-#       candidate-failed, no-candidate, pick-failed or none
-#   live-canary pin-note ACTION [--commit SHA --date DATE] [--run-url URL]
-#       The line the canary's issue gets for candidate-failed, no-candidate
-#       or pick-failed
-#   live-canary pin-body --state STATE --pin OLD --commit NEW --date DATE
-#           --old DIR --new DIR [--report FILE] [--run-url URL]
-#       The pull request's body: the build at the old pin and at the
-#       candidate (each DIR holds build.outcome and build.log, as report
-#       reads them), then pin-watch's report between the two, cut so the
-#       whole stays below 65536 characters. Its first line is the marker
-#       <!-- pin-repair:STATE -->
-#   live-canary bump FILE COMMIT DATE
-#       Rewrites omarchyPkgs.commit and .date of pins.json FILE, nothing else
+# This file is bash for what runs before Python can: the container's setup
+# and the step output.
 set -euo pipefail
 shopt -s inherit_errexit
 
-plugin_dir=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
-checks=(mise feeds build)
+here=$(dirname "$(readlink -f "$0")")
+plugin_dir=$(cd "$here/../.." && pwd)
 canary_user=canary
-# The mise check: a shipped entry's tool, on the aqua backend through mise's
-# registry, about 20 MB, held at a release from 2026-07 so mise outdated has
-# a newer one to name.
-mise_app=mise:crush mise_tool=crush mise_old=0.50.0
-# The build check: the smallest download of the CLI apps with "build": true
-# (about 30 MB, crush's release tarball), and makepkg only unpacks it.
-build_pkg=crush-bin
-# Seconds before a failed feed is asked again.
-feed_pause=${LIVE_CANARY_FEED_PAUSE:-30}
-# Each check's log gets at most log_bytes of the issue body, so the three
-# stay well below GitHub's 65536 characters.
-log_bytes=15000
-
-usage="usage: live-canary mise|feeds|build [COMMIT] | output FILE | previous | report --now DIR [--previous FILE] [--state FILE] [--twice FILE] [--pin SHA] [--run-url URL] | pin-state | pin-action | pin-note | pin-body | bump (see the script's header)"
-# A build check's omarchy-pkgs commit when not the pinned one.
-build_commit=""
-hex40='^[0-9a-f]{40}$'
-
-# --- the checks ----------------------------------------------------------------
-
-failed=0
-fail() { echo "FAIL $1: $2"; failed=1; }
+usage="usage: live-canary mise|feeds|build [COMMIT] | output FILE | previous | report ... | pin-state ... | pin-action ... | pin-note ... | pin-body ... | bump ... (see live_canary.py)"
 
 # As root: installs the packages $@, makes the user and its copy of the
 # plugin, and runs this check again as that user, with GITHUB_TOKEN passed on
 # when set. A pacman that fails is the check's failure, its last lines shown.
 as_user() {
-  local check=$1 log
-  shift
+  local check=$1 commit=$2 log
+  shift 2
   log=$(mktemp)
   echo "Installing: $*"
   if ! timeout 1200 pacman -Syu --noconfirm --needed "$@" >"$log" 2>&1 </dev/null; then
     tail -n 20 "$log"
-    fail "$check" "pacman could not install $*"
+    echo "FAIL $check: pacman could not install $*"
     exit 1
   fi
   rm -f "$log"
@@ -135,407 +56,37 @@ as_user() {
   cp -a "$plugin_dir" "/home/$canary_user/omabump"
   chown -R "$canary_user:" "/home/$canary_user/omabump"
   exec runuser -l "$canary_user" -w GITHUB_TOKEN -c \
-    "$(printf '%q ' "/home/$canary_user/omabump/.github/scripts/live-canary" "$check" ${build_commit:+"$build_commit"})" </dev/null
+    "$(printf '%q ' "/home/$canary_user/omabump/.github/scripts/live-canary" "$check" ${commit:+"$commit"})" </dev/null
 }
 
-check_mise() {
-  local log
-  echo "mise: $(timeout 60 mise --version </dev/null)"
-  # Omarchy's own config asks for its agents at "latest"; the old release
-  # installed under it is the version mise ls reports as active.
-  mkdir -p "$HOME/.config/mise"
-  printf '[tools]\n%s = "latest"\n' "$mise_tool" >"$HOME/.config/mise/config.toml"
-  log=$(mktemp)
-  if ! (cd "$HOME" && timeout 600 mise install "$mise_tool@$mise_old" >"$log" 2>&1 </dev/null); then
-    cat "$log"
-    fail mise "mise could not install $mise_tool@$mise_old"
-    return
-  fi
-  rm -f "$log"
-  echo "Installed $mise_tool@$mise_old under a \"latest\" request."
-
-  # The checker's own code reads it, as a check would.
-  python3 -I "$plugin_dir/.github/scripts/live_canary_probe.py" "$plugin_dir" mise "$mise_app" "$mise_tool" "$mise_old" \
-    </dev/null || failed=1
-}
-
-check_feeds() {
-  python3 -I "$plugin_dir/.github/scripts/live_canary_probe.py" "$plugin_dir" feeds "$feed_pause" </dev/null || failed=1
-}
-
-check_build() {
-  local stub=$HOME/canary-bin rc=0 first second run file line want head user_pins=$HOME/.config/omarchy/omabump/pins.json
-  mkdir -p "$stub" "${user_pins%/*}"
-  # A candidate goes in the user's pins.json, which the plugin merges over
-  # its own: the same run, at another commit.
-  if [[ -n $build_commit ]]; then
-    printf '{"omarchyPkgs": {"commit": "%s"}}\n' "$build_commit" >"$user_pins"
-    want=$build_commit
-    echo "Pin: $want (a candidate, through $user_pins)"
-  else
-    rm -f "$user_pins"
-    want=$(jq -r '.omarchyPkgs.commit // ""' "$plugin_dir/pins.json")
-    echo "Pin: $want (pins.json)"
-  fi
-  : >"$HOME/sudo.log"
-  # The boundary: every sudo call is recorded and refused, but the mkdir of
-  # the run's own staging directory, which succeeds without making
-  # anything (the run reads nothing in it before the copy). makepkg -s
-  # calls sudo only for a missing dependency, so the first two calls of a
-  # good run are stage_and_install's: that mkdir, then the copy of the
-  # package it built into the directory.
-  cat >"$stub/sudo" <<'EOF'
-#!/bin/bash
-printf '%s\n' "$*" >>"$HOME/sudo.log"
-[[ $* =~ ^mkdir\ -m\ 0755\ --\ /var/cache/omabump/run\.[A-Za-z0-9]{10}$ ]] && exit 0
-echo "live-canary: refused sudo $*: the canary installs nothing" >&2
-exit 1
-EOF
-  chmod +x "$stub/sudo"
-  printf '{"plugins": [{"id": "io.github.vladkarok.omabump", "buildAhead": true}]}\n' >"$HOME/.config/omarchy/shell.json"
-  echo "Running: bin/omabump-install --build $build_pkg"
-  # As it runs, so a run the step's time limit stops still shows how far it
-  # got; without colours and curl's progress meter, which is one line of
-  # carriage returns.
-  { PATH=$stub:$PATH timeout 2400 "$plugin_dir/bin/omabump-install" --build "$build_pkg" </dev/null 2>&1 \
-      | tr '\r' '\n' | sed -u 's/\x1b\[[0-9;]*m//g' \
-      | grep --line-buffered -vE '^ *% Total|^ *Dload|^ *[0-9]+ +[0-9.]+[kKMG]? +[0-9]+ '
-    rc=${PIPESTATUS[0]}; } || true
-  echo "omabump-install exited $rc"
-  head=$(git -C "$HOME/.cache/omabump/omarchy-pkgs" rev-parse -q --verify HEAD 2>/dev/null) || head=""
-  echo "omarchy-pkgs clone at: ${head:-(none)}"
-  [[ $head == "$want" ]] || { fail build "the run did not build at $want (the clone is at ${head:-nothing})"; return; }
-  first=$(sed -n 1p "$HOME/sudo.log") second=$(sed -n 2p "$HOME/sudo.log")
-  echo "First sudo calls: ${first:-(none)} | ${second:-(none)}"
-  run=${first#mkdir -m 0755 -- }
-  if ! [[ $first =~ ^mkdir\ -m\ 0755\ --\ /var/cache/omabump/run\.[A-Za-z0-9]{10}$ ]] \
-        || [[ $second != "install -o root -g root -m 0644 /dev/stdin $run/$build_pkg-"*.pkg.tar ]]; then
-    fail build "the run did not reach the staging of a built $build_pkg package (first sudo calls: ${first:-none} | ${second:-none}, exit $rc)"
-    return
-  fi
-  file=$HOME/.cache/omabump/packages/${second##*/}
-  [[ -f $file ]] || { fail build "the package the run staged is not in $file"; return; }
-  line=$(pacman -Qp -- "$file") || { fail build "pacman cannot read $file"; return; }
-  echo "Built: $line ($(du -h "$file" | cut -f1))"
-  [[ ${line%% *} == "$build_pkg" ]] || fail build "$file is $line, not $build_pkg"
-  # The owner check the installer makes on the staged copy, on the file
-  # itself.
-  python3 -I "$plugin_dir/.github/scripts/live_canary_probe.py" "$plugin_dir" owners "$file" </dev/null || failed=1
-}
-
-# --- the report ----------------------------------------------------------------
-
-# The last $1 bytes of file $2, from the start of a line: the whole file
-# when it is no larger.
-tail_bytes() {
-  if (( $(wc -c <"$2") <= $1 )); then cat -- "$2"; else tail -c "$1" -- "$2" | sed 1d; fi
-}
-
-# FILE's last 30000 bytes as the multiline step output "log". The delimiter
-# is random, and a line equal to it is dropped all the same.
+# FILE's last 30000 bytes as the multiline step output "log", from the start
+# of a line. The delimiter is random, and a line equal to it is dropped all
+# the same.
 output_log() {
   local file=$1 delim
   delim=live-canary-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
   printf 'log<<%s\n' "$delim"
   if [[ -s $file ]]; then
-    tail_bytes 30000 "$file" | grep -vxF -- "$delim" || true
+    if (( $(wc -c <"$file") <= 30000 )); then cat -- "$file"; else tail -c 30000 -- "$file" | sed 1d; fi \
+      | { grep -vxF -- "$delim" || true; }
   fi
   printf '%s\n' "$delim"
 }
-
-previous_state() {
-  local id dir
-  : "${GITHUB_REPOSITORY:?}" "${GITHUB_RUN_ID:?}"
-  id=$(timeout 60 gh run list --repo "$GITHUB_REPOSITORY" --workflow live-canary.yml --event schedule \
-    --status completed --limit 10 --json databaseId --jq '.[].databaseId' </dev/null \
-    | grep -vxF -- "$GITHUB_RUN_ID" | head -n1) || id=""
-  if [[ ! $id =~ ^[0-9]+$ ]]; then
-    echo "live-canary: no earlier scheduled run found" >&2
-    return 0
-  fi
-  dir=$(mktemp -d)
-  if ! timeout 120 gh run download "$id" --repo "$GITHUB_REPOSITORY" --name live-canary-state --dir "$dir" </dev/null >&2; then
-    echo "live-canary: run $id left no live-canary-state; counting nothing as failed before" >&2
-    rm -rf "$dir"
-    return 0
-  fi
-  [[ ! -f $dir/failing ]] || grep -E '^[a-z][a-z0-9:._+@-]*$' "$dir/failing" || true
-  rm -rf "$dir"
-}
-
-# The ids that failed in check $1 of DIR $2, one per line: none when its
-# outcome is success, else the ids of its FAIL lines, and the check's name
-# when there are none or the log does not end with "END <check>" (the job
-# died first, or the check stopped half way, at a time limit say).
-check_ids() {
-  local outcome="" found="" log=$2/$1.log
-  [[ ! -f $2/$1.outcome ]] || outcome=$(head -n1 "$2/$1.outcome")
-  [[ $outcome != success ]] || return 0
-  [[ ! -f $log ]] || found=$(sed -n 's/^FAIL \([a-z][a-z0-9:._+@-]*\): .*$/\1/p' "$log")
-  if [[ -z $found ]] || [[ $(tail -n1 "$log" 2>/dev/null) != "END $1" ]]; then found+=${found:+$'\n'}$1; fi
-  sort -u <<<"$found"
-}
-
-# Standard input in a fenced block one backtick longer than its longest run
-# of them, never shorter than three, so nothing in a log closes it and its
-# @mentions stay text (pin-watch's fenced).
-fenced() {
-  local out len fence
-  out=$(cat)
-  len=$(awk '{ s = $0; while (match(s, /`+/)) { if (RLENGTH > n) n = RLENGTH; s = substr(s, RSTART + RLENGTH) } }
-    END { print (n < 3 ? 3 : n + 1) }' <<<"$out")
-  fence=$(printf '%*s' "$len" '' | tr ' ' '`')
-  printf '%s\n%s\n%s\n' "$fence" "$out" "$fence"
-}
-
-# The log of check $1 in DIR $2 for the issue: its FAIL lines first, then
-# its end, at most log_bytes together.
-log_section() {
-  printf '\n### `%s`\n\n' "$1"
-  log_block "$@"
-}
-log_block() {
-  local log=$2/$1.log outcome=""
-  [[ ! -f $2/$1.outcome ]] || outcome=$(head -n1 "$2/$1.outcome")
-  if [[ ! -s $log ]]; then
-    printf 'No log: the job ended before the check ran (outcome: %s). See the run.\n' "${outcome:-none}"
-    return 0
-  fi
-  { grep '^FAIL ' -- "$log" | head -c $(( log_bytes / 2 )) || true
-    echo "..."
-    tail_bytes $(( log_bytes / 2 )) "$log"; } | fenced
-}
-
-report() {
-  local now="" prev="" state="" twice_file="" pin="" run_url="" c id body twice=() once=() failing=() prev_ids=""
-  while (( $# )); do
-    case $1 in
-      --now) now=${2:?$usage}; shift ;;
-      --previous) prev=${2:?$usage}; shift ;;
-      --state) state=${2:?$usage}; shift ;;
-      --twice) twice_file=${2:?$usage}; shift ;;
-      --pin) pin=${2:?$usage}; shift ;;
-      --run-url) run_url=${2:?$usage}; shift ;;
-      *) echo "$usage" >&2; exit 2 ;;
-    esac
-    shift
-  done
-  [[ -d $now ]] || { echo "live-canary: --now names no directory" >&2; exit 2; }
-  [[ -z $prev || ! -f $prev ]] || prev_ids=$(grep -E '^[a-z][a-z0-9:._+@-]*$' "$prev" || true)
-  [[ -z $pin || $pin =~ $hex40 ]] || { echo "live-canary: --pin takes a 40-hex commit" >&2; exit 2; }
-  for c in "${checks[@]}"; do
-    while IFS= read -r id; do
-      [[ -n $id ]] || continue
-      failing+=("$id")
-      # With --pin, build failed twice only when both runs built that pin:
-      # a pin moved in between failing once is no repeat.
-      if grep -qxF -- "$id" <<<"$prev_ids" && { [[ $id != build || -z $pin ]] || grep -qxF -- "pin:$pin" <<<"$prev_ids"; }; then
-        twice+=("$id")
-      else
-        once+=("$id")
-      fi
-    done < <(check_ids "$c" "$now")
-  done
-  if [[ -n $state ]]; then
-    mkdir -p "$(dirname "$state")"
-    { printf '%s' "${failing[@]/%/$'\n'}"
-      [[ -z $pin || -z $(check_ids build "$now") ]] || printf 'pin:%s\n' "$pin"; } >"$state"
-  fi
-  [[ -z $twice_file ]] || { mkdir -p "$(dirname "$twice_file")"; printf '%s' "${twice[@]/%/$'\n'}" >"$twice_file"; }
-  (( ${#failing[@]} )) || exit 0
-
-  body=$(
-    printf '<!-- live-canary -->\n'
-    printf "The weekly live canary runs Omabump's own code against the real tools and services it depends on (\`.github/scripts/live-canary\`)"
-    if [[ -n $run_url ]]; then printf ': [this run](%s).\n' "$run_url"; else printf '.\n'; fi
-    if (( ${#twice[@]} )); then
-      printf '\n**Failed in this run and the scheduled run before it:** %s.\n' "$(printf '`%s`, ' "${twice[@]}" | sed 's/, $//')"
-    fi
-    if (( ${#once[@]} )); then
-      printf '\n**Failed in this run only** (once is not news, a network error can do that): %s.\n' "$(printf '`%s`, ' "${once[@]}" | sed 's/, $//')"
-    fi
-    for c in "${checks[@]}"; do
-      [[ -n $(check_ids "$c" "$now") ]] || continue
-      log_section "$c" "$now"
-    done
-    printf '\nThe next scheduled run updates this issue, and closes it once every check passes.\n'
-  )
-  printf '%s\n' "$body"
-  if (( ${#twice[@]} )); then exit 3; fi
-  exit 4
-}
-
-# --- the pin repair ------------------------------------------------------------
-
-date_re='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
-pkgs_web=https://github.com/omacom/omarchy-pkgs
-
-# An omarchy-pkgs commit $1 as a short link.
-commit_link() { printf '[`%s`](%s/commit/%s)' "${1:0:7}" "$pkgs_web" "$1"; }
-
-pin_state() {
-  local now="" twice_file="" event="" try=false outcome=""
-  while (( $# )); do
-    case $1 in
-      --now) now=${2:?$usage}; shift ;;
-      --twice) twice_file=${2:?$usage}; shift ;;
-      --event) event=${2:?$usage}; shift ;;
-      --try) try=${2:?$usage}; shift ;;
-      *) echo "$usage" >&2; exit 2 ;;
-    esac
-    shift
-  done
-  [[ -d $now ]] || { echo "live-canary: --now names no directory" >&2; exit 2; }
-  if [[ $event == workflow_dispatch && $try == true ]]; then echo try; return 0; fi
-  [[ $event == schedule ]] || return 0
-  if [[ -n $twice_file && -f $twice_file ]] && grep -qxF build "$twice_file"; then echo broken; return 0; fi
-  [[ ! -f $now/build.outcome ]] || outcome=$(head -n1 "$now/build.outcome")
-  [[ $outcome != success ]] || echo works
-}
-
-pin_action() {
-  (( $# == 4 )) || { echo "$usage" >&2; exit 2; }
-  local state=$1 picked=$2 commit=$3 outcome=$4
-  case $state in
-    works) echo close ;;
-    broken|try)
-      if [[ $picked != success ]]; then echo pick-failed
-      elif [[ -z $commit ]]; then echo no-candidate
-      elif [[ ! $commit =~ $hex40 ]]; then echo pick-failed
-      elif [[ $outcome == success ]]; then echo pr
-      else echo candidate-failed
-      fi ;;
-    *) echo none ;;
-  esac
-}
-
-pin_note() {
-  local action=${1:?$usage} commit="" date="" run_url="" run
-  shift
-  while (( $# )); do
-    case $1 in
-      --commit) commit=${2:?$usage}; shift ;;
-      --date) date=${2:?$usage}; shift ;;
-      --run-url) run_url=${2:?$usage}; shift ;;
-      *) echo "$usage" >&2; exit 2 ;;
-    esac
-    shift
-  done
-  run=""
-  [[ -z $run_url ]] || run=$(printf ' ([the run](%s))' "$run_url")
-  case $action in
-    candidate-failed)
-      [[ $commit =~ $hex40 && $date =~ $date_re ]] || { echo "live-canary: pin-note needs the candidate's commit and date" >&2; exit 2; }
-      printf '**Pin repair:** the candidate, omarchy-pkgs %s (%s), was built too and failed as well, so there is no pull request%s.\n' \
-        "$(commit_link "$commit")" "$date" "$run" ;;
-    no-candidate)
-      printf '**Pin repair:** no omarchy-pkgs master commit past the pin is old enough to try yet, so there is no pull request%s. The next scheduled run looks again.\n' "$run" ;;
-    pick-failed)
-      printf '**Pin repair:** no candidate could be picked, so there is no pull request%s.\n' "$run" ;;
-    *) echo "live-canary: pin-note: no note for '$action'" >&2; exit 2 ;;
-  esac
-}
-
-# Markdown $2 cut to at most $1 bytes, at a line's end. A fenced block left
-# open is closed with its own fence, then a line says where to get the rest
-# ($3, a command).
-cut_markdown() {
-  LC_ALL=C awk -v max="$1" -v rest="$3" '
-    { n += length($0) + 1
-      if (n > max - 200) { cut = 1; exit }
-      print
-      if (!open && match($0, /^```+/)) { open = 1; fence = substr($0, 1, RLENGTH) }
-      else if (open && $0 == fence) open = 0 }
-    END { if (cut) { if (open) print fence; printf "\n(Cut here to fit the pull request: run `%s` for all of it.)\n", rest } }' "$2"
-}
-
-pin_body() {
-  local state="" pin="" commit="" date="" old_dir="" new_dir="" report="" run_url="" head budget
-  while (( $# )); do
-    case $1 in
-      --state) state=${2:?$usage}; shift ;;
-      --pin) pin=${2:?$usage}; shift ;;
-      --commit) commit=${2:?$usage}; shift ;;
-      --date) date=${2:?$usage}; shift ;;
-      --old) old_dir=${2:?$usage}; shift ;;
-      --new) new_dir=${2:?$usage}; shift ;;
-      --report) report=${2:?$usage}; shift ;;
-      --run-url) run_url=${2:?$usage}; shift ;;
-      *) echo "$usage" >&2; exit 2 ;;
-    esac
-    shift
-  done
-  [[ $state == broken || $state == try ]] || { echo "live-canary: pin-body --state is broken or try" >&2; exit 2; }
-  [[ $pin =~ $hex40 && $commit =~ $hex40 && $date =~ $date_re ]] \
-    || { echo "live-canary: pin-body needs 40-hex --pin and --commit, and a --date as pins.json holds it" >&2; exit 2; }
-  [[ -d $old_dir && -d $new_dir ]] || { echo "live-canary: pin-body --old and --new name directories" >&2; exit 2; }
-
-  head=$(
-    printf '<!-- pin-repair:%s -->\n' "$state"
-    if [[ $state == broken ]]; then
-      printf "The live canary's \`build\` check, Build now of crush-bin at the pinned omarchy-pkgs commit, failed in two scheduled runs in a row. "
-    else
-      printf 'A person asked the live canary for a pin candidate. '
-    fi
-    printf 'The same check passes at the candidate, the newest omarchy-pkgs master commit at least 3 days old, so this moves the pin there'
-    if [[ -n $run_url ]]; then printf ' ([the run](%s)).\n\n' "$run_url"; else printf '.\n\n'; fi
-    printf -- '- From %s\n- To %s (%s)\n\n' "$(commit_link "$pin")" "$(commit_link "$commit")" "$date"
-    printf 'Read the changes below before merging: Build now runs this code. Nothing merges on its own, and merging releases nothing: the release commit writes the CHANGELOG line. CI does not start on this pull request by itself (a workflow opened it); close and reopen it to run CI.\n'
-    printf '\n### Build at the old pin\n\n'
-    log_block build "$old_dir"
-    printf '\n### Build at the candidate\n\n'
-    log_block build "$new_dir"
-    printf '\n### Changes between the pins\n\n'
-  )
-  printf '%s\n' "$head"
-  if [[ -z $report || ! -f $report ]]; then
-    printf 'The report could not be made: run `.github/scripts/pin-watch --to %s`.\n' "$commit"
-  elif [[ ! -s $report ]]; then
-    printf 'Nothing Build now runs changed, and no shipped app'"'"'s recipe beyond a routine sync.\n'
-  else
-    budget=$(( 65000 - $(printf '%s\n' "$head" | wc -c) ))
-    cut_markdown "$budget" "$report" ".github/scripts/pin-watch --to $commit"
-  fi
-}
-
-bump() {
-  (( $# == 3 )) || { echo "$usage" >&2; exit 2; }
-  local file=$1 commit=$2 date=$3 out
-  [[ $commit =~ $hex40 ]] || { echo "live-canary: bump takes a 40-hex commit" >&2; exit 2; }
-  [[ $date =~ $date_re ]] || { echo "live-canary: bump takes a date as pins.json holds it" >&2; exit 2; }
-  out=$(jq --arg c "$commit" --arg d "$date" '.omarchyPkgs.commit = $c | .omarchyPkgs.date = $d' "$file")
-  printf '%s\n' "$out" >"$file"
-}
-
-# --- main ----------------------------------------------------------------------
 
 cmd=${1:-}
 case $cmd in
   mise|feeds|build)
     (( $# <= 1 )) || [[ $cmd == build && $# == 2 ]] || { echo "$usage" >&2; exit 2; }
-    if (( $# == 2 )); then
-      [[ $2 =~ $hex40 ]] || { echo "live-canary: build takes a 40-hex omarchy-pkgs commit" >&2; exit 2; }
-      build_commit=$2
-    fi
+    commit=${2:-}
+    (( $# < 2 )) || [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "live-canary: build takes a 40-hex omarchy-pkgs commit" >&2; exit 2; }
     if (( EUID == 0 )); then
       case $cmd in
-        mise) as_user mise mise python ;;
-        # The probes run in Python (live_canary_probe.py), feeds fetch with curl.
-        feeds) as_user feeds python curl ;;
-        build) as_user build base-devel git jq python curl libarchive ;;
+        mise) as_user mise "" mise python ;;
+        feeds) as_user feeds "" python curl ;;
+        build) as_user build "$commit" base-devel git jq python curl libarchive ;;
       esac
     fi
-    "check_$cmd"
-    # A log without this line is a check stopped half way (check_ids).
-    echo "END $cmd"
-    exit "$failed" ;;
+    exec python3 -I "$here/live_canary_probe.py" "$plugin_dir" "$@" ;;
   output) output_log "${2:?$usage}" ;;
-  previous) previous_state ;;
-  report) shift; report "$@" ;;
-  pin-state) shift; pin_state "$@" ;;
-  pin-action) shift; pin_action "$@" ;;
-  pin-note) shift; pin_note "$@" ;;
-  pin-body) shift; pin_body "$@" ;;
-  bump) shift; bump "$@" ;;
-  *) echo "$usage" >&2; exit 2 ;;
+  *) exec python3 -I "$here/live_canary.py" "$@" ;;
 esac
