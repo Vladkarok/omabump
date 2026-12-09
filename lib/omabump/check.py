@@ -368,10 +368,11 @@ class Checker:
         self.locks.follow()
         sys.stdout.write("started\n")
         sys.stdout.flush()
-        flags = ["--no-notify"] * (o.notify is False) + ["--no-cli"] * (o.with_cli is False)
         try:
             os.execvp("timeout", ["timeout", "-k", str(KILL_AFTER_SEC), str(CHECK_DEADLINE_SEC),
-                                  os.path.join(self.env.plugin_dir, "bin", "omabump-check"), *flags])
+                                  os.path.join(self.env.plugin_dir, "bin", "omabump-check")]
+                      + (["--no-notify"] if o.notify is False else [])
+                      + (["--no-cli"] if o.with_cli is False else []))
         except OSError as e:
             err(f"omabump-check: timeout: {e.strerror}")
             raise Exit(1)

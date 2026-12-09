@@ -32,9 +32,10 @@ ROOT_RE = re.compile(r"(?<![\w-])(" + "|".join(sorted(ROOT_WORDS)) + r")(?![\w-]
 #     as written): every caller is listed, with the guard it keeps;
 #   - anywhere else, any other way to root, prefixed OUTSIDE: a command
 #     whose first word is (or may be) sudo, doas, pkexec, run0 or su, as a
-#     constant, a path, a variable or a parameter followed to its value,
-#     past a wrapper (timeout, env, nice, setsid), and for os's exec and
-#     spawn functions the file they run; a
+#     constant, a path, a variable or a parameter followed to its value
+#     (for os's exec and spawn functions, and with executable=, the file
+#     they run); a wrapper (timeout, env, nice...) with any word this reader
+#     cannot read to a constant, or one that names root or makepkg; a
 #     shell -c string that names one; makepkg with -s, -i or -r (or a
 #     wrapper's arguments that could hold one); privileged imported by name
 #     or used other than by calling one of its functions; a command whose
@@ -65,15 +66,14 @@ OS_FILE_ARGV = {
     "execl": (0, None), "execle": (0, None), "execlp": (0, None), "execlpe": (0, None),
     "spawnl": (1, None), "spawnle": (1, None), "spawnlp": (1, None), "spawnlpe": (1, None),
 }
-# Commands that run the command after their own words: the reader judges
-# that one. Each maps its options that take a value (as their own word) to
-# True, and says how many words follow the options before the command.
-WRAPPERS = {
-    "timeout": ({"-k": True, "--kill-after": True, "-s": True, "--signal": True}, 1),
-    "nice": ({"-n": True, "--adjustment": True}, 0),
-    "setsid": ({}, 0),
-    "env": ({"-u": True, "--unset": True, "-C": True, "--chdir": True}, 0),
-}
+# Commands that run a command given in their own words. Where its words
+# start is theirs to parse, so the reader does not: every word after a
+# wrapper must be one it can read to a constant, and none may name root,
+# makepkg or a shell string that runs root.
+WRAPPERS = {"timeout", "env", "nice", "ionice", "chrt", "taskset", "nohup", "setsid", "stdbuf", "unbuffer",
+            "flock", "xargs", "time", "watch", "script", "systemd-run", "runuser", "prlimit", "unshare",
+            "nsenter", "chroot", "bwrap", "firejail", "strace", "ltrace", "busybox", "exec", "command",
+            "builtin"}
 UNKNOWN = object()
 
 
@@ -183,26 +183,36 @@ class PyFile:
                 out.append(UNKNOWN)
         return out
 
-    def first_words(self, word, scope):
-        """What the command word may be: its basename for a constant, a
-        path, an f-string or an os.path.join with a constant tail; None
-        where unknown."""
+    def word_values(self, word, scope, depth=0):
+        """What a word may be, as text: a constant (a number as it prints),
+        an f-string of constants, str() of a constant; a path of which only
+        the tail is known (an f-string ending in /name, os.path.join(...,
+        "name"), shutil.which("name")) as that tail. None where unknown."""
         out = []
-        for v in self.values(word, scope):
-            if isinstance(v, ast.Constant) and isinstance(v.value, str):
-                out.append(v.value.rsplit("/", 1)[-1])
+        for v in self.values(word, scope, depth):
+            if isinstance(v, ast.Constant) and isinstance(v.value, (str, int, float)) \
+                    and not isinstance(v.value, bool):
+                out.append(str(v.value))
+            elif isinstance(v, ast.JoinedStr) and all(isinstance(p, ast.Constant) for p in v.values):
+                out.append("".join(p.value for p in v.values))
             elif isinstance(v, ast.JoinedStr) and v.values and isinstance(v.values[-1], ast.Constant) \
                     and "/" in v.values[-1].value:
-                out.append(v.values[-1].value.rsplit("/", 1)[-1])
-            elif isinstance(v, ast.Call) and isinstance(v.func, ast.Attribute) and v.func.attr == "which" \
-                    and v.args and isinstance(v.args[0], ast.Constant):
-                out.append(str(v.args[0].value).rsplit("/", 1)[-1])
+                out.append(v.values[-1].value)
+            elif isinstance(v, ast.Call) and len(v.args) == 1 and not v.keywords \
+                    and ast.unparse(v.func) in ("str", "shutil.which"):
+                inner = self.word_values(v.args[0], scope, depth + 1)
+                out += [None] if None in inner else inner
             elif isinstance(v, ast.Call) and ast.unparse(v.func) == "os.path.join" and v.args \
                     and isinstance(v.args[-1], ast.Constant) and isinstance(v.args[-1].value, str):
-                out.append(v.args[-1].value.rsplit("/", 1)[-1])
+                out.append("/" + v.args[-1].value)
             else:
                 out.append(None)
         return out
+
+    def first_words(self, word, scope):
+        """What the command word may be: the basename of each of its
+        word_values; None where unknown."""
+        return [None if w is None else w.rsplit("/", 1)[-1] for w in self.word_values(word, scope)]
 
 
 def py_shape(elts):
@@ -231,7 +241,12 @@ def py_argvs(pf, call, scope):
     if at is None:
         argv = call.args[0] if call.args else next((k.value for k in call.keywords if k.arg in ("args", "argv")),
                                                     None)
-        return None if argv is None else pf.words(argv, scope)
+        if argv is None:
+            return None
+        # executable= is what runs; argv[0] is only its name.
+        exe = next((k.value for k in call.keywords if k.arg == "executable"), None)
+        return [elts if exe is None or elts is UNKNOWN or not elts or isinstance(elts[0], ast.Starred)
+                else [exe] + elts[1:] for elts in pf.words(argv, scope)]
     file_at, argv_at = at
     args = call.args
     if len(args) <= max(file_at, argv_at or 0) or any(isinstance(a, ast.Starred)
@@ -239,34 +254,28 @@ def py_argvs(pf, call, scope):
         return [UNKNOWN]
     file = args[file_at]
     if argv_at is None:
+        # Every argument is a word (or the env), so a *rest may be any of them.
+        if any(isinstance(a, ast.Starred) for a in args):
+            return [UNKNOWN]
         return [[file] + args[file_at + 2:len(args) - call.func.attr.endswith("e")]]
     # argv[0] the reader cannot see may be more than one word: as it is.
     return [elts if elts is UNKNOWN or not elts or isinstance(elts[0], ast.Starred) else [file] + elts[1:]
             for elts in pf.words(args[argv_at], scope)]
 
 
-def py_unwrap(elts, first):
-    """The argv a wrapper (WRAPPERS) whose word is first runs, or None
-    where a word of the wrapper's own is not a constant the reader can
-    place (it may hide where the command starts)."""
-    takes_value, positional = WRAPPERS[first]
-    i = 1
-    while i < len(elts):
-        e = elts[i]
-        if isinstance(e, ast.Starred):
-            return None
-        word = e.value if isinstance(e, ast.Constant) and isinstance(e.value, str) else None
-        if first == "env" and word is not None and "=" in word and not word.startswith("-"):
-            i += 1
-            continue
-        if word is None or not word.startswith("-") or word == "-":
-            break
-        if word == "--":
-            i += 1
-            break
-        i += 2 if takes_value.get(word) else 1
-    i += positional
-    return elts[i:] if i < len(elts) and not any(isinstance(e, ast.Starred) for e in elts[:i]) else None
+def py_wrapped(pf, words, scope):
+    """What a wrapper's words (WRAPPERS) may run that matters here:
+    ("unknown", why) for a word the reader cannot read to a constant,
+    ("root", why) for one that names root or makepkg, or names root in a
+    string (env -S, a shell's -c); None for none of these."""
+    for e in words:
+        values = [None] if isinstance(e, ast.Starred) else pf.word_values(e, scope)
+        if None in values:
+            return "unknown", "a wrapped command this reader cannot follow"
+        for w in values:
+            if w.rsplit("/", 1)[-1] in ROOT_WORDS | {"makepkg"} or ROOT_RE.search(w):
+                return "root", f"{w} behind a wrapper"
+    return None
 
 
 def py_makepkg_flags(pf, elts, scope, path_name):
@@ -340,17 +349,16 @@ def pycalls(path, src, name=None):
                               node.lineno))
                 continue
             firsts = pf.first_words(elts[0], scope)
-            # timeout 600 sudo ...: the command a wrapper runs is the one to judge.
-            while len(firsts) == 1 and firsts[0] in WRAPPERS:
-                inner = py_unwrap(elts, firsts[0])
-                if inner is None or isinstance(inner[0], ast.Starred):
-                    firsts = [None]
-                    break
-                elts = inner
-                firsts = pf.first_words(elts[0], scope)
             shape = py_shape(elts)
             if any(w is None for w in firsts):
                 found.append((path, where, "OUTSIDE: a command word this reader cannot follow: " + shape,
+                              node.lineno))
+                continue
+            wrapped = py_wrapped(pf, elts[1:], scope) if any(w in WRAPPERS for w in firsts) else None
+            if wrapped is not None:
+                # privileged.py's own root behind a wrapper is a row of the inventory, as it is written.
+                kind, why = wrapped
+                found.append((path, where, shape if is_priv and kind == "root" else f"OUTSIDE: {why}: {shape}",
                               node.lineno))
                 continue
             if is_priv:

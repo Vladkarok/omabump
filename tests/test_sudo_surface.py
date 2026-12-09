@@ -38,6 +38,8 @@ from . import privileged, procs
 from .privileged import unstage
 from . import privileged as p
 
+K = 10
+
 
 def a(x):
     procs.run(["sudo", "id"])
@@ -65,6 +67,15 @@ def a(x):
     procs.run(["timeout", "-k", "5", "60", "sudo", "id"])
     procs.run(["env", "A=1", "nice", "-n", "5", "true"])
     os.spawnle(os.P_WAIT, "/usr/bin/pkexec", "pkexec", "id", {})
+    n = "-5"
+    procs.run(["nice", n, "sudo", "id"])
+    procs.run(["env", "-S", "sudo id"])
+    w = "timeout" if x else "nice"
+    procs.run([w, "60", "doas", "id"])
+    os.execl("/usr/bin/makepkg", *x)
+    os.execvp("nohup", ["nohup", "makepkg", "-si"])
+    subprocess.run(["true", "id"], executable="su")
+    procs.run(["timeout", "-k", str(K), os.path.join(x, "bin", "omabump-check")])
 
 
 def b():
@@ -102,11 +113,17 @@ a\tOUTSIDE: {shutil.which('su')} -c id
 a\tOUTSIDE: {'sudo' if x else 'true'} id
 a\tOUTSIDE: a command word this reader cannot follow: {os.environ['X']} id
 a\tOUTSIDE: sudo id
-a\tOUTSIDE: a command word this reader cannot follow: timeout 9 {*x}
+a\tOUTSIDE: a wrapped command this reader cannot follow: timeout 9 {*x}
 a\tOUTSIDE: /bin/doas id
 a\tOUTSIDE: a command this reader cannot follow: os.execv('/bin/bash', list(x))
-a\tOUTSIDE: sudo id
+a\tOUTSIDE: sudo behind a wrapper: timeout -k 5 60 sudo id
 a\tOUTSIDE: /usr/bin/pkexec id
+a\tOUTSIDE: sudo behind a wrapper: nice {n} sudo id
+a\tOUTSIDE: sudo id behind a wrapper: env -S sudo id
+a\tOUTSIDE: doas behind a wrapper: {w} 60 doas id
+a\tOUTSIDE: a command this reader cannot follow: os.execl('/usr/bin/makepkg', *x)
+a\tOUTSIDE: makepkg behind a wrapper: nohup makepkg -si
+a\tOUTSIDE: su id
 mk\tOUTSIDE: makepkg -s through mk: makepkg --config c {*args}
 K.m\tprivileged.make_run_dir('/x')'''
 
