@@ -168,14 +168,15 @@ class Status:
         return next((r for r in self.apps if r["pkg"] == pkg), {})
 
 
-def _name(prefix):
+def temp_name(prefix):
+    """prefix and 6 random letters or digits: a name for a scratch file."""
     return prefix + "".join(secrets.choice(_ALNUM) for _ in range(6))
 
 
 def mktemp(directory, prefix):
-    """A new file of mode 0600 named prefix and 6 random letters or digits."""
+    """A new file of mode 0600 named temp_name(prefix)."""
     for _ in range(100):
-        path = os.path.join(directory, _name(prefix))
+        path = os.path.join(directory, temp_name(prefix))
         try:
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         except FileExistsError:
@@ -187,7 +188,7 @@ def mktemp(directory, prefix):
 
 def mkdtemp(directory, prefix):
     for _ in range(100):
-        path = os.path.join(directory, _name(prefix))
+        path = os.path.join(directory, temp_name(prefix))
         try:
             os.mkdir(path, 0o700)
         except FileExistsError:

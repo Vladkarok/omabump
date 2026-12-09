@@ -21,7 +21,7 @@ from .pkgs import missing_tools, recipe_blocker_text
 from .rules import row_newer, vendor_ahead
 from .settings import load_quiet
 from .signature import KeyError_, KeyringNotMade, keyring_drop, recipe_fingerprints, recipe_keyring
-from .state import _name
+from .state import temp_name
 from .text import pkg_name_ok, term_safe_bytes, upstream_part, version_ok
 from .vercmp import newer
 
@@ -197,7 +197,7 @@ def _keyring(run, base, fprs):
     stopped part way, unless its directory could not be made: one of that
     name may be another run's."""
     os.makedirs(run.env.cache_dir, exist_ok=True)
-    home = os.path.join(run.env.cache_dir, _name("gnupg."))
+    home = os.path.join(run.env.cache_dir, temp_name("gnupg."))
     try:
         recipe_keyring(run.clone, base, run.pkg, home, fprs)
     except KeyringNotMade as e:
