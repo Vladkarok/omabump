@@ -15,13 +15,13 @@ from . import due, local, procs, state
 from .check_lock import CheckLock, Moment, NoCheck
 from .apps import SELF_APP, apps_table, route
 from .env import Env
-from .feeds import FeedError, Net, feed_version
+from .feeds import FeedError, Net, feed_request, feed_version
 from .installed import Installed
 from .mise import Mise
 from .notify import Notifications
 from .pkgs import Recipes
 from .repo import Repo, repo_has_no
-from .row import Here, MiseNewest, Newest, RepoReading, Stored, derive, kept_stale
+from .row import Here, MiseNewest, Newest, RepoReading, Stored, derive, kept_stale, reads_feed, reads_repo
 from .rules import vendor_ahead
 from .settings import load_pins, load_quiet
 from .text import clean_text
@@ -295,10 +295,13 @@ class Checker:
                     self.rows.append(kept_stale(r, self.mise_note))
         self.readings = Fresh(Here(env, net.arch), net, mise, self.recipes, self.build_ahead, int(time.time()))
         self.installed = Installed(env, mise.ls)
-        for app in table + [SELF_APP]:
-            if not self.with_cli and app.section == "cli":
-                continue
-            self.check_row(app)
+        found = [self.installed_now(app) for app in table + [SELF_APP] if self.with_cli or app.section != "cli"]
+        self.readings.prefetch([(app, got) for app, got, busy in found])
+        for app, got, busy in found:
+            self.check_row(app, got, busy)
+        # status.json is written twice a check, at its start and here (or
+        # once more by a run that stops early, main): every write makes
+        # every row's view, and every bar's panel reads the file again.
         self.write_status(state.DONE)
         self.status_done = True
         self.lock.completed()
@@ -322,13 +325,21 @@ class Checker:
 
     # --- a row ----------------------------------------------------------------
 
-    def check_row(self, app):
+    def installed_now(self, app):
+        """(app, got, busy): how the app is installed (Installed.of), and
+        when it is not, whether pacman was mid-transaction as it was read,
+        before the feeds' downloads give pacman time to finish."""
         got = self.installed.of(app)
+        return app, got, got is None and self.env.pacman_busy()
+
+    def check_row(self, app, got, busy):
+        """The app's row, installed as got, in self.rows; busy: pacman was
+        mid-transaction when got was read (installed_now)."""
         stored = self.previous.row(app.pkg)
         if got is None:
             # Not installed, or not read while pacman changed it: then the
             # last check's row, as it was.
-            if self.env.pacman_busy() and route(app.source).installed == "pacman" and stored != {}:
+            if busy and route(app.source).installed == "pacman" and stored != {}:
                 self.rows.append(kept_stale(
                     stored, "pacman was in the middle of a transaction, so the installed version was not read"))
             return
@@ -336,7 +347,6 @@ class Checker:
         if self.notifications is not None and not self.notifications.row(r):
             raise Exit(1)
         self.rows.append(r.to_json())
-        self.write_status(state.RUNNING)
 
 
 class Fresh:
@@ -350,6 +360,31 @@ class Fresh:
         self.here, self.net, self.mise_, self.recipes = here, net, mise, recipes
         self.build_ahead, self.now = build_ahead, now
         self.repo_db = Repo()
+        # server_find's answer (0 found, 1 none, 2 pacman-conf failed),
+        # when prefetch asked it.
+        self.repo_server_rc = None
+
+    def prefetch(self, found):
+        """Downloads side by side, before any row is derived, what derive
+        downloads first for the apps found installed ((app, got) pairs,
+        got None for not installed): each feed's first document
+        (feeds.feed_request; a command feed runs in its row's turn) and,
+        with a repo row, Omarchy's repo database once pacman-conf named its
+        Server. The rows then take those answers (Net.fetch): the same
+        requests as one row after another, made at once. GitHub's API
+        (a feed's fallback), mise and bsdtar stay in their row's turn."""
+        requests = []
+        for app, got in found:
+            if got is not None and reads_feed(app):
+                args = feed_request(app, self.net.arch)
+                if args is not None:
+                    requests.append((args, "8M"))
+        if any(got is not None and reads_repo(app, got) for app, got in found):
+            self.repo_server_rc = self.repo_db.server_find()
+            if self.repo_server_rc == 0:
+                requests.append(self.repo_db.db_request())
+        if requests:
+            self.net.prefetch(requests)
 
     @property
     def repo_error(self):
@@ -377,7 +412,7 @@ class Fresh:
         vendor = row.latest if not row.feed_error else stored.vendor
         db = self.repo_db
         if not db.state:
-            db.load(self.net, self.net.arch)
+            db.load(self.net, self.net.arch, self.repo_server_rc)
         found = db.lookup(row.pkg)
         version = found[0] if found else ""
         why = []

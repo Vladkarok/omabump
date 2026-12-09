@@ -2,11 +2,13 @@
 commands run under a deadline."""
 
 import os
+import signal
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 from omabump import installed, procs
 
@@ -109,3 +111,126 @@ class Procs(unittest.TestCase):
         r = procs.run(["omabump-no-such-command"], timeout=5)
         self.assertEqual(r.rc, 127)
         self.assertIn(b"failed to run command", r.err)
+
+
+class Collect(unittest.TestCase):
+    """procs.start and procs.collect: several commands side by side under
+    one selector, each with run()'s own deadline, group and limit."""
+
+    def _child(self, body, timeout=60):
+        """body run in a python of its own with SIGPIPE at its default, as
+        the mains run; its stdout, split."""
+        lib = os.path.dirname(os.path.dirname(os.path.abspath(procs.__file__)))
+        code = ("import os, signal, sys, time\n"
+                f"sys.path.insert(0, {lib!r})\n"
+                "signal.signal(signal.SIGPIPE, signal.SIG_DFL)\n"
+                "from omabump import procs\n" + body)
+        p = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, timeout=timeout,
+                           stdin=subprocess.DEVNULL)
+        return p.returncode, p.stdout.decode().split(), p.stderr.decode()
+
+    def test_side_by_side_in_order(self):
+        start = time.monotonic()
+        started = [procs.start(["sh", "-c", f"sleep 0.5; echo {i}; echo e{i} >&2; exit {i}"]) for i in range(5)]
+        got = procs.collect(started)
+        self.assertLess(time.monotonic() - start, 2)
+        self.assertEqual([(r.rc, r.out, r.err) for r in got], [(i, f"{i}\n".encode(), f"e{i}\n".encode())
+                                                                 for i in range(5)])
+        self.assertFalse(any(s.entry in procs._running for s in started))
+
+    def test_each_its_own_deadline_and_kill(self):
+        start = time.monotonic()
+        got = procs.collect([
+            procs.start(["sh", "-c", "sleep 30"], timeout=0.3),
+            procs.start(["sh", "-c", "trap '' TERM; sleep 30"], timeout=0.2, kill_after=0.3),
+            procs.start(["sh", "-c", "sleep 1; echo late"]),
+        ])
+        self.assertLess(time.monotonic() - start, 5)
+        self.assertEqual([(r.rc, r.timed_out) for r in got], [(124, True), (137, True), (0, False)])
+        self.assertEqual(got[2].out, b"late\n")
+
+    def test_each_its_own_limit(self):
+        got = procs.collect([
+            procs.start(["sh", "-c", "trap '' TERM; exec yes"], limit=1000, timeout=10, kill_after=1),
+            procs.start(["sh", "-c", "head -c 5000 /dev/zero"], limit=10000),
+        ])
+        self.assertEqual((got[0].rc, got[0].timed_out), (141, False))
+        self.assertEqual((got[1].rc, len(got[1].out)), (0, 5000))
+
+    def test_input_beside_output(self):
+        got = procs.collect([
+            procs.start(["cat"], stdin=b"x" * 300000),
+            procs.start(["sh", "-c", "echo plain"]),
+        ])
+        self.assertEqual((got[0].rc, len(got[0].out)), (0, 300000))
+        self.assertEqual(got[1].out, b"plain\n")
+
+    def test_missing_command_among_others(self):
+        got = procs.collect([procs.start(["omabump-no-such-command"], timeout=5), procs.start(["sh", "-c", "echo ok"])])
+        self.assertEqual(got[0].rc, 127)
+        self.assertIn(b"failed to run command", got[0].err)
+        self.assertEqual((got[1].rc, got[1].out), (0, b"ok\n"))
+
+    def test_no_pipes_awaits_the_exit(self):
+        # stdout to a file and stderr dropped: nothing to read, only the
+        # exit to wait for.
+        with tempfile.TemporaryFile() as f:
+            got = procs.collect([procs.start(["sh", "-c", "sleep 0.2; echo x; exit 4"], stdout_file=f,
+                                             capture_err=False)])
+            f.seek(0)
+            self.assertEqual((got[0].rc, f.read()), (4, b"x\n"))
+
+    def test_without_a_pidfd_the_exit_is_polled(self):
+        def no_pidfd(pid):
+            raise OSError(38, "Function not implemented")
+        with mock.patch.object(procs.os, "pidfd_open", no_pidfd):
+            got = procs.collect([procs.start(["sh", "-c", "exec >&-; sleep 0.3; exit 5"]),
+                                 procs.start(["sh", "-c", "sleep 30"], timeout=0.2)])
+        self.assertEqual([r.rc for r in got], [5, 124])
+
+    def test_stop_ends_what_collect_will_not_wait_for(self):
+        started = [procs.start(["sh", "-c", "sleep 30"]), procs.start(["sh", "-c", "sleep 30 & wait"], timeout=60),
+                   procs.start(["omabump-no-such-command"])]
+        procs.stop(started)
+        for s in started[:2]:
+            self.assertEqual(s.proc.wait(5), -signal.SIGTERM)
+            self.assertNotIn(s.entry, procs._running)
+            self.assertTrue(s.proc.stdout.closed and s.proc.stderr.closed)
+        with self.assertRaises(ProcessLookupError):
+            os.killpg(started[1].proc.pid, 0)
+        self.assertEqual(started[2].result.rc, 127)
+
+    def test_many_quick_commands_never_leave_it_waiting(self):
+        # The last command reaped while its deadline is looked at must end
+        # the wait: a select with nothing left to wake it never returns.
+        rc, out, err = self._child(
+            "for i in range(150):\n"
+            "    got = procs.collect([procs.start(['true'], group=False, capture_err=False) for _ in range(16)])\n"
+            "    assert [r.rc for r in got] == [0] * 16, got\n"
+            "print('done')\n")
+        self.assertEqual((rc, out), (0, ["done"]), err)
+
+    def test_a_signal_stops_every_command_and_goes_on(self):
+        # TERM to this process while it waits (from one of the commands it
+        # waits for): Signalled, every command still running stopped, its
+        # own group with it, and nothing left in _running.
+        rc, out, err = self._child(
+            "procs.stop_on_signals()\n"
+            "started = [procs.start(['sh', '-c', 'sleep 30']),\n"
+            "           procs.start(['sh', '-c', 'sleep 30 & wait'], timeout=60),\n"
+            "           procs.start(['sh', '-c', 'sleep 0.3; kill -TERM $PPID; sleep 30'])]\n"
+            "t = time.monotonic()\n"
+            "try:\n"
+            "    procs.collect(started)\n"
+            "    print('no-signal')\n"
+            "except procs.Signalled as e:\n"
+            "    print('signalled', e.signum)\n"
+            "time.sleep(0.3)\n"
+            "print([s.proc.poll() for s in started], len(procs._running), time.monotonic() - t < 5)\n"
+            "try:\n"
+            "    os.killpg(started[1].proc.pid, 0)\n"
+            "    print('group-alive')\n"
+            "except ProcessLookupError:\n"
+            "    print('group-gone')\n")
+        self.assertEqual(out, ["signalled", str(int(signal.SIGTERM)), "[-15,", "-15,", "-15]", "0", "True",
+                               "group-gone"], err)

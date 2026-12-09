@@ -7,6 +7,12 @@ and exit 124 (137 when KILL was needed), and a TERM, INT or HUP to the run
 stops that group too. The rest (curl, pacman, notify-send) run in the
 run's own group.
 
+start() starts a command as run() would and returns it running; collect()
+reads several such commands side by side under one selector and gives
+their Results, each under its own deadline, group and limit, as run()
+has them (run() is start() and collect() of one). The check reads its
+feeds that way, one curl each, at once.
+
 Every child runs with LC_ALL set (base_env), stdin from
 /dev/null unless given, and none of the check's lock files (Python opens
 them close-on-exec).
@@ -20,7 +26,7 @@ No other module of lib/omabump starts a process: tests/sudo-surface.py
 fails on one that imports a module it has not vouched for (subprocess,
 pty, asyncio...), reads os's exec, spawn, fork, system or popen, or reaches
 this module's own subprocess, so that every command lib/omabump runs is a
-call of run, fg or become, whose argv it reads. It catches mistakes, not
+call of run, start, fg or become, whose argv it reads. It catches mistakes, not
 intent: tests/verify-review has this module read whole. stop_on_signals() is how the installer ends
 on TERM, INT and HUP: the one handler raises Signalled, so that the run's
 with blocks unwind and clean up as they do for any other end, and lets a
@@ -132,6 +138,18 @@ def run(argv, *, timeout=None, kill_after=10, group=None, env=None, cwd=None, st
     under pipefail. stdout_file: an open file for stdout instead.
     inherit: stdout and stderr are this process's own, not read; pass_err:
     stderr alone is."""
+    return collect([start(argv, timeout=timeout, kill_after=kill_after, group=group, env=env, cwd=cwd, stdin=stdin,
+                          capture_err=capture_err, limit=limit, stdout_file=stdout_file, inherit=inherit,
+                          pass_err=pass_err)])[0]
+
+
+def start(argv, *, timeout=None, kill_after=10, group=None, env=None, cwd=None, stdin=None,
+          capture_err=True, limit=None, stdout_file=None, inherit=False, pass_err=False):
+    """Starts argv as run() does, and returns it running (a Started), for
+    collect(), which reads it and gives its Result. Several started one
+    after another run side by side; collect reads them all. The deadline
+    counts from here. A command that could not start is a Started with its
+    Result already (127 or 126, as run's)."""
     global spawned
     if group is None:
         group = timeout is not None
@@ -157,164 +175,257 @@ def run(argv, *, timeout=None, kill_after=10, group=None, env=None, cwd=None, st
         msg = b""
         if timeout is not None:
             msg = ("timeout: failed to run command %s%s%s: No such file or directory\n" % (_Q[0], argv[0], _Q[1])).encode()
-        return Result(127, b"", msg)
+        return Started(None, group, result=Result(127, b"", msg))
     except PermissionError:
         msg = b""
         if timeout is not None:
             msg = ("timeout: failed to run command %s%s%s: Permission denied\n" % (_Q[0], argv[0], _Q[1])).encode()
-        return Result(126, b"", msg)
+        return Started(None, group, result=Result(126, b"", msg))
     spawned += 1
-    entry = (proc, group)
-    _running.add(entry)
+    s = Started(proc, group, timeout=timeout, kill_after=kill_after, stdin=stdin, limit=limit)
+    _running.add(s.entry)
+    return s
+
+
+def collect(started):
+    """Waits for each command start() started, reading their output side
+    by side under one selector, and returns their Results in the same
+    order. Each keeps its own deadline, kill_after, process group and
+    output limit, exactly as run() has them. When anything ends the wait
+    early (a signal's Signalled), every one still running gets TERM (its
+    group, with group) and the exception goes on."""
+    live = [s for s in started if s.result is None]
     # Both mains run with SIGPIPE at its default, so that a closed stdout
     # ends them as it ends a shell command. A command that exits (or is
     # stopped) before it has read all of its input would then kill this
     # process on the next write, with no message and no cleanup; while the
     # input goes in, the write gets EPIPE instead.
     old_pipe = None
-    if proc.stdin is not None:
+    if any(s.proc.stdin is not None for s in live):
         old_pipe = signal.signal(signal.SIGPIPE, signal.SIG_IGN)
+    sel = selectors.DefaultSelector()
     try:
-        return _collect(proc, group, timeout, kill_after, stdin, limit)
+        for s in live:
+            s.register(sel)
+        _drive(sel, live)
+        return [s.result for s in started]
     except BaseException:
-        _signal(proc, group, signal.SIGTERM)
+        for s in live:
+            if s.result is None:
+                _signal(s.proc, s.group, signal.SIGTERM)
         raise
     finally:
-        _running.discard(entry)
-        for f in (proc.stdout, proc.stderr, proc.stdin):
+        sel.close()
+        for s in live:
+            s.close()
+        if old_pipe is not None:
+            signal.signal(signal.SIGPIPE, old_pipe)
+
+
+def stop(started):
+    """For commands start() started that collect() will not wait for (the
+    run ends before it could): TERM to each still running, its group with
+    group, and its pipes closed, as collect() leaves them when it is cut
+    short."""
+    for s in started:
+        if s.result is None:
+            _signal(s.proc, s.group, signal.SIGTERM)
+            s.close()
+
+
+def _drive(sel, live):
+    while True:
+        # On every pass, not only when the pipes are quiet: a command that
+        # keeps printing is stopped on time too, as timeout(1) stops it.
+        now = time.monotonic()
+        for s in live:
+            if s.result is None:
+                s.tick(now)
+        # After the ticks, which may have reaped the last one: a select
+        # with nothing left to wake it would never return.
+        waiting = [s for s in live if s.result is None]
+        if not waiting:
+            return
+        wakes = [w for w in (s.wake(now) for s in waiting) if w is not None]
+        wait = min(wakes) if wakes else None
+        for key, _ in sel.select(wait):
+            key.data[0].ready(key)
+
+
+class Started:
+    """A command start() started, until collect() has its Result: its
+    pipes, its input still to go in, and its deadline and KILL time, as
+    timeout(1) keeps them. Once its pipes are all closed, its exit is
+    awaited (a pidfd in the selector; without one, polled)."""
+
+    def __init__(self, proc, group, *, timeout=None, kill_after=10, stdin=None, limit=None, result=None):
+        self.proc, self.group, self.kill_after, self.limit = proc, group, kill_after, limit
+        self.result = result
+        self.entry = (proc, group)
+        self.out, self.err = [], []
+        self.nout = 0
+        self.over = self.timed_out = self.killed = False
+        self.deadline = time.monotonic() + timeout if timeout is not None else None
+        self.kill_at = None
+        self.pipes = 0
+        self.pidfd = None
+        self.poll_delay = 0.0005
+        self.pending = memoryview(stdin) if proc is not None and proc.stdin is not None else None
+
+    def register(self, sel):
+        self.sel = sel
+        p = self.proc
+        if p.stdout is not None:
+            sel.register(p.stdout, selectors.EVENT_READ, (self, self.out))
+            self.pipes += 1
+        if p.stderr is not None:
+            sel.register(p.stderr, selectors.EVENT_READ, (self, self.err))
+            self.pipes += 1
+        # The input goes in as the command takes it, beside reading its
+        # output: a command that writes before it has read all of its input
+        # (bsdtar listing a database) would otherwise block us both.
+        if self.pending is not None:
+            if len(self.pending):
+                os.set_blocking(p.stdin.fileno(), False)
+                sel.register(p.stdin, selectors.EVENT_WRITE, (self, None))
+                self.pipes += 1
+            else:
+                p.stdin.close()
+        self._exit_watch()
+
+    def _unregister(self, fileobj):
+        self.sel.unregister(fileobj)
+        self.pipes -= 1
+        self._exit_watch()
+
+    def _exit_watch(self):
+        """With every pipe closed, what is left is the command's exit:
+        watched by its pidfd, else polled (wake)."""
+        if self.pipes:
+            return
+        if self.pidfd is None:
+            try:
+                self.pidfd = os.pidfd_open(self.proc.pid)
+            except (OSError, AttributeError):
+                self.pidfd = -1
+        if self.pidfd >= 0:
+            self.sel.register(self.pidfd, selectors.EVENT_READ, (self, "exit"))
+        self.reap()
+
+    def drop_input(self):
+        # The command was stopped: what it has not read stays unread.
+        if self.pending is not None and len(self.pending):
+            self.pending = self.pending[len(self.pending):]
+            self._unregister(self.proc.stdin)
+            try:
+                self.proc.stdin.close()
+            except OSError:
+                pass
+
+    def tick(self, now):
+        if self.deadline is not None and not self.timed_out and now >= self.deadline:
+            self.timed_out = True
+            _signal(self.proc, self.group, signal.SIGTERM)
+            self.drop_input()
+            self.kill_at = now + self.kill_after if self.kill_after is not None else None
+        elif self.kill_at is not None and now >= self.kill_at:
+            self.killed = True
+            _signal(self.proc, self.group, signal.SIGKILL)
+            self.kill_at = None
+        if not self.pipes and self.result is None:
+            self.reap()
+
+    def wake(self, now):
+        """Seconds until this command needs a look again, None for not
+        before one of its pipes (or its pidfd) says so."""
+        if self.result is not None:
+            return None
+        waits = []
+        if self.deadline is not None and not self.timed_out:
+            waits.append(max(self.deadline - now, 0))
+        elif self.kill_at is not None:
+            waits.append(max(self.kill_at - now, 0))
+        if not self.pipes and self.pidfd is not None and self.pidfd < 0:
+            # No pidfd: polled, as subprocess's own wait polls.
+            waits.append(self.poll_delay)
+            self.poll_delay = min(self.poll_delay * 2, 0.05)
+        return min(waits) if waits else None
+
+    def ready(self, key):
+        what = key.data[1]
+        if what == "exit":
+            self.reap()
+            return
+        if what is None:
+            if not len(self.pending):
+                return  # dropped by drop_input in this same pass
+            try:
+                n = os.write(key.fd, self.pending[:65536])
+            except BlockingIOError:
+                return
+            except (BrokenPipeError, OSError):
+                n = len(self.pending)
+            self.pending = self.pending[n:]
+            if not len(self.pending):
+                self._unregister(key.fileobj)
+                try:
+                    self.proc.stdin.close()
+                except OSError:
+                    pass
+            return
+        chunk = os.read(key.fd, 65536)
+        if not chunk:
+            self._unregister(key.fileobj)
+            return
+        if what is self.out and self.limit is not None:
+            self.nout += len(chunk)
+            if self.nout > self.limit:
+                self.over = True
+                self.out.append(chunk)
+                _signal(self.proc, self.group, signal.SIGTERM)
+                self.drop_input()
+                self._unregister(key.fileobj)
+                # Closed, not just left unread: a command that goes on
+                # printing gets EPIPE, as under `head -c`, instead of
+                # blocking on a full pipe.
+                try:
+                    key.fileobj.close()
+                except OSError:
+                    pass
+                return
+        what.append(chunk)
+
+    def reap(self):
+        """The Result, once the command has exited."""
+        if self.result is not None:
+            return
+        rc = self.proc.poll()
+        if rc is None:
+            return
+        if self.pidfd is not None and self.pidfd >= 0:
+            self.sel.unregister(self.pidfd)
+            os.close(self.pidfd)
+            self.pidfd = -2
+        if self.timed_out:
+            rc = 137 if self.killed else 124
+        if rc < 0:
+            rc = 128 - rc
+        if self.over and rc == 0:
+            rc = 141
+        self.result = Result(rc, b"".join(self.out), b"".join(self.err), self.timed_out)
+
+    def close(self):
+        _running.discard(self.entry)
+        p = self.proc
+        for f in (p.stdout, p.stderr, p.stdin):
             if f is not None:
                 try:
                     f.close()
                 except OSError:
                     pass
-        if old_pipe is not None:
-            signal.signal(signal.SIGPIPE, old_pipe)
-
-
-def _collect(proc, group, timeout, kill_after, stdin, limit):
-    out, err = [], []
-    nout = 0
-    over = False
-    sel = selectors.DefaultSelector()
-    if proc.stdout is not None:
-        sel.register(proc.stdout, selectors.EVENT_READ, out)
-    if proc.stderr is not None:
-        sel.register(proc.stderr, selectors.EVENT_READ, err)
-    # The input goes in as the command takes it, beside reading its
-    # output: a command that writes before it has read all of its input
-    # (bsdtar listing a database) would otherwise block us both.
-    pending = memoryview(stdin) if proc.stdin is not None else None
-    if pending is not None:
-        if len(pending):
-            os.set_blocking(proc.stdin.fileno(), False)
-            sel.register(proc.stdin, selectors.EVENT_WRITE, None)
-        else:
-            proc.stdin.close()
-    deadline = time.monotonic() + timeout if timeout is not None else None
-    timed_out = killed = False
-    kill_at = None
-
-    def drop_input():
-        # The command was stopped: what it has not read stays unread.
-        nonlocal pending
-        if pending is not None and len(pending):
-            pending = pending[len(pending):]
-            sel.unregister(proc.stdin)
-            try:
-                proc.stdin.close()
-            except OSError:
-                pass
-
-    while sel.get_map():
-        # On every pass, not only when the pipes are quiet: a command that
-        # keeps printing is stopped on time too, as timeout(1) stops it.
-        now = time.monotonic()
-        if deadline is not None and not timed_out and now >= deadline:
-            timed_out = True
-            _signal(proc, group, signal.SIGTERM)
-            drop_input()
-            kill_at = now + kill_after if kill_after is not None else None
-        elif kill_at is not None and now >= kill_at:
-            killed = True
-            _signal(proc, group, signal.SIGKILL)
-            kill_at = None
-        wait = None
-        if deadline is not None and not timed_out:
-            wait = max(deadline - now, 0)
-        elif kill_at is not None:
-            wait = max(kill_at - now, 0)
-        events = sel.select(wait)
-        for key, _ in events:
-            if key.data is None:
-                if not len(pending):
-                    continue  # dropped by drop_input in this same pass
-                try:
-                    n = os.write(key.fd, pending[:65536])
-                except BlockingIOError:
-                    continue
-                except (BrokenPipeError, OSError):
-                    n = len(pending)
-                pending = pending[n:]
-                if not len(pending):
-                    sel.unregister(key.fileobj)
-                    try:
-                        proc.stdin.close()
-                    except OSError:
-                        pass
-                continue
-            chunk = os.read(key.fd, 65536)
-            if not chunk:
-                sel.unregister(key.fileobj)
-                continue
-            if key.data is out and limit is not None:
-                nout += len(chunk)
-                if nout > limit:
-                    over = True
-                    out.append(chunk)
-                    _signal(proc, group, signal.SIGTERM)
-                    drop_input()
-                    sel.unregister(key.fileobj)
-                    # Closed, not just left unread: a command that goes on
-                    # printing gets EPIPE, as under `head -c`, instead of
-                    # blocking on a full pipe.
-                    try:
-                        key.fileobj.close()
-                    except OSError:
-                        pass
-                    continue
-            key.data.append(chunk)
-    sel.close()
-    rc, t2, k2 = _wait(proc, group, deadline if not timed_out else None, kill_at, kill_after)
-    timed_out = timed_out or t2
-    killed = killed or k2
-    if timed_out:
-        rc = 137 if killed else 124
-    if rc < 0:
-        rc = 128 - rc
-    if over and rc == 0:
-        rc = 141
-    return Result(rc, b"".join(out), b"".join(err), timed_out)
-
-
-def _wait(proc, group, deadline, kill_at, kill_after):
-    timed_out = killed = False
-    while True:
-        try:
-            if deadline is not None:
-                return proc.wait(max(deadline - time.monotonic(), 0.001)), timed_out, killed
-            if kill_at is not None:
-                return proc.wait(max(kill_at - time.monotonic(), 0.001)), timed_out, killed
-            return proc.wait(), timed_out, killed
-        except subprocess.TimeoutExpired:
-            if deadline is not None:
-                timed_out = True
-                _signal(proc, group, signal.SIGTERM)
-                kill_at = time.monotonic() + kill_after if kill_after is not None else None
-                deadline = None
-            else:
-                killed = True
-                _signal(proc, group, signal.SIGKILL)
-                kill_at = None
+        if self.pidfd is not None and self.pidfd >= 0:
+            os.close(self.pidfd)
+            self.pidfd = -2
 
 
 # --- the installer: the terminal's foreground, and its signals -------------------

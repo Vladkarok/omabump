@@ -17,10 +17,17 @@ from .text import (SPACE, deb_version_ok, term_safe_bytes, trim, upstream_part,
 from .vercmp import newer
 
 GITHUB_API_RESERVE = 20
+# The most downloads Net.prefetch runs at once.
+PREFETCH_AT_ONCE = 16
 _TAG_REDIRECT = re.compile(r"302 https://github\.com/.*/releases/tag/.*", re.S)
 _API_CODE = re.compile(r"5[0-9][0-9]|403|429")
 _LEFT = re.compile(r"[0-9]+ [0-9]+")
 _REPO = re.compile(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+")
+# The feeds that download their url (per_arch) and read the document.
+URL_FEEDS = ("apt-index", "zcode-manifest", "latest-yml", "regex", "json")
+# curl's options on every download: HTTPS only, redirects included, no
+# insecure TLS, a connect time limit (Net.fetch, Net.prefetch).
+CURL_SAFE = ("--no-insecure", "--proto", "=https", "--proto-redir", "=https", "--connect-timeout", "15")
 
 
 def repo_ok(repo):
@@ -41,6 +48,9 @@ class Net:
     def __init__(self, arch=None):
         self._arch = arch
         self._api_left = None  # None: not asked yet; "": no answer
+        # prefetch's answers, by (args, max_time, max_size): each serves
+        # one fetch of those arguments.
+        self._ready = {}
 
     @property
     def arch(self):
@@ -50,9 +60,37 @@ class Net:
         return self._arch
 
     def fetch(self, args, max_time=30, max_size="8M", stdout_file=None):
-        return procs.run(["curl", "--no-insecure", "--proto", "=https", "--proto-redir", "=https", "--connect-timeout",
-                          "15", "--max-time", str(max_time), "--max-filesize", max_size] + args,
+        """curl with these arguments: its Result, prefetch's when it
+        downloaded the same arguments (and nothing fetched them since)."""
+        if stdout_file is None:
+            ready = self._ready.get((tuple(args), max_time, max_size))
+            if ready:
+                return ready.pop(0)
+        return procs.run(["curl", *CURL_SAFE, "--max-time", str(max_time), "--max-filesize", max_size] + args,
                          group=False, capture_err=False, stdout_file=stdout_file)
+
+    def prefetch(self, requests, max_time=30):
+        """Downloads side by side now what fetch will be asked for: each
+        request (args, max_size) is one curl, started at once with the
+        others and read under one selector (procs.collect), and its Result
+        is the answer of the next fetch of the same arguments, PREFETCH_AT_ONCE
+        at a time. Each request must be one that a fetch then makes: a
+        request that no fetch takes is a download made for nothing
+        (Fresh.prefetch says which are)."""
+        for at in range(0, len(requests), PREFETCH_AT_ONCE):
+            batch = requests[at:at + PREFETCH_AT_ONCE]
+            started = []
+            try:
+                for args, max_size in batch:
+                    started.append(procs.start(["curl", *CURL_SAFE, "--max-time", str(max_time), "--max-filesize",
+                                                max_size] + args, group=False, capture_err=False))
+            except BaseException:
+                # A signal (or a fork that failed) between two starts: the
+                # ones started go with it, as collect's would.
+                procs.stop(started)
+                raise
+            for (args, max_size), result in zip(batch, procs.collect(started)):
+                self._ready.setdefault((tuple(args), max_time, max_size), []).append(result)
 
     def get(self, url):
         """fetch -fsSL url: (rc, body with its trailing newlines dropped)."""
@@ -86,8 +124,7 @@ class Net:
 
     def latest_tag(self, repo):
         """The tag of the GitHub repo's latest release, or FeedError."""
-        r = self.fetch(["-sS", "-o", "/dev/null", "-w", "%{http_code} %{redirect_url}",
-                        f"https://github.com/{repo}/releases/latest"])
+        r = self.fetch(latest_web_args(repo))
         out = r.line
         if r.rc == 0:
             if _TAG_REDIRECT.fullmatch(out):
@@ -125,6 +162,17 @@ class Net:
         if code == "404":
             raise FeedError(f"github.com/{repo} has no latest release")
         raise FeedError(f"{web} and api.github.com answered {code} for {repo}'s latest release")
+
+
+def latest_web_args(repo):
+    """curl's arguments for github.com's answer to a repo's latest release
+    (a redirect to its tag), Net.latest_tag's first download."""
+    return ["-sS", "-o", "/dev/null", "-w", "%{http_code} %{redirect_url}", f"https://github.com/{repo}/releases/latest"]
+
+
+def aur_url(name):
+    """The AUR RPC's info on the package name."""
+    return f"https://aur.archlinux.org/rpc/v5/info?arg%5B%5D={url_encode(name)}"
 
 
 def _json(body):
@@ -227,7 +275,7 @@ def feed_version(app, net, tag_out=None, body_out=None):
     url = per_arch(feed.url, net.arch)
 
     body = ""
-    if ftype in ("apt-index", "zcode-manifest", "latest-yml", "regex", "json"):
+    if ftype in URL_FEEDS:
         if not url.startswith("https://"):
             fail(f"no https feed url for {net.arch}")
         rc, body = net.get(url)
@@ -268,7 +316,7 @@ def feed_version(app, net, tag_out=None, body_out=None):
         v = feedpath.text(vals[0]) if vals else ""
     elif ftype == "aur-rpc":
         want = feed.name or app.pkg
-        rc, body = net.get(f"https://aur.archlinux.org/rpc/v5/info?arg%5B%5D={url_encode(want)}")
+        rc, body = net.get(aur_url(want))
         if rc != 0:
             fail(f"could not reach the AUR (curl exit {rc})")
         v = _aur_version(body)
@@ -306,6 +354,24 @@ def feed_version(app, net, tag_out=None, body_out=None):
         shown = term_safe_bytes(shown).decode("utf-8", "replace")
         fail(f"feed returned an odd version '{shown}'")
     return v
+
+
+def feed_request(app, arch):
+    """The curl arguments of the first download feed_version(app) makes on
+    this arch, which it makes whatever the answer, or None when it makes
+    none: a command feed, or one it refuses before it downloads anything.
+    Fresh.prefetch downloads them side by side ahead of the rows."""
+    feed = app.feed or Feed()
+    if feed.error:
+        return None
+    if feed.type in URL_FEEDS:
+        url = per_arch(feed.url, arch)
+        return ["-fsSL", url] if url.startswith("https://") else None
+    if feed.type == "aur-rpc":
+        return ["-fsSL", aur_url(feed.name or app.pkg)]
+    if feed.type == "github-release":
+        return latest_web_args(feed.repo) if repo_ok(feed.repo) else None
+    return None
 
 
 def _aur_version(body):

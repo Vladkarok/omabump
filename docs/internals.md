@@ -11,6 +11,7 @@ The words this page uses for the domain are defined in [GLOSSARY.md](../GLOSSARY
   - [When a check runs](#when-a-check-runs)
   - [A check you ask for](#a-check-you-ask-for)
   - [The local refresh](#the-local-refresh)
+  - [What a check writes and fetches](#what-a-check-writes-and-fetches)
   - [IPC](#ipc)
 - [Exit codes](#exit-codes)
 - [status.json](#statusjson)
@@ -51,7 +52,7 @@ The checker and the installer run in Python: `lib/omabump/`, standard library on
 
 Up to 0.4.0 both were bash scripts (`bin/omabump-common` held what they shared), and 0.4.0 shipped the Python checker with the bash one as its fallback. [Differences from the bash era](#differences-from-the-bash-era) lists what changed on the way.
 
-The Python checker parses the JSON and the repo database and compares versions in process, where bash ran `jq`, `vercmp`, `sed`, `awk` and the rest for every step. On the host, a full check takes 3.3 to 3.7 s in Python and 7.1 to 8.3 s in bash, and starts 43 processes instead of 1405; a local refresh (`--local`) takes 0.1 s instead of 1.4 s. pacman's version comparison runs in process too (`lib/omabump/vercmp.py`, held to the real `vercmp` by its unit tests).
+The Python checker parses the JSON and the repo database and compares versions in process, where bash ran `jq`, `vercmp`, `sed`, `awk` and the rest for every step. On the host, a full check took 3.3 to 3.7 s in Python (0.4.0) and 7.1 to 8.3 s in bash, and started 43 processes instead of 1405; a local refresh (`--local`) takes 0.1 s instead of 1.4 s. Since the feeds are read side by side, a check takes about 0.7 s (see [What a check writes and fetches](#what-a-check-writes-and-fetches)). pacman's version comparison runs in process too (`lib/omabump/vercmp.py`, held to the real `vercmp` by its unit tests).
 
 ### When a check runs
 
@@ -68,6 +69,14 @@ A check you ask for with a click or `r` while one runs is not lost: a check that
 Between checks, apps also change outside Omabump: Omarchy updates a mise CLI when it launches, and `omarchy update` runs `mise up` and pacman. So the panel rereads the installed versions, offline, when it opens (or runs the full check instead, when one is due) and, while the bar counts an update or a release ahead of the repo, every 5 minutes: with no update shown there is nothing a refresh could take back, and nothing runs between checks. That local refresh reads `pacman -Q`, `mise ls` (offline), Omabump's own `manifest.json` and a self-updating app's AppImage version, as the check reads them; it keeps everything else the last check found, except each row's `icon` and `iconLight`, which it takes from `apps.json` again, and never notifies.
 
 Each row is derived again by the check's own `row.derive`, from the installed version and the stored readings (`local.Kept`) in place of the fetched ones (`check.Fresh`): a repo row from the stored `repoVersion`, `repoFailed` and `vendorVersion`, so an install of the repo's package, or of one Build now made, clears the row without a check. Update's and Build now's own reasons (Update off, missing tools) are read again; the recipe's reason (`buildNoteFrom` `recipe`) is kept as the check left it. A version it cannot judge on its own (past the newest known one, a mise tool at another version, an app new since the check or moved between package and AppImage) shows "Not checked yet" and starts one full check. Another package name, or a mise tool that reached the newest known version, shows as read and starts one too. It never moves "checked N min ago" or puts off the next check.
+
+### What a check writes and fetches
+
+A check writes status.json twice: at its start, with every row of the last check flagged `checking` (the panel shows each as being checked), and at its end. A run that stops early (an error, or TERM, INT or HUP) writes it once more on its way out: the rows it read, the rest as the last check left them, none flagged, and `runError` saying it stopped. Every write makes every row's view again, and every bar's panel rereads the file, so each panel reloads twice a check. Up to 0.6.0 the check wrote the file after every row as well: 18 writes and 18 reloads per bar for 16 rows.
+
+The feeds are read side by side. Before any row is derived, the check starts one curl for the first download each installed app's feed makes (`feeds.feed_request`) and, when a repo row is installed, one for Omarchy's repo database once `pacman-conf` has named its server. It reads them all under one selector (`procs.start` and `procs.collect`, each curl with the limits `procs.run` gives it, at most 16 at once), and the rows take those answers as they come to them (`Net.fetch`). The requests are the ones the rows would make one after another, and only those: a feed's fallback to GitHub's API, a command feed, mise, pacman and bsdtar still run in their row's turn, one at a time.
+
+Measured on the host with 16 rows, 20 runs each, the two alternating, with the state and cache in a scratch directory: 0.6.0 took 2.6 to 4.3 s (median 3.1 s), about 2.1 s of it in curl, one request after another. With the feeds side by side a check took 0.6 to 1.5 s (median 0.7 s) in 18 of the 20 runs; the other two took 2.5 and 4.8 s, when one download (Cursor's feed, the repo database) was that slow on its own. Both started 32 processes and made the same 17 requests.
 
 ### IPC
 
@@ -127,7 +136,7 @@ A row:
 | `noteParts`, `buildNoteParts` | `note` and `buildNote` as parts, which the panel words in the user's language (see [Languages](#languages)); `null` for a note the local refresh carried over from an older checker's row |
 | `switchable` | installed under another name, at a version not newer than the repo's full version (repo rows) or the vendor's (vendor rows) |
 | `stale`, `unchecked`, `unread` | the version is the last known one; the newest version is not known; a local refresh wrote the row and no check has read it since |
-| `checking` | while a check runs, a row it has not read yet: the last check's, carried over as it was; a row the check wrote has none |
+| `checking` | while a check runs, every row: the last check's, carried over as it was, since a check writes the rows it read only when it ends; the end's write, and a stopped run's, have none |
 | `skipped`, `skipEnded` | the settings' skip applies to the row; whether a check found it over |
 | `blocked` | Update is off by `updateBlocked` |
 | `omarchyUpdate` | an indicator row that `omarchy update` updates |

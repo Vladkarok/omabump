@@ -25,7 +25,7 @@ through variables or chases a way around itself.
     spawning functions (SPAWN_ATTR), uses no eval, exec, compile or
     __import__, and imports procs and privileged as themselves, calling
     their functions as written (procs.run(...), never r = procs.run).
-  - At each procs.run, procs.fg or procs.become the argv is written at the
+  - At each procs.run, procs.start, procs.fg or procs.become the argv is written at the
     call: a list (or a choice of two with `if`), with lists and constants
     added to it, whose first word, the program, is a literal or a
     module-level constant (a path counts when its file name is one): a
@@ -47,7 +47,7 @@ import sys
 ROOT_WORDS = {"sudo", "sudo-rs", "sudoedit", "doas", "pkexec", "run0", "su", "systemd-run"}
 ROOT_RE = re.compile(r"(?<![\w-])(" + "|".join(sorted(ROOT_WORDS)) + r")(?![\w-])")
 MAKEPKG_PRIV = re.compile(r"^(-[A-Za-z]*[sir][A-Za-z]*|--syncdeps|--install|--rmdeps)$")
-PY_SPAWNERS = {"run", "fg", "become"}
+PY_SPAWNERS = {"run", "start", "fg", "become"}
 # The standard modules a module of lib/omabump may import: a new one is
 # one more for a reviewer to vouch for here.
 IMPORTS = {

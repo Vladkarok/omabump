@@ -113,8 +113,14 @@ class ServedNet(feeds.Net):
         self.served = served if served is not None else {}
         self.calls = []
         self.sizes = []
+        self.prefetched = []
         if api_left is not None:
             self._api_left = api_left
+
+    def prefetch(self, requests, max_time=30):
+        """Downloads nothing: each fetch answers from served as it comes.
+        The requests go to prefetched, as (args joined, max_size)."""
+        self.prefetched += [(" ".join(args), max_size) for args, max_size in requests]
 
     def fetch(self, args, max_time=30, max_size="8M", stdout_file=None):
         self.calls.append(" ".join(args))

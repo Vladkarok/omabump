@@ -1,0 +1,42 @@
+{
+  "about": "a check stopped (TERM to its process group) after it read one row and while the next row's feed hangs: the one write it makes on the way out has the row it read, the rest as the last check left them, none checking, and says the check stopped early",
+  "run": {
+    "cmd": "check",
+    "args": ["--no-notify"],
+    "signal": {"name": "TERM", "group": true},
+    "timeout": 60
+  },
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {"pkg": "ct-a", "label": "CT A", "source": "indicator", "feed": {"type": "command", "command": "echo 2.0"}},
+      {"pkg": "ct-b", "label": "CT B", "source": "indicator", "feed": {"type": "command", "command": "omarchy ct-hang; echo 2.0"}}
+    ],
+    "installed": {"ct-a": "1.0-1", "ct-b": "1.0-1"},
+    "commands": {"omarchy": [{"args": "ct-hang", "hang": true}]},
+    "status": {
+      "schemaVersion": 2,
+      "checkedAt": "$NOW-3600",
+      "startedAt": "$NOW-3600",
+      "checking": false,
+      "omarchyPkgs": {"commit": "", "following": false, "error": "", "note": ""},
+      "apps": [
+        {"pkg": "ct-a", "source": "indicator", "installed": "1.0-1", "latest": "1.0", "note": ""},
+        {"pkg": "ct-b", "source": "indicator", "installed": "1.0-1", "latest": "1.0", "note": ""}
+      ]
+    }
+  },
+  "expect": {
+    "exit": 143,
+    "hangStopped": true,
+    "maxSecondsAfterSignal": 4,
+    "status": [
+      {"q": ".runError", "equals": "The check stopped early (exit 143)"},
+      {"q": ".checking", "equals": false},
+      {"q": "[.apps[] | select(.checking == true)] | length", "equals": 0},
+      {"row": "ct-a", "fields": {"latest": "2.0", "updateAvailable": true}},
+      {"row": "ct-b", "fields": {"latest": "1.0"}}
+    ],
+    "files": [{"path": "$STATE", "glob": "$STATE/.[rs][ut]*", "count": 0}]
+  }
+}
