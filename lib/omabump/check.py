@@ -20,7 +20,8 @@ from .i18n import part, parts_cat
 from .installed import Installed
 from .mise import Mise
 from .notify import Notifications
-from .pkgs import Recipes, missing_tools, repo_missing
+from .pkgs import Recipes
+from .tools import missing_tools, repo_missing
 from .repo import Repo
 from .rules import Row, apply_blocked, build_why, row_derive, row_json, update_blocked, vendor_ahead
 from .settings import load_pins, load_quiet

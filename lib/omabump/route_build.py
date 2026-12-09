@@ -17,12 +17,13 @@ import shutil
 from . import pkgcache, privileged, procs, staging, switch
 from .feeds import FeedError, feed_version
 from .output import AlreadyInstalled
-from .pkgs import missing_tools, recipe_blocker_text
+from .pkgs import recipe_blocker_text
 from .rules import row_newer, vendor_ahead
 from .settings import load_quiet
 from .signature import KeyError_, KeyringNotMade, keyring_drop, recipe_fingerprints, recipe_keyring
 from .state import temp_name
 from .text import pkg_name_ok, term_safe_bytes, upstream_part, version_ok
+from .tools import missing_tools
 from .vercmp import newer
 
 CURLRC = """proto = "=https"
