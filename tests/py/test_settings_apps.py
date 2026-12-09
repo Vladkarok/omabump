@@ -45,6 +45,16 @@ class Quiet(Scratch):
             s = settings.load_quiet(path, self.lines.append)
             self.assertEqual((s.muted, s.notify), (["a-app"], False), section)
 
+    def test_the_bars_own_sections_first_in_their_order(self):
+        # Two entries of the widget: the one in the first section along the
+        # bar wins, whatever order the file lists them in, and a key that
+        # is no section of today's bar comes after them.
+        path = self.put("shell.json", {"bar": {"layout": {
+            "pool": [{"id": "io.github.vladkarok.omabump", "mutedApps": ["pool-app"]}],
+            "right": [{"id": "io.github.vladkarok.omabump", "mutedApps": ["right-app"]}],
+            "centerEnd": [{"id": "io.github.vladkarok.omabump", "mutedApps": ["end-app"]}]}}})
+        self.assertEqual(settings.load_quiet(path, self.lines.append).muted, ["end-app"])
+
     def test_not_json(self):
         path = self.put("shell.json", "{")
         s = settings.load_quiet(path, self.lines.append)
