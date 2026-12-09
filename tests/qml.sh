@@ -248,6 +248,17 @@ same "the panel reads only the fields of a row's view" "" \
   "$(comm -23 <(grep -ho '\bapp\.[A-Za-z]*' "${qml_files[@]}" "$root/Model.js" | sed 's/^app\.//' | sort -u) \
     <(echo "$view_fields") | paste -sd' ')"
 check "and reads some" grep -q 'app\.newer' "$root/Model.js"
+# Model.parseStatus reads of the file only what a write of it holds
+# (state.Status.to_json, with omarchyPkgs), and of a row its pkg and view.
+status_reads=$(sed -n '/^function parseStatus(/,/^}/p' "$root/Model.js")
+status_keys=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); from omabump import state
+doc = state.Status(apps=[{"pkg": "p"}]).to_json()
+print("\n".join(sorted(["file." + k for k in doc] + ["pkgs." + k for k in doc["omarchyPkgs"]]
+                       + ["row." + k for k in doc["apps"][0] if k in ("pkg", "view")])))' "$root/lib" </dev/null)
+same "Model.parseStatus reads only fields status.json has, and of a row its pkg and view" "" \
+  "$(comm -23 <(grep -oE '\b(file|pkgs|row)\.[A-Za-z]+' <<<"$status_reads" | sort -u) <(echo "$status_keys") \
+    | paste -sd' ')"
+check "and reads some" grep -q 'file\.startedAt' <<<"$status_reads"
 if command -v node >/dev/null 2>&1; then
   same "Model.emptyView has every field of a row's view, and no other" "$(grep -vx pkg <<<"$view_fields" | paste -sd' ')" \
     "$(model_value emptyView | jq -r 'keys | sort | join(" ")')"

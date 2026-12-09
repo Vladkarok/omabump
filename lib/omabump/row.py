@@ -132,24 +132,20 @@ def _parts(v):
     return [p for p in v if isinstance(p, dict) and isinstance(p.get("key"), str)] if isinstance(v, list) else []
 
 
-_TEXTS = {"pkg": "pkg", "label": "label", "source": "source", "section": "section", "installed_name": "installedName",
-          "installed": "installed", "latest": "latest", "version_from": "versionFrom", "repo_version": "repoVersion",
-          "vendor_version": "vendorVersion", "build_note": "buildNote", "build_note_from": "buildNoteFrom",
-          "hold_clause": "holdClause", "note": "note", "error": "error", "skip_ended": "skipEnded", "icon": "icon",
-          "icon_light": "iconLight", "release_notes": "releaseNotes", "release_notes_version": "releaseNotesVersion"}
-_FLAGS = {"switch_route": "switchRoute", "repo_failed": "repoFailed", "update": "updateAvailable",
-          "installable": "installable", "ahead": "ahead", "buildable": "buildable", "held": "held",
-          "switchable": "switchable", "stale": "stale", "unchecked": "unchecked", "unread": "unread",
-          "skipped": "skipped", "blocked": "blocked", "omarchy_update": "omarchyUpdate",
-          "self_updating": "selfUpdating", "release_notes_changelog": "releaseNotesChangelog", "checking": "checking"}
-
-
 @dataclasses.dataclass(frozen=True)
 class Stored:
-    """A row as status.json holds it, each field read once: a text as its
-    first line ("" when it is no text), a flag True only when it is true,
-    a list of parts without what is no part. vendor_given is whether the
-    row has a vendorVersion at all (rows from before 0.2.0 do not)."""
+    """A row of status.json as the checker reads it, and the one list of a
+    row's fields: each field here is one of the file's, named in camelCase
+    (or by its "json" metadata), of its type: a text (str), a flag (bool)
+    or a list of parts (list). Row.to_json writes these fields (a test
+    holds it to them), state.StatusRow types them with the row's view, and
+    docs/internals.md lists them (a test holds it to them too).
+
+    Each is read once: a text as its first line ("" when it is no text), a
+    flag True only when it is true, a list of parts without what is no
+    part. vendor_given, no field of the file, is whether the row has a
+    vendorVersion at all (rows from before 0.2.0 do not). checking marks a
+    row a running check carried over from the last one (state.write_check)."""
     pkg: str = ""
     label: str = ""
     source: str = ""
@@ -160,7 +156,7 @@ class Stored:
     version_from: str = ""
     repo_version: str = ""
     vendor_version: str = ""
-    vendor_given: bool = False
+    vendor_given: bool = dataclasses.field(default=False, metadata={"json": None})
     build_note: str = ""
     build_note_from: str = ""
     hold_clause: str = ""
@@ -175,7 +171,7 @@ class Stored:
     build_note_parts: list = dataclasses.field(default_factory=list)
     switch_route: bool = False
     repo_failed: bool = False
-    update: bool = False
+    update: bool = dataclasses.field(default=False, metadata={"json": "updateAvailable"})
     installable: bool = False
     ahead: bool = False
     buildable: bool = False
@@ -194,11 +190,10 @@ class Stored:
     @classmethod
     def read(cls, r):
         """The Stored of a status.json row (a dict; {} for no row)."""
-        fields = {a: _text(r.get(k)) for a, k in _TEXTS.items()}
-        fields.update({a: r.get(k) is True for a, k in _FLAGS.items()})
+        read_as = {str: _text, bool: lambda v: v is True, list: _parts}
         v = r.get("vendorVersion")
-        return cls(**fields, vendor_given=v is not None and v is not False, note_parts=_parts(r.get("noteParts")),
-                   build_note_parts=_parts(r.get("buildNoteParts")))
+        return cls(**{name: read_as[kind](r.get(key)) for name, (key, kind) in ROW_FIELDS.items()},
+                   vendor_given=v is not None and v is not False)
 
     @property
     def vendor(self):
@@ -208,6 +203,18 @@ class Stored:
         if self.vendor_given:
             return self.vendor_version
         return self.latest if self.version_from == "feed" else ""
+
+
+def _json_name(f):
+    """A Stored field's name in status.json, None for one that is none."""
+    if "json" in f.metadata:
+        return f.metadata["json"]
+    head, *rest = f.name.split("_")
+    return head + "".join(w.capitalize() for w in rest)
+
+
+# A row's fields, from Stored: {name on Stored: (name in status.json, type)}.
+ROW_FIELDS = {f.name: (_json_name(f), f.type) for f in dataclasses.fields(Stored) if _json_name(f)}
 
 
 def kept_stale(r, error):

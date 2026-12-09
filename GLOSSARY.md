@@ -9,7 +9,7 @@ An entry of the app table: the shipped `apps.json` with the user's `~/.config/om
 _Avoid_: entry (fine for the JSON object), package
 
 **Row**:
-One app as the last check found it on this machine: an element of status.json's `apps` and one line of the panel. An app that is not installed has no row. Owner: `row.py` (`Row`, `Stored` reads a stored one, `derive` makes one from its readings, `Row.to_json` writes it), `rules.py` (`row_derive`, the rules), `state.py` (`StatusRow`) stores it.
+One app as the last check found it on this machine: an element of status.json's `apps` and one line of the panel. An app that is not installed has no row. Owner: `row.py` (`Row`, `Stored` reads a stored one and is the one list of a row's fields, `derive` makes one from its readings, `Row.to_json` writes it), `rules.py` (`row_derive`, the rules), `state.py` (`StatusRow`) stores it.
 _Avoid_: item, app (in Python, `App` is the table entry; see ambiguities)
 
 **Row id**:

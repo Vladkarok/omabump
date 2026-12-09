@@ -17,7 +17,7 @@ import secrets
 import string
 from typing import TypedDict
 
-from . import apps, jsonio, view
+from . import apps, jsonio, row, view
 
 # 2 since the panel reads each row's view. A file of 1 (0.5.1 and before)
 # holds the same facts without the views: the checker and the installer
@@ -35,49 +35,10 @@ _ALNUM = string.ascii_letters + string.digits
 RUNNING, DONE, STOPPED = "running", "done", "stopped"
 
 
-class StatusRow(TypedDict, total=False):
-    """One row of status.json, as docs/internals.md lists its fields and
-    the panel reads them."""
-    pkg: str
-    label: str
-    source: str
-    section: str
-    switchRoute: bool
-    installedName: str
-    installed: str
-    latest: str
-    versionFrom: str
-    repoVersion: str
-    repoFailed: bool
-    vendorVersion: str
-    updateAvailable: bool
-    installable: bool
-    ahead: bool
-    buildable: bool
-    buildNote: str
-    buildNoteFrom: str
-    held: bool
-    holdClause: str
-    note: str
-    error: str
-    noteParts: list
-    buildNoteParts: list
-    switchable: bool
-    stale: bool
-    unchecked: bool
-    unread: bool
-    skipped: bool
-    skipEnded: str
-    blocked: bool
-    omarchyUpdate: bool
-    selfUpdating: bool
-    icon: str
-    iconLight: str
-    releaseNotes: str
-    releaseNotesVersion: str
-    releaseNotesChangelog: bool
-    checking: bool
-    view: dict
+# One row of status.json: its fields as row.Stored defines them (the one
+# list of a row's fields, which docs/internals.md lists), and the view
+# every write adds.
+StatusRow = TypedDict("StatusRow", {**dict(row.ROW_FIELDS.values()), "view": dict}, total=False)
 
 
 def _text(v):

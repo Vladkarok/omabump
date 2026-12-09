@@ -127,6 +127,7 @@ A row:
 | `noteParts`, `buildNoteParts` | `note` and `buildNote` as parts, which the panel words in the user's language (see [Languages](#languages)); `null` for a note the local refresh carried over from an older checker's row |
 | `switchable` | installed under another name, at a version not newer than the repo's full version (repo rows) or the vendor's (vendor rows) |
 | `stale`, `unchecked`, `unread` | the version is the last known one; the newest version is not known; a local refresh wrote the row and no check has read it since |
+| `checking` | while a check runs, a row it has not read yet: the last check's, carried over as it was; a row the check wrote has none |
 | `skipped`, `skipEnded` | the settings' skip applies to the row; whether a check found it over |
 | `blocked` | Update is off by `updateBlocked` |
 | `omarchyUpdate` | an indicator row that `omarchy update` updates |
