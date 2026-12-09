@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.1 (2026-12-09)
+
+Changed
+
+- The Python code no longer imitates jq: `status.json`, `apps.json`, `pins.json` and the widget's settings are read into typed models, and jq's path syntax is kept only for a `json` feed's `path`. A `status.json` error field that is `0` or `[]` no longer counts as a failed check, as the panel already read it, and a mise version written as a JSON number reads as written (`2.5`, not `2.50`). A `status.json` with NUL bytes in it is now unreadable, as it is for the panel, instead of read with the NULs dropped.
+- Update and Build now clean up through `with` blocks: the staged copy, the cached sudo credential, the PGP keyring, the recipe checkout and the clone lock each go when their block ends, by an error or by Ctrl-C, TERM or a closed terminal. Messages, exit codes and the order of the sudo calls are the same.
+- The panel's QML is split from one `Panel.qml` into components (`PanelHeader`, `AppList`, `AppRow`, `RowCard`, `RowVersions`, `SettingsView`, `PanelFooter`, `PanelLook`), with no visible change.
+
+Fixed
+
+- A vendor download that failed its checksum was removed, but the run still said its download files stay.
+
 ## 0.5.0 (2026-12-08)
 
 Changed
