@@ -53,7 +53,6 @@ class Row:
     release_notes_version: str = ""
     release_notes_changelog: bool = False
     mise_update: bool = False
-    request: str = ""
     feed_error: str = ""
     route_error: str = ""
     repo_new: bool = False

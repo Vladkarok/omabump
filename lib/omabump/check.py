@@ -473,7 +473,7 @@ class Checker:
         if kind == "mise":
             m = self.mise.row(row.installed_name, row.installed)
             row.latest, row.from_, row.note, row.note_parts = m["latest"], m["from"], m["note"], m["note_parts"]
-            row.installable, row.mise_update, row.request = m["installable"], m["mise_update"], m["request"]
+            row.installable, row.mise_update = m["installable"], m["mise_update"]
             row.feed_error, row.unchecked = m["feed_error"], m["unchecked"]
         elif kind == "vendor-pkg":
             if shutil.which("sudo") is None or shutil.which("curl") is None:

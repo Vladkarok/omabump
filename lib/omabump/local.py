@@ -167,7 +167,7 @@ class LocalRows:
                         "installable": False, "unchecked": True, "note": "Not checked yet",
                         "noteParts": NOT_CHECKED, "unread": True})
             if name != p_name:
-                row.update({"latest": "", "versionFrom": "", "request": ""})
+                row.update({"latest": "", "versionFrom": ""})
             return row, f"{pkg} is {name} {installed} now"
 
         if route(source).newest == "repo":

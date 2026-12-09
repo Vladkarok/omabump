@@ -220,21 +220,21 @@ class MiseLadder(unittest.TestCase):
             m.fetch_failed = {"t": fetch_failed}
         r = m.row("t", have)
         return "|".join([r["state"], r["latest"], str(r["installable"]).lower(), str(r["mise_update"]).lower(),
-                         r["request"], r["note"], r["feed_error"]])
+                         r["note"], r["feed_error"]])
 
     def test_the_ladder(self):
         self.assertEqual(self.state({}, {}, "1.0", safe={}),
-                         "unchecked||false|false||Update check skipped: not on a backend Omabump queries|")
+                         "unchecked||false|false|Update check skipped: not on a backend Omabump queries|")
         self.assertEqual(self.state({}, {}, "1.0", error="mise outdated failed: x"),
-                         "error||true|false|||mise outdated failed: x")
+                         "error||true|false||mise outdated failed: x")
         self.assertEqual(self.state({}, {}, "1.0", fetch_failed="rate limited"),
-                         "error||true|false|||mise could not fetch the versions of t: rate limited")
-        self.assertEqual(self.state({"t": {"latest": "1.1"}}, {}, "1.0"), "update|1.1|true|true|||")
+                         "error||true|false||mise could not fetch the versions of t: rate limited")
+        self.assertEqual(self.state({"t": {"latest": "1.1"}}, {}, "1.0"), "update|1.1|true|true||")
         self.assertEqual(self.state({}, {"t": {"bump": "0.97", "latest": "0.97.1", "requested": "0.96"}}, "0.96.0"),
-                         "pinned|0.97.1|false|false|0.96|Pinned to 0.96, 0.97.1 exists|")
+                         "pinned|0.97.1|false|false|Pinned to 0.96, 0.97.1 exists|")
         self.assertEqual(self.state({}, {"t": {"latest": "2.0", "requested": "latest"}}, "1.0"),
-                         "pinned|2.0|false|false|latest|Held back by your mise settings, 2.0 exists|")
-        self.assertEqual(self.state({}, {}, "1.0"), "current|1.0|true|false|||")
+                         "pinned|2.0|false|false|Held back by your mise settings, 2.0 exists|")
+        self.assertEqual(self.state({}, {}, "1.0"), "current|1.0|true|false||")
 
 
 REPO_ERROR = "could not fetch Omarchy's repo database from https://pkgs.example (curl exit 6)"

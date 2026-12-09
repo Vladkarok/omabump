@@ -73,7 +73,6 @@ class StatusRow(TypedDict, total=False):
     releaseNotes: str
     releaseNotesVersion: str
     releaseNotesChangelog: bool
-    request: str
     checking: bool
     view: dict
 

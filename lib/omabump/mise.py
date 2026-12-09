@@ -410,9 +410,9 @@ class Mise:
 
     def row(self, key, have):
         """mise_row: a dict of latest, from, note, note_parts, installable,
-        mise_update, request, feed_error, unchecked, state."""
+        mise_update, feed_error, unchecked, state."""
         r = {"latest": "", "from": "mise", "note": "", "note_parts": [], "installable": True,
-             "mise_update": False, "request": "", "feed_error": "", "unchecked": False}
+             "mise_update": False, "feed_error": "", "unchecked": False}
         if key not in self.safe:
             r["installable"] = False
             r["from"] = ""
@@ -439,7 +439,6 @@ class Mise:
                 r["latest"] = latest
                 r["installable"] = False
                 req = field(self.bump, key, "requested")
-                r["request"] = req
                 if req == "latest":
                     r["note"], r["note_parts"] = (f"Held back by your mise settings, {latest} exists",
                                                   part("note.miseHeld", latest))

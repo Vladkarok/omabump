@@ -246,4 +246,3 @@ A weekly CI workflow that runs Omabump's code against the real mise, every feed 
 - **"note" / "notes"**: `note` is a row's exceptions; the view's `notes` is the release notes link.
 - **"installable" / "updatable"**: the fact `installable` means the route can install a newer package now; the view code's `updatable` adds `updateAvailable` and not self-updating, and that is what the `update` action follows.
 - **Skip's end**: the fact is `skipEnded`, the same thing in the view is `skipOver`.
-- **`request`**: `state.StatusRow` lists it and the local refresh writes it empty on a mise row whose tool changed, but no check writes it since 0.2.0.
