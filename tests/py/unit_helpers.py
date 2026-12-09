@@ -177,11 +177,14 @@ class Given:
     the feed's newest version (latest), or with feed_error the last known
     one, stale; mise's answer (a dict as Mise.row makes it); Omarchy's repo
     ("ready" with repo_version, "none" or "failed", whose error is
-    repo_error); and why the recipe cannot build (recipe, a note's parts)."""
+    repo_error); and why the recipe cannot build (recipe, a note's parts),
+    noting each row it is asked for (recipe_asked)."""
 
     def __init__(self, here=None, latest="", feed_error="", tag="", mise=None, repo_state="ready", repo_version="",
                  repo_error="", recipe=()):
         self.here = here or FakeHere()
+        # The rows whose recipe was asked for, by pkg.
+        self.recipe_asked = []
         self.latest, self.feed_error, self.tag, self.mise_answer = latest, feed_error, tag, mise
         self.repo_state, self.repo_version, self.recipe_why = repo_state, repo_version, list(recipe)
         self.repo_error = repo_error if repo_state == "failed" else ""
@@ -207,4 +210,5 @@ class Given:
         return RepoReading(row.latest, version, self.repo_state == "failed", why, row.stale, row.feed_error)
 
     def recipe(self, row, stored):
+        self.recipe_asked.append(row.pkg)
         return self.recipe_why

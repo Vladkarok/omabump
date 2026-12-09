@@ -155,7 +155,7 @@ var localNoStatusExit = 81
 var localRetryExit = 82
 
 // A local refresh's deadline, then KILL killAfterSec later: a check that
-// finds one holding the lock waits for it as long as that.
+// finds one holding the lock waits for it that long, the KILL included.
 var localDeadlineSec = 120
 
 // The command line of a local refresh.

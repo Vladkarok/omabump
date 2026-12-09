@@ -12,7 +12,7 @@ import time
 import traceback
 
 from . import due, local, procs, state
-from .check_lock import CHECK_DEADLINE_SEC, CHECK_WAIT_SEC, KILL_AFTER_SEC, CheckLock, Moment, NoCheck
+from .check_lock import CHECK_DEADLINE_SEC, KILL_AFTER_SEC, CheckLock, Moment, NoCheck
 from .apps import SELF_APP, apps_table, route
 from .env import Env
 from .feeds import FeedError, Net, feed_request, feed_version
@@ -30,18 +30,18 @@ USAGE = """usage: omabump-check [--no-notify] [--no-cli] [--wait] [--retry]
        omabump-check --if-due --interval SEC [--no-notify] [--no-cli]
        omabump-check --local [--no-cli]
        omabump-check --help | -h"""
-HELP = USAGE + f"""
+HELP = USAGE + """
 
 Compares each installed app with the newest version it could be updated
 to and writes status.json for the bar panel. Installs nothing.
 
   (no mode)    check now; exit 75 when another check holds the lock
-  --wait       wait up to {CHECK_WAIT_SEC // 60} min for a check that holds the lock, then check
-  --follow     the panel's Refresh: wait up to {CHECK_WAIT_SEC // 60} min for a check that holds
+  --wait       wait up to 11 min for a check that holds the lock, then check
+  --follow     the panel's Refresh: wait up to 11 min for a check that holds
                the lock; exit 77 when a check that started after this run
                was asked for, with the CLI tools if this run would read
                them, has completed (or, past the wait, still runs), else
-               say "started" and check, the {CHECK_DEADLINE_SEC // 60} min deadline from then
+               say "started" and check, the 10 min deadline from then
   --if-due     check only when one is due, SEC after the last one started
                (says "due" first); else exit 76
   --local      reread the installed versions offline (exit 80: a check is

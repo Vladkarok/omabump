@@ -128,7 +128,7 @@ class CheckLock:
             if not _flock(self.check_fd):
                 _say("Waiting for the running check to end...")
                 if not _flock(self.check_fd, self.wait):
-                    raise NoCheck(BUSY_EXIT, f"the running check held the lock for over {CHECK_WAIT_SEC // 60} min; no check ran")
+                    raise NoCheck(BUSY_EXIT, "the running check held the lock for over 11 min; no check ran")
         elif mode == "if_due":
             self.local_fd = _open(self._local_path)
             _flock(self.local_fd, self.local_wait)
@@ -166,7 +166,7 @@ class CheckLock:
         if answers:
             raise NoCheck(ANSWERED_EXIT, "a check that started after this one was asked for "
                           + ("has completed" if run.done else "is running") + "; no check ran")
-        raise NoCheck(BUSY_EXIT, f"the running check held the lock for over {CHECK_WAIT_SEC // 60} min; no check ran")
+        raise NoCheck(BUSY_EXIT, "the running check held the lock for over 11 min; no check ran")
 
     def hand_over(self):
         """The environment entry that hands the check's lock this run holds

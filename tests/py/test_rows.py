@@ -385,17 +385,21 @@ RD_ALL = ("updateAvailable", "installable", "held", "latest", "versionFrom", "st
 
 
 def repo_derived(installed, vendor, feed_error, repo_state, repo_version, update_off=False, name="r-app",
-                 build_reason=(), build=True, here=None):
+                 build_reason=(), build=True, here=None, asked=None):
     """A check's repo row (row.derive), with the vendor's version as the
     feed gave it (none: no feed), or with a feed error the last check's,
-    and Omarchy's repo as given."""
+    and Omarchy's repo as given. asked, a list, gets the rows whose recipe
+    derive asked for."""
     entry = {"pkg": "r-app", "label": "R", "source": "repo", "build": build,
              "updateBlocked": "x" if update_off else None}
     if vendor:
         entry["feed"] = {"type": "github-release", "repo": "ex/r-app"}
     given = Given(here, latest=vendor, feed_error=feed_error, repo_state=repo_state, repo_version=repo_version,
                   repo_error=REPO_ERROR, recipe=build_reason)
-    return row.derive(make_app(entry), (name, installed), NO_STORED, given, Settings()).to_json()
+    got = row.derive(make_app(entry), (name, installed), NO_STORED, given, Settings()).to_json()
+    if asked is not None:
+        asked += given.recipe_asked
+    return got
 
 
 class RepoRow(unittest.TestCase):
@@ -457,18 +461,20 @@ class RepoRow(unittest.TestCase):
 
     def test_build_now_the_first_reason_in_its_way(self):
         # From the most basic on: the entry, Update off, the tools, the
-        # recipe; none on a row that is not ahead.
+        # recipe, which is read only when none before it is in the way;
+        # none on a row that is not ahead.
         def why(build=True, update_off=False, tools=(), recipe=(), installed="1.0-1"):
+            asked = []
             got = repo_derived(installed, "1.2", "", "ready", "1.0-1", update_off, build=build,
-                               build_reason=recipe, here=FakeHere(build_tools=tools))
-            return fields(got, "buildable", "buildNoteFrom", "buildNote")
+                               build_reason=recipe, here=FakeHere(build_tools=tools), asked=asked)
+            return fields(got, "buildable", "buildNoteFrom", "buildNote") + ("|asked" if asked else "")
         tools, recipe = part("note.missing", "makepkg"), part("build.noWatch")
         self.assertEqual([why(False, True, tools, recipe), why(True, True, tools, recipe),
                           why(tools=tools, recipe=recipe), why(recipe=recipe), why(),
                           why(recipe=recipe, installed="1.2-1")],
                          ["false|entry|Not in Omarchy's repo yet", "false|off|Update off: x",
-                          "false|tools|Missing: makepkg", "false|recipe|Repo recipe has no upstream watch yet",
-                          "true||", "false||"])
+                          "false|tools|Missing: makepkg", "false|recipe|Repo recipe has no upstream watch yet|asked",
+                          "true|||asked", "false||"])
 
     def test_repo_failed_only_for_a_repo_that_could_not_be_read(self):
         self.assertTrue(repo_derived("1.0-1", "1.2", "", "failed", "")["repoFailed"])
