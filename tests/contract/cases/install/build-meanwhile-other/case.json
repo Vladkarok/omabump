@@ -1,5 +1,5 @@
 {
-  "about": "another version than the one built installed while makepkg built: refused before sudo, naming both versions; the build's files kept and said where, no refresh",
+  "about": "an older version than the one built installed while makepkg built: refused before sudo, naming both versions; the build's files kept and said where, no refresh",
   "run": {
     "cmd": "install",
     "args": [
@@ -65,14 +65,14 @@
       ]
     },
     "makepkgInstalls": {
-      "ct-build": "2.0.0-2"
+      "ct-build": "1.5.0-1"
     }
   },
   "expect": {
     "exit": 1,
     "stderr": [
       {
-        "contains": "omabump: ct-build 1.0.0-1 changed to ct-build 2.0.0-2 while this run worked; not installing\n"
+        "contains": "omabump: ct-build 1.0.0-1 changed to ct-build 1.5.0-1 while this run worked; not installing\n"
       },
       {
         "contains": "omabump: the build and download files stay in $CACHE/{build,packages,sources}"

@@ -81,8 +81,9 @@ class InstalledNow:
         """The one rule for what pacman has now, asked once the package is
         in hand and again right before pacman. Returns when full may be
         installed. When pacman has what this install would leave (the
-        package at full; on a replacement, the other name gone too),
-        something else got there first: AlreadyInstalled. When what the run
+        package at full, or newer since the run started; on a
+        replacement, the other name gone too), something else got there
+        first: AlreadyInstalled. When what the run
         started with changed meanwhile to something else, or why_not
         refuses full, the run refuses with why and after. before runs
         before either end (the staged copy removed)."""
@@ -92,7 +93,10 @@ class InstalledNow:
         if now is None and self.replaces_other:
             # The old name gone: what took its place, if anything.
             now = self.package(self.pkg)
-        done = now == f"{self.pkg} {full}"
+        have = now.split(" ", 1)[1] if now and now.startswith(f"{self.pkg} ") else None
+        # Newer counts only when it came meanwhile: an Update pressed on
+        # something newer already is refused below, as before.
+        done = have is not None and (have == full or (now != was and not newer(full, have)))
         if not done:
             if now != was:
                 why = f"{was or 'nothing'} changed to {now or 'nothing'} while this run worked"
@@ -103,7 +107,7 @@ class InstalledNow:
         if before is not None:
             before()
         if done:
-            raise AlreadyInstalled(full)
+            raise AlreadyInstalled(have)
         self.io.refuse(f"{why}; {after}")
 
     def panel(self):
