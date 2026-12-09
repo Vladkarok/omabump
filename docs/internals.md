@@ -502,17 +502,18 @@ The local refresh contacts no host: it fetches nothing, and runs mise with `MISE
 - `registry.npmjs.org` (OpenClaw; and the CLI tools Codex CLI, OpenCode, Copilot CLI, Kimi CLI, Qwen Code, MiniMax Code, Freebuff and Kilo, only while installed and CLI tools are shown)
 - `downloads.claude.ai/claude-code-releases` (Claude Code, the same condition)
 - `lmstudio.ai` (LM Studio download page)
+- `antigravity.google` (Antigravity download page)
 - `zcode.z.ai` (ZCode update manifest)
 - `kimi-img.moonshot.cn` (Kimi update feed)
 - `x.ai` (Grok CLI), `openrouter.ai` (Ori), `static.devin.ai` (Devin CLI) and `static.ampcode.com` (Amp): their version feeds, only while that CLI tool is installed and CLI tools are shown
-- `aur.archlinux.org` RPC (Antigravity, Antigravity IDE, Trae)
+- `aur.archlinux.org` RPC (Antigravity IDE, Trae)
 - the [omarchy] repo's server pacman.conf names (`pkgs.omarchy.org`), for its database, `omarchy.db`, once a check, when a repo row is installed
 - the source mise uses for each installed tool (`mise outdated`: npm, GitHub's API, PyPI or the vendor's URL, and mise's own registry, depending on the tool's backend; not mise's versions host). `mise ls` runs offline.
 
 Update and Build now additionally contact:
 
 - Update on repo rows: the [omarchy] repo's server (the database, the package and its signature)
-- Build now: Omarchy's repo server too (its database, to see whether the repo has the release), then every host the recipe's sources and its upstream hook name: the vendor hosts above, `downloads.cursor.com` (Grok's packages), and GitHub release assets (T3 Code)
+- Build now: Omarchy's repo server too (its database, to see whether the repo has the release), then every host the recipe's sources and its upstream hook name: the vendor hosts above, `downloads.cursor.com` (Grok's packages), `storage.googleapis.com` (Antigravity's packages), and GitHub release assets (T3 Code)
 - vendor rows: `cdn-zcode.z.ai` (the ZCode package)
 - mise rows: mise's versions host `mise-versions.jdx.dev` (the release's metadata, from its cache) and the tool's download host
 - Omabump's own row: `github.com` (the release tag)
