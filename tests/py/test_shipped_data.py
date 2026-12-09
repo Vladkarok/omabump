@@ -1,5 +1,5 @@
 """The shipped apps.json and pins.json, held to the rules the checker reads
-them by (tests/run.sh's the shipped apps.json and pins.json group)."""
+them by."""
 
 import json
 import os

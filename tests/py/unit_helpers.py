@@ -11,7 +11,7 @@ import time
 import unittest
 from unittest import mock
 
-from omabump import apps, feeds, procs
+from omabump import apps, feeds, procs, repo
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -130,3 +130,78 @@ def make_app(entry=None, **fields):
     if isinstance(entry, apps.App):
         return entry
     return apps.App.from_entry({**(entry or {}), **fields})
+
+
+class FakeHere:
+    """row.Here with its answers given: every tool there but missing, the
+    repo route's and Build now's lacks as given, Omabump in its own clone
+    unless not, and the packages pacman says came from a synced repo (sync)
+    or none (aur)."""
+
+    def __init__(self, arch="x86_64", missing=(), repo_tools=("", []), build_tools=("", []), own_clone=True,
+                 sync=(), aur=()):
+        self.arch, self.missing, self.own = arch, missing, own_clone
+        self._repo_tools, self._build_tools, self.sync, self.aur = repo_tools, build_tools, sync, aur
+
+    def has(self, tool):
+        return tool not in self.missing
+
+    def has_7z(self):
+        return self.has("7z")
+
+    def repo_tools(self):
+        return self._repo_tools
+
+    def build_tools(self):
+        return self._build_tools
+
+    def own_clone(self):
+        return self.own
+
+    def from_sync_repo(self, name):
+        return name in self.sync
+
+    def from_aur(self, name):
+        return name in self.aur
+
+
+class Given:
+    """row.derive's Readings with what the network said given, as a check
+    leaves it on the row: the feed's newest version (latest), or with
+    feed_error the last known one, stale; mise's answer (a dict as
+    Mise.row makes it); Omarchy's repo ("ready" with repo_version, "none"
+    or "failed", whose error is repo_error); and why the recipe cannot
+    build (recipe)."""
+
+    def __init__(self, here=None, latest="", feed_error="", tag="", mise=None, repo_state="ready", repo_version="",
+                 repo_error="", recipe=""):
+        self.here = here or FakeHere()
+        self.latest, self.feed_error, self.tag, self.mise_answer = latest, feed_error, tag, mise
+        self.repo_state, self.repo_version, self.recipe_why = repo_state, repo_version, recipe
+        self.repo_error = repo_error if repo_state == "failed" else ""
+
+    def mise(self, row, stored):
+        m = self.mise_answer
+        row.latest, row.from_, row.note, row.note_parts = m["latest"], m["from"], m["note"], m["note_parts"]
+        row.route_ok, row.mise_update = m["route_ok"], m["mise_update"]
+        row.feed_error, row.unchecked = m["feed_error"], m["unchecked"]
+
+    def newest(self, row, stored):
+        row.latest, row.from_ = self.latest, "feed"
+        if self.feed_error:
+            row.feed_error, row.stale = self.feed_error, True
+        else:
+            row.feed_read, row.feed_tag = True, self.tag
+
+    def repo(self, row, stored):
+        row.vendor_version = row.latest
+        row.repo_version = self.repo_version if self.repo_state == "ready" else ""
+        row.repo_failed = self.repo_state == "failed"
+        row.repo_why, row.repo_why_parts = "", []
+        if self.repo_state == "none":
+            row.repo_why, row.repo_why_parts = repo.no_repo()
+        elif self.repo_state == "ready" and not row.repo_version:
+            row.repo_why, row.repo_why_parts = repo.repo_has_no(row.pkg)
+
+    def recipe(self, row, stored):
+        return (self.recipe_why, []) if self.recipe_why else ("", [])

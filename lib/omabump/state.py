@@ -1,6 +1,6 @@
 """status.json and the other state files: the status model (Status, its
-omarchyPkgs and its rows), status_load, check_failed, run_recent, the two
-writers, and save_json.
+omarchyPkgs and its rows), status_load, check_failed, the times it holds,
+the two writers, and save_json.
 
 status.json is read here into a Status once, and written here from one;
 the rest of the checker and the installer work on its attributes. Rows are
@@ -24,6 +24,9 @@ from . import apps, jsonio, view
 # read its facts, but it is no check for the panel, --if-due or --local.
 STATUS_SCHEMA = 2
 FACTS_SCHEMAS = (1, 2)
+# The slack that lets the bars on several monitors agree on one check
+# (due.run_recent; the panel's Model.dueSlackSec, which tests/qml.sh reads
+# here).
 DUE_SLACK_SEC = 30
 _ALNUM = string.ascii_letters + string.digits
 
@@ -73,28 +76,12 @@ class StatusRow(TypedDict, total=False):
     releaseNotes: str
     releaseNotesVersion: str
     releaseNotesChangelog: bool
-    request: str
     checking: bool
     view: dict
 
 
 def _text(v):
     return v if isinstance(v, str) else ""
-
-
-def row_text(row, key):
-    """A text field of a row, its first line; "" when it is not text."""
-    return _text(row.get(key)).split("\n", 1)[0]
-
-
-def row_vendor(row):
-    """The vendor's version a row holds: its vendorVersion, or in a row
-    from before that field (0.2.0) its latest when that came from the
-    feed."""
-    v = row.get("vendorVersion")
-    if v is None or v is False:
-        v = row.get("latest") if row.get("versionFrom") == "feed" else ""
-    return v.split("\n", 1)[0] if isinstance(v, str) else ""
 
 
 @dataclasses.dataclass
@@ -169,14 +156,15 @@ class Status:
         return next((r for r in self.apps if r["pkg"] == pkg), {})
 
 
-def _name(prefix):
+def temp_name(prefix):
+    """prefix and 6 random letters or digits: a name for a scratch file."""
     return prefix + "".join(secrets.choice(_ALNUM) for _ in range(6))
 
 
 def mktemp(directory, prefix):
-    """A new file of mode 0600 named prefix and 6 random letters or digits."""
+    """A new file of mode 0600 named temp_name(prefix)."""
     for _ in range(100):
-        path = os.path.join(directory, _name(prefix))
+        path = os.path.join(directory, temp_name(prefix))
         try:
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         except FileExistsError:
@@ -188,7 +176,7 @@ def mktemp(directory, prefix):
 
 def mkdtemp(directory, prefix):
     for _ in range(100):
-        path = os.path.join(directory, _name(prefix))
+        path = os.path.join(directory, temp_name(prefix))
         try:
             os.mkdir(path, 0o700)
         except FileExistsError:
@@ -300,9 +288,16 @@ def check_failed(status, muted, with_cli):
             or status.checking)
 
 
+def now_iso(epoch=None):
+    """A time as status.json holds it: ISO 8601, to the second, with the
+    local offset; now, or epoch seconds."""
+    t = datetime.datetime.now() if epoch is None else datetime.datetime.fromtimestamp(epoch)
+    return t.astimezone().isoformat(timespec="seconds")
+
+
 def date_epoch(text):
     """The epoch seconds of a time status.json holds, as the checker
-    writes them (an ISO 8601 time with its offset, checkcore.now_iso, or
+    writes them (an ISO 8601 time with its offset, now_iso, or
     UTC's Z), None for any other text: a time with no offset names no
     moment."""
     try:
@@ -310,13 +305,6 @@ def date_epoch(text):
     except (TypeError, ValueError):
         return None
     return int(t.timestamp()) if t.tzinfo is not None else None
-
-
-def run_recent(now, last, window):
-    """Whether a run at last (epoch seconds, None for none) is within
-    window seconds of now, less the slack that lets the bars on several
-    monitors agree on one check."""
-    return last is not None and now >= last and now - last < window - DUE_SLACK_SEC
 
 
 # --- writing -----------------------------------------------------------------------

@@ -11,6 +11,7 @@ import re
 import shutil
 
 from . import jsonio, procs
+from .apps import route
 from .feeds import GITHUB_API_RESERVE
 from .i18n import part
 from .text import SPACE
@@ -281,7 +282,7 @@ class Mise:
         self.query = []
         keys = set()
         for app in table:
-            if app.source != "mise":
+            if route(app.source).installed != "mise":
                 continue
             a = active(app, self.ls)
             if a and a[0] in self.safe:
@@ -409,12 +410,14 @@ class Mise:
         return "Update check skipped: not on a backend Omabump queries", part("note.checkSkippedNoBackend")
 
     def row(self, key, have):
-        """mise_row: a dict of latest, from, note, note_parts, installable,
-        mise_update, request, feed_error, unchecked, state."""
-        r = {"latest": "", "from": "mise", "note": "", "note_parts": [], "installable": True,
+        """mise_row: a dict of latest, from, note, note_parts, route_ok (mise up
+        can install the newest version), mise_update, request (what the
+        mise config asks for, on a pinned row: the installer's refusal
+        names it), feed_error, unchecked, state."""
+        r = {"latest": "", "from": "mise", "note": "", "note_parts": [], "route_ok": True,
              "mise_update": False, "request": "", "feed_error": "", "unchecked": False}
         if key not in self.safe:
-            r["installable"] = False
+            r["route_ok"] = False
             r["from"] = ""
             r["unchecked"] = True
             r["note"], r["note_parts"] = self.skip_note(key)
@@ -437,7 +440,7 @@ class Mise:
             latest = field(self.bump, key, "latest") or field(self.bump, key, "bump")
             if latest and latest != have:
                 r["latest"] = latest
-                r["installable"] = False
+                r["route_ok"] = False
                 req = field(self.bump, key, "requested")
                 r["request"] = req
                 if req == "latest":
@@ -454,7 +457,7 @@ class Mise:
             r["state"] = "error"
         elif r["mise_update"]:
             r["state"] = "update"
-        elif not r["installable"]:
+        elif not r["route_ok"]:
             r["state"] = "pinned"
         else:
             r["state"] = "current"

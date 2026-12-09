@@ -161,8 +161,8 @@ def probe_mise(app_id, tool, old):
     if have != old:
         fail("mise", f"mise ls reports {key} at {have}, not the {old} installed")
     row = mise.row(key, have)
-    print(f"row: state {row['state']}, latest {row['latest'] or '(none)'}, installable "
-          f"{str(row['installable']).lower()}"
+    print(f"row: state {row['state']}, latest {row['latest'] or '(none)'}, route_ok "
+          f"{str(row['route_ok']).lower()}"
           + (f", note: {row['note']}" if row["note"] else "")
           + (f", error: {row['feed_error']}" if row["feed_error"] else ""))
     if row["state"] != "update":

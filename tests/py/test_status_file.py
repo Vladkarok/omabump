@@ -1,8 +1,7 @@
 """omabump.state: status.json written, read and checked in one place
 (status_load, Status, the two writers), and the field the
-installer reads of it (InstalledNow.panel_row). tests/run.sh's
-status.json group; tests/py/test_rules_state.py holds row_order,
-check_failed and run_recent."""
+installer reads of it (InstalledNow.panel_row); tests/py/test_rules_state.py holds row_order and
+check_failed."""
 
 import json
 import os
@@ -11,6 +10,7 @@ import unittest
 
 from omabump import state
 from omabump.installed_now import InstalledNow
+from omabump.row import Stored
 from unit_helpers import Scratch, make_app
 
 ST_OK = {"schemaVersion": 2, "apps": [{"pkg": "a", "latest": "1"}, {"pkg": "b"}]}
@@ -53,7 +53,7 @@ class Load(Scratch):
         status = state.Status.from_json(ST_OK)
         self.assertEqual(status.row("a"), {"pkg": "a", "latest": "1"})
         self.assertEqual(status.row("c"), {})
-        self.assertEqual(state.row_text(status.row("b"), "latest"), "")
+        self.assertEqual(Stored.read(status.row("b")).latest, "")
 
     def test_the_fields_read_back_as_written(self):
         doc = {"schemaVersion": 2, "checkedAt": "c", "checking": False, "startedAt": "s", "inventoryAt": "i",

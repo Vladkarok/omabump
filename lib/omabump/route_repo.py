@@ -19,7 +19,7 @@ omarchy-pkgs runs, and its clone is not touched.
 
 from . import pkgcache, staging, switch
 from .output import AlreadyInstalled
-from .pkgs import REPO_TOOLS, tools_find, tools_line
+from .tools import REPO_TOOLS, tools_find, tools_line
 from .rules import switch_target_ok
 from .signature import package_signature
 from .vercmp import newer

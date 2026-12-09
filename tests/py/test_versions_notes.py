@@ -1,7 +1,6 @@
 """omabump.text and omabump.feeds on versions and links: version_ok and its
 kin, apt_newest, release_notes_url and the link rule, clean_text and
-term_safe (tests/run.sh's version_ok, apt_newest, release notes and
-clean_text groups)."""
+term_safe."""
 
 import unittest
 

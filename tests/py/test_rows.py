@@ -1,35 +1,32 @@
-"""omabump.rules: what is known about an app made a row (row_derive,
-repo_derive, self_row, row_json), the Update and Switch rules
-(update_blocked, switch_target_ok, vendor_ahead) and build_why
-(tests/run.sh's rows group and the repo rows of its Omarchy's repo
-group). tests/py/test_rules_state.py holds a few repo rows and the skips;
-tests/py/test_quiet_skips.py the rest of the skips."""
+"""omabump.row's derive: what is known about an app made a row, through
+the readings a check makes (here given, unit_helpers.Given) and the rules
+it applies (row_derive, repo_derive, self_updating_row), each route's
+answer to what it can do on this machine, and the row as status.json
+holds it; the Update and Switch rules (update_blocked, switch_target_ok,
+vendor_ahead) and build_why. tests/py/test_local.py derives rows from what
+the last check stored; tests/py/test_rules_state.py holds a few repo rows
+and the skips; tests/py/test_quiet_skips.py the rest of the skips."""
 
 import json
 import unittest
 
-from omabump import apps, mise, rules
-from unit_helpers import make_app
+from omabump import apps, mise, row, rules
 from omabump.settings import Settings
-from omabump.text import clean_text
+from unit_helpers import FakeHere, Given, make_app
 
-R_APP = make_app({"pkg": "r-app", "label": "R <App>", "icon": "assets/r.svg"})
+# A vendor package and its checksum, so the vendor route can install.
+R_ENTRY = {"pkg": "r-app", "label": "R <App>", "icon": "assets/r.svg", "build": True,
+           "vendorPkg": "https://ex.com/r-app.pkg.tar.zst", "checksum": "feed",
+           "feed": {"type": "github-release", "repo": "ex/r-app"}}
+NO_STORED = row.Stored.read({})
 
 
-def derived(source, name, installed, latest, frm, app=None, **facts):
-    """A row as a check's route would leave it (installable, the route's
-    note), through row_derive and row_json."""
-    app = make_app(app) if app else R_APP
-    r = rules.Row("r-app", source, app, app.label)
-    r.installed_name, r.installed, r.latest, r.from_ = name, installed, latest, frm
-    r.installable, r.note, r.note_parts = True, "A note of the route", None
-    # A copy that updates itself has no route: nothing installable, no note.
-    if name.startswith("~/"):
-        r.self_updating, r.installable, r.note = True, False, ""
-    for k, v in facts.items():
-        setattr(r, k, v)
-    rules.row_derive(r, Settings(), lambda: True, "")
-    return rules.row_json(r)
+def derived(source, name, installed, latest, app=None, here=None, **given):
+    """The row a check derives (row.derive) for an app of source installed
+    as name at installed, whose feed names latest, as status.json holds
+    it."""
+    app = make_app({**R_ENTRY, "source": source, **(app or {})})
+    return row.derive(app, (name, installed), NO_STORED, Given(here, latest=latest, **given), Settings()).to_json()
 
 
 def fields(row, *names):
@@ -103,102 +100,160 @@ class UpdateBlocked(unittest.TestCase):
         self.assertEqual(rules.update_blocked(make_app({"pkg": "a", "updateBlocked": "broken\n\n"}), False), "broken")
 
     def test_apply_blocked_turns_update_off_and_says_why_first(self):
-        r = rules.Row("a", "repo", make_app({}), "A")
-        r.installable, r.note, r.note_parts, r.blocked = True, "a note", [], "a known problem"
+        r = row.Row("a", "repo", make_app({}), "A")
+        r.route_ok, r.note, r.note_parts, r.blocked = True, "a note", [], "a known problem"
         rules.apply_blocked(r)
-        self.assertEqual((r.installable, r.note), (False, "Update off: a known problem; a note"))
+        self.assertEqual((r.route_ok, r.note), (False, "Update off: a known problem; a note"))
         self.assertEqual(r.note_parts, [{"key": "note.updateOff", "args": ["a known problem"]}])
-        r = rules.Row("a", "repo", make_app({}), "A")
-        r.installable = True
+        r = row.Row("a", "repo", make_app({}), "A")
+        r.route_ok = True
         rules.apply_blocked(r)
-        self.assertEqual((r.installable, r.note), (True, ""))
+        self.assertEqual((r.route_ok, r.note), (True, ""))
+
+    def test_a_derived_row_with_update_off(self):
+        got = derived("vendor-pkg", "r-app", "1.0-1", "1.2", app={"updateBlocked": "a known problem"})
+        self.assertEqual(fields(got, "updateAvailable", "installable", "blocked", "note"),
+                         "true|false|true|Update off: a known problem")
 
 
 class Row(unittest.TestCase):
     WHOLE = ('{"pkg":"r-app","label":"R ‹App›","source":"vendor-pkg","installedName":"r-app","installed":"1.0-1",'
              '"latest":"1.2","versionFrom":"feed","updateAvailable":true,"installable":true,"error":"",'
-             '"note":"A note of the route","stale":false,"switchable":false,"skipped":false,"skipEnded":"",'
+             '"note":"","stale":false,"switchable":false,"skipped":false,"skipEnded":"",'
              '"unchecked":false,"held":false,"omarchyUpdate":false,"blocked":false,"selfUpdating":false,'
              '"icon":"assets/r.svg","iconLight":"","holdClause":"","unread":false,"section":"desktop",'
              '"switchRoute":true,"repoVersion":"","vendorVersion":"","ahead":false,"buildable":false,"buildNote":"",'
-             '"buildNoteFrom":"","noteParts":null,"buildNoteParts":[],"repoFailed":false,"releaseNotes":"",'
+             '"buildNoteFrom":"","noteParts":[],"buildNoteParts":[],"repoFailed":false,"releaseNotes":"",'
              '"releaseNotesVersion":"","releaseNotesChangelog":false}')
 
     def test_a_vendor_row_with_an_update_the_whole_row(self):
-        row = derived("vendor-pkg", "r-app", "1.0-1", "1.2", "feed")
+        got = derived("vendor-pkg", "r-app", "1.0-1", "1.2")
         want = json.loads(self.WHOLE)
-        self.assertEqual(row, want)
-        self.assertEqual(list(row), list(want))
+        self.assertEqual(got, want)
+        self.assertEqual(list(got), list(want))
 
-    def notes(self, link, version, changelog=False):
-        row = derived("vendor-pkg", "r-app", "1.0-1", "1.2", "feed", release_notes=link,
-                      release_notes_version=version, release_notes_changelog=changelog)
-        return row["releaseNotes"], row["releaseNotesVersion"], row["releaseNotesChangelog"]
+    def notes(self, link, installed="1.0-1", **given):
+        got = derived("vendor-pkg", "r-app", installed, "1.2", app={"releaseNotes": link}, **given)
+        return got["releaseNotes"], got["releaseNotesVersion"], got["releaseNotesChangelog"]
 
     def test_the_release_notes_link_as_it_is_with_its_version(self):
         # Its & too: clean_text would change it.
-        self.assertEqual(self.notes("https://ex.com/n?v=1.2&x=1", "1.2"), ("https://ex.com/n?v=1.2&x=1", "1.2", False))
-        self.assertEqual(self.notes("https://ex.com/c", "1.2", True), ("https://ex.com/c", "1.2", True))
-        self.assertEqual(self.notes("https://ex.com/n", "", True), ("", "", False))
+        self.assertEqual(self.notes("https://ex.com/n?v={version}&x=1"), ("https://ex.com/n?v=1.2&x=1", "1.2", False))
+        self.assertEqual(self.notes("https://ex.com/c"), ("https://ex.com/c", "1.2", True))
+        # None for a version the row does not offer.
+        self.assertEqual(self.notes("https://ex.com/c", installed="1.2-1"), ("", "", False))
+
+    def test_the_release_page_of_the_tag_the_feed_read(self):
+        page = "https://github.com/ex/r-app/releases/tag/v1.2"
+        got = derived("vendor-pkg", "r-app", "1.0-1", "1.2", tag="v1.2")
+        self.assertEqual((got["releaseNotes"], got["releaseNotesVersion"]), (page, "1.2"))
+        # A feed that failed: the link the last check found for the version.
+        stored = row.Stored.read({"releaseNotes": page, "releaseNotesVersion": "1.2"})
+        app = make_app({**R_ENTRY, "source": "vendor-pkg"})
+        got = row.derive(app, ("r-app", "1.0-1"), stored, Given(latest="1.2", feed_error="down"), Settings())
+        self.assertEqual(got.release_notes, page)
 
     def test_no_field_nothing_reads(self):
-        row = derived("vendor-pkg", "r-app", "1.0-1", "1.2", "feed")
+        got = derived("vendor-pkg", "r-app", "1.0-1", "1.2")
         for key in ("muted", "request", "recipe"):
-            self.assertNotIn(key, row)
+            self.assertNotIn(key, got)
 
     def test_the_feeds_version_is_the_installed_ones_upstream_part_no_update(self):
-        self.assertEqual(fields(derived("vendor-pkg", "r-app", "2:1.2-3", "1.2", "feed"), *ROW_FIELDS),
-                         "false|true|false|false|false|A note of the route")
+        self.assertEqual(fields(derived("vendor-pkg", "r-app", "2:1.2-3", "1.2"), *ROW_FIELDS),
+                         "false|true|false|false|false|")
 
     def test_under_another_name_at_the_newest_version_switch(self):
-        self.assertEqual(fields(derived("vendor-pkg", "r-app-bin", "1.2-1", "1.2", "feed"), *ROW_FIELDS),
-                         "false|true|false|true|false|A note of the route")
+        self.assertEqual(fields(derived("vendor-pkg", "r-app-bin", "1.2-1", "1.2"), *ROW_FIELDS),
+                         "false|true|false|true|false|")
 
     def test_under_another_name_and_behind_update_replaces_it(self):
-        self.assertEqual(fields(derived("vendor-pkg", "r-app-bin", "1.1-1", "1.2", "feed"), *ROW_FIELDS),
-                         "true|true|false|false|false|A note of the route")
+        self.assertEqual(fields(derived("vendor-pkg", "r-app-bin", "1.1-1", "1.2"), *ROW_FIELDS),
+                         "true|true|false|false|false|")
 
     def test_under_another_name_past_the_newest_version_no_switch(self):
-        self.assertEqual(fields(derived("vendor-pkg", "r-app-bin", "1.3-1", "1.2", "feed"), *ROW_FIELDS),
-                         "false|true|false|false|false|A note of the route")
+        self.assertEqual(fields(derived("vendor-pkg", "r-app-bin", "1.3-1", "1.2"), *ROW_FIELDS),
+                         "false|true|false|false|false|")
 
     def test_no_switch_on_a_route_without_it(self):
-        self.assertEqual(fields(derived("indicator", "r-app-bin", "1.2-1", "1.2", "feed"), *ROW_FIELDS),
-                         "false|true|false|false|false|A note of the route")
+        self.assertEqual(fields(derived("indicator", "r-app-bin", "1.2-1", "1.2", here=FakeHere(sync=["r-app-bin"])),
+                                *ROW_FIELDS), "false|false|false|false|false|Updates with omarchy update")
+
+    def test_a_feed_that_failed_the_last_known_version_stale_and_why(self):
+        got = derived("vendor-pkg", "r-app", "1.0-1", "1.2", feed_error="could not fetch; twice")
+        self.assertEqual(fields(got, "updateAvailable", "latest", "stale", "error"),
+                         "true|1.2|true|could not fetch; twice")
 
     def test_a_copy_that_updates_itself_compared_as_it_is_its_note_says_how(self):
-        row = derived("repo", "~/.r/app", "1.1", "1.2", "feed", {"pkg": "r-app", "selfUpdate": "run r update"})
-        self.assertEqual(fields(row, *ROW_FIELDS), "true|false|false|false|false|Updates itself: run r update")
-        self.assertEqual(row["noteParts"], [{"key": "note.updatesItself", "args": ["run r update"]}])
+        got = derived("repo", "~/.r/app", "1.1", "1.2", {"selfUpdate": "run r update"})
+        self.assertEqual(fields(got, *ROW_FIELDS), "true|false|false|false|false|Updates itself: run r update")
+        self.assertEqual(got["noteParts"], [{"key": "note.updatesItself", "args": ["run r update"]}])
 
     def test_a_copy_at_a_pre_release_unchecked_and_why(self):
-        row = derived("repo", "~/.r/app", "1.3-nightly.1", "1.2", "feed", {"pkg": "r-app"})
-        self.assertEqual(fields(row, *ROW_FIELDS),
+        got = derived("repo", "~/.r/app", "1.3-nightly.1", "1.2")
+        self.assertEqual(fields(got, *ROW_FIELDS),
                          "false|false|false|false|true|Pre-release build, not compared with the feed's stable "
-                         "releases; Updates itself: open r-app to update")
+                         "releases; Updates itself: open R ‹App› to update")
 
     def test_a_copy_whose_version_is_not_known_or_no_release_number(self):
         def note(have, have_7z, app=None):
-            r = rules.Row("r-app", "repo", make_app(app or {"pkg": "r-app"}), "R")
-            r.self_updating = True
-            rules.self_row(r, lambda: have_7z, "~/.r/app", have, "1.2")
-            return r.unchecked, r.note
+            got = derived("repo", "~/.r/app", have, "1.2", app, here=FakeHere(missing=() if have_7z else ("7z",)))
+            return got["unchecked"], got["note"]
         self.assertEqual(note("", True), (True, "Version unknown: 7z could not read it from the AppImage; "
-                                                "Updates itself: open R to update"))
+                                                "Updates itself: open R ‹App› to update"))
         self.assertEqual(note("", False)[1].split(";")[0],
                          "Version unknown: install 7zip to read it (sudo pacman -S --needed 7zip)")
-        self.assertEqual(note("", True, {"pkg": "r-app", "npmPackage": "~/.r/app"})[1].split(";")[0],
+        self.assertEqual(note("", True, {"npmPackage": "~/.r/app"})[1].split(";")[0],
                          "Version unknown: its package.json names none")
         self.assertEqual(note("nightly", True)[1].split(";")[0], "Not a release number, not compared with the feed's")
 
-    def test_a_copy_is_never_ahead_nor_buildable(self):
-        self.assertEqual(fields(derived("repo", "~/.r/app", "1.1", "1.2", "feed", {"pkg": "r-app"}), "ahead",
-                                "buildable"), "false|false")
+    def test_a_copy_is_never_ahead_nor_buildable_and_its_update_is_never_off(self):
+        got = derived("repo", "~/.r/app", "1.1", "1.2", {"updateBlocked": "x"})
+        self.assertEqual(fields(got, "ahead", "buildable", "blocked"), "false|false|false")
+
+
+class CanInstall(unittest.TestCase):
+    """What each route can do on this machine (apps.Route.can_install),
+    on a row a check derives."""
+
+    def can(self, source, app=None, name="r-app", **here):
+        got = derived(source, name, "1.0-1", "1.0", app, here=FakeHere(**here))
+        return fields(got, "installable", "omarchyUpdate", "note")
+
+    def test_vendor(self):
+        self.assertEqual(self.can("vendor-pkg"), "true|false|")
+        self.assertEqual(self.can("vendor-pkg", missing=("curl",)),
+                         "false|false|Missing: sudo or curl; sudo pacman -S --needed base-devel curl")
+        self.assertEqual(self.can("vendor-pkg", arch="aarch64", app={"vendorPkg": {"x86_64": "https://ex.com/r"}}),
+                         "false|false|No https vendor package for aarch64")
+        self.assertEqual(self.can("vendor-pkg", {"checksum": None}),
+                         "false|false|No published checksum for the vendor package")
+
+    def test_indicator(self):
+        self.assertEqual(self.can("indicator"), "false|false|No supported install path")
+        self.assertEqual(self.can("indicator", sync=("r-app",)), "false|true|Updates with omarchy update")
+        aur = {"feed": {"type": "aur-rpc", "package": "r-app"}}
+        self.assertEqual(self.can("indicator", aur, aur=("r-app",)), "false|true|Updates with omarchy update (AUR)")
+        self.assertEqual(self.can("indicator", aur), "false|false|No supported install path, version from AUR")
+
+    def test_omabumps_own(self):
+        own = apps.SELF_APP
+        got = row.derive(own, ("omabump", "0.5.1"), NO_STORED, Given(latest="0.5.2"), Settings())
+        self.assertEqual((got.installable, got.update), (True, True))
+        got = row.derive(own, ("omabump", "0.5.1"), NO_STORED, Given(FakeHere(own_clone=False), latest="0.5.2"),
+                         Settings())
+        self.assertEqual((got.installable, got.note), (False, "Local checkout, update it with git"))
+
+    def test_mise_answers_with_its_newest_version(self):
+        answer = {"latest": "1.1", "from": "mise", "note": "", "note_parts": [], "route_ok": True,
+                  "mise_update": True, "feed_error": "", "unchecked": False}
+        app = make_app({"pkg": "mise:t", "source": "mise", "tool": "t"})
+        got = row.derive(app, ("t", "1.0"), NO_STORED, Given(mise=answer), Settings())
+        self.assertEqual((got.update, got.installable, got.latest, got.from_), (True, True, "1.1", "mise"))
 
 
 class BuildWhy(unittest.TestCase):
     def why(self, may_build, blocked, missing, recipe):
-        r = rules.Row("r-app", "repo", make_app({}), "R")
+        r = row.Row("r-app", "repo", make_app({}), "R")
         rules.build_why(r, may_build, blocked, missing, recipe, [], [])
         return r.build_reason, r.build_from
 
@@ -219,7 +274,7 @@ class MiseLadder(unittest.TestCase):
         if fetch_failed:
             m.fetch_failed = {"t": fetch_failed}
         r = m.row("t", have)
-        return "|".join([r["state"], r["latest"], str(r["installable"]).lower(), str(r["mise_update"]).lower(),
+        return "|".join([r["state"], r["latest"], str(r["route_ok"]).lower(), str(r["mise_update"]).lower(),
                          r["request"], r["note"], r["feed_error"]])
 
     def test_the_ladder(self):
@@ -242,28 +297,18 @@ RD_ALL = ("updateAvailable", "installable", "held", "latest", "versionFrom", "st
           "repoVersion", "ahead", "buildable", "buildNote", "switchable")
 
 
-def repo_derived(installed, vendor, feed_error, repo_state, repo_version, installable=True, name="r-app",
+def repo_derived(installed, vendor, feed_error, repo_state, repo_version, update_off=False, name="r-app",
                  build_reason=""):
-    """A check's repo row: the route's installable as given, the vendor's
-    version as the feed gave it (or, with a feed error, the last check's),
-    through row_derive and row_json, with the error as the check joins it."""
-    r = rules.Row("r-app", "repo", make_app({"pkg": "r-app", "label": "R"}), "R")
-    r.installed_name, r.installed, r.vendor_version, r.feed_error = name, installed, vendor, feed_error
-    r.installable = installable
-    r.repo_version = repo_version if repo_state == "ready" else ""
-    if repo_state == "none":
-        r.repo_why = "No [omarchy] repo in pacman.conf"
-    elif repo_state == "failed":
-        r.repo_failed = True
-    elif not r.repo_version:
-        r.repo_why = "Omarchy's repo has no r-app"
-    r.build_reason, r.build_from = build_reason, "recipe" if build_reason else ""
-    # A feed that failed leaves the last check's version, as the check does.
-    r.stale = feed_error != ""
-    rules.row_derive(r, Settings(), lambda: True, REPO_ERROR if repo_state == "failed" else "")
-    lines = [x for x in (r.route_error + "\n" + r.feed_error).split("\n") if x]
-    r.error = clean_text(";".join(lines).replace(";", "; "))[:240]
-    return rules.row_json(r)
+    """A check's repo row (row.derive), with the vendor's version as the
+    feed gave it (none: no feed), or with a feed error the last check's,
+    and Omarchy's repo as given."""
+    entry = {"pkg": "r-app", "label": "R", "source": "repo", "build": True,
+             "updateBlocked": "x" if update_off else None}
+    if vendor:
+        entry["feed"] = {"type": "github-release", "repo": "ex/r-app"}
+    given = Given(latest=vendor, feed_error=feed_error, repo_state=repo_state, repo_version=repo_version,
+                  repo_error=REPO_ERROR, recipe=build_reason)
+    return row.derive(make_app(entry), (name, installed), NO_STORED, given, Settings()).to_json()
 
 
 class RepoRow(unittest.TestCase):
@@ -274,7 +319,7 @@ class RepoRow(unittest.TestCase):
          ("1.0-1", "1.2", "", "ready", "1.0-1"),
          "true|false|true|1.2|feed|false||Not in Omarchy's repo yet|Not in Omarchy's repo yet|1.0-1|true|true||false"),
         ("ahead, Build now cannot run: not buildable, and why",
-         ("1.0-1", "1.2", "", "ready", "1.0-1", True, "r-app", "Missing: makepkg"),
+         ("1.0-1", "1.2", "", "ready", "1.0-1", False, "r-app", "Missing: makepkg"),
          "true|false|true|1.2|feed|false||Not in Omarchy's repo yet|Not in Omarchy's repo yet|1.0-1|true|false|"
          "Missing: makepkg|false"),
         ("a pkgrel the repo has: Update to the repo's full version", ("1.2-1", "1.2", "", "ready", "1.2-2"),
@@ -301,18 +346,18 @@ class RepoRow(unittest.TestCase):
          "true|false|false|1.2|feed|false||No [omarchy] repo in pacman.conf|||true|true||false"),
         ("a repo without the package: no Update, the note says so", ("1.0-1", "1.2", "", "ready", ""),
          "true|false|false|1.2|feed|false||Omarchy's repo has no r-app|||true|true||false"),
-        ("Update off and the vendor ahead: no hold", ("1.0-1", "1.2", "", "ready", "1.0-1", False),
-         "true|false|false|1.2|feed|false||||1.0-1|true|true||false"),
-        ("under another name, the repo newer: Update replaces it", ("1.0-1", "1.2", "", "ready", "2.0-1", True,
+        ("Update off and the vendor ahead: no hold, no Build now", ("1.0-1", "1.2", "", "ready", "1.0-1", True),
+         "true|false|false|1.2|feed|false||Update off: x||1.0-1|true|false|Update off: x|false"),
+        ("under another name, the repo newer: Update replaces it", ("1.0-1", "1.2", "", "ready", "2.0-1", False,
                                                                    "r-app-bin"),
          "true|true|false|2.0-1|repo|false||||2.0-1|false|false||false"),
-        ("under another name at the repo's version: Switch", ("2.0-1", "2.0", "", "ready", "2.0-1", True, "r-app-bin"),
+        ("under another name at the repo's version: Switch", ("2.0-1", "2.0", "", "ready", "2.0-1", False, "r-app-bin"),
          "false|false|false|2.0|feed|false||||2.0-1|false|false||true"),
         ("under another name past the repo's full version: no Switch",
-         ("2.0-2", "2.0", "", "ready", "2.0-1", True, "r-app-bin"),
+         ("2.0-2", "2.0", "", "ready", "2.0-1", False, "r-app-bin"),
          "false|false|false|2.0|feed|false||||2.0-1|false|false||false"),
-        ("Switch needs the route: not with Update off", ("2.0-1", "2.0", "", "ready", "2.0-1", False, "r-app-bin"),
-         "false|false|false|2.0|feed|false||||2.0-1|false|false||false"),
+        ("Switch needs the route: not with Update off", ("2.0-1", "2.0", "", "ready", "2.0-1", True, "r-app-bin"),
+         "false|false|false|2.0|feed|false||Update off: x||2.0-1|false|false||false"),
         ("no feed: the repo's version alone, never ahead", ("1.0-1", "", "", "ready", "1.2-1"),
          "true|true|false|1.2-1|repo|false||||1.2-1|false|false||false"),
         ("no feed, current", ("1.2-1", "", "", "ready", "1.2-1"),

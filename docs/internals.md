@@ -67,7 +67,7 @@ A check you ask for with a click or `r` while one runs is not lost: a check that
 
 Between checks, apps also change outside Omabump: Omarchy updates a mise CLI when it launches, and `omarchy update` runs `mise up` and pacman. So the panel rereads the installed versions, offline, when it opens (or runs the full check instead, when one is due) and, while the bar counts an update or a release ahead of the repo, every 5 minutes: with no update shown there is nothing a refresh could take back, and nothing runs between checks. That local refresh reads `pacman -Q`, `mise ls` (offline), Omabump's own `manifest.json` and a self-updating app's AppImage version, as the check reads them; it keeps everything else the last check found, except each row's `icon` and `iconLight`, which it takes from `apps.json` again, and never notifies.
 
-A repo row is derived again by `repo_derive` from the stored `repoVersion`, `repoFailed` and `vendorVersion` and the installed version, so an install of the repo's package, or of one Build now made, clears the row without a check. Update's and Build now's own reasons (Update off, missing tools) are read again; the recipe's reason (`buildNoteFrom` `recipe`) is kept as the check left it. A version it cannot judge on its own (past the newest known one, a mise tool at another version, an app new since the check or moved between package and AppImage) shows "Not checked yet" and starts one full check. Another package name, or a mise tool that reached the newest known version, shows as read and starts one too. It never moves "checked N min ago" or puts off the next check.
+Each row is derived again by the check's own `row.derive`, from the installed version and the stored readings (`local.Kept`) in place of the fetched ones (`check.Fresh`): a repo row from the stored `repoVersion`, `repoFailed` and `vendorVersion`, so an install of the repo's package, or of one Build now made, clears the row without a check. Update's and Build now's own reasons (Update off, missing tools) are read again; the recipe's reason (`buildNoteFrom` `recipe`) is kept as the check left it. A version it cannot judge on its own (past the newest known one, a mise tool at another version, an app new since the check or moved between package and AppImage) shows "Not checked yet" and starts one full check. Another package name, or a mise tool that reached the newest known version, shows as read and starts one too. It never moves "checked N min ago" or puts off the next check.
 
 ### IPC
 
@@ -288,7 +288,7 @@ What the check records for such a row:
 
 An app installed under another package name (`chatgpt-desktop`) is replaced by Update when the repo's package is newer, and by Switch at the same version, as on the vendor route. The notification of a repo row is recorded by the repo's full version, whatever the row's newest shows: `latest` is the feed's upstream version at one check and the repo's full version at another, and an epoch-less `1.2` ranks below `1:1.1-1`.
 
-The row's functions, all in `lib/omabump/rules.py`:
+`row.derive` (`lib/omabump/row.py`) gathers a row's readings (installed, newest, repo, recipe) and calls the row's functions, all in `lib/omabump/rules.py`:
 
 | Function | Does |
 |---|---|

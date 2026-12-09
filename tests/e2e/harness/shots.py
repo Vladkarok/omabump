@@ -98,4 +98,20 @@ def cmd(args):
              "-background", "#16161e", "-label", "%t", *(f"{f}.png" for f in files), "-tile", "4x",
              "-geometry", "368x326+6+6", "sheet.png"], 300, "the contact sheet", cwd=out)
     note(f"shots: {len(files)} shots and sheet.png in {out} ({int(time.monotonic() - t0)} s)")
+    missed = missed_buttons(names, os.path.join(out, "full"))
+    if missed:
+        raise LabError(f"shots: the button shot shows the row's card, not the button's, or its shots could not be "
+                       f"compared: {', '.join(missed)} (is the scenario's button point off the button?)")
     return 0
+
+
+def missed_buttons(names, full):
+    """The scenarios among names with a main button whose 4-button shot, in
+    the directory full, shows the row's card (its button point is off the
+    button) or cannot be compared with its 3-row shot (desk.pixels_differ's
+    0)."""
+    def card_change(name):
+        return desk.pixels_differ(os.path.join(full, f"{name}-3-row.png"), os.path.join(full, f"{name}-4-button.png"),
+                                  desk.CARD_REGION)
+    return [name for name in names
+            if desk.has_main_button(desk.scenario(name)) and card_change(name) <= desk.OWN_CARD_PIXELS]

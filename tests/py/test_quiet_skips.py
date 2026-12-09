@@ -1,12 +1,11 @@
 """omabump.settings.load_quiet and the mute, skip and notification rules
-of omabump.rules (tests/run.sh's mute and skip settings, read from
-shell.json, and notifications and skips groups)."""
+of omabump.rules, read from shell.json."""
 
 import os
 import re
 import unittest
 
-from omabump import rules, settings
+from omabump import row, rules, settings
 from omabump.settings import Settings
 from unit_helpers import ROOT, Scratch, make_app
 
@@ -132,24 +131,28 @@ class Skips(unittest.TestCase):
                  ("repo", True, "1:2.0-1", "1:2.0-1", "1:1.9-1", False),
                  ("repo", True, "1:2.0-2", "1:2.0-1", "1:1.9-1", True)]
         for source, update, latest, skip, installed, want in cases:
-            self.assertEqual(rules.skip_over(source, update, latest, skip, installed), want,
+            self.assertEqual(rules.skip_has_ended(source, update, latest, skip, installed), want,
                              (source, update, latest, skip, installed))
 
     def test_skip_ended_the_skips_version_once_it_is_over(self):
         s = Settings()
         s.skipped = {"grok-bot": "0.66.0"}
-        row = {"pkg": "grok-bot", "source": "repo", "updateAvailable": True, "installed": "0.65-1"}
-        self.assertEqual(rules.skip_ended(s, {**row, "latest": "0.67"}), "0.66.0")
-        self.assertEqual(rules.skip_ended(s, {**row, "latest": "0.66"}), "")
-        self.assertEqual(rules.skip_ended(Settings(), {**row, "latest": "0.67"}), "")
+
+        def ended(settings, latest):
+            r = row.Row("grok-bot", "repo", make_app({}), "")
+            rules.row_quiet(r, settings, True, latest, "0.65-1")
+            return r.skip_ended
+        self.assertEqual(ended(s, "0.67"), "0.66.0")
+        self.assertEqual(ended(s, "0.66"), "")
+        self.assertEqual(ended(Settings(), "0.67"), "")
 
     def test_row_quiet(self):
         def quiet_of(muted, skipped):
             s = Settings()
             s.muted, s.skipped = muted, skipped
-            r = rules.Row("r-app", "repo", make_app({}), "")
+            r = row.Row("r-app", "repo", make_app({}), "")
             rules.row_quiet(r, s, True, "1.2", "1.0-1")
-            return r.muted, r.skipped, r.skip_end, r.quiet
+            return r.muted, r.skipped, r.skip_ended, r.quiet
         self.assertEqual(quiet_of(["r-app"], {"r-app": "1.2"}), (True, True, "", True))
         self.assertEqual(quiet_of([], {"r-app": "1.1"}), (False, False, "1.1", False))
         self.assertEqual(quiet_of(["r-app"], {}), (True, False, "", True))

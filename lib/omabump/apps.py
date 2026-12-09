@@ -12,37 +12,11 @@ import json
 import os
 
 from . import jsonio
+from .i18n import part, parts_cat
 from .text import home_path_ok, notes_ok, pkg_name_ok, tool_name_ok
 
 APP_ENTRY_MAX = 65536
 
-
-@dataclasses.dataclass(frozen=True)
-class Route:
-    """What an app's source means: how its versions compare (vercmp, or
-    exact as strings), where its newest version comes from (repo, feed or
-    mise), what tells the installed one (pacman, mise or manifest), whether
-    it may switch to another package or build its recipe, and the section
-    its row shows in unless the app names one."""
-    versions: str
-    newest: str
-    installed: str
-    switch: bool
-    section: str
-    build: bool
-
-
-ROUTES = {
-    "repo": Route("vercmp", "repo", "pacman", switch=True, section="desktop", build=True),
-    "vendor-pkg": Route("vercmp", "feed", "pacman", switch=True, section="desktop", build=False),
-    "indicator": Route("vercmp", "feed", "pacman", switch=False, section="desktop", build=False),
-    "mise": Route("exact", "mise", "mise", switch=False, section="cli", build=False),
-    "self": Route("exact", "feed", "manifest", switch=False, section="plugin", build=False),
-}
-# The panel's sections, in its order: each row is in one (its route's).
-SECTIONS = ("desktop", "cli", "plugin")
-# The route of a source no route names: it has none of the facts.
-NO_ROUTE = Route("", "", "", switch=False, section="", build=False)
 
 FILE_SOURCES = ("repo", "vendor-pkg", "indicator", "mise")
 
@@ -50,11 +24,6 @@ DROP_WHY = ("a pkg, installed or tool name with characters Omabump does not acce
             "that is not a ~/ path Omabump accepts, an updateBlocked or selfUpdate too long, a source other than "
             "repo, vendor-pkg, mise or indicator, a build that is not true or false, a section other than desktop "
             "or cli, or a releaseNotes that is not an https link Omabump accepts")
-
-
-def route(source):
-    """The Route of source; NO_ROUTE for anything no route names."""
-    return ROUTES.get(source, NO_ROUTE) if isinstance(source, str) else NO_ROUTE
 
 
 def string_versions(source):
@@ -82,6 +51,125 @@ def per_arch(value, arch):
     if isinstance(value, dict):
         value = value.get(arch)
     return value if isinstance(value, str) else ""
+
+
+# --- the routes ---------------------------------------------------------------------
+
+
+@dataclasses.dataclass(frozen=True)
+class Route:
+    """What an app's source means: how its versions compare (vercmp, or
+    exact as strings), where its newest version comes from (repo, feed or
+    mise), what tells the installed one (pacman, mise or manifest), whether
+    it may switch to another package or build its recipe, and the section
+    its row shows in unless the app names one.
+
+    And what it answers for its rows, so no code asks for a source by name:
+    whether Update can install through it on this machine (ready), what
+    Update does (update_tip: a key of i18n/en.json and the version it
+    names, the row's newest, the repo's, or none), how a current row with
+    nothing else to say updates (plain_tip), why Update refuses every row
+    of it (no_update, of the row's label), whether the app restarts to use
+    what Update installed (restart), and whether it is Omabump's own
+    (own)."""
+    name: str
+    versions: str
+    newest: str
+    installed: str
+    switch: bool
+    section: str
+    build: bool
+    ready: object = None
+    update_tip: tuple = ("tip.update", "latest")
+    plain_tip: str = ""
+    no_update: str = ""
+    restart: bool = True
+    own: bool = False
+
+    @property
+    def packaged(self):
+        """What is installed is a pacman package (its version has a pkgrel,
+        its name may be another package's)."""
+        return self.installed == "pacman"
+
+    def can_install(self, row, here):
+        """Sets what the route can do for row on this machine (offline):
+        row.route_ok, the note that says why not (row.note, row.note_parts),
+        row.omarchy_update, and row.route_error for a source no route names.
+        here is the machine (row.Here). A mise row's answer comes with its
+        newest version (Mise.row) instead."""
+        if self.ready is not None:
+            self.ready(row, here)
+
+
+def _repo_ready(row, here):
+    row.note, row.note_parts = here.repo_tools()
+    row.route_ok = not row.note
+
+
+def _vendor_ready(row, here):
+    app = row.app
+    if not (here.has("sudo") and here.has("curl")):
+        row.note = "Missing: sudo or curl; sudo pacman -S --needed base-devel curl"
+        row.note_parts = parts_cat(part("note.missingSudoCurl"), part("note.installWith", "base-devel curl"))
+    elif not per_arch(app.vendor_pkg, here.arch).startswith("https://"):
+        row.note = f"No https vendor package for {here.arch}"
+        row.note_parts = part("note.noVendorPkg", here.arch)
+    elif not (app.checksum and app.checksum.declared):
+        row.note, row.note_parts = "No published checksum for the vendor package", part("note.noChecksum")
+    else:
+        row.route_ok = True
+
+
+def _indicator_ready(row, here):
+    app = row.app
+    row.note, row.note_parts = "No supported install path", part("note.noInstallPath")
+    if here.from_sync_repo(row.installed_name):
+        row.omarchy_update = True
+        row.note, row.note_parts = "Updates with omarchy update", part("note.omarchyUpdate")
+    elif app.has_feed and app.feed.type == "aur-rpc":
+        if here.from_aur(row.installed_name):
+            row.omarchy_update = True
+            row.note, row.note_parts = "Updates with omarchy update (AUR)", part("note.omarchyUpdateAur")
+        else:
+            row.note += ", version from AUR"
+            row.note_parts = part("note.noInstallPathAur")
+
+
+def _own_ready(row, here):
+    if here.own_clone():
+        row.route_ok = True
+    else:
+        row.note, row.note_parts = "Local checkout, update it with git", part("note.localCheckout")
+
+
+def _no_route_ready(row, here):
+    row.route_error = f"unknown source '{row.source}'"
+
+
+REPO = Route("repo", "vercmp", "repo", "pacman", switch=True, section="desktop", build=True, ready=_repo_ready,
+             update_tip=("tip.updateRepo", "repo"), plain_tip="tip.repo")
+VENDOR = Route("vendor-pkg", "vercmp", "feed", "pacman", switch=True, section="desktop", build=False,
+               ready=_vendor_ready, update_tip=("tip.updateVendorPkg", "latest"), plain_tip="tip.vendorPkg")
+INDICATOR = Route("indicator", "vercmp", "feed", "pacman", switch=False, section="desktop", build=False,
+                  ready=_indicator_ready,
+                  no_update="{label} has no Update here: omarchy update updates it when pacman or the AUR has its "
+                            "package, else update it the way you installed it")
+MISE = Route("mise", "exact", "mise", "mise", switch=False, section="cli", build=False,
+             update_tip=("tip.updateMise", None), plain_tip="tip.mise", restart=False)
+OWN = Route("self", "exact", "feed", "manifest", switch=False, section="plugin", build=False, ready=_own_ready,
+            update_tip=("tip.updatePlugin", None), own=True)
+# Each source and its route: the one place a source's name is read.
+ROUTES = {r.name: r for r in (REPO, VENDOR, INDICATOR, MISE, OWN)}
+# The panel's sections, in its order: each row is in one (its route's).
+SECTIONS = ("desktop", "cli", "plugin")
+# The route of a source no route names: it has none of the facts.
+NO_ROUTE = Route("", "", "", "", switch=False, section="", build=False, ready=_no_route_ready)
+
+
+def route(source):
+    """The Route of source; NO_ROUTE for anything no route names."""
+    return ROUTES.get(source, NO_ROUTE) if isinstance(source, str) else NO_ROUTE
 
 
 # --- the model -----------------------------------------------------------------------
