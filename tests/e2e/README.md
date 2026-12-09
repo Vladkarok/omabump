@@ -18,6 +18,21 @@ The fake omarchy-pkgs has two branches. `master` holds the real `bin/sync-upstre
 
 The guest's `~/.config/omarchy/omabump/apps.json` disables every shipped entry except `grok-cli`. The other rows would read real vendor feeds and look for themselves in the fake repo.
 
+## The code
+
+| File | Runs on | What it does |
+|---|---|---|
+| `lab` | host | the command; Python, standard library only, with the harness in `harness/` |
+| `harness/vm.py` | host | the VM: virsh, the disk's qemu-img snapshots, ssh and rsync into the guest |
+| `harness/suite.py`, `harness/scenarios.py` | host | `run`: the assertions, TAP and `summary.json`; the scenarios, in the order they run |
+| `harness/desk.py`, `harness/shots.py`, `harness/shell_check.py` | host | the panel on the guest's desktop: `shots` and `shell-check` |
+| `weekly` | host | the weekly run and its GitHub issue; Python |
+| `guest/world` | guest | bash: the fake world's verbs (`init`, `reset`, `publish`, `feed`, ...) |
+| `guest/desk` | guest | bash: the desktop's verbs (`restart`, `open`, `keys`, `point`, `shot`, ...) |
+| `guest/server.py` | guest | the fake internet, a systemd unit |
+
+The two guest scripts stay bash: each verb is a short run of the guest's own tools (gpg, makepkg, repo-add, pacman, git, openssl; omarchy-shell, hyprctl, wtype, ydotool, grim), which a shell says most directly. The host side, which holds the logic (the scenarios and their assertions, JSON, the reports, the screenshot comparisons), is Python, and runs the guest scripts over ssh, one verb per call.
+
 ## Running
 
 The harness runs on the host and expects `ssh omarchy-vm` (passwordless `sudo -n` in the guest), the libvirt session domain `oskar` and its disk `~/.local/share/omarchy-vm/osk-omarchy.qcow2` with the offline snapshot `base-0.3.1`. `OMABUMP_LAB_HOST`, `OMABUMP_LAB_DOMAIN` and `OMABUMP_LAB_DISK` override these.
@@ -107,7 +122,7 @@ With `--update`, the guest first runs `omarchy update -y`, Omarchy's own update:
 
 ### Weekly
 
-`tests/e2e/weekly` runs `lab shell-check --update` and then `lab shots --lang en`. While shell-check fails, it keeps one issue open in Vladkarok/omabump titled "Lab: the panel fails on current Omarchy", with the TAP output, the versions before and after the update, and where the screenshots are on the lab's host (they are not uploaded). A run that passes closes that issue. When the lab does not get as far as the checks (the VM is busy, it does not boot), the run exits 2 and leaves the issue alone. Each run's TAP and logs are kept in `.tests/e2e/weekly/`.
+`tests/e2e/weekly` runs `lab shell-check --update` and then `lab shots --lang en`. While shell-check fails, it keeps one issue open in Vladkarok/omabump titled "Lab: the panel fails on current Omarchy", with the TAP output, the versions before and after the update, and where the screenshots are on the lab's host (they are not uploaded). A run that passes closes that issue. When the lab does not get as far as the checks (the VM is busy, it does not boot), or `gh` cannot list or change the issues, the run exits 2 and leaves the issue alone. Each run's TAP, logs and issue text are kept in `.tests/e2e/weekly/`.
 
 `tests/e2e/weekly --dry-run` (or `OMABUMP_WEEKLY_DRY_RUN=1`) does everything but change the issue: it prints the `gh` command it would run and the issue's body. `OMABUMP_WEEKLY_REPO` points it at another repository, and `OMABUMP_WEEKLY_LAB` at a stand-in for `lab` (one that writes a `shell-check.json`), to try the issue handling without the VM.
 
