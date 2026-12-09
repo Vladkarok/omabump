@@ -1,10 +1,10 @@
 """omabump.install, switch, installed_now and route_build: what no install
-run reaches through the contract stubs. A switch's conflicts read from a
-recipe's per-architecture fields (the makepkg stub prints the plain ones
-only) and from a package pacman cannot read; the -Qi / --printsrcinfo
-parsers; InstalledNow.why_not; the owners a built package may carry; and
-what the makepkg.conf a Build now writes makes of your PACMAN_AUTH, sourced
-by bash as makepkg sources it."""
+run reaches through the contract stubs. A switch's decision, from what
+pacman -Qi and -Qip print and a recipe's per-architecture fields (the
+makepkg stub prints the plain ones only); InstalledNow.why_not; the
+owners a built package may carry; and what the makepkg.conf a Build now
+writes makes of your PACMAN_AUTH, sourced by bash as makepkg sources
+it."""
 
 import contextlib
 import errno
@@ -25,27 +25,32 @@ from omabump.install import USAGE, parse_args
 from omabump.installed_now import InstalledNow
 from omabump.output import Output, Stop
 from omabump.signature import KeyError_, KeyringNotMade, recipe_keyring
-from omabump.switch import qi_names, srcinfo_values
 
 
 def qi(name, provides="None", conflicts="None"):
     return f"Name            : {name}\nProvides        : {provides}\nConflicts With  : {conflicts}\n"
 
 
-class Parsers(unittest.TestCase):
-    def test_qi_names(self):
-        info = "Name            : x\nProvides        : a=1  b>=2 c<3\nConflicts With  : None\n"
-        self.assertEqual(qi_names("Provides", info), ["a", "b", "c"])
-        self.assertEqual(qi_names("Conflicts With", info), [])
-        self.assertEqual(qi_names("Replaces", info), [])
+def recipe(line):
+    return f"pkgbase = testpkg\n\t{line}\n\npkgname = testpkg\n"
 
-    def test_srcinfo_values(self):
-        srcinfo = ("pkgbase = p\n\tconflicts = a>=1\n\tconflicts_x86_64 = b\n\tconflicts_armv7h = c\n"
-                   "\tprovides = d=2\n\nconflicts = not-indented\npkgname = p\n")
-        self.assertEqual(srcinfo_values(srcinfo, "conflicts"), ["a"])
-        self.assertEqual(srcinfo_values(srcinfo, "conflicts(_x86_64)?"), ["a", "b"])
-        self.assertEqual(srcinfo_values(srcinfo, "conflicts(_[a-z0-9_]*)?"), ["a", "b", "c"])
-        self.assertEqual(srcinfo_values(srcinfo, "provides(_x86_64)?"), ["d"])
+
+def pkgfile(qip):
+    """A package file, which pacman -Qip prints qip for (None: fails)."""
+    return ("-Qip", qip)
+
+
+QI_X = "Name            : x\nProvides        : a=1  b>=2 c<3\nConflicts With  : None\n"
+QI_NEW = ("Name            : new-app\nVersion         : 1.0-1\nProvides        : libapp.so=1-64  app-bin  other>=2\n"
+          "Conflicts With  : None\nReplaces        : None\n")
+QI_ODD = "Conflicts With: x\nConflicts With : y\nConflicts  With : z\n"
+SRC_P = ("pkgbase = p\n\tconflicts = a>=1\n\tconflicts_x86_64 = b\n\tconflicts_armv7h = c\n\tprovides = d=2\n\n"
+         "conflicts = not-indented\npkgname = p\n")
+SRC_APP = ("pkgbase = app\n\tpkgver = 1.0\n\tconflicts = old-app\n\tconflicts_x86_64 = old-x86>=1\n"
+           "\tconflicts_aarch64 = old-arm\n\tprovides = app-bin=1.0\n\tconflictsx = no\n"
+           "pkgname = app\n\tconflicts = sub-old\n conflicts = not-a-tab\n")
+SWITCH, BOTH, UNREAD = "switch", "keep both", "cannot read"
+TP, BIN, ODD = ("testpkg", "testpkg-bin"), qi("testpkg-bin"), "x86-64"
 
 
 class FakeRun:
@@ -72,58 +77,93 @@ class Net:
         self.arch = arch
 
 
-def make_run(pkg, installed_name, arch="x86_64"):
-    return types.SimpleNamespace(pkg=pkg, installed_name=installed_name, net=Net(arch),
-                                 env=types.SimpleNamespace(tool_dir="/usr/bin"))
+class SwitchDecisions(unittest.TestCase):
+    """switch.require_conflict, the one entry a switch is decided through:
+    on when one package declares a conflict with the other (by name or by
+    something the other provides), refused when neither does (pacman would
+    keep both), dead when pacman or makepkg cannot say. pacman -Qi (the old
+    package) and -Qip (a package file) answer from the row. A row: package,
+    installed name, the new side (a recipe's srcinfo, None when makepkg
+    failed, or pkgfile(-Qip's text)), the old one's -Qi (None: unread),
+    the decision[, architecture, x86_64 by default]."""
 
+    CASES = {
+        "the recipe conflicts": (*TP, recipe("conflicts = testpkg-bin"), BIN, SWITCH),
+        "in this arch's field": (*TP, recipe("conflicts_x86_64 = testpkg-bin"), BIN, SWITCH),
+        "in another arch's": (*TP, recipe("conflicts_armv7h = testpkg-bin"), BIN, BOTH),
+        "an odd arch takes every arch's": (*TP, recipe("conflicts_armv7h = testpkg-bin"), BIN, SWITCH, ODD),
+        "the recipe provides, for this arch, what the old one conflicts with": (
+            *TP, recipe("provides_x86_64 = newapi=2"), qi("testpkg-bin", conflicts="newapi"), SWITCH),
+        "the old one provides what the recipe conflicts with": ("testpkg", "x", recipe("conflicts = c"), QI_X, SWITCH),
+        # Every name of a field that lists several, first and middle too.
+        "the old one's first provide": ("testpkg", "x", recipe("conflicts = a"), QI_X, SWITCH),
+        "the old one's middle provide": ("testpkg", "x", recipe("conflicts = b"), QI_X, SWITCH),
+        "a Replaces is no conflict": ("testpkg", "x", recipe("depends = x"), QI_X + "Replaces        : testpkg\n",
+                                      BOTH),
+        "makepkg --printsrcinfo failed": (*TP, None, BIN, UNREAD),
+        "the old one unread": (*TP, recipe("conflicts = testpkg-bin"), None, UNREAD),
+        "the package unread": ("testapp", "testapp-bin", pkgfile(None), qi("testapp-bin"), UNREAD),
+        # What pacman -Qip prints of a package file.
+        "the package provides it, versions cut": ("new-app", "old-app", pkgfile(QI_NEW),
+                                                  qi("old-app", conflicts="other"), SWITCH),
+        "the package's first provide": ("new-app", "old-app", pkgfile(QI_NEW),
+                                        qi("old-app", conflicts="libapp.so"), SWITCH),
+        "the package's middle provide": ("new-app", "old-app", pkgfile(QI_NEW), qi("old-app", conflicts="app-bin"),
+                                         SWITCH),
+        "Conflicts With: None": ("new-app", "old-app", pkgfile(QI_NEW), qi("old-app"), BOTH),
+        "the package conflicts, versions cut": ("new-app", "old-app-bin", pkgfile(
+            "Conflicts With  : old-app  old-app-bin<1.0\n"), qi("old-app-bin"), SWITCH),
+        "the package's first conflict": ("new-app", "old-app", pkgfile(
+            "Conflicts With  : old-app  old-app-bin<1.0\n"), qi("old-app"), SWITCH),
+        "no blank before the colon": ("new-app", "x", pkgfile(QI_ODD), qi("x"), SWITCH),
+        "two blanks in the field name": ("new-app", "z", pkgfile(QI_ODD), qi("z"), BOTH),
+        "an empty Provides": ("new-app", "old-app", pkgfile("Provides        :\n"), qi("old-app"), BOTH),
+        "-Qip printing nothing": ("new-app", "old-app", pkgfile(""), qi("old-app"), BOTH),
+        # What makepkg --printsrcinfo prints of a recipe.
+        "a plain conflict, versions cut": ("p", "a", SRC_P, qi("a"), SWITCH),
+        "this arch's conflict": ("p", "b", SRC_P, qi("b"), SWITCH),
+        "another arch's conflict": ("p", "c", SRC_P, qi("c"), BOTH),
+        "another arch's on an odd arch": ("p", "c", SRC_P, qi("c"), SWITCH, ODD),
+        "a line not indented": ("p", "not-indented", SRC_P, qi("not-indented"), BOTH),
+        "the recipe provides it": ("p", "old", SRC_P, qi("old", conflicts="d"), SWITCH),
+        "in the pkgname section": ("app", "sub-old", SRC_APP, qi("sub-old"), SWITCH),
+        "in the pkgbase section, beside the pkgname's": ("app", "old-app", SRC_APP, qi("old-app"), SWITCH),
+        "this arch's, versions cut": ("app", "old-x86", SRC_APP, qi("old-x86"), SWITCH),
+        "aarch64's on x86_64": ("app", "old-arm", SRC_APP, qi("old-arm"), BOTH),
+        "aarch64's on an odd arch": ("app", "old-arm", SRC_APP, qi("old-arm"), SWITCH, ODD),
+        "a line indented by a blank": ("app", "not-a-tab", SRC_APP, qi("not-a-tab"), BOTH),
+        "a key that only starts with conflicts": ("app", "no", SRC_APP, qi("no"), BOTH),
+        "the recipe provides it, versions cut": ("app", "old", SRC_APP, qi("old", conflicts="app-bin"), SWITCH),
+        "the old one conflicts by name": ("app", "old", SRC_APP, qi("old", conflicts="app"), SWITCH),
+    }
+    SAID = {SWITCH: "", BOTH: "omabump: neither {} nor {} declares a conflict with the other, so pacman would keep "
+            "both; not switching\n", UNREAD: "omabump: cannot read the conflicts {} or {} declares; not switching\n"}
 
-class SwitchConflicts(unittest.TestCase):
-    """switch.conflicts: 0 when one package declares a conflict with the
-    other, 1 when neither does, 2 when pacman or makepkg cannot say."""
+    def decide(self, pkg, old, new, old_qi, arch="x86_64"):
+        """(None, "") when require_conflict goes on, else (exit code, stderr)."""
+        answers = {("pacman", "-Qi"): (1, "") if old_qi is None else (0, old_qi)}
+        with tempfile.TemporaryDirectory() as d:
+            src, srcinfo = d, new
+            if isinstance(new, tuple):
+                src, srcinfo = os.path.join(d, "new.pkg.tar"), None
+                with open(src, "w") as f:
+                    f.write("a package")
+                answers[("pacman", "-Qip")] = (1, "") if new[1] is None else (0, new[1])
+            run = types.SimpleNamespace(pkg=pkg, installed_name=old, net=Net(arch), io=Output(),
+                                        env=types.SimpleNamespace(tool_dir="/usr/bin"))
+            err = io.StringIO()
+            with mock.patch.object(procs, "run", FakeRun(answers)), contextlib.redirect_stderr(err), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                try:
+                    return switch.require_conflict(run, src, srcinfo), err.getvalue()
+                except Stop as e:
+                    return e.code, err.getvalue()
 
-    def setUp(self):
-        self.saved = procs.run
-        self.dir = tempfile.mkdtemp()
-
-    def tearDown(self):
-        procs.run = self.saved
-        shutil.rmtree(self.dir)
-
-    def conflicts(self, old_qi, srcinfo, arch="x86_64", old_rc=0):
-        procs.run = FakeRun({("pacman", "-Qi"): (old_rc, old_qi)})
-        return switch.conflicts(make_run("testpkg", "testpkg-bin", arch), self.dir, srcinfo)
-
-    @staticmethod
-    def recipe(line):
-        return f"pkgbase = testpkg\n\t{line}\n\npkgname = testpkg\n"
-
-    def test_recipe_plain_conflicts(self):
-        self.assertEqual(self.conflicts(qi("testpkg-bin"), self.recipe("conflicts = testpkg-bin")), 0)
-
-    def test_recipe_conflicts_of_this_architecture(self):
-        self.assertEqual(self.conflicts(qi("testpkg-bin"), self.recipe("conflicts_x86_64 = testpkg-bin")), 0)
-
-    def test_recipe_not_another_architectures(self):
-        self.assertEqual(self.conflicts(qi("testpkg-bin"), self.recipe("conflicts_armv7h = testpkg-bin")), 1)
-
-    def test_recipe_provides_of_this_architecture_the_old_one_conflicts_with(self):
-        self.assertEqual(self.conflicts(qi("testpkg-bin", conflicts="newapi"), self.recipe("provides_x86_64 = newapi=2")), 0)
-
-    def test_recipe_odd_architecture_takes_every_one(self):
-        self.assertEqual(self.conflicts(qi("testpkg-bin"), self.recipe("conflicts_armv7h = testpkg-bin"), arch="x86-64"), 0)
-
-    def test_recipe_makepkg_failed(self):
-        self.assertEqual(self.conflicts(qi("testpkg-bin"), None), 2)
-
-    def test_old_package_unreadable(self):
-        self.assertEqual(self.conflicts("", self.recipe("conflicts = testpkg-bin"), old_rc=1), 2)
-
-    def test_package_pacman_cannot_read(self):
-        pkg = os.path.join(self.dir, "new.pkg.tar")
-        with open(pkg, "w") as f:
-            f.write("not a package")
-        procs.run = FakeRun({("pacman", "-Qi"): (0, qi("testapp-bin"))})  # -Qip fails
-        self.assertEqual(switch.conflicts(make_run("testapp", "testapp-bin"), pkg), 2)
+    def test_decisions(self):
+        for name, (pkg, old, new, old_qi, want, *arch) in self.CASES.items():
+            with self.subTest(name):
+                self.assertEqual(self.decide(pkg, old, new, old_qi, *arch),
+                                 (None if want == SWITCH else 1, self.SAID[want].format(pkg, old)))
 
 
 class GuardVersion(unittest.TestCase):

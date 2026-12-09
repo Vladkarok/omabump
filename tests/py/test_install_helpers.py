@@ -1,7 +1,6 @@
 """The installer's pure helpers and the checker's functions it shares:
 paths.json, vendor_checksum, recipe_version, the omarchy-pkgs pin and
-clone, a recipe's keyring, package signatures, the staging guards and the
-switch's readers."""
+clone, a recipe's keyring, package signatures and the staging guards."""
 
 import base64
 import contextlib
@@ -22,7 +21,7 @@ from unittest import mock
 
 from omabump import env as envmod
 from unit_helpers import make_app
-from omabump import output, pkgs, procs, route_build, route_vendor, settings, signature, staging, switch, tools
+from omabump import output, pkgs, procs, route_build, route_vendor, settings, signature, staging, tools
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DEFAULT_PATHS = ("/var/cache/omabump", "0", "/var/lib/pacman/db.lck", "/usr/bin", "/var/lib/pacman/local",
@@ -781,14 +780,17 @@ class RecipeKeyring(unittest.TestCase):
             self.assertEqual((argv0, env), (os.path.join(self.clone.env.tool_dir, "gpg"), procs.tool_env()))
 
     def test_keyring_with_another_key_than_listed(self):
-        real = signature._primaries
-
-        def lying(tool_dir, home, args):
-            return [self.good] if "show-only" in args else real(tool_dir, home, args)
-
-        with mock.patch.object(signature, "_primaries", lying):
+        # A gpg whose look at the file names the listed key, whatever the
+        # file holds: the keyring it imports into is checked again.
+        bindir = os.path.join(self.dir, "lying")
+        os.makedirs(bindir, exist_ok=True)
+        write(os.path.join(bindir, "gpg"), f'#!/bin/sh\ncase " $* " in *" show-only "*)\n'
+              f"  printf 'pub:\\nfpr:::::::::%s:\\n' {self.good}; exit 0;;\nesac\n"
+              f'exec {shlex.quote(os.path.join(self.clone.env.tool_dir, "gpg"))} "$@"\n', 0o755)
+        with mock.patch.object(self.clone.env, "tool_dir", bindir):
             why, _, _ = self.keyring_of("WRONG.asc", [self.good])
-        self.assertIn("the keyring made for the signed recipe holds", why)
+        self.assertEqual(why, f"the keyring made for the signed recipe holds {self.other}, not exactly the keys "
+                              "validpgpkeys lists; not building")
 
     def test_listed_fingerprint_without_its_key_file(self):
         why, _, _ = self.keyring_of(f"{self.good}.asc", [self.other])
@@ -823,166 +825,147 @@ class RecipeKeyring(unittest.TestCase):
 
 # --- package signatures ---------------------------------------------------------
 
-
-GOOD = ("[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG F0134EE680CAC571 Omarchy <pkgs@omarchy.org>\n"
-        "[GNUPG:] VALIDSIG 40DFB630FF42BCFFB047046CF0134EE680CAC571 2026-09-07 1788804152 0 4 0 22 10 00 "
-        "40DFB630FF42BCFFB047046CF0134EE680CAC571")
-OTHER = ("[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG 1234567812345678 Other <o@example.org>\n"
-         "[GNUPG:] VALIDSIG 1111111111111111111111111111111111111111 2026-09-07 1788804152 0 4 0 22 10 00 "
-         "1111111111111111111111111111111111111111")
-FPR = "40DFB630FF42BCFFB047046CF0134EE680CAC571"
-FULLY = "\n[GNUPG:] TRUST_FULLY 0 pgp"
-UNDEF = "\n[GNUPG:] TRUST_UNDEFINED 0 pgp"
-GOOD_VERDICT = ("good", FPR, "Omarchy <pkgs@omarchy.org>")
+FPR, ONE = "40DFB630FF42BCFFB047046CF0134EE680CAC571", "1" * 40
+NEW, FULLY, UNDEF = "[GNUPG:] NEWSIG", "[GNUPG:] TRUST_FULLY 0 pgp", "[GNUPG:] TRUST_UNDEFINED 0 pgp"
+GOODSIG = "[GNUPG:] GOODSIG F0134EE680CAC571 Omarchy <pkgs@omarchy.org>"
 
 
-class StatusVerdict(unittest.TestCase):
-    CASES = (
-        ("good, fully trusted", GOOD + FULLY, GOOD_VERDICT),
-        ("good, ultimately trusted", GOOD + "\n[GNUPG:] TRUST_ULTIMATE 0 pgp", GOOD_VERDICT),
-        ("no NEWSIG", GOOD.split("\n", 1)[1] + FULLY, GOOD_VERDICT),
-        ("untrusted", GOOD + UNDEF, "untrusted"),
-        ("trust words that are no status line", GOOD + "\ngpg: [GNUPG:] TRUST_FULLY 0 pgp\n[GNUPG:] TRUST_FULLYX",
-         "untrusted"),
-        ("bad", "[GNUPG:] BADSIG F0134EE680CAC571 Omarchy" + FULLY, "bad"),
-        ("errsig", GOOD + FULLY + "\n[GNUPG:] NEWSIG\n[GNUPG:] ERRSIG 1234567812345678 22 10 00 1788804152 9 -", "bad"),
-        ("expired signature", GOOD + "\n[GNUPG:] EXPSIG F0134EE680CAC571 Omarchy" + FULLY, "bad"),
-        ("expired key", GOOD.replace("GOODSIG", "EXPKEYSIG") + FULLY, "bad"),
-        ("revoked key", GOOD.replace("GOODSIG", "REVKEYSIG") + FULLY, "bad"),
-        ("two signatures, one bad", GOOD + FULLY + "\n[GNUPG:] NEWSIG\n[GNUPG:] BADSIG 1234567812345678 Other", "bad"),
-        ("class 01", GOOD.replace(" 10 00 ", " 10 01 ") + FULLY, "class 01"),
-        ("class 02", GOOD.replace(" 10 00 ", " 10 02 ") + FULLY, "class 02"),
-        ("no class field", "[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG F0 Omarchy\n[GNUPG:] VALIDSIG 40DF 2026" + FULLY,
-         "noclass"),
-        ("no VALIDSIG", "[GNUPG:] NEWSIG" + FULLY, "none"),
-        ("nothing", "", "none"),
-        ("the primary key's fingerprint, VALIDSIG's last field", GOOD.rsplit(" ", 1)[0] + " 1111" + FULLY,
-         ("good", "1111", "Omarchy <pkgs@omarchy.org>")),
-        ("no primary fingerprint: the signing key's", GOOD.rsplit(" ", 1)[0] + FULLY, GOOD_VERDICT),
-        ("a trusted class 02 beside an untrusted class 00",
-         OTHER + UNDEF + "\n" + GOOD.replace(" 10 00 ", " 10 02 ") + FULLY, "untrusted"),
-        ("the trust in another signature's lines", GOOD + UNDEF + "\n[GNUPG:] NEWSIG" + FULLY, "untrusted"),
-        ("an untrusted signature, then a trusted one", OTHER + UNDEF + "\n" + GOOD + FULLY, GOOD_VERDICT),
-        ("a GOODSIG with no user ID",
-         "[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG F0\n[GNUPG:] VALIDSIG 40DF 2026 1 0 4 0 22 10 00" + FULLY,
-         ("good", "40DF", "")),
-        ("past 64 KiB of status lines", (OTHER + UNDEF + "\n") * 300 + GOOD + FULLY, GOOD_VERDICT),
-    )
+def validsig(tail=f"00 {FPR}", key=FPR):
+    """VALIDSIG of key; tail is the class and the primary key's fingerprint."""
+    return f"[GNUPG:] VALIDSIG {key} 2026-09-07 1788804152 0 4 0 22 10" + (f" {tail}" if tail else "")
 
-    def test_verdicts(self):
-        for name, text, want in self.CASES:
-            self.assertEqual(signature.status_verdict(text), want, name)
 
+def cls(c):
+    return [NEW, GOODSIG, validsig(f"{c} {FPR}")]
+
+
+GOOD = cls("00")
+TRUSTED = GOOD + [FULLY]
+OTHER = [NEW, "[GNUPG:] GOODSIG 1234567812345678 Other <o@example.org>", validsig(f"00 {ONE}", ONE)]
+SHORT = "[GNUPG:] VALIDSIG 40DF 2026 1 0 4 0 22 10 00"
+OK = (True, f"Omarchy <pkgs@omarchy.org>, key {FPR}", "")
+
+
+def no(error):
+    return False, "", error
+
+
+BAD = no("gpg found a signature that is bad, has expired, or is by an expired or revoked key")
+NONE = no("gpg found no valid signature")
+UNTRUSTED = no("the signature is good, but its key is not one pacman's keyring trusts")
+NOCLASS = no("gpg's VALIDSIG line names no signature class, so nothing shows the signature covers the file")
+
+
+def of_class(c):
+    return no(f"the signature is of class {c}, not a signature over the file's bytes (class 00)")
 
 
 class PackageSignature(Scratch):
-    """package_signature against a gpg stub that prints the given status
-    lines and exits with the given code, and a pacman-conf whose GPGDir is
-    the given one, both run from env.tool_dir (in procs.tool_env, so what
-    they answer is written into them)."""
+    """package_signature, the one entry a package's signature is checked
+    through, against a gpg stub that prints the row's status lines and
+    exits with its code, and a pacman-conf whose GPGDir is the row's, both
+    run from env.tool_dir (in procs.tool_env, so what they answer is
+    written into them). Each row: (gpg's status lines, (ok, signer,
+    error)[, {rc, gpgdir, paths_gpg, armored}]). Where gpg runs, it runs
+    in batch on the row's keyring; pacman-conf is never asked when
+    paths.json names the keyring."""
 
-    def setUp(self):
-        super().setUp()
-        os.mkdir(self.path("bin"))
-        self.sig = write(self.path("sig.sig"), "binary signature")
-        self.pkg = write(self.path("sig.pkg"), "package")
-        self.args_file = self.path("gpg-args")
-        self.conf_log = self.path("conf-log")
-        self.args = ("--homedir /k/ --batch --no-tty --no-permission-warning --status-fd 1 --verify -- "
-                     f"{self.sig} {self.pkg}")
+    CASES = {
+        # A good signature: GOODSIG, VALIDSIG of class 00, full or ultimate trust.
+        "good, fully trusted": (TRUSTED, OK),
+        "ultimately trusted": (GOOD + ["[GNUPG:] TRUST_ULTIMATE 0 pgp"], OK),
+        "a trust line with no fields": (GOOD + ["[GNUPG:] TRUST_ULTIMATE"], OK),
+        "no NEWSIG": (TRUSTED[1:], OK),
+        "no NEWSIG, no user ID, odd fields": (
+            ["[GNUPG:] GOODSIG F0134EE680CAC571", f"[GNUPG:] VALIDSIG {FPR} d t 0 4 0 22 10 00 {FPR}",
+             "[GNUPG:] TRUST_FULLY"], (True, f"key {FPR}", "")),
+        "no primary fingerprint: the signing key's": ([NEW, GOODSIG, validsig("00"), FULLY], OK),
+        "no primary fingerprint, a user ID of one word": ([NEW, "[GNUPG:] GOODSIG F0134EE680CAC571 Omarchy",
+                                                           validsig("00"), FULLY], (True, f"Omarchy, key {FPR}", "")),
+        "the primary key's fingerprint, VALIDSIG's last field": (
+            [NEW, GOODSIG, validsig("00 1111"), FULLY], (True, "Omarchy <pkgs@omarchy.org>, key 1111", "")),
+        "a GOODSIG with no user ID": ([NEW, "[GNUPG:] GOODSIG F0", SHORT, FULLY], (True, "key 40DF", "")),
+        "the signer made terminal-safe": ([NEW, "[GNUPG:] GOODSIG F0 Om\x1b[2Jarchy", SHORT, FULLY],
+                                          (True, "Om^[[2Jarchy, key 40DF", "")),
+        "an untrusted signature, then the trusted one's signer": (OTHER + [UNDEF] + TRUSTED, OK),
+        "a class 01 signature, then a good one": (cls("01") + [FULLY] + TRUSTED, OK),
+        "past 64 KiB of status lines": ((OTHER + [UNDEF]) * 300 + TRUSTED, OK),
+        # Good, but not trusted fully or ultimately: gpg exits 0 on these.
+        "untrusted": (GOOD + [UNDEF], UNTRUSTED),
+        "marginal trust": (GOOD + ["[GNUPG:] TRUST_MARGINAL 0 pgp"], UNTRUSTED),
+        "no trust line": (GOOD, UNTRUSTED),
+        "trust words that are no status line": (GOOD + ["gpg: [GNUPG:] TRUST_FULLY 0 pgp", "[GNUPG:] TRUST_FULLYX"],
+                                                UNTRUSTED),
+        "the trust in another signature's lines": (GOOD + [UNDEF, NEW, FULLY], UNTRUSTED),
+        "an untrusted good one before a trusted class 01": (GOOD + [UNDEF] + cls("01") + [FULLY], UNTRUSTED),
+        "a trusted class 01 before an untrusted good one": (cls("01") + [FULLY] + GOOD + [UNDEF], UNTRUSTED),
+        "a trusted class 02 beside an untrusted class 00": (OTHER + [UNDEF] + cls("02") + [FULLY], UNTRUSTED),
+        # Bad anywhere wins.
+        "bad, gpg exiting 1": (["[GNUPG:] BADSIG F0134EE680CAC571 Omarchy", FULLY], no(
+            "gpg exited 1: it is not a good signature from a key in pacman's keyring"), {"rc": 1}),
+        "bad alone, gpg exiting 0": (["[GNUPG:] BADSIG F0134EE680CAC571 Omarchy", FULLY], BAD),
+        **{f"a good one, then {word}": (TRUSTED + [NEW, f"[GNUPG:] {word}"], BAD) for word in (
+            "BADSIG F0134EE680CAC571 x", "BADSIG 1234567812345678 Other",
+            "ERRSIG F0134EE680CAC571 1 10 00 1788804152 9 -", "ERRSIG 1234567812345678 22 10 00 1788804152 9 -",
+            "ERRSIG 1234567812345678 22 10 00 1 9 -", "EXPSIG F0134EE680CAC571 x", "EXPKEYSIG F0134EE680CAC571 x",
+            "REVKEYSIG F0134EE680CAC571 x")},
+        "an expired signature": (GOOD + ["[GNUPG:] EXPSIG F0134EE680CAC571 Omarchy", FULLY], BAD),
+        "an expired key": ([NEW, GOODSIG.replace("GOODSIG", "EXPKEYSIG")] + TRUSTED[2:], BAD),
+        "a revoked key": ([NEW, GOODSIG.replace("GOODSIG", "REVKEYSIG")] + TRUSTED[2:], BAD),
+        # Not over the file's bytes.
+        "class 01, over canonical text": (cls("01") + [FULLY], of_class("01")),
+        "class 02, standalone": (cls("02") + [FULLY], of_class("02")),
+        "no class field": ([NEW, GOODSIG, validsig(""), FULLY], NOCLASS),
+        "no class field, short": ([NEW, "[GNUPG:] GOODSIG F0 Omarchy", "[GNUPG:] VALIDSIG 40DF 2026", FULLY], NOCLASS),
+        # No signature at all.
+        "nothing": ([], NONE),
+        "a NEWSIG alone": ([NEW], NONE),
+        "no VALIDSIG": ([NEW, FULLY], NONE),
+        "gpg's words, no status line": (["gpg: Good signature from x", "[GNUPG:]x GOODSIG"], NONE),
+        # The keyring, and what never reaches gpg.
+        "no GPGDir: pacman's default keyring": (TRUSTED, OK, {"gpgdir": ""}),
+        "paths.json's keyring wins, pacman-conf not asked": (TRUSTED, OK, {"paths_gpg": "/p/gnupg"}),
+        **{f"GPGDir {d!r}": (TRUSTED, no(f"pacman-conf names GPGDir '{d}', not a plain absolute path"), {"gpgdir": d})
+           for d in ("k/", "/k/../etc/", "/k//x/", "/k/\tx/")},
+        "an armored signature": (TRUSTED, no("the signature is armored; pacman takes only a binary one"),
+                                 {"armored": True}),
+    }
 
-    def sig_of(self, status, rc=0, gpgdir="/k/", paths_gpg=None):
-        """(ok, signer, error, gpg's arguments)."""
+    def verify(self, status, rc=0, gpgdir="/k/", paths_gpg=None, armored=False):
+        """(ok, signer, error), gpg's arguments ("" when it did not run) and
+        whether pacman-conf was asked."""
         q = shlex.quote
-        write(self.path("bin", "gpg"), f'#!/bin/sh\necho "$*" >{q(self.args_file)}\nprintf \'%s\\n\' {q(status)}\n'
-              f'echo "gpg: its own words" >&2\nexit {rc}\n', 0o755)
-        write(self.path("bin", "pacman-conf"), f'#!/bin/sh\necho "$*" >>{q(self.conf_log)}\n'
-              f'[ "$*" = GPGDir ] || exit 2\nprintf \'%s\\n\' {q(gpgdir)}\n', 0o755)
-        for f in (self.args_file, self.conf_log):
+        bindir, args_file, conf_log = self.path("bin"), self.path("gpg-args"), self.path("conf-log")
+        os.makedirs(bindir, exist_ok=True)
+        for f in (args_file, conf_log):
             if os.path.exists(f):
                 os.unlink(f)
+        sig = write(self.path("sig.sig"), "-----BEGIN PGP SIGNATURE-----\n" if armored else "binary signature")
+        pkg = write(self.path("sig.pkg"), "package")
+        write(os.path.join(bindir, "gpg"), f'#!/bin/sh\necho "$*" >{q(args_file)}\nprintf \'%s\\n\' '
+              f'{q(status)}\necho "gpg: its own words" >&2\nexit {rc}\n', 0o755)
+        write(os.path.join(bindir, "pacman-conf"), f'#!/bin/sh\necho "$*" >>{q(conf_log)}\n'
+              f'[ "$*" = GPGDir ] || exit 2\nprintf \'%s\\n\' {q(gpgdir)}\n', 0o755)
         e = envmod.Env(plugin_dir=self.dir)
-        e.tool_dir = self.path("bin")
+        e.tool_dir = bindir
         if paths_gpg is not None:
             e.pacman_gpg_dir, e.paths_gpg_given = paths_gpg, True
         with quiet_stderr():
-            v = signature.package_signature(self.sig, self.pkg, e)
-        args = read(self.args_file).strip() if os.path.exists(self.args_file) else ""
-        return v.ok, v.signer, v.error, args
+            v = signature.package_signature(sig, pkg, e)
+        args = read(args_file).strip() if os.path.exists(args_file) else ""
+        return (v.ok, v.signer, v.error), args, os.path.exists(conf_log)
 
-    def test_good_signature_gpg_in_batch_in_gpgdir(self):
-        self.assertEqual(self.sig_of(GOOD + FULLY), (True, f"Omarchy <pkgs@omarchy.org>, key {FPR}", "", self.args))
-
-    def test_ultimately_trusted(self):
-        self.assertTrue(self.sig_of(GOOD + "\n[GNUPG:] TRUST_ULTIMATE 0 pgp")[0])
-
-    def test_untrusted_gpg_exiting_0(self):
-        self.assertEqual(self.sig_of(GOOD + UNDEF)[:3],
-                         (False, "", "the signature is good, but its key is not one pacman's keyring trusts"))
-
-    def test_bad_signature(self):
-        self.assertEqual(self.sig_of("[GNUPG:] BADSIG F0134EE680CAC571 Omarchy" + FULLY, 1)[:3],
-                         (False, "", "gpg exited 1: it is not a good signature from a key in pacman's keyring"))
-
-    def test_expired_or_revoked_gpg_exiting_0(self):
-        bad = "gpg found a signature that is bad, has expired, or is by an expired or revoked key"
-        self.assertEqual(self.sig_of(GOOD.replace("GOODSIG", "REVKEYSIG") + FULLY)[:3], (False, "", bad))
-        self.assertEqual(self.sig_of(GOOD + "\n[GNUPG:] EXPSIG F0134EE680CAC571 Omarchy" + FULLY)[:3], (False, "", bad))
-
-    def test_no_validsig(self):
-        self.assertEqual(self.sig_of("[GNUPG:] NEWSIG" + FULLY)[:3], (False, "", "gpg found no valid signature"))
-
-    def test_class_01_02(self):
-        for cls in ("01", "02"):
-            self.assertEqual(self.sig_of(GOOD.replace(" 10 00 ", f" 10 {cls} ") + FULLY)[2],
-                             f"the signature is of class {cls}, not a signature over the file's bytes (class 00)")
-
-    def test_no_class_field(self):
-        status = "[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG F0 Omarchy\n[GNUPG:] VALIDSIG 40DF 2026" + FULLY
-        self.assertEqual(self.sig_of(status)[2],
-                         "gpg's VALIDSIG line names no signature class, so nothing shows the signature covers the file")
-
-    def test_no_gpgdir_pacmans_default(self):
-        ok, _, _, args = self.sig_of(GOOD + FULLY, 0, "")
-        self.assertTrue(ok)
-        self.assertTrue(args.startswith("--homedir /etc/pacman.d/gnupg "))
-
-    def test_gpgdir_not_plain_refused(self):
-        # Held to the rule of a paths.json path; never another keyring.
-        for bad, shown in (("k/", "k/"), ("/k/../etc/", "/k/../etc/"), ("/k//x/", "/k//x/"),
-                           ("/k/\tx/", "/k/\tx/")):
-            self.assertEqual(self.sig_of(GOOD + FULLY, 0, bad),
-                             (False, "", f"pacman-conf names GPGDir '{shown}', not a plain absolute path", ""),
-                             repr(bad))
-
-    def test_no_gpgdir_is_pacmans_default(self):
-        ok, _, _, args = self.sig_of(GOOD + FULLY, 0, "")
-        self.assertTrue(ok)
-        self.assertTrue(args.startswith("--homedir /etc/pacman.d/gnupg "))
-
-    def test_paths_json_gpg_dir_wins_pacman_conf_not_asked(self):
-        ok, _, _, args = self.sig_of(GOOD + FULLY, 0, "/k/", paths_gpg="/p/gnupg")
-        self.assertTrue(ok)
-        self.assertTrue(args.startswith("--homedir /p/gnupg "))
-        self.assertFalse(os.path.exists(self.conf_log))
-
-    def test_signer_terminal_safe(self):
-        ok, signer, _, _ = self.sig_of("[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG F0 Om\x1b[2Jarchy\n"
-                                       "[GNUPG:] VALIDSIG 40DF 2026 1 0 4 0 22 10 00" + FULLY)
-        self.assertEqual((ok, signer), (True, "Om^[[2Jarchy, key 40DF"))
-
-    def test_the_trusted_signatures_signer(self):
-        self.assertEqual(self.sig_of(OTHER + UNDEF + "\n" + GOOD + FULLY)[:3],
-                         (True, f"Omarchy <pkgs@omarchy.org>, key {FPR}", ""))
-
-    def test_errsig_beside_a_good_one(self):
-        errsig = "\n[GNUPG:] NEWSIG\n[GNUPG:] ERRSIG 1234567812345678 22 10 00 1 9 -"
-        self.assertFalse(self.sig_of(GOOD + FULLY + errsig)[0])
-
-    def test_armored_refused_gpg_not_run(self):
-        write(self.sig, "-----BEGIN PGP SIGNATURE-----\n")
-        self.assertEqual(self.sig_of(GOOD + FULLY),
-                         (False, "", "the signature is armored; pacman takes only a binary one", ""))
+    def test_verdicts(self):
+        for name, (lines, want, *opts) in self.CASES.items():
+            opts = opts[0] if opts else {}
+            with self.subTest(name):
+                got, args, asked = self.verify("\n".join(lines), **opts)
+                # gpg never runs on a keyring or a signature refused first.
+                home = opts.get("paths_gpg") or opts.get("gpgdir", "/k/") or "/etc/pacman.d/gnupg"
+                ran = not want[2].startswith(("pacman-conf names", "the signature is armored"))
+                gpg_args = (f"--homedir {home} --batch --no-tty --no-permission-warning --status-fd 1 --verify -- "
+                            f"{self.path('sig.sig')} {self.path('sig.pkg')}") if ran else ""
+                self.assertEqual((got, args, asked and "paths_gpg" in opts), (want, gpg_args, False))
 
 
 # --- the staging guards -----------------------------------------------------------
@@ -1241,37 +1224,10 @@ class ForeignOwners(Scratch):
         self.assertIsNone(staging.foreign_owners(envmod.Env(plugin_dir=self.dir), path))
 
 
-# --- the switch's readers, and text on one line ------------------------------------
+# --- text on one line ---------------------------------------------------------
 
 
-QI = """Name            : new-app
-Version         : 1.0-1
-Provides        : libapp.so=1-64  app-bin  other>=2
-Conflicts With  : None
-Replaces        : None
-"""
-
-
-class InstallReaders(unittest.TestCase):
-    def test_qi_names(self):
-        cases = ((QI, "Provides", ["libapp.so", "app-bin", "other"]),
-                 (QI, "Conflicts With", []),
-                 ("Conflicts With  : old-app  old-app-bin<1.0\n", "Conflicts With", ["old-app", "old-app-bin"]),
-                 ("Conflicts With: x\nConflicts With : y\nConflicts  With : z\n", "Conflicts With", ["x", "y"]),
-                 ("Provides        :\n", "Provides", []),
-                 ("", "Provides", []))
-        for info, field, want in cases:
-            self.assertEqual(switch.qi_names(field, info), want, (field, info))
-
-    def test_srcinfo_values(self):
-        srcinfo = ("pkgbase = app\n\tpkgver = 1.0\n\tconflicts = old-app\n\tconflicts_x86_64 = old-x86>=1\n"
-                   "\tconflicts_aarch64 = old-arm\n\tprovides = app-bin=1.0\n\tconflictsx = no\n"
-                   "pkgname = app\n\tconflicts = sub-old\n conflicts = not-a-tab\n")
-        self.assertEqual(switch.srcinfo_values(srcinfo, "conflicts(_x86_64)?"), ["old-app", "old-x86", "sub-old"])
-        self.assertEqual(switch.srcinfo_values(srcinfo, "provides(_x86_64)?"), ["app-bin"])
-        self.assertEqual(switch.srcinfo_values(srcinfo, "conflicts(_[a-z0-9_]*)?"),
-                         ["old-app", "old-x86", "old-arm", "sub-old"])
-
+class OneLine(unittest.TestCase):
     def test_one_line(self):
         for text, want in (("Plain", "Plain"), ("a\tb\nc", "a b c"), ("x  \n\n", "x"), ("\x1b[1mBold", "^[[1mBold"),
                            ("a\xc2\x9bb".encode("latin-1").decode("utf-8"), "a?b"), ("cr\r\nlf", "cr lf"),

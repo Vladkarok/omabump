@@ -10,11 +10,13 @@ import os
 import shutil
 import tempfile
 import signal
+import subprocess
+import sys
 import types
 import unittest
 from unittest import mock
 
-from omabump import apps, env as envmod, feeds, install, installed, output, pkgs, procs, route_self
+from omabump import apps, env as envmod, feeds, installed, output, pkgs, procs, route_self
 from unit_helpers import ROOT, Scratch, ServedNet, git_env, quiet_stderr, tgit
 
 REPO = "vladkarok/omabump"
@@ -362,14 +364,42 @@ class Signals(SavedSignals):
             os.kill(os.getpid(), signal.SIGINT)
 
     def test_a_cleanup_failing_under_a_signal_still_ends_by_it(self):
-        try:
-            try:
-                raise procs.Signalled(signal.SIGHUP)
-            except procs.Signalled:
-                raise OSError("the terminal is gone")
-        except OSError as e:
-            self.assertEqual(install._signal_under(e), signal.SIGHUP)
-        self.assertIsNone(install._signal_under(OSError("alone")))
+        # install.main with a run whose sudo block fails to clean up (the
+        # terminal gone): under a signal the process still dies of it;
+        # alone, the failure exits 1.
+        def main_ending(on):
+            with tempfile.TemporaryDirectory() as home:
+                env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": home,
+                       **{v: os.path.join(home, v) for v in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME")}}
+                r = subprocess.run([sys.executable, "-I", "-c", MAIN_CLEANUP_FAILS, os.path.join(ROOT, "lib"), on],
+                                   env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+            return r.returncode
+        self.assertEqual(main_ending("SIGHUP"), -signal.SIGHUP)
+        self.assertEqual(main_ending(""), 1)
+
+
+MAIN_CLEANUP_FAILS = """
+import contextlib, signal, sys, types
+sys.path.insert(0, sys.argv[1])
+from omabump import install, procs
+
+
+@contextlib.contextmanager
+def sudo():
+    try:
+        yield
+    finally:
+        raise OSError("the terminal is gone")
+
+
+def run_install():
+    if sys.argv[2]:
+        raise procs.Signalled(getattr(signal, sys.argv[2]))
+
+
+install.Run = lambda env, pins: types.SimpleNamespace(sudo=sudo(), setup=lambda argv: None, install=run_install)
+sys.exit(install.main([]))
+"""
 
 
 if __name__ == "__main__":
