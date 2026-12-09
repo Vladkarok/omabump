@@ -66,7 +66,7 @@ import sys
 import traceback
 
 from . import privileged, procs, route_build, route_mise, route_repo, route_self, route_vendor, staging
-from .apps import SELF_APP, apps_table, route
+from .apps import MISE, OWN, REPO, SELF_APP, VENDOR, apps_table, route
 from .env import PLUGIN_ID, Env
 from .feeds import Net
 from .installed_now import AskedNow, InstalledNow
@@ -118,7 +118,8 @@ class Sudo:
     run: staging and pacman -U ask for your password once and leave it
     cached (a call that may do so sets cached first). forget drops it with
     sudo -k once the privileged steps are done, before anything else runs
-    (makepkg reading the recipe again, the panel's refresh with its feeds);
+    (makepkg reading the recipe again, the check after the install with its
+    feeds);
     as a with block around the run, it drops it on the way out too."""
 
     def __init__(self):
@@ -139,8 +140,9 @@ class Sudo:
         self.forget()
 
 
-INSTALLERS = {"self": route_self.install, "repo": route_repo.install, "vendor-pkg": route_vendor.install,
-              "mise": route_mise.install}
+# Each route's installer; Build now (route_build) is the repo route's too.
+INSTALLERS = {OWN: route_self.install, REPO: route_repo.install, VENDOR: route_vendor.install,
+              MISE: route_mise.install}
 
 
 class Run:
@@ -161,6 +163,7 @@ class Run:
         self.clone = Clone(env, pins)
         self.mise = None
         self.source = self.installed_name = self.installed = ""
+        self.route = route("")
         self.now = None
         self.lock_fd = None
 
@@ -257,8 +260,9 @@ class Run:
         installed under (a package, a mise tool, a self-updating copy's
         path) and the version, both "" when nothing is."""
         source = self.app.source
+        self.route = route(source)
         ls = {}
-        if source == "mise":
+        if self.route.installed == "mise":
             self.mise = Mise(self.env, self.net)
             self.mise.load(False, [])
             ls = self.mise.ls
@@ -290,10 +294,10 @@ class Run:
     def refusal_route(self):
         """--switch on a row it does not work for, or with nothing to
         switch; --build on a row Build now may not build, beside --switch,
-        or with the buildAhead setting off; an indicator row; Omabump run
-        from a local checkout."""
-        req, pkg, label, source = self.req, self.pkg, self.label, self.source
-        if req.switch and not route(source).switch:
+        or with the buildAhead setting off; a route with no Update (an
+        indicator row); Omabump run from a local checkout."""
+        req, pkg, label, r = self.req, self.pkg, self.label, self.route
+        if req.switch and not r.switch:
             return "--switch works for rows from Omarchy's repo and vendor rows only"
         if req.switch and req.build:
             return ("--switch and --build do not go together: Build now replaces a package installed under another "
@@ -308,36 +312,36 @@ class Run:
                     "repo has the release: it takes minutes, runs Omarchy's build recipe as you, and the package is "
                     f"not signed by Omarchy. Turn it on with: omarchy bar set {PLUGIN_ID} buildAhead true --json (or "
                     "in the Omabump panel's settings)")
-        if source == "indicator":
-            return (f"{label} has no Update here: omarchy update updates it when pacman or the AUR has its package, "
-                    "else update it the way you installed it")
-        if source == "self" and not self.env.self_git_managed():
+        if r.no_update:
+            return r.no_update.format(label=label)
+        if r.own and not self.env.self_git_managed():
             return f"Omabump runs from a local checkout ({self.env.plugin_dir}); update it with git"
         return ""
 
     # --- the route, and the end ------------------------------------------------
 
     def install(self):
-        """The app's route (Build now on a repo row with --build): the
-        version it installed, or with --prepare where it stopped."""
-        if self.source == "repo" and self.req.build:
+        """The app's route (Build now with --build, which refusal_route
+        lets through only on a route that builds): the version it
+        installed, or with --prepare where it stopped."""
+        if self.req.build and self.route.build:
             return route_build.install(self)
-        install = INSTALLERS.get(self.source)
+        install = INSTALLERS.get(self.route)
         if install is None:
             self.io.die(f"unknown source '{self.source}'")
         return install(self)
 
-    def refresh_panel(self):
-        """--wait: a check already running may have read the version from
+    def check_again(self):
+        """A full check, so the panel's row shows what is installed now.
+        --wait: a check already running may have read the version from
         before the install, so this one runs after it."""
         procs.fg([f"{self.env.plugin_dir}/bin/omabump-check", "--no-notify", "--wait"])
 
     def installed_new(self, version):
-        """The run installed version: the panel's refresh, and what to do
-        next."""
+        """The run installed version: a check again, and what to do next."""
         self.io.prepare_stop()
-        self.refresh_panel()
-        if self.source == "mise":
+        self.check_again()
+        if not self.route.restart:
             return
         if self.installed:
             self.io.out(f"Restart {self.label} to use {version}.")
@@ -346,14 +350,13 @@ class Run:
 
     def already_installed(self, have):
         """Something else installed have, the version the panel showed:
-        says so and refreshes the panel, so the row clears, and the run
-        succeeds."""
+        says so and checks again, so the row clears, and the run succeeds."""
         msg = f"{self.label} {have} is already installed; nothing to do."
         self.io.prepare_stop(f"Would say: {msg}",
                              f"Would run: {self.env.plugin_dir}/bin/omabump-check --no-notify --wait (the panel's "
                              "refresh)")
         self.io.out(msg)
-        self.refresh_panel()
+        self.check_again()
 
 
 def _signal_under(exc):

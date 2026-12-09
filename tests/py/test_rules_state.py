@@ -5,17 +5,16 @@ import os
 import tempfile
 import unittest
 
-from omabump import rules, state
-from omabump.checkcore import now_iso
+from omabump import row, rules, state
 from unit_helpers import make_app, tz
 from omabump.settings import Settings
 
 
-def repo_row(installed, repo_version, vendor_version, repo_failed=False, installable=True):
-    r = rules.Row("ct", "repo", make_app({"pkg": "ct"}), "CT")
+def repo_row(installed, repo_version, vendor_version, repo_failed=False, route_ok=True):
+    r = row.Row("ct", "repo", make_app({"pkg": "ct"}), "CT")
     r.installed_name, r.installed = "ct", installed
     r.repo_version, r.vendor_version, r.repo_failed = repo_version, vendor_version, repo_failed
-    r.installable = installable
+    r.route_ok = route_ok
     rules.repo_derive(r, "the repo failed")
     return r
 
@@ -43,11 +42,11 @@ class Skips(unittest.TestCase):
     def test_skipped_and_over(self):
         s = Settings()
         s.skipped = {"ct": "1.2"}
-        r = rules.Row("ct", "repo", make_app({}), "")
+        r = row.Row("ct", "repo", make_app({}), "")
         rules.row_quiet(r, s, True, "1.2", "1.0-1")
-        self.assertEqual((r.skipped, r.skip_end, r.quiet), (True, "", True))
+        self.assertEqual((r.skipped, r.skip_ended, r.quiet), (True, "", True))
         rules.row_quiet(r, s, True, "1.3", "1.0-1")
-        self.assertEqual((r.skipped, r.skip_end), (False, "1.2"))
+        self.assertEqual((r.skipped, r.skip_ended), (False, "1.2"))
 
     def test_announce_action(self):
         self.assertEqual(rules.announce_action("repo", True, "", False, "1.1", ""), "send")
@@ -70,18 +69,12 @@ class Status(unittest.TestCase):
         self.assertFalse(state.check_failed(doc, ["m"], True))
         self.assertFalse(state.check_failed(doc, [], False))
 
-    def test_run_recent(self):
-        self.assertTrue(state.run_recent(1000, 990, 60))
-        self.assertFalse(state.run_recent(1000, 960, 60))
-        self.assertFalse(state.run_recent(1000, 1001, 60))
-        self.assertFalse(state.run_recent(1000, None, 60))
-
     def test_date_epoch_reads_the_times_the_checker_writes(self):
         self.assertEqual([state.date_epoch(t) for t in (
             "2026-01-01T00:00:00+00:00", "2026-01-01T02:00:00+02:00", "2026-01-01T00:00:00Z",
             "2025-12-31T19:00:00-05:00", "2026-01-01T00:00:00.500+00:00")], [1767225600] * 5)
         with tz("Europe/Kyiv"):
-            self.assertEqual(state.date_epoch(now_iso(1767225600)), 1767225600)
+            self.assertEqual(state.date_epoch(state.now_iso(1767225600)), 1767225600)
 
     def test_date_epoch_of_anything_else_is_unknown(self):
         self.assertEqual([state.date_epoch(t) for t in (
@@ -115,8 +108,8 @@ class Failures(unittest.TestCase):
         from omabump import check
         me = SimpleNamespace(
             env=SimpleNamespace(status_file="/nonexistent/status.json"), tmp="/nonexistent", rows=[],
-            o=SimpleNamespace(retry=False), pkgs_commit="", pkgs_error="", pkgs_note="", mise_note="",
-            previous=state.Status(), order=[], pkgs_note_parts=[], pins=SimpleNamespace(follow=False),
+            o=SimpleNamespace(retry=False), mise_note="", previous=state.Status(), order=[],
+            recipes=SimpleNamespace(commit="", error="", note="", note_parts=[]), pins=SimpleNamespace(follow=False),
             previous_at="", started="")
         with mock.patch.object(state, "write_check", return_value=False):
             with self.assertRaises(check.Exit) as e:

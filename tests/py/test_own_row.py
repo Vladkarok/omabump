@@ -1,7 +1,7 @@
 """Omabump's own row: its version from manifest.json, its newest release
 from GitHub (feeds.Net.latest_tag through a github-release feed), and
 its Update (env.self_git_managed, route_self.plan, origin_ok and
-self_git). tests/run.sh's Omabump's own row group."""
+self_git)."""
 
 import contextlib
 import io

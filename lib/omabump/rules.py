@@ -1,68 +1,12 @@
-"""The rules that turn what a route read into a row: row_derive,
-repo_derive, self_row, row_quiet and the skip rules, announce_action, and
-row_json, the one place a whole row is built."""
+"""The rules that turn what a route read into a row (row.Row): row_derive,
+repo_derive, self_updating_row, row_quiet and the skip rules, and the ones
+the installer shares: the version comparisons, update_blocked,
+switch_target_ok, vendor_ahead and announce_action."""
 
-import dataclasses
-
-from .apps import App, route, string_versions
+from .apps import route, string_versions
 from .i18n import part, parts_cat
-from .text import clean_text, full_version_ok, upstream_part, version_ok
+from .text import full_version_ok, upstream_part, version_ok
 from .vercmp import newer
-
-
-@dataclasses.dataclass
-class Row:
-    """One row's facts, as the route read them and the rules derive them.
-    from_ is where latest came from (feed, repo, mise); a parts field is
-    its note's clauses (i18n.part), [] for none."""
-    pkg: str
-    source: str
-    app: App
-    label: str
-    installed_name: str = ""
-    installed: str = ""
-    latest: str = ""
-    from_: str = ""
-    update: bool = False
-    installable: bool = False
-    stale: bool = False
-    switchable: bool = False
-    skipped: bool = False
-    unchecked: bool = False
-    held: bool = False
-    omarchy_update: bool = False
-    self_updating: bool = False
-    unread: bool = False
-    ahead: bool = False
-    buildable: bool = False
-    repo_failed: bool = False
-    muted: bool = False
-    quiet: bool = False
-    error: str = ""
-    note: str = ""
-    skip_end: str = ""
-    blocked: str = ""
-    hold_clause: str = ""
-    note_parts: list = dataclasses.field(default_factory=list)
-    repo_version: str = ""
-    vendor_version: str = ""
-    build_note: str = ""
-    build_note_from: str = ""
-    build_note_parts: list = dataclasses.field(default_factory=list)
-    release_notes: str = ""
-    release_notes_version: str = ""
-    release_notes_changelog: bool = False
-    mise_update: bool = False
-    request: str = ""
-    feed_error: str = ""
-    route_error: str = ""
-    repo_new: bool = False
-    route_ok: bool = False
-    repo_why: str = ""
-    repo_why_parts: list = dataclasses.field(default_factory=list)
-    build_reason: str = ""
-    build_from: str = ""
-    build_reason_parts: list = dataclasses.field(default_factory=list)
 
 
 def row_have(installed, frm):
@@ -83,9 +27,11 @@ def update_blocked(app, self_updating):
 
 
 def apply_blocked(row):
+    """Update off: the route installs nothing, and the note says why
+    first."""
     if not row.blocked:
         return
-    row.installable = False
+    row.route_ok = False
     row.note = f"Update off: {row.blocked}" + (f"; {row.note}" if row.note else "")
     row.note_parts = parts_cat(part("note.updateOff", row.blocked), row.note_parts)
 
@@ -94,7 +40,7 @@ def switch_target_ok(installed, target):
     return target != "" and not newer(installed, target)
 
 
-def row_switchable(source, name, pkg, route_ok, update, installable, target, installed):
+def row_switchable(source, name, pkg, *, route_ok, update, installable, target, installed):
     return (route(source).switch and name != pkg and route_ok
             and not (update and installable) and switch_target_ok(installed, target))
 
@@ -110,7 +56,7 @@ def self_update_parts(app, label):
     return part("note.updatesItselfOpen", label)
 
 
-def self_row(row, have_7z, name, have, latest):
+def self_updating_row(row, have_7z, name, have, latest):
     """Sets update, unchecked, note and note_parts of a copy that updates
     itself."""
     app, label = row.app, row.label
@@ -154,10 +100,13 @@ def build_why(row, may_build, blocked, missing_line, recipe_why, missing_parts, 
 
 
 def repo_derive(row, repo_error):
+    """A repo row's newest version (the vendor's while it is ahead of the
+    repo, else the repo's), whether Update installs the repo's
+    (installable), is held for the repo or Build now could build, and its
+    note."""
     row.repo_new = row.ahead = row.buildable = row.held = False
     row.build_note = row.build_note_from = row.hold_clause = ""
     row.build_note_parts = []
-    row.route_ok = row.installable
     repo_up = upstream_part(row.repo_version) if row.repo_version else ""
     installed, repo_version, vendor_version = row.installed, row.repo_version, row.vendor_version
     if repo_version and newer(repo_version, installed):
@@ -180,8 +129,7 @@ def repo_derive(row, repo_error):
     row.update = row.repo_new or row.ahead
     if row.repo_failed and vendor_ahead(installed, "", vendor_version):
         row.update = True
-    if not row.repo_new:
-        row.installable = False
+    row.installable = row.route_ok and row.repo_new
     if row.feed_error and repo_version:
         row.feed_error = ""
         if not row.ahead:
@@ -221,7 +169,10 @@ def row_skipped(source, update, latest, skip):
     return not newer(latest, skip_beside(latest, skip))
 
 
-def skip_over(source, update, latest, skip, installed):
+def skip_has_ended(source, update, latest, skip, installed):
+    """Whether the skip of version skip is over: a newer version than it is
+    the newest, or it is installed. The row's skipEnded (the view's
+    skipOver) is then the skipped version."""
     have = installed
     if not (skip and latest):
         return False
@@ -236,18 +187,8 @@ def row_quiet(row, settings, update, latest, installed):
     row.muted = row.pkg in settings.muted
     skip = settings.skipped.get(row.pkg, "")
     row.skipped = row_skipped(row.source, update, latest, skip)
-    row.skip_end = skip if skip_over(row.source, update, latest, skip, installed) else ""
+    row.skip_ended = skip if skip_has_ended(row.source, update, latest, skip, installed) else ""
     row.quiet = row.muted or row.skipped
-
-
-def skip_ended(settings, prow):
-    """skipEnded of a row given as status.json holds it."""
-    def text(key):
-        v = prow.get(key)
-        return v if isinstance(v, str) else ""
-    r = Row(prow["pkg"], text("source"), App(prow["pkg"], text("source")), "")
-    row_quiet(r, settings, prow.get("updateAvailable") is True, text("latest"), text("installed"))
-    return r.skip_end
 
 
 def announce_action(source, update, error, quiet, latest, announced):
@@ -263,47 +204,23 @@ def announce_action(source, update, error, quiet, latest, announced):
 
 
 def row_derive(row, settings, have_7z, repo_error):
+    """The rules on what the readings left on row: whether it has a newer
+    version (update), Update can install it (installable), Switch can
+    run, and its mute and skip."""
     row.update = row.mise_update
     row.repo_new = row.ahead = row.buildable = False
     row.build_note = row.build_note_from = row.hold_clause = ""
     row.build_note_parts = []
-    row.route_ok = row.installable
+    row.installable = row.route_ok
     if row.self_updating:
-        self_row(row, have_7z, row.installed_name, row.installed, row.latest)
+        self_updating_row(row, have_7z, row.installed_name, row.installed, row.latest)
     elif route(row.source).newest == "repo":
         repo_derive(row, repo_error)
     elif row.latest and route(row.source).newest != "mise":
         if row_newer(row.latest, row.installed, row.from_):
             row.update = True
     target = row.repo_version if route(row.source).newest == "repo" else row.latest
-    row.switchable = (row_switchable(row.source, row.installed_name, row.pkg, row.route_ok, row.update,
-                                     row.installable, target, row.installed) and not row.self_updating)
+    row.switchable = (row_switchable(row.source, row.installed_name, row.pkg, route_ok=row.route_ok,
+                                     update=row.update, installable=row.installable, target=target,
+                                     installed=row.installed) and not row.self_updating)
     row_quiet(row, settings, row.update, row.latest, row.installed)
-
-
-def row_json(row):
-    """The row as status.json holds it (state.StatusRow)."""
-    notes, notes_version, changelog = row.release_notes, row.release_notes_version, row.release_notes_changelog
-    if not (notes and notes_version):
-        notes = notes_version = ""
-    if not (notes and changelog):
-        changelog = False
-    app = row.app
-    return {
-        "pkg": row.pkg, "label": clean_text(row.label), "source": row.source,
-        "installedName": clean_text(row.installed_name), "installed": clean_text(row.installed),
-        "latest": clean_text(row.latest), "versionFrom": row.from_,
-        "updateAvailable": row.update, "installable": row.installable, "error": clean_text(row.error),
-        "note": clean_text(row.note), "stale": row.stale, "switchable": row.switchable,
-        "skipped": row.skipped, "skipEnded": row.skip_end, "unchecked": row.unchecked,
-        "held": row.held, "omarchyUpdate": row.omarchy_update, "blocked": row.blocked != "",
-        "selfUpdating": row.self_updating, "icon": app.icon, "iconLight": app.icon_light,
-        "holdClause": clean_text(row.hold_clause), "unread": row.unread,
-        "section": app.section, "switchRoute": route(row.source).switch,
-        "repoVersion": clean_text(row.repo_version), "vendorVersion": clean_text(row.vendor_version),
-        "ahead": row.ahead, "buildable": row.buildable, "buildNote": clean_text(row.build_note),
-        "buildNoteFrom": row.build_note_from, "noteParts": row.note_parts,
-        "buildNoteParts": row.build_note_parts,
-        "repoFailed": row.repo_failed, "releaseNotes": notes, "releaseNotesVersion": clean_text(notes_version),
-        "releaseNotesChangelog": changelog,
-    }

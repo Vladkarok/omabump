@@ -1,5 +1,4 @@
-"""Recipes read from a blob-less omarchy-pkgs clone (pkgs.Clone), as
-tests/check.sh's "recipes in a blob-less clone" group read them: a tree
+"""Recipes read from a blob-less omarchy-pkgs clone (pkgs.Clone): a tree
 needs no blob, a blob the clone lacks is a failed read (the clone's git
 allows https only, so its lazy fetch from a file:// origin fails, as it
 does offline), never a missing file, and once the blob is fetched the

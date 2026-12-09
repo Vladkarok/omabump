@@ -157,7 +157,7 @@ _NOTES_ESC = re.compile(r"%(?![0-9A-Fa-f]{2})|%(?:[01][0-9A-Fa-f]|7[Ff]|25|5[Cc]
 
 
 def notes_url_ok(u):
-    """The rule for a release notes link (jq_name_rules' notes_url_ok)."""
+    """The rule for a release notes link."""
     if not isinstance(u, str) or len(u) > 512:
         return False
     if not _NOTES_URL.match(u) or _NOTES_IP.match(u):

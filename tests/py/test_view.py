@@ -11,7 +11,7 @@ from unit_helpers import ROOT, tz
 
 EN = i18n.Catalog(os.path.join(ROOT, "i18n"), os.path.join(ROOT, "no-language-file"))
 
-# Each route's section and switch, as row_json writes them (apps.ROUTES).
+# Each route's section and switch, as Row.to_json writes them (apps.ROUTES).
 ROUTES = {"repo": ("desktop", True), "vendor-pkg": ("desktop", True), "indicator": ("desktop", False),
           "mise": ("cli", False), "self": ("plugin", False)}
 

@@ -207,7 +207,7 @@ class PacmanPaths(Scratch):
 
 
 class FakeNet:
-    """fetch as tests/run.sh stubs it: a page by the URL's basename."""
+    """A Net whose fetch answers a page by the URL's basename."""
 
     def __init__(self, pages, arch="x86_64"):
         self.pages = pages

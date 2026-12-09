@@ -1,74 +1,21 @@
-"""The tools a route needs, the omarchy-pkgs clone (its lock, its fetch and
-the recipes read from it with git show), and the release-age hold
-(seen_since, build_hold_*)."""
+"""The omarchy-pkgs clone (its lock, its fetch and the recipes read from it
+with git show), the release-age hold
+(seen_since, build_hold), and what a check reads of the recipes
+(Recipes)."""
 
 import fcntl
 import os
 import re
 import shutil
-import sys
 import time
 
 from . import jsonio, procs, state
-from .i18n import part, parts_cat
+from .i18n import part
 
-OMARCHY_TOOLS = (("makepkg", "base-devel"), ("git", "git"), ("jq", "jq"), ("python3", "python"),
-                 ("bsdtar", "libarchive"), ("vercmp", "pacman"), ("curl", "curl"), ("sudo", "base-devel"))
-REPO_TOOLS = (("sudo", "base-devel"), ("curl", "curl"), ("gpg", "gnupg"), ("bsdtar", "libarchive"),
-              ("vercmp", "pacman"))
 PKGS_URL = "https://github.com/omacom/omarchy-pkgs.git"
 GIT_SAFE = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "protocol.allow=never",
             "-c", "protocol.https.allow=always", "-c", "gc.auto=0", "-c", "maintenance.auto=false"]
 _AGE = re.compile(r"([0-9]{1,9})([smhd]?)")
-
-
-# --- tools -----------------------------------------------------------------------
-
-
-def _python_old():
-    """A python3 on PATH older than 3.11."""
-    found = shutil.which("python3")
-    if found is None:
-        return False
-    if os.path.realpath(found) == os.path.realpath(sys.executable):
-        return sys.version_info < (3, 11)
-    r = procs.run([found, "-c", "import sys; sys.exit(sys.version_info < (3, 11))"], capture_err=False)
-    return r.rc != 0
-
-
-def tools_find(tools, extra=()):
-    missing = [t for t, _ in tools if shutil.which(t) is None] + list(extra)
-    pkgs = []
-    for t in missing:
-        for name, pkg in tools:
-            if t == name and pkg not in pkgs:
-                pkgs.append(pkg)
-    return missing, pkgs
-
-
-def tools_line(found):
-    missing, pkgs = found
-    if not missing:
-        return ""
-    return f"Missing: {', '.join(missing)}; sudo pacman -S --needed {' '.join(pkgs)}"
-
-
-def tools_parts(found):
-    missing, pkgs = found
-    if not missing:
-        return []
-    return parts_cat(part("note.missing", ", ".join(missing)), part("note.installWith", " ".join(pkgs)))
-
-
-def missing_tools():
-    """(line, parts) of what building a recipe lacks."""
-    found = tools_find(OMARCHY_TOOLS, ["python3"] if _python_old() else [])
-    return tools_line(found), tools_parts(found)
-
-
-def repo_missing():
-    found = tools_find(REPO_TOOLS)
-    return tools_line(found), tools_parts(found)
 
 
 # --- the clone -------------------------------------------------------------------
@@ -340,3 +287,61 @@ def recipe_blocker_parts(key, pkg):
     if key in ("build.noWatchSync", "build.noWatch"):
         return part(key)
     return []
+
+
+# --- what a check reads of the recipes -----------------------------------------------
+
+PKGS_BUSY_NOTE = "The omarchy-pkgs clone is busy with an update; Build now reads its recipe when asked"
+
+
+class Recipes:
+    """The recipes a check reads, for the rows Build now could build: the
+    clone fetched once, at the first recipe asked for, under its lock.
+    commit is the commit it read (the last check's until then), error and
+    note (with their parts) what status.json's omarchyPkgs says of it."""
+
+    def __init__(self, env, pins, commit, run_tmp):
+        self.env, self.run_tmp = env, run_tmp
+        self.clone = Clone(env, pins)
+        self.commit = commit
+        self.error = self.note = ""
+        self.error_parts, self.note_parts = [], []
+        self._state = ""
+
+    def _ready(self):
+        if not self._state:
+            if not self.clone.take_lock():
+                self._state = "busy"
+                self.note, self.note_parts = PKGS_BUSY_NOTE, part("note.pkgsBusy")
+            else:
+                commit, errtext = self.clone.fetch()
+                self.commit = commit or ""
+                if commit is not None:
+                    self._state = "ready"
+                    self.clone.base = commit
+                else:
+                    self._state = "failed"
+                    last = tail1(errtext)
+                    self.error = f"Could not fetch omarchy-pkgs: {last}"
+                    self.error_parts = part("build.pkgsFetchFailed", last)
+                self.clone.drop_lock()
+        return self._state == "ready"
+
+    def why_not(self, pkg, version, now):
+        """(clause, parts): why the recipe cannot build pkg's version at now
+        (epoch seconds: a recipe blocker, a release-age hold, the clone or the recipe
+        unreadable), ("", []) when it can or the clone is busy."""
+        if not self._ready():
+            if self._state != "busy":
+                return self.error, self.error_parts
+            return "", []
+        base = self.clone.base
+        blocker, why = self.clone.blocker(base, pkg)
+        age = None
+        if blocker == "":
+            age, why = self.clone.release_age(base, pkg)
+        if blocker is None or (blocker == "" and age is None):
+            return f"Could not read Omarchy's {pkg} recipe: {why}", part("build.recipeUnreadable", pkg, why)
+        if blocker:
+            return recipe_blocker_text(blocker, pkg), recipe_blocker_parts(blocker, pkg)
+        return build_hold(self.env, pkg, version, age, now, self.run_tmp)

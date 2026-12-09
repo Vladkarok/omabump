@@ -1,5 +1,6 @@
 """Omarchy's package repo [omarchy]: its Server from pacman-conf, and its
-database, read once a check as text (repo_server_find, repo_load)."""
+database, read once a check as text (Repo), and why a row has no version
+from it."""
 
 import re
 
@@ -87,6 +88,33 @@ def db_entries(text, arch):
     return taken
 
 
+# Why a row has no repo version though the repo was read: (clause, parts).
+def no_repo():
+    return f"No [{REPO_NAME}] repo in pacman.conf", part("note.noRepo", REPO_NAME)
+
+
+def no_https_server():
+    return f"No https Server for [{REPO_NAME}] in pacman.conf", part("note.noHttpsServer", REPO_NAME)
+
+
+def repo_has_no(pkg):
+    return f"Omarchy's repo has no {pkg}", part("note.repoHasNo", pkg)
+
+
+_WHY = {"note.noRepo": lambda pkg: no_repo(), "note.noHttpsServer": lambda pkg: no_https_server(),
+        "note.repoHasNo": repo_has_no}
+
+
+def why_again(note_parts, pkg):
+    """Why a row of pkg had no repo version, from its note's parts as a
+    check left them (the last clause that says so): (clause, parts), ("",
+    []) for none."""
+    for p in reversed(note_parts):
+        if p["key"] in _WHY:
+            return _WHY[p["key"]](pkg)
+    return "", []
+
+
 class Repo:
     """repo_load's answer: state ready, none or failed; server; error and
     error_parts; entries name -> (version, file, sha256), or None for a name
@@ -120,8 +148,7 @@ class Repo:
             return 2
         servers = r.line
         if not servers:
-            self.error = f"No [{REPO_NAME}] repo in pacman.conf"
-            self.error_parts = part("note.noRepo", REPO_NAME)
+            self.error, self.error_parts = no_repo()
             return 1
         for line in servers.split("\n"):
             if line.endswith("/"):
@@ -129,8 +156,7 @@ class Repo:
             if _SERVER.fullmatch(line) and ".." not in line:
                 self.server = line
                 return 0
-        self.error = f"No https Server for [{REPO_NAME}] in pacman.conf"
-        self.error_parts = part("note.noHttpsServer", REPO_NAME)
+        self.error, self.error_parts = no_https_server()
         return 1
 
     def load(self, net, arch):

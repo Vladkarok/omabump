@@ -17,57 +17,45 @@ needs (newer, skipped, skipOver)."""
 
 import re
 
-from .apps import SECTIONS
+from .apps import SECTIONS, route
 from .i18n import part
+from .row import Stored
 from .text import notes_url_ok
 
 
-def _text(row, key):
-    v = row.get(key)
-    return v if isinstance(v, str) else ""
-
-
-def _flag(row, key):
-    return row.get(key) is True
-
-
-def _parts(v):
-    """A row's parts ({key, args}); anything else in the list is dropped."""
-    return [p for p in v if isinstance(p, dict) and isinstance(p.get("key"), str)] if isinstance(v, list) else []
-
-
 class _Row:
-    """A row's facts as the view reads them, and what follows from them."""
+    """A row's facts as the view reads them (a Stored), and what follows
+    from them."""
 
-    def __init__(self, r):
-        self.r = r
-        self.pkg = r["pkg"]
-        self.source = _text(r, "source")
-        self.name = _text(r, "installedName")
-        self.installed = _text(r, "installed")
-        self.latest = _text(r, "latest")
-        self.error = _text(r, "error")
-        self.repo = _text(r, "repoVersion")
-        self.itself = _flag(r, "selfUpdating")
-        self.update = _flag(r, "updateAvailable")
+    def __init__(self, s):
+        self.s = s
+        self.pkg = s.pkg
+        self.route = route(s.source)
+        self.name = s.installed_name
+        self.installed = s.installed
+        self.latest = s.latest
+        self.error = s.error
+        self.repo = s.repo_version
+        self.itself = s.self_updating
+        self.update = s.update
         # A copy that updates itself has no Update, Switch or Build now,
         # whatever else the row says.
-        self.updatable = self.update and _flag(r, "installable") and not self.itself
-        self.ahead = _flag(r, "ahead") and not self.itself
+        self.updatable = self.update and s.installable and not self.itself
+        self.ahead = s.ahead and not self.itself
         self.ahead_only = self.ahead and not self.updatable
-        self.buildable = self.ahead and _flag(r, "buildable")
-        self.switchable = _flag(r, "switchable") and not self.itself and not self.updatable
+        self.buildable = self.ahead and s.buildable
+        self.switchable = s.switchable and not self.itself and not self.updatable
         # The newest version is Omarchy's repo's: the card names the
         # repo's and the vendor's apart.
         self.repo_route = self.repo != "" or self.ahead
-        self.note = _parts(r.get("noteParts"))
-        self.build_note = _parts(r.get("buildNoteParts"))
+        self.note = s.note_parts
+        self.build_note = s.build_note_parts
         self.switch_clause = self._switch_clause()
 
     def _switch_clause(self):
         """Installed under another package name that the route installs by
         the row's pkg: Update switches, or Switch does at the same version."""
-        if not _flag(self.r, "switchRoute") or self.name in ("", self.pkg):
+        if not self.s.switch_route or self.name in ("", self.pkg):
             return []
         if self.updatable:
             return part("row.switchClauseUpdate", self.name, self.pkg)
@@ -87,7 +75,7 @@ class _Row:
 
     @property
     def section(self):
-        s = self.r.get("section")
+        s = self.s.section
         return s if s in SECTIONS else "desktop"
 
     @property
@@ -97,21 +85,22 @@ class _Row:
         holds below a newer release. Not a row that has a way: one held for
         Omarchy's repo, ahead of it, updated by omarchy update or by itself,
         with Update off, or not checked yet."""
-        r = self.r
-        if (_flag(r, "installable") or self.source == "self" or _flag(r, "held") or self.ahead
-                or _flag(r, "omarchyUpdate") or _flag(r, "blocked") or _flag(r, "unchecked") or self.itself):
+        s = self.s
+        if (s.installable or self.route.own or s.held or self.ahead or s.omarchy_update or s.blocked or s.unchecked
+                or self.itself):
             return False
         if self.update:
             return True
-        return self.source == "mise" and self.error == "" and self.latest not in ("", self.installed)
+        return self.route.newest == "mise" and self.error == "" and self.latest not in ("", self.installed)
 
     def installed_text(self):
         """The installed version as the row shows it: no pkgrel, unless it
-        is the only difference; a mise tool's as it is; a self-updating
-        copy's as it is, or unknown."""
+        is the only difference; one that is no package's (a mise tool's,
+        Omabump's own) as it is; a self-updating copy's as it is, or
+        unknown."""
         if self.itself:
             return self.installed if self.installed else part("row.versionUnknown")[0]
-        if self.source == "mise":
+        if not self.route.packaged:
             return self.installed
         short = re.sub(r"-[0-9.]+\Z", "", self.installed)
         return self.installed if self.update and short == self.latest else short
@@ -135,7 +124,7 @@ class _Row:
             return self.note[:1]
         if self.no_route:
             return part("row.noRoute")
-        if _flag(self.r, "stale"):
+        if self.s.stale:
             return part("row.lastKnown")
         return []
 
@@ -152,7 +141,7 @@ class _Row:
         # Installed under another package name: said here unless the
         # note's switch clause says it. A mise tool's or Omabump's own is
         # no package.
-        as_other = (not self.itself and self.source not in ("mise", "self") and self.name not in ("", self.pkg)
+        as_other = (not self.itself and self.route.packaged and self.name not in ("", self.pkg)
                     and not self.switch_clause)
         if installed != "":
             add("tip.labelInstalled", part("tip.installedAs", installed, self.name)[0] if as_other else installed,
@@ -161,7 +150,7 @@ class _Row:
             add("tip.labelLocation", self.name, "dim")
         latest = self.latest
         if self.repo_route:
-            vendor = _text(self.r, "vendorVersion") or (latest if _text(self.r, "versionFrom") == "feed" else "")
+            vendor = self.s.vendor_version or (latest if self.s.version_from == "feed" else "")
             if self.repo:
                 add("tip.labelRepo", self.repo, "urgent" if self.updatable else "plain")
             if vendor:
@@ -169,7 +158,7 @@ class _Row:
             if not self.repo and not vendor and latest:
                 add("tip.labelNewest", latest, "latest")
         elif latest:
-            frm = "" if self.source == "self" else _text(self.r, "versionFrom")
+            frm = "" if self.route.own else self.s.version_from
             add({"mise": "tip.labelMise", "feed": "tip.labelVendor", "repo": "tip.labelRepo"}.get(frm, "tip.labelNewest"),
                 latest, "latest")
         for v in reversed(out[1:]):
@@ -179,16 +168,12 @@ class _Row:
         return out
 
     def update_sentence(self):
-        """What Update does on the row, by its route."""
-        if self.source == "self":
-            return part("tip.updatePlugin")
-        if self.source == "mise":
-            return part("tip.updateMise")
-        if self.repo_route and self.repo:
-            return part("tip.updateRepo", self.repo)
-        if self.source == "vendor-pkg":
-            return part("tip.updateVendorPkg", self.latest)
-        return part("tip.update", self.latest)
+        """What Update does on the row, by its route: of the version it
+        names, the row's newest or the repo's."""
+        key, version = self.route.update_tip
+        if version == "repo" and not self.repo:
+            key, version = "tip.update", "latest"
+        return part(key, *({"latest": [self.latest], "repo": [self.repo]}.get(version, [])))
 
     def card_lines(self, pkgs_commit, notes_tip):
         """The card's sentences: why the check failed, the row's note once,
@@ -220,17 +205,18 @@ class _Row:
             add("", part("tip.noBuild") if told else [{"key": "tip.noBuildWhy", "args": [{"parts": self.build_note}]}])
         if self.updatable:
             return lines
-        r = self.r
+        s = self.s
         plain = []
         if self.itself:
             plain = [] if note else part("tip.self")
-        elif self.source == "self":
-            plain = [] if _flag(r, "installable") else part("tip.pluginNoUpdate")
+        elif self.route.own:
+            plain = [] if s.installable else part("tip.pluginNoUpdate")
         elif self.update:
-            plain = part("tip.noUpdate") if not _flag(r, "held") else [] if note else part("tip.noUpdateYet")
+            plain = part("tip.noUpdate") if not s.held else [] if note else part("tip.noUpdateYet")
         elif not note and not self.error and not self.switchable:
-            plain = (part("tip.mise") if self.source == "mise" else part("tip.vendorPkg")
-                     if self.source == "vendor-pkg" else part("tip.repo") if self.repo_route else [])
+            # A repo row tells it only while the repo has the app.
+            tip = self.route.plain_tip
+            plain = part(tip) if tip and (self.route.newest != "repo" or self.repo_route) else []
         if plain:
             add("", plain)
         return lines
@@ -238,8 +224,8 @@ class _Row:
     def notes(self):
         """The link to the release notes of the newer version the row
         offers, "" without one."""
-        url = _text(self.r, "releaseNotes")
-        version = _text(self.r, "releaseNotesVersion")
+        url = self.s.release_notes
+        version = self.s.release_notes_version
         if not self.update or version == "" or version != self.latest or not notes_url_ok(url):
             return ""
         return url
@@ -272,8 +258,8 @@ def row_view(row, pkgs_commit=""):
     """The view of a status.json row (a dict of its facts), the panel's
     whole reading of it. pkgs_commit is the omarchy-pkgs commit Build now
     builds at."""
-    v = _Row(row)
-    r = row
+    s = Stored.read(row)
+    v = _Row(s)
     # The buttons the row offers, in the order they show.
     actions = [a for a, on in (("update", v.updatable), ("build", v.buildable), ("switch", v.switchable)) if on]
     tips = {}
@@ -288,20 +274,20 @@ def row_view(row, pkgs_commit=""):
         tips["switch"] = part("row.switchTip", v.name, v.pkg)[0]
     notes = v.notes()
     if notes:
-        tips["notes"] = (part("row.changelogTip") if _flag(r, "releaseNotesChangelog")
+        tips["notes"] = (part("row.changelogTip") if s.release_notes_changelog
                          else part("row.notesTip", v.latest))[0]
-    checking, stale, unchecked = _flag(r, "checking"), _flag(r, "stale"), _flag(r, "unchecked")
+    checking, stale, unchecked = s.checking, s.stale, s.unchecked
     # A skip the last check could judge: not while it failed, is stale, is
     # being checked, was not checked or has no newest version.
     judged = not (checking or stale or unchecked or v.error or not v.latest)
     return {
-        "label": _text(r, "label") or v.pkg,
+        "label": s.label or v.pkg,
         "section": v.section,
         # Omabump's own row shows while a newer release exists or its
         # check failed.
         "listed": v.section != "plugin" or v.update or v.error != "",
-        "icon": _text(r, "icon"),
-        "iconLight": _text(r, "iconLight"),
+        "icon": s.icon,
+        "iconLight": s.icon_light,
         "installed": v.installed_text(),
         "latest": v.latest,
         "newer": v.newer,
@@ -309,8 +295,8 @@ def row_view(row, pkgs_commit=""):
         "stale": stale,
         "unchecked": unchecked,
         "error": v.error,
-        "skipped": _flag(r, "skipped") and v.update,
-        "skipOver": _text(r, "skipEnded") if judged else "",
+        "skipped": s.skipped and v.update,
+        "skipOver": s.skip_ended if judged else "",
         "line": v.line(),
         "actions": actions,
         "tips": tips,

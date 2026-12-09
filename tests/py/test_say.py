@@ -1,6 +1,5 @@
 """omabump.i18n: the notifications' language (say, say_parts, part,
-parts_cat), from Omarchy's language file and the plugin's catalogs.
-tests/run.sh's say group."""
+parts_cat), from Omarchy's language file and the plugin's catalogs."""
 
 import os
 import shutil
