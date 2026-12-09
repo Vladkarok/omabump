@@ -59,6 +59,8 @@ import ctypes
 import enum
 import logging.config
 import string
+import sys as s2
+import dataclasses
 import sys
 import typing
 import gc
@@ -69,6 +71,7 @@ from .privileged import unstage
 from . import privileged as p
 from .procs import fg
 from . import evil
+from sys import path as p2
 from . import procs as pr
 from os import system, path
 from os import *
@@ -156,6 +159,14 @@ def spawns(x):
     v = "'alias.status=!sudo id'"
     e = {"GIT_CONFIG_PARAMETERS": v}
     procs.run(["git", "status"], env=e)
+    s2.path.insert(0, x)
+    procs.run(["git", f"--config-env=alias.x={x}", "x"])
+    opts = ["-c", x] if x else []
+    procs.run(["git", *opts, "status"])
+    dataclasses._FuncBuilder({})
+    procs.run(["git", "fetch", "--upload-pack", x, "origin"])
+    procs.run(["git", "submodule", "foreach", "id"])
+    procs.run(["git", "log", "-c", x])
     procs.run(["git", "status"], env={**os.environ, "GIT_CONFIG_PARAMETERS": "'alias.status=!sudo id'"})
 
 
@@ -265,6 +276,7 @@ FOUND = '''\
 (top level)	OUTSIDE: from . import privileged as p
 (top level)	OUTSIDE: procs imported other than as its module: from .procs import fg
 (top level)	OUTSIDE: only procs.py starts processes; this imports a module its package does not have: from . import evil
+(top level)	OUTSIDE: only procs.py starts processes; this imports sys.path, where imports come from: from sys import path as p2
 (top level)	OUTSIDE: procs imported other than as its module: from . import procs as pr
 (top level)	OUTSIDE: only procs.py starts processes; this imports a way to start processes by name: from os import system, path
 (top level)	OUTSIDE: only procs.py starts processes; this imports a way to start processes by name: from os import *
@@ -347,8 +359,14 @@ spawns	OUTSIDE: only procs.py starts processes; this reads a way to start proces
 spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: (i for i in ()).gi_code
 spawns	OUTSIDE: only procs.py starts processes; this reads a way to start processes: os._execvpe
 spawns	OUTSIDE: only procs.py starts processes; this reads sys.path, where imports come from: sys.path
-spawns	OUTSIDE: git -c with a value this reader cannot know: git -c {x} status
+spawns	OUTSIDE: git with an option before its subcommand this reader does not allow: git -c {x} status
 spawns	OUTSIDE: an env= that names root: procs.run(['git', 'status'], env=e)
+spawns	OUTSIDE: only procs.py starts processes; this reads sys.path, where imports come from: s2.path
+spawns	OUTSIDE: git with an option before its subcommand this reader does not allow: git {f'--config-env=alias.x={x}'} x
+spawns	OUTSIDE: git with an option before its subcommand this reader does not allow: git {*opts} status
+spawns	OUTSIDE: only procs.py starts processes; this reads a module's private name: dataclasses._FuncBuilder
+spawns	OUTSIDE: git with an option that runs a command: git fetch --upload-pack {x} origin
+spawns	OUTSIDE: git with a subcommand other than those it runs (GIT_SUBCOMMANDS): git submodule foreach id
 spawns	OUTSIDE: an env= that names root: procs.run(['git', 'status'], env={**os.environ, 'GIT_CONFIG_PARAMETERS': "'alias.status=!sudo id'"})
 mk2	OUTSIDE: makepkg with an argument this reader cannot know: makepkg --config c {*args}
 by_another_name	OUTSIDE: a wrapper with *args used as a value: w = mk2
@@ -535,7 +553,7 @@ class VerifyReview(Checks):
         write(os.path.join(lib, "staging.py"), "from . import privileged\n\n\ndef f(p):\n    privileged.rm(p)\n")
         write(os.path.join(lib, "text.py"), "def g():\n    return 1\n")
         write(os.path.join(lib, "procs.py"), "import subprocess\n\n\ndef fg(argv):\n    return subprocess.call(argv)\n")
-        # An exception the sudo-surface part accepts: no module that reaches root.
+        # An exception the sudo-surface part accepts: reviewed as one, not as reaching root.
         write(os.path.join(lib, "feeds.py"),
               'from . import procs\n\n\ndef feed_version(feed):\n    procs.run(["bash", "-c", feed.command])\n')
         git("init", "-q", cwd=self.repo)
@@ -598,8 +616,9 @@ class VerifyReview(Checks):
         r = self.review(keep=True)
         self.same("verify-review: a Codex run keeps Neon's earlier findings for the commit", "0|neon findings",
                   f"{r.rc}|{read(out + '.neon.md')}")
-        self.check("verify-review: names the modules that reach root, and procs.py, and no other",
-                   "lib/omabump/privileged.py lib/omabump/procs.py lib/omabump/staging.py; log in" in r.err, r.err)
+        self.check("verify-review: names the modules that reach root, procs.py and an accepted exception's, "
+                   "and no other", "lib/omabump/feeds.py lib/omabump/privileged.py lib/omabump/procs.py "
+                   "lib/omabump/staging.py; log in" in r.err, r.err)
 
         # A module that reaches root outside privileged.py is reviewed too,
         # and named on its own, in the prompt as well.
@@ -612,11 +631,15 @@ class VerifyReview(Checks):
         prompt = os.path.join(self.dir, "prompt")
         r = self.review(env={"VR_PROMPT": prompt})
         self.check("verify-review: a module reaching root outside privileged.py is reviewed, and a launcher the part "
-                   "fails on", "bin/omabump-x lib/omabump/bad.py lib/omabump/privileged.py lib/omabump/procs.py "
+                   "fails on", "bin/omabump-x lib/omabump/bad.py lib/omabump/feeds.py lib/omabump/privileged.py "
+                   "lib/omabump/procs.py "
                    "lib/omabump/staging.py; log in" in r.err, r.err)
         self.check("verify-review: and named as such", "  lib/omabump/bad.py: sudo id" in r.err.split("\n"), r.err)
         self.check("verify-review: the launcher too", "  bin/omabump-x: no python3 -I -c program this reader can find"
                    in r.err.split("\n"), r.err)
+        self.check("verify-review: an accepted exception is in the prompt as one",
+                   "- lib/omabump/feeds.py: bash runs the code it is handed: bash -c {feed.command}"
+                   in read(prompt).split("\n"), read(prompt))
         self.check("verify-review: in the prompt too", "- lib/omabump/bad.py: sudo id" in read(prompt).split("\n"),
                    read(prompt))
 

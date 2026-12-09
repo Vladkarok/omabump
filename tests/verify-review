@@ -140,8 +140,7 @@ def privileged_modules(sha, tree):
     if r.returncode != 0:
         raise Die(f"tests/sudo-surface.py could not read lib/omabump at {sha[:12]}")
     rows = [line.split("\t") for line in r.stdout.split("\n") if line]
-    # An exception the sudo-surface part accepts (EXCEPTED) is none of them.
-    files = {row[0] for row in rows if row[0] and not (len(row) > 2 and row[2].startswith("EXCEPTED: "))}
+    files = {row[0] for row in rows if row[0]}
     if not files:
         raise Die(f"no privileged calls found in lib/omabump at {sha[:12]}")
     if os.path.exists(os.path.join(tree, "lib", "omabump", "procs.py")):
@@ -158,7 +157,9 @@ def privileged_modules(sha, tree):
         files |= {row[0] for row in launched}
     outside = [f"{row[0]}: {row[2].removeprefix('OUTSIDE: ')}" for row in rows
                if len(row) > 2 and row[2].startswith("OUTSIDE: ")]
-    return sorted(files), outside
+    excepted = [f"{row[0]}: {row[2].removeprefix('EXCEPTED: ')}" for row in rows
+                if len(row) > 2 and row[2].startswith("EXCEPTED: ")]
+    return sorted(files), outside, excepted
 
 
 def say(text):
@@ -270,7 +271,7 @@ def main(args):
         export(sha, tree)
         if not os.path.exists(os.path.join(tree, "lib", "omabump", "privileged.py")):
             return review_bash_era(sha, reviewer)
-        files, outside = privileged_modules(sha, tree)
+        files, outside, excepted = privileged_modules(sha, tree)
         with open(os.path.join(ROOT, "tests", "verify-review.prompt")) as f:
             prompt = f.read().rstrip("\n")
         prompt = prompt.replace("@COMMIT@", sha).replace("@FILES@", "\n".join(f"- {f}" for f in files))
@@ -280,6 +281,10 @@ def main(args):
             prompt += ("\n\nNot all of this commit passes tests/sudo-surface.py: these lines may reach\n"
                        "root, or start what that test cannot vouch for, and need the closest reading\n"
                        "of all:\n" + "\n".join(f"- {o}" for o in outside))
+        if excepted:
+            prompt += ("\n\ntests/sudo-surface.py accepts these as exceptions (EXCEPTIONS there, each with its\n"
+                       "reason): check that the reason still holds for the code as it is:\n"
+                       + "\n".join(f"- {o}" for o in excepted))
         if not Review(sha, tree, files, prompt).run(reviewer):
             raise Die(f"not every review of {sha[:12]} finished: what is printed above, if anything, is all there is")
         return 0

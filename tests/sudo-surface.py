@@ -106,6 +106,9 @@ MODULE_ATTRS = SPAWN_MODULE_WORDS | {"os", "sys", "inspect"}
 # A standard module an allowed one hands out as an attribute (typing.types,
 # dataclasses.inspect) is one IMPORTS has not vouched for either.
 OTHER_MODULES = set(sys.stdlib_module_names) - IMPORTS
+# The private names of an allowed module a module may read (os._exit);
+# any other (dataclasses._FuncBuilder) is unvouched for.
+PRIVATE_OK = {"_exit"}
 # procs and privileged read only as their bare names (pycalls): as another
 # module's attribute (check.procs.run) or by getattr their calls go unread.
 READ_MODULES = {"procs", "privileged"}
@@ -166,6 +169,14 @@ EXCEPTIONS = {
         "asks the python3 the launcher would use for its version, with a constant program that runs nothing else",
 }
 
+# git's subcommands lib/omabump runs, as the first word after git's own
+# options: none runs a command it is given (never submodule, rebase,
+# bisect, filter-branch, difftool, or an alias). config only to read.
+GIT_SUBCOMMANDS = {"add", "cat-file", "checkout", "clean", "config", "diff", "fetch", "init", "log", "ls-tree",
+                   "merge", "merge-base", "remote", "reset", "rev-parse", "show", "status"}
+GIT_CONFIG_READS = {"--get", "--get-all", "--get-regexp", "-l", "--list"}
+# Options of those subcommands that run a command or a driver.
+GIT_RUNS = re.compile(r"--(upload-pack|receive-pack|exec|ext-diff|textconv|config-env)\b|--config\b|-u$|-x$")
 # Modules whose calls are commands (PY_SPAWNERS), never a wrapper's *args.
 SPAWN_MODULE_NAMES = {m for m, _ in PY_SPAWNERS}
 UNKNOWN = object()
@@ -179,6 +190,7 @@ class PyFile:
         for node in ast.walk(self.tree):
             for child in ast.iter_child_nodes(node):
                 self.parents[child] = node
+        self.project = [self]  # every file read (pycalls)
         self.funcs = {}  # name -> [FunctionDef]
         for node in ast.walk(self.tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -223,6 +235,10 @@ class PyFile:
                     elif isinstance(node, (ast.AnnAssign, ast.AugAssign)) and isinstance(node.target, ast.Name) \
                             and node.target.id == expr.id and node.value is not None:
                         found += self.values(node.value, fn, depth + 1)
+                    elif isinstance(node, ast.For) and isinstance(node.target, ast.Name) \
+                            and node.target.id == expr.id and isinstance(node.iter, (ast.Tuple, ast.List)):
+                        for elt in node.iter.elts:
+                            found += self.values(elt, fn, depth + 1)
                 params = [a.arg for a in fn.args.posonlyargs + fn.args.args + fn.args.kwonlyargs]
                 if expr.id in params:
                     found += self.param_values(fn, expr.id, depth + 1)
@@ -232,6 +248,16 @@ class PyFile:
                     if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == expr.id
                                                             for t in node.targets):
                         found += self.values(node.value, None, depth + 1)
+            if not found:
+                # A constant of another module of the package, imported by
+                # name (from .pkgs import GIT_SAFE): as that module has it.
+                for node in self.tree.body:
+                    if isinstance(node, ast.ImportFrom) and node.level == 1 and node.module:
+                        for a in node.names:
+                            if (a.asname or a.name) == expr.id:
+                                for other in self.project:
+                                    if other.path.rsplit("/", 1)[-1] == node.module + ".py":
+                                        found += other.values(ast.Name(id=a.name), None, depth + 1)
             return found or [UNKNOWN]
         if isinstance(expr, ast.IfExp):
             return self.values(expr.body, scope, depth + 1) + self.values(expr.orelse, scope, depth + 1)
@@ -365,6 +391,8 @@ def spawn_api_uses(pf, launcher=False):
     out = []
     modules = {(a.asname or a.name).split(".")[0] for node in ast.walk(pf.tree) if isinstance(node, ast.Import)
                for a in node.names}
+    sys_names = {a.asname or a.name for node in ast.walk(pf.tree) if isinstance(node, ast.Import)
+                 for a in node.names if a.name == "sys"}
     for node in ast.walk(pf.tree):
         if isinstance(node, ast.Name) and node.id in modules and not isinstance(node.ctx, ast.Store):
             parent = pf.parents.get(node)
@@ -384,13 +412,21 @@ def spawn_api_uses(pf, launcher=False):
                 out.append((node, "imports from a module this reader has not vouched for (IMPORTS)"))
             elif not node.level and any(a.name in OTHER_MODULES for a in node.names):
                 out.append((node, "imports a module this reader has not vouched for (IMPORTS) from another"))
+            elif (node.module or "") == "sys" and any(a.name == "path" for a in node.names):
+                out.append((node, "imports sys.path, where imports come from"))
+            elif not node.level and any(a.name.startswith("_") and a.name not in PRIVATE_OK for a in node.names):
+                out.append((node, "imports a module's private name"))
             elif node.level and not package_has(pf, node):
                 out.append((node, "imports a module its package does not have"))
         elif isinstance(node, ast.Attribute):
             if SPAWN_ATTR.fullmatch(node.attr) or node.attr in MODULE_ATTRS:
                 out.append((node, "reads a way to start processes"))
-            elif node.attr == "path" and isinstance(node.value, ast.Name) and node.value.id == "sys" and not launcher:
+            elif node.attr == "path" and isinstance(node.value, ast.Name) and node.value.id in sys_names \
+                    and not launcher:
                 out.append((node, "reads sys.path, where imports come from"))
+            elif node.attr.startswith("_") and not node.attr.startswith("__") and node.attr not in PRIVATE_OK \
+                    and isinstance(node.value, ast.Name) and node.value.id in modules:
+                out.append((node, "reads a module's private name"))
             elif node.attr in OTHER_MODULES and isinstance(node.value, ast.Name) and node.value.id in modules:
                 out.append((node, "reads a module this reader has not vouched for (IMPORTS)"))
             elif node.attr in READ_MODULES:
@@ -534,14 +570,37 @@ def rule_mise(pf, argv):
 
 
 def rule_git(pf, argv):
-    # -c and --config-env set any git configuration: an alias, a hook, an
-    # ssh command. Only as a value this reader knows whole.
-    for i, e in enumerate(argv[1:], 1):
-        if _const(e) in ("-c", "--config-env") and (i + 1 >= len(argv) or _const(argv[i + 1]) is None):
-            return f"git {_const(e)} with a value this reader cannot know"
-        if isinstance(e, ast.Starred) and any(isinstance(n, ast.Starred) or _const(n) in ("-c", "--config-env")
-                                              for n in argv[i - 1:i]):
-            return "git -c with a value this reader cannot know"
+    # Before the subcommand only -C (any directory), --no-pager and -c with
+    # a value this reader knows whole: -c and --config-env set any git
+    # configuration, an alias, a hook or an ssh command among them.
+    i = 1
+    while i < len(argv):
+        word = _const(argv[i])
+        if word == "-C" and i + 1 < len(argv):
+            i += 2
+        elif word == "-c" and i + 1 < len(argv) and _const(argv[i + 1]) is not None:
+            i += 2
+        elif word == "--no-pager":
+            i += 1
+        elif word is None or word.startswith("-"):
+            return "git with an option before its subcommand this reader does not allow"
+        else:
+            break
+    if i >= len(argv):
+        return None
+    if argv[i] and _const(argv[i]) not in GIT_SUBCOMMANDS:
+        return "git with a subcommand other than those it runs (GIT_SUBCOMMANDS)"
+    rest = argv[i + 1:]
+    if _const(argv[i]) == "config" and not any(_const(e) in GIT_CONFIG_READS for e in rest):
+        return "git config other than a read"
+    for e in rest:
+        if isinstance(e, ast.Starred):
+            return "git with arguments this reader cannot know"
+        head = _const(e) if _const(e) is not None else (
+            e.values[0].value if isinstance(e, ast.JoinedStr) and e.values
+            and isinstance(e.values[0], ast.Constant) else "")
+        if GIT_RUNS.match(head):
+            return "git with an option that runs a command"
     return None
 
 
@@ -604,26 +663,27 @@ def py_program(pf, project, word, argv, scope, is_priv):
         if any(v is not None and ROOT_RE.search(v) for v in arg_values(pf, project, e, scope)):
             return "outside", f"{word} with an argument that names root"
     rule = RULES.get(word)
-    why = rule(pf, flat(pf, project, argv, scope)) if rule else None
+    why = next((w for a in flats(pf, project, argv, scope) if (w := rule(pf, a))), None) if rule else None
     if why:
         # privileged.py's makepkg -s is a row of its inventory.
         return ("row", "") if is_priv and word == "makepkg" else ("outside", why)
     return "ok", ""
 
 
-def flat(pf, project, argv, scope, depth=0):
-    """argv with each *list this reader reads as one list (GIT_SAFE) as its
-    words, for a rule to read; any other *rest stays as it is."""
-    out = []
+def flats(pf, project, argv, scope, depth=0):
+    """Each argv argv may be with every *list this reader can read as its
+    words (GIT_SAFE; [] or ["-C", d]), for a rule to read each; any other
+    *rest stays as it is."""
+    outs = [[]]
     for e in argv:
+        alts = [[e]]
         if isinstance(e, ast.Starred) and depth < 5:
             owner, at = written_in(pf, project, e, scope)
             ws = owner.words(e.value, at)
-            if len(ws) == 1 and ws[0] is not UNKNOWN:
-                out += flat(owner, project, ws[0], at, depth + 1)
-                continue
-        out.append(e)
-    return out
+            if ws and UNKNOWN not in ws and len(ws) <= 8:
+                alts = [x for w in ws for x in flats(owner, project, w, at, depth + 1)]
+        outs = [o + a for o in outs for a in alts][:64]
+    return outs
 
 
 def written_in(pf, project, e, scope):
@@ -657,12 +717,14 @@ def py_all_match(pf, project, word, scope, pattern):
     return all(v is not None and pattern.fullmatch(v) for v in values)
 
 
-def pycalls(path, src, name=None, project=None):
+def pycalls(path, src, name=None, project=None, launcher=False):
     """The privileged calls of one Python file of lib/omabump (see above).
     project: every file read, for the callers of a wrapper's *args."""
     base = (name or path).rsplit("/", 1)[-1]
     pf = PyFile(path, src)
     project = [pf] + [p for p in (project or []) if p.path != path]
+    for p in project:
+        p.project = project
     found = []
     is_priv = base == "privileged.py"
     for node in ast.walk(pf.tree):
@@ -740,7 +802,7 @@ def pycalls(path, src, name=None, project=None):
             found.append((path, pf.qualname(node), "OUTSIDE: a wrapper with *args used as a value: "
                           + ast.unparse(parent if parent is not None else node), node.lineno))
     if base not in PY_SPAWN_MODULES:
-        for node, what in spawn_api_uses(pf, launcher=base == "launcher.py"):
+        for node, what in spawn_api_uses(pf, launcher=launcher):
             parent = pf.parents.get(node)
             shown = parent if isinstance(node, ast.Name) and isinstance(parent, (ast.Call, ast.Attribute)) \
                 else node
@@ -798,7 +860,7 @@ def launchers(path, src):
         eaten = eaten[k:]
     for m in matches:
         try:
-            rows = pycalls(path, m.group(1), name="launcher.py")
+            rows = pycalls(path, m.group(1), name="launcher.py", launcher=True)
         except SyntaxError as e:
             rows = [(path, "(top level)", f"OUTSIDE: a program this reader cannot parse: {e.msg}", e.lineno or 0)]
         found += [row if row[2].startswith("OUTSIDE: ") else (*row[:2], "OUTSIDE: a launcher's own: " + row[2], row[3])
