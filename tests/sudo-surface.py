@@ -15,7 +15,7 @@ import ast
 import re
 import sys
 
-ROOT_WORDS = {"sudo", "sudo-rs", "doas", "pkexec", "run0", "su", "systemd-run"}
+ROOT_WORDS = {"sudo", "sudo-rs", "sudoedit", "doas", "pkexec", "run0", "su", "systemd-run"}
 SHELLS = {"bash", "sh"}
 MAKEPKG_PRIV = re.compile(r"^(-[A-Za-z]*[sir][A-Za-z]*|--syncdeps|--install|--rmdeps)$")
 ROOT_RE = re.compile(r"(?<![\w-])(" + "|".join(sorted(ROOT_WORDS)) + r")(?![\w-])")
@@ -34,16 +34,16 @@ MAKEPKG_RE = re.compile(r"(?<![\w-])makepkg(?![\w-])")
 #   - anywhere else, each call into privileged (privileged.make_run_dir(run_dir),
 #     as written): every caller is listed, with the guard it keeps;
 #   - anywhere else, any other way to root, prefixed OUTSIDE: a command
-#     whose first word is (or may be) sudo, doas, pkexec, run0 or su, as a
-#     constant, a path, a variable or a parameter followed to its value
-#     (for os's exec and spawn functions, and with executable=, the file
-#     they run); shell=True; a wrapper (timeout, env, nice...) with any word
-#     this reader cannot read to a constant, or one that names root or
-#     makepkg; a
-#     shell -c string that names one; makepkg with -s, -i or -r (or a
-#     wrapper's arguments that could hold one); privileged imported by name
-#     or used other than by calling one of its functions; a command whose
-#     first word this reader cannot follow to a constant.
+#     whose first word is (or may be) one of ROOT_WORDS, as a constant, a
+#     path, a variable or a parameter followed to its value (for os's exec
+#     and spawn functions, and with executable=, the file they run);
+#     shell=True or **kwargs to a spawner; a wrapper (WRAPPERS) with any
+#     word this reader cannot read, or one that names root or makepkg (see
+#     py_wrapped); a shell -c string that names one or makepkg; makepkg
+#     with -s, -i or -r (or a wrapper's arguments that could hold one);
+#     privileged imported by name or used other than by calling one of its
+#     functions; a command whose first word this reader cannot follow to a
+#     constant.
 # An OUTSIDE line is a failure whatever the inventory says.
 
 PY_SPAWNERS = {
@@ -78,8 +78,12 @@ WRAPPERS = {"timeout", "env", "nice", "ionice", "chrt", "taskset", "nohup", "set
             "flock", "xargs", "time", "watch", "script", "runuser", "prlimit", "unshare", "nsenter", "chroot",
             "bwrap", "firejail", "strace", "ltrace", "busybox", "exec", "command", "builtin", "systemd-inhibit",
             "uwsm", "uwsm-app", "setpriv", "sg", "fakeroot", "dbus-run-session", "xdg-terminal-exec"}
-# Wrappers that hand a string to a shell (watch, script -c, flock -c).
-SHELL_WRAPPERS = {"watch", "script", "flock"}
+# Wrappers known to exec the words after their options as an argv, never
+# handing a string to a shell; behind these alone a path known only by its
+# file name (os.path.join(dir, "name")) passes (py_wrapped).
+ARGV_WRAPPERS = {"timeout", "nice", "ionice", "chrt", "taskset", "nohup", "setsid", "stdbuf", "prlimit", "time"}
+# Programs that run code given to them as a string.
+INTERPRETERS = {"python", "python3", "perl", "ruby", "node", "lua", "awk", "gawk", "php", "tclsh", "expect"}
 UNKNOWN = object()
 
 
@@ -251,9 +255,12 @@ def py_argvs(pf, call, scope):
                                                     None)
         if argv is None:
             return None
-        # shell=True: argv[0] is a shell string, read by no one here.
+        # shell=True: argv[0] is a shell string, read by no one here; and
+        # **kwargs or more positional arguments may hold it, or executable.
         shell = next((k.value for k in call.keywords if k.arg == "shell"), None)
-        if shell is not None and not (isinstance(shell, ast.Constant) and shell.value is False):
+        if shell is not None and not (isinstance(shell, ast.Constant) and shell.value is False) \
+                or any(k.arg is None for k in call.keywords) \
+                or call.func.value.id == "subprocess" and len(call.args) > 1:
             return [UNKNOWN]
         # executable= is what runs; argv[0] is only its name.
         exe = next((k.value for k in call.keywords if k.arg == "executable"), None)
@@ -277,22 +284,27 @@ def py_argvs(pf, call, scope):
 
 def py_wrapped(pf, firsts, words, scope):
     """What a wrapper's words (WRAPPERS) may run that matters here:
-    ("unknown", why) for a word the reader cannot read to a constant,
-    ("root", why) for one that names root or makepkg, also inside a string
-    (env -S, a shell's -c); None for none of these. A path known by its
-    tail alone (word_values) passes as an argv word, not in a string a
-    shell or env -S splits: there every word must be whole."""
+    ("unknown", why) for a word the reader cannot read, ("root", why) for
+    one that names root or makepkg; None for neither.
+
+    Behind ARGV_WRAPPERS alone, with no shell, interpreter or other
+    wrapper among the words, each word is an argv word: one names root or
+    makepkg by its file name, and a path known only by its file name passes.
+    Anywhere else a word may be split by a shell (sh -c, env -S, watch, sg,
+    python -c...): every word must be read whole, and one that names root
+    or makepkg anywhere in it counts."""
     values = [[None] if isinstance(e, ast.Starred) else pf.word_values(e, scope) for e in words]
     if any(None in vs for vs in values):
         return "unknown", "a wrapped command this reader cannot follow"
-    for w in (w for vs in values for w in vs):
-        if w.rsplit("/", 1)[-1] in ROOT_WORDS or ROOT_RE.search(w) or MAKEPKG_RE.search(w):
-            return "root", f"{w} behind a wrapper"
     texts = [w for vs in values for w in vs]
-    if any(w in SHELL_WRAPPERS for w in firsts) or any(
-            w == "-c" or w.startswith(("-S", "--split-string")) or w.rsplit("/", 1)[-1] in SHELLS for w in texts):
-        if any(None in pf.word_values(e, scope, partial=False) for e in words):
-            return "unknown", "a wrapped shell string this reader cannot follow"
+    names = {w.rsplit("/", 1)[-1] for w in texts}
+    argv_only = set(firsts) <= ARGV_WRAPPERS and not names & (WRAPPERS | SHELLS | INTERPRETERS)
+    for w in texts:
+        if w.rsplit("/", 1)[-1] in ROOT_WORDS | {"makepkg"} \
+                or not argv_only and (ROOT_RE.search(w) or MAKEPKG_RE.search(w)):
+            return "root", f"{w} behind a wrapper"
+    if not argv_only and any(None in pf.word_values(e, scope, partial=False) for e in words):
+        return "unknown", "a wrapped string this reader cannot follow whole"
     return None
 
 

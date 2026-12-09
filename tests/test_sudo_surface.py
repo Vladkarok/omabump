@@ -80,6 +80,12 @@ def a(x):
     procs.run(["sh", "-c", "makepkg -si"])
     subprocess.run(["sudo id"], shell=True, executable="/bin/bash")
     procs.run(["sudo-rs", "id"])
+    procs.run(["sg", "wheel", os.path.join(x, "x")])
+    procs.run(["timeout", "5", "watch", os.path.join(x, "x")])
+    procs.run(["timeout", "5", "cat", "/etc/makepkg.conf"])
+    kw = {"shell": True}
+    subprocess.run(["sudo id"], **kw)
+    subprocess.Popen(["true"], 0, "/usr/bin/sudo")
 
 
 def g(cmd):
@@ -138,10 +144,14 @@ a\tOUTSIDE: doas behind a wrapper: {w} 60 doas id
 a\tOUTSIDE: a command this reader cannot follow: os.execl('/usr/bin/makepkg', *x)
 a\tOUTSIDE: makepkg behind a wrapper: nohup makepkg -si
 a\tOUTSIDE: su id
-a\tOUTSIDE: a wrapped shell string this reader cannot follow: env -S {f'{x} 2>/dev/null'}
+a\tOUTSIDE: a wrapped string this reader cannot follow whole: env -S {f'{x} 2>/dev/null'}
 a\tOUTSIDE: a shell string that runs root: sh -c makepkg -si
 a\tOUTSIDE: a command this reader cannot follow: subprocess.run(['sudo id'], shell=True, executable='/bin/bash')
 a\tOUTSIDE: sudo-rs id
+a\tOUTSIDE: a wrapped string this reader cannot follow whole: sg wheel {os.path.join(x, 'x')}
+a\tOUTSIDE: a wrapped string this reader cannot follow whole: timeout 5 watch {os.path.join(x, 'x')}
+a\tOUTSIDE: a command this reader cannot follow: subprocess.run(['sudo id'], **kw)
+a\tOUTSIDE: a command this reader cannot follow: subprocess.Popen(['true'], 0, '/usr/bin/sudo')
 g\tOUTSIDE: sudo behind a wrapper: timeout 5 {cmd} {y}
 mk\tOUTSIDE: makepkg -s through mk: makepkg --config c {*args}
 K.m\tprivileged.make_run_dir('/x')'''
