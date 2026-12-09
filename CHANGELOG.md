@@ -4,6 +4,7 @@
 
 Changed
 
+- A check is faster and the panel reloads less. The checker reads the version feeds side by side instead of one after another, and writes `status.json` at a check's start and end instead of after every row as well. On a machine with 16 apps a check took about 0.7 s instead of 3.1 s (median of 20 runs), and each bar's panel rereads the file twice a check instead of 18 times. While a check runs, every row says it is being checked until the check ends. The check makes the same requests as before.
 - Build now installs the recipe's missing build dependencies in a step of its own before makepkg runs, printing `sudo -k pacman -S --asdeps --needed -- <dependencies>` first; pacman asks as before. makepkg runs without `-s`, with `PACMAN` pinned to `/usr/bin/pacman` and no way to sudo, and `PACMAN`, `PACMAN_AUTH`, `PACMAN_OPTS`, `MAKEPKG_CONF`, `BUILDFILE` and `BUILDSCRIPT` from your environment no longer reach it.
 - The makepkg configuration Build now uses is written afresh right before each makepkg call. A recipe whose `bin/sync-upstream` takes a key out of its `validpgpkeys` is no longer built.
 - The installer runs pacman, pacman-conf, gpg and bsdtar from `/usr/bin` with a minimal environment, not from your `PATH`.

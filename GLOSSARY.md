@@ -125,7 +125,7 @@ _Avoid_: self-update, plugin update (`omarchy plugin update` is a different comm
 ## Checking
 
 **Check**:
-One run of `omabump-check` that reads every app's installed and newest version and writes status.json. Owner: `check.py` (`Checker`).
+One run of `omabump-check` that reads every app's installed and newest version and writes status.json: at its start, marked checking, and at its end. Owner: `check.py` (`Checker`).
 _Avoid_: refresh (see ambiguities), scan
 
 **Check lock**, **check-run record**:

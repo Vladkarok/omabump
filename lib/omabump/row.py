@@ -362,7 +362,7 @@ def derive(app, got, stored: Stored, readings: Readings, settings):
     row = Row(app.pkg, app.source, app, app.label)
     row.installed_name, row.installed = got
     # A copy that updates itself takes no route.
-    row.self_updating = row.installed_name.startswith("~/")
+    row.self_updating = self_updating_name(row.installed_name)
     r = route(app.source)
     if not row.self_updating:
         r.can_install(row, here)
@@ -370,7 +370,7 @@ def derive(app, got, stored: Stored, readings: Readings, settings):
             _take(row, readings.mise(row, stored))
     row.blocked = update_blocked(app, row.self_updating)
     apply_blocked(row)
-    if r.newest == "feed" or (r.newest == "repo" and app.has_feed):
+    if reads_feed(app):
         _take(row, readings.newest(row, stored))
     if row.repo_route:
         _take(row, readings.repo(row, stored))
@@ -379,6 +379,25 @@ def derive(app, got, stored: Stored, readings: Readings, settings):
     _release_notes(row, stored)
     row.error = error_text(app.table_error, row.route_error, row.feed_error)
     return row
+
+
+def self_updating_name(installed_name):
+    """An installed name that is a copy updating itself (an AppImage's or
+    npm package's path under ~)."""
+    return installed_name.startswith("~/")
+
+
+def reads_feed(app):
+    """derive reads the app's feed (Readings.newest): a feed route, or a
+    repo route with a feed."""
+    r = route(app.source)
+    return r.newest == "feed" or (r.newest == "repo" and app.has_feed)
+
+
+def reads_repo(app, got):
+    """derive reads Omarchy's repo (Readings.repo) for the app installed as
+    got: a repo route, unless the copy updates itself (Row.repo_route)."""
+    return route(app.source).newest == "repo" and not self_updating_name(got[0])
 
 
 def _release_notes(row, stored):

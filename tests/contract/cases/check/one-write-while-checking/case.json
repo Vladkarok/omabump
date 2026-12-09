@@ -1,0 +1,57 @@
+{
+  "about": "status.json is written once at the check's start (every last row flagged checking) and once at its end, never per row: each row's feed copies the file as it is then, and every copy is the start write's; the end write has every row read",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {"pkg": "ct-a", "label": "CT A", "source": "indicator",
+       "feed": {"type": "command", "command": "cp -- '$STATE/status.json' '$ROOT/at-a.json'; echo 2.0"}},
+      {"pkg": "ct-b", "label": "CT B", "source": "indicator",
+       "feed": {"type": "command", "command": "cp -- '$STATE/status.json' '$ROOT/at-b.json'; echo 2.0"}},
+      {"pkg": "ct-c", "label": "CT C", "source": "indicator",
+       "feed": {"type": "command", "command": "cp -- '$STATE/status.json' '$ROOT/at-c.json'; echo 2.0"}}
+    ],
+    "installed": {"ct-a": "1.0-1", "ct-b": "1.0-1", "ct-c": "1.0-1"},
+    "status": {
+      "schemaVersion": 2,
+      "checkedAt": "2026-01-01T00:10:00+00:00",
+      "startedAt": "2026-01-01T00:09:00+00:00",
+      "inventoryAt": "2026-01-01T00:09:00+00:00",
+      "checking": false,
+      "runError": "",
+      "omarchyPkgs": {"commit": "", "following": false, "error": "", "note": ""},
+      "apps": [
+        {"pkg": "ct-a", "source": "indicator", "installed": "1.0-1", "latest": "1.0", "note": ""},
+        {"pkg": "ct-b", "source": "indicator", "installed": "1.0-1", "latest": "1.0", "note": ""},
+        {"pkg": "ct-c", "source": "indicator", "installed": "1.0-1", "latest": "1.0", "note": ""}
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stderr": [{"equals": ""}],
+    "files": [
+      {"path": "$ROOT/at-a.json", "json": [
+        {"q": ".checking", "equals": true},
+        {"q": "[.apps[] | \"\\(.pkg)=\\(.latest)/\\(.checking)\"] | join(\" \")",
+         "equals": "ct-a=1.0/true ct-b=1.0/true ct-c=1.0/true"}
+      ]},
+      {"path": "$ROOT/at-b.json", "json": [
+        {"q": ".checking", "equals": true},
+        {"q": "[.apps[] | \"\\(.pkg)=\\(.latest)/\\(.checking)\"] | join(\" \")",
+         "equals": "ct-a=1.0/true ct-b=1.0/true ct-c=1.0/true"}
+      ]},
+      {"path": "$ROOT/at-c.json", "json": [
+        {"q": ".checking", "equals": true},
+        {"q": "[.apps[] | \"\\(.pkg)=\\(.latest)/\\(.checking)\"] | join(\" \")",
+         "equals": "ct-a=1.0/true ct-b=1.0/true ct-c=1.0/true"}
+      ]}
+    ],
+    "status": [
+      {"q": ".checking", "equals": false},
+      {"q": ".runError", "equals": ""},
+      {"q": "[.apps[] | select(.pkg != \"self:omabump\") | \"\\(.pkg)=\\(.latest)/\\(.checking)\"] | join(\" \")",
+       "equals": "ct-a=2.0/null ct-b=2.0/null ct-c=2.0/null"}
+    ]
+  }
+}

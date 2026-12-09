@@ -72,7 +72,7 @@ PARTS = {
     # The workflows' scripts, .github/scripts.
     "pin-watch": Part(unittests("tests/workflows/test_pin_watch.py")),
     "apps-watch": Part(unittests("tests/workflows/test_apps_watch.py")),
-    "live-canary": Part(unittests("tests/workflows/test_live_canary.py")),
+    "live-canary": Part(unittests("tests/workflows/test_live_canary.py", "tests/workflows/test_live_canary_probe.py")),
     # The lab's host harness without a VM: imports, vm.run's process groups, fixtures.
     "lab-harness": Part(unittests("tests/e2e/test_harness.py")),
     # tests/run and tests/contract/run themselves: plans, scratch, TERM.

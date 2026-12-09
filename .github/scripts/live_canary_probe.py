@@ -28,6 +28,7 @@ check's name, or feed:<pkg> for one feed), and "END <check>" as its last
 line once it ran to its end; exits 1 when something failed, 0 otherwise.
 """
 
+import dataclasses
 import json
 import os
 import re
@@ -41,6 +42,7 @@ sys.path.insert(0, os.path.join(plugin_dir, "lib"))
 from omabump.apps import SELF_APP, apps_table  # noqa: E402
 from omabump.env import Env  # noqa: E402
 from omabump.feeds import FeedError, Net, feed_version  # noqa: E402
+from omabump.i18n import english  # noqa: E402
 from omabump.mise import SAFE_BACKENDS, Mise, active  # noqa: E402
 from omabump.staging import foreign_owners  # noqa: E402
 from omabump.vercmp import newer  # noqa: E402
@@ -127,7 +129,7 @@ def probe_mise(app_id, tool, old):
     """The checker's own code reads it, as a check would."""
     env = Env(plugin_dir)
     apps = table(env)
-    app = next((a for a in apps if a.get("pkg") == app_id), None)
+    app = next((a for a in apps if a.pkg == app_id), None)
     if app is None:
         fail("mise", f"apps.json has no {app_id} entry")
         return
@@ -163,7 +165,7 @@ def probe_mise(app_id, tool, old):
     row = mise.row(key, have)
     print(f"row: state {row['state']}, latest {row['latest'] or '(none)'}, route_ok "
           f"{str(row['route_ok']).lower()}"
-          + (f", note: {row['note']}" if row["note"] else "")
+          + (f", note: {english(row['note_parts'])}" if row["note_parts"] else "")
           + (f", error: {row['feed_error']}" if row["feed_error"] else ""))
     if row["state"] != "update":
         fail("mise", f"the row's state is {row['state']}, not update")
@@ -185,13 +187,19 @@ def read_feed(app, net):
         return None, f"{type(e).__name__}: {e}"[:300]
 
 
+def feed_json(feed):
+    """The feed as apps.json gives it, the fields it sets."""
+    given = {k: v for k, v in dataclasses.asdict(feed).items() if v and k not in ("error", "is_object")}
+    return json.dumps(given, separators=(",", ":"))
+
+
 def check_feeds():
     pause = int(os.environ.get("LIVE_CANARY_FEED_PAUSE") or 30)
     env = Env(plugin_dir)
     net = Net()
-    apps = [a for a in table(env) if isinstance(a.get("feed"), dict)] + [SELF_APP]
+    apps = [a for a in table(env) if a.has_feed] + [SELF_APP]
     for app in apps:
-        pkg = app.get("pkg")
+        pkg = app.pkg
         v, why = read_feed(app, net)
         if v is not None:
             say(f"ok {pkg} {v}")
@@ -202,7 +210,7 @@ def check_feeds():
         if v is not None:
             say(f"ok {pkg} {v} (second try)")
         else:
-            fail(f"feed:{pkg}", f"{json.dumps(app.get('feed'), separators=(',', ':'))}: {why}")
+            fail(f"feed:{pkg}", f"{feed_json(app.feed)}: {why}")
     say(f"{len(apps)} feeds read.")
 
 
