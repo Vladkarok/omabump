@@ -81,6 +81,8 @@ PACMAN
   # The checker locks in process: py_waits <LOCAL|CHECK> reads the longest
   # wait it takes on .local.lock or .check.lock from lib/omabump/check_lock.py.
   py_waits() { sed -n "s/^$1_WAIT_SEC = \([0-9]*\)$/\1/p" "$root/lib/omabump/check_lock.py"; }
+  check "check_lock.py waits only CHECK_WAIT_SEC and LOCAL_WAIT_SEC, through CheckLock's wait and local_wait" \
+    test -z "$(grep -o '_flock(self\.[a-z_]*, [^)]*)' "$root/lib/omabump/check_lock.py" | grep -v ', self\.\(local_\)\?wait)$')"
   # outcome <function> <exit> [waited]: what Scheduler.js makes of the exit.
   outcome() { sched_call "$1" <<<"[$2${3:+, $3}]" | jq -r .; }
   timer_opts='{"follow": false, "ifDue": true, "intervalSec": 3600, "notify": false, "showCli": false}'

@@ -53,9 +53,10 @@ IMPORTS = {
     "typing", "unicodedata",
     "omabump",  # the package, as a launcher imports it
 }
-# os's ways to start a process, read as an attribute of anything or
-# imported by name.
-SPAWN_ATTR = re.compile(r"_?exec[lv]p?e?|_?spawn[lv]p?e?|posix_spawnp?|system|popen|fork|forkpty|startfile")
+# os's ways to start a process, and the modules that do (procs.subprocess),
+# read as an attribute of anything, by getattr, or imported by name.
+SPAWN_ATTR = re.compile(r"_?exec[lv]p?e?|_?spawn[lv]p?e?|posix_spawnp?|system|popen|fork|forkpty|startfile|"
+                        r"subprocess|pty")
 SPAWN_BUILTINS = {"eval", "exec", "compile", "__import__"}
 # Outside privileged.py a command runs only when its program is one of
 # these, and passes the program's own rule (RULES). Each runs as you; why
@@ -134,10 +135,13 @@ class Module:
         self.tree = ast.parse(src, path)
         self.parents = {c: n for n in ast.walk(self.tree) for c in ast.iter_child_nodes(n)}
         self.project = {self.name: self}
-        self.consts = {}
-        for node in self.tree.body:
-            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
-                self.consts[node.targets[0].id] = node.value
+        # Module-level names assigned once, and never declared global.
+        assigned = [n.targets[0].id for n in self.tree.body if isinstance(n, ast.Assign) and len(n.targets) == 1
+                    and isinstance(n.targets[0], ast.Name)]
+        rebound = {a for a in assigned if assigned.count(a) > 1} | {
+            name for n in ast.walk(self.tree) if isinstance(n, ast.Global) for name in n.names}
+        self.consts = {n.targets[0].id: n.value for n in self.tree.body if isinstance(n, ast.Assign)
+                       and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name) and n.targets[0].id not in rebound}
 
     def enclosing(self, node):
         p = self.parents.get(node)
@@ -164,10 +168,11 @@ class Module:
         imported by name from a module of the package (from .pkgs import
         GIT_SAFE); None for any other name, a function's own among them."""
         name, fn = node.id, self.enclosing(node)
-        if fn is not None and (name in {a.arg for a in fn.args.posonlyargs + fn.args.args + fn.args.kwonlyargs}
-                               or any(isinstance(n, ast.Name) and n.id == name and isinstance(n.ctx, ast.Store)
-                                      for n in ast.walk(fn))):
-            return None
+        while fn is not None:
+            if name in {a.arg for a in fn.args.posonlyargs + fn.args.args + fn.args.kwonlyargs} or any(
+                    isinstance(n, ast.Name) and n.id == name and isinstance(n.ctx, ast.Store) for n in ast.walk(fn)):
+                return None
+            fn = self.enclosing(fn)
         if name in self.consts:
             return self.consts[name]
         for node in self.tree.body:
@@ -378,7 +383,9 @@ def spawn_rule(m):
                 out.append((node, "imports from a module this reader has not vouched for (IMPORTS)"))
             elif any(a.name == "*" or SPAWN_ATTR.fullmatch(a.name) for a in node.names):
                 out.append((node, "imports a way to start processes by name"))
-        elif isinstance(node, ast.Attribute) and SPAWN_ATTR.fullmatch(node.attr):
+        elif isinstance(node, ast.Attribute) and SPAWN_ATTR.fullmatch(node.attr) or (
+                isinstance(node, ast.Call) and ast.unparse(node.func) == "getattr" and len(node.args) > 1
+                and isinstance(node.args[1], ast.Constant) and SPAWN_ATTR.fullmatch(str(node.args[1].value))):
             out.append((node, "reads a way to start processes"))
         elif isinstance(node, ast.Name) and node.id in SPAWN_BUILTINS:
             out.append((node, f"uses {node.id}"))
@@ -402,7 +409,8 @@ def pycalls(m):
     # that name (procs.run, subprocess.run) is none.
     wrappers = {qual.rsplit(".", 1)[-1]: (file, qual, prog) for (file, qual), prog in WRAPPERS.items()}
     modules = {"procs", "privileged"} | {(a.asname or a.name).split(".")[0] for n in ast.walk(m.tree)
-                                         if isinstance(n, ast.Import) for a in n.names}
+                                         if isinstance(n, ast.Import) or isinstance(n, ast.ImportFrom)
+                                         and n.level and not n.module for a in n.names}
 
     def wrapper_named(node):
         """The wrapper a name reads: a function by its name, a method as an
@@ -458,7 +466,10 @@ def pycalls(m):
             target = m.project.get(file)
             defs = [n for n in ast.walk(target.tree) if isinstance(n, ast.FunctionDef)
                     and f"{target.qualname(n)}.{n.name}".removeprefix("(top level).") == qual] if target else []
-            fixed = len(defs[0].args.posonlyargs + defs[0].args.args) - ("." in qual) if defs else 0
+            if not defs:
+                outside(node, f"a call of {qual}, whose {file} this reader did not read: " + ast.unparse(node))
+                continue
+            fixed = len(defs[0].args.posonlyargs + defs[0].args.args) - ("." in qual)
             if any(isinstance(a, ast.Starred) for a in node.args[:fixed]):
                 outside(node, f"a call of {qual} whose arguments this reader cannot place: " + ast.unparse(node))
                 continue

@@ -54,7 +54,11 @@ class Follow(Scratch):
         except NoCheck as e:
             self.assertIsNone(lock.check_fd)
             return e.code, e.why
-        self.assertIsNotNone(lock.check_fd)
+        # It holds the lock, for the check it becomes.
+        fd = os.open(self.path(".check.lock"), os.O_WRONLY)
+        self.addCleanup(os.close, fd)
+        with self.assertRaises(BlockingIOError):
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         lock.close()
         return None
 

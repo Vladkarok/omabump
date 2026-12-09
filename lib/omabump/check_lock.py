@@ -102,6 +102,8 @@ class CheckLock:
         whether a check is due (drop_local); check waits for the local
         refresh's only while another check runs, and holds the check's at
         once when a --follow run handed it over (LOCK_FD_ENV)."""
+        if mode not in MODES:
+            raise ValueError(mode)
         handed = self._handed()
         if handed is not None and mode == "check":
             self.check_fd = handed
