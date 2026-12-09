@@ -46,13 +46,15 @@ ShellRoot {
 }
 QML
   # The stub checker: one line per run in $stub/log, its kind (if-due,
-  # local, check) and its arguments; then the next line of $stub/<kind>,
+  # local, check) and its arguments; with --follow, the word that its wait
+  # is over (no check holds the lock); then the next line of $stub/<kind>,
   # run as bash, or its default (none due; a run that completes).
   cat >"$plugin/bin/omabump-check" <<'STUB'
 #!/bin/bash
-kind=check
-for a; do case $a in --if-due) kind=if-due ;; --local) kind=local ;; esac; done
+kind=check follow=
+for a; do case $a in --if-due) kind=if-due ;; --local) kind=local ;; --follow) follow=1 ;; esac; done
 echo "$kind $*" >>"$OMABUMP_STUB/log"
+[[ -n $follow ]] && echo started
 step="exit 0"
 [[ $kind == if-due ]] && step="exit 76"
 if [[ -s $OMABUMP_STUB/$kind ]]; then
@@ -100,7 +102,7 @@ STUB
   qs_call refresh >/dev/null
   until_runs 1
   until_idle
-  same "panel: Refresh runs a check" "check --no-notify" "$(runs)"
+  same "panel: Refresh runs a check that waits for any check first" "check --follow --no-notify" "$(runs)"
   same "panel: an IPC refresh right after it is throttled" "throttled" "$(qs_call ipcRefresh)"
 
   # Refresh while a check runs: it shows as one, and one more runs after it.
@@ -108,7 +110,7 @@ STUB
   plan check "sleep 1" "exit 0"
   qs_call cli false >/dev/null
   until_runs 1
-  same "panel: Show CLI tools off checks again, with --no-cli" "check --no-notify --no-cli" "$(runs)"
+  same "panel: Show CLI tools off checks again, with --no-cli" "check --follow --no-notify --no-cli" "$(runs)"
   same "panel: that check shows as one" "true" "$(qs_call checking)"
   qs_call refresh >/dev/null
   until_runs 2

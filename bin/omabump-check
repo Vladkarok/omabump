@@ -4,6 +4,7 @@
 # Python, lib/omabump (lib/omabump/check.py says what it does).
 #
 #   omabump-check [--no-notify] [--no-cli] [--wait] [--retry]
+#   omabump-check --follow [--no-notify] [--no-cli]
 #   omabump-check --if-due --interval SEC [--no-notify] [--no-cli]
 #   omabump-check --local [--no-cli]
 #

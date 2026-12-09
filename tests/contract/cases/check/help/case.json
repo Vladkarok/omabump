@@ -1,0 +1,12 @@
+{
+  "about": "--help: the usage and what each mode does on stdout, exit 0, nothing written",
+  "run": {"cmd": "check", "args": ["--help"]},
+  "world": {},
+  "expect": {
+    "exit": 0,
+    "stdout": [{"regex": "^usage: omabump-check "}, "--follow", "--wait", "--if-due", "--local"],
+    "stderr": [{"equals": ""}],
+    "status": null,
+    "calls": [{"filter": "^(curl|pacman|pacman-conf|mise) |^git (?!config )", "count": 0}]
+  }
+}

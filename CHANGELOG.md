@@ -6,6 +6,7 @@ Changed
 
 - The checker decides what the panel shows of each row and writes it into `status.json` as the row's `view`, with the check's `failures`: the panel no longer works it out again from the row's facts. The panel looks and behaves the same. `status.json` is now `schemaVersion` 2. A file from 0.5.1 or before counts as no check: the first panel to read it after the update starts one, which starts from that file's facts and writes it anew. A panel of 0.5.1 still loaded until the shell restarts reads the new file as before.
 - When the panel runs a check or a local refresh is decided in one place, `Scheduler.js`, a state machine that the panel hands its events to, tested by scripts of events instead of by reading `Main.qml`. The panel checks when it did before.
+- Refresh waits for a check that is already running through `bin/omabump-check --follow` instead of a bash `flock` command the panel built: the checker waits for the lock, says so, and puts the check under the panel's deadline only once the wait is over. The panel behaves as before. `bin/omabump-check --help` prints what each mode does.
 - The checker reads the machine's architecture from the kernel instead of running `uname -m`, and the times in `status.json` in process instead of with `date -d`. A time without its UTC offset, which no checker writes, now reads as no time.
 
 Fixed

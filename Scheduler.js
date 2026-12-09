@@ -8,7 +8,7 @@
 // nothing here may touch QML types or Quickshell.
 //
 //   initial(config)          the state before any event; config holds
-//                            checkScript and lockPath (Main.qml's)
+//                            checkScript (Main.qml's)
 //   schedule(state, event)   {state, start, answer, log}
 //   checking(state, nowMs)   whether a check runs, as the panel shows it
 //
@@ -52,9 +52,10 @@
 //   out while this shell's own check runs.
 // - Refresh always gets a check that starts after it: one more is queued
 //   behind this shell's running check, unless that one still waits for
-//   another check and so starts later anyway; otherwise it waits for the
-//   lock (waitScript), so that a check from before the request (another
-//   monitor's bar, a terminal, the installer) is followed, not left on.
+//   another check and so starts later anyway; otherwise the checker waits
+//   for the lock (--follow), so that a check from before the request
+//   (another monitor's bar, a terminal, the installer) is followed, not
+//   left on.
 // - A local refresh (bin/omabump-check --local) rereads the installed
 //   versions offline, when the panel opens and on the local timer. A check
 //   reads them too, so none is asked for while one runs; one asked for
@@ -71,9 +72,8 @@ var pollSec = 60
 // How long after this shell's last check ended an IPC refresh starts none.
 var ipcThrottleMs = 60000
 
-// What a run that never took the lock exits with: waitScript when the lock
-// stayed held past its wait, and bin/omabump-check when it found the lock
-// taken (or, with --wait, held past its own wait).
+// What bin/omabump-check exits with when it ran no check for the lock:
+// it found the lock taken, or (--follow, --wait) held past its wait.
 var lockBusyExit = 75
 
 // What bin/omabump-check --if-due exits with when no check is due
@@ -84,8 +84,8 @@ var notDueExit = 76
 // (Quickshell reports none): a failed run.
 var noStartExit = -1
 
-// The words a check's run says on stdout (checkSaid): waitScript's that
-// its wait is over and the check starts, and bin/omabump-check --if-due's
+// The words a check's run says on stdout (checkSaid): bin/omabump-check
+// --follow's that its wait is over and the check starts, and --if-due's
 // that a check is due and runs.
 var startedWord = "started"
 var dueWord = "due"
@@ -93,49 +93,39 @@ var dueWord = "due"
 // A check's overall deadline: checkDeadlineSec, then TERM, then KILL
 // killAfterSec later (timeout -k). Other waiters count on a check ending by
 // then: the installer's refresh (bin/omabump-check --wait) and another
-// bar's waitScript wait lockWaitSec for it, which is longer. Every wait for
-// the lock comes before the deadline (waitScript), so it bounds the check
-// alone, and a wait that gives up says so (lockBusyExit) instead of ending
-// in the deadline's kill.
+// bar's --follow run wait lockWaitSec for it, which is longer. A --follow
+// run puts its check under the same deadline itself once its wait is over
+// (CHECK_DEADLINE_SEC and KILL_AFTER_SEC in lib/omabump/check.py), so the
+// deadline bounds the check alone, and a wait that gives up says so
+// (lockBusyExit) instead of ending in the deadline's kill.
 var checkDeadlineSec = 600
 var killAfterSec = 10
-// How long a run waits for a check holding the lock (waitScript): as long
-// as the checker's own --wait (its flock wait in lib/omabump/check.py).
+// How long a --follow run waits for a check holding the lock: as long as
+// --wait does (the checker's flock wait in lib/omabump/check.py).
 var lockWaitSec = 660
 
-// What a run that waits for the lock runs before the checker's deadline
-// (checkCommand): $1 the checker's lock, $2 how long to wait for it, then
-// the command. It takes the lock and lets go at once, says startedWord on
-// stdout and runs the command. A lock still held after the wait is left
-// be, and the script exits lockBusyExit having run nothing; a lock file
-// that cannot be opened (no check has made its directory yet) has no check
-// behind it. With today's values:
-//   flock -E 75 -w "$2" "$1" true 2>/dev/null; (( $? == 75 )) && exit 75; echo started; shift 2; exec "$@"
-var waitScript = "flock -E " + lockBusyExit + ' -w "$2" "$1" true 2>/dev/null; (( $? == ' + lockBusyExit
-  + " )) && exit " + lockBusyExit + "; echo " + startedWord + '; shift 2; exec "$@"'
-
-// The command line of this shell's check, under the deadline. o.wait: wait
-// for a check that holds lockPath first (waitScript), instead of leaving at
-// once on it; the checker itself never gets --wait. o.ifDue: run only when
-// a check is due, by o.intervalSec (--if-due). o.notify and o.showCli false
-// pass --no-notify and --no-cli.
-function checkCommand(checkScript, lockPath, o) {
-  var command = ["timeout", "-k", String(killAfterSec), String(checkDeadlineSec), checkScript]
+// The command line of this shell's check. o.follow: wait for a check that
+// holds the lock first (--follow), instead of leaving at once on it; the
+// checker then runs the check under the deadline itself. Otherwise the
+// run is under the deadline from the start. o.ifDue: run only when a check
+// is due, by o.intervalSec (--if-due). o.notify and o.showCli false pass
+// --no-notify and --no-cli. The panel never passes --wait.
+function checkCommand(checkScript, o) {
+  var command = o.follow ? [checkScript, "--follow"]
+    : ["timeout", "-k", String(killAfterSec), String(checkDeadlineSec), checkScript]
   if (!o.notify) command.push("--no-notify")
   if (!o.showCli) command.push("--no-cli")
   if (o.ifDue) command.push("--if-due", "--interval", String(o.intervalSec))
-  if (o.wait) command = ["bash", "-c", waitScript, "omabump-wait", lockPath, String(lockWaitSec)].concat(command)
   return command
 }
 
 // What a check's exit means. Both "notRun" and "left" ran nothing.
-// "notRun": waitScript gave up on the lock (waited: it had not said
+// "notRun": --follow gave up on the lock (waited: it had not said
 // startedWord), held past its wait by checks from before the request.
 // "left": the checker found the lock taken and left the check to the one
-// holding it. The poll's run does not wait; a run that waited lost it,
-// after waitScript's wait, to a check that therefore started after the
-// request, and so did a queued run that did not wait: either way that
-// check answers it. "notDue": the poll's or the panel's run found no check
+// holding it. The poll's run does not wait; a --follow run lost it, after
+// its wait, to a check that therefore started after the request, and so
+// did a queued run that did not wait: either way that check answers it. "notDue": the poll's or the panel's run found no check
 // due. "ok" or "failed" otherwise.
 function checkOutcome(exitCode, waited) {
   if (exitCode === lockBusyExit) return waited ? "notRun" : "left"
@@ -200,7 +190,7 @@ var staleMs = 10 * 60 * 1000
 
 function initial(config) {
   return {
-    checkScript: String(config.checkScript), lockPath: String(config.lockPath),
+    checkScript: String(config.checkScript),
     // The settings, as the last settings event had them. showCli is null
     // until the first, which no change of it can precede.
     settingsReady: false, showCli: null, notify: true, intervalSec: 3600,
@@ -215,8 +205,8 @@ function initial(config) {
     // The poll has ticked once, with the settings the bar handed over.
     timerTicked: false,
     // This shell's check: "idle"; "deciding", the poll's or the panel's
-    // run before it says dueWord (it may find none due); "waiting", a run
-    // whose waitScript has not said startedWord (another check holds the
+    // run before it says dueWord (it may find none due); "waiting", a
+    // --follow run that has not said startedWord (another check holds the
     // lock); "checking", a check under way since checkingMs, when it is
     // about to read the installed versions. Asked for at checkAskedMs, for
     // a Refresh or not (checkForRefresh).
@@ -474,23 +464,23 @@ function runDue(s, out, now) {
 }
 
 // A run of this shell's check, in its first phase: "waiting" waits for a
-// check that holds the lock now (waitScript) instead of leaving at once on
+// check that holds the lock now (--follow) instead of leaving at once on
 // it, as the poll's run does; "deciding" is the poll's or the panel's
 // (runDue), which the checker runs only when one is due; "checking" neither.
-// forRefresh: a Refresh's, with or without the wait. The checker itself
-// never waits for a check (no --wait): one that finds the lock taken after
-// waitScript's wait lost it to a check that started after the request (or
-// to another bar's waitScript, whose check starts next), and leaves the
-// answer to that one (checkOutcome's "left"). A local refresh holding the
-// lock is no check: the checker waits for it to end.
+// forRefresh: a Refresh's, with or without the wait. The check never waits
+// for another after that (no --wait): a --follow run that finds the lock
+// taken after its wait lost it to a check that started after the request
+// (or to another bar's --follow run, whose check starts next), and leaves
+// the answer to that one (checkOutcome's "left"). A local refresh holding
+// the lock is no check: the checker waits for it to end.
 function startCheck(s, out, now, phase, forRefresh) {
   s.queued = ""
   s.check = phase
   s.checkForRefresh = forRefresh
   s.checkAskedMs = now
   s.checkingMs = phase === "checking" ? now : 0
-  out.start = { process: "check", command: checkCommand(s.checkScript, s.lockPath,
-    { wait: phase === "waiting", ifDue: phase === "deciding", intervalSec: s.intervalSec, notify: s.notify,
+  out.start = { process: "check", command: checkCommand(s.checkScript,
+    { follow: phase === "waiting", ifDue: phase === "deciding", intervalSec: s.intervalSec, notify: s.notify,
       showCli: s.showCli }) }
 }
 

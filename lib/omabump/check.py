@@ -27,9 +27,33 @@ from .settings import load_pins, load_quiet
 from .text import clean_text
 
 USAGE = """usage: omabump-check [--no-notify] [--no-cli] [--wait] [--retry]
+       omabump-check --follow [--no-notify] [--no-cli]
        omabump-check --if-due --interval SEC [--no-notify] [--no-cli]
        omabump-check --local [--no-cli]"""
+HELP = USAGE + """
+
+Compares each installed app with the newest version it could be updated
+to and writes status.json for the bar panel. Installs nothing.
+
+  (no mode)    check now; exit 75 when another check holds the lock
+  --wait       wait up to 11 min for a check that holds the lock, then check
+  --follow     the panel's Refresh: wait up to 11 min for a check that holds
+               the lock, say "started", then check unless another check took
+               the lock first (exit 75); the 10 min deadline starts after
+               the wait
+  --if-due     check only when one is due, SEC after the last one started
+               (says "due" first); else exit 76
+  --local      reread the installed versions offline (exit 80: a check is
+               needed, 81: no check to start from, 82: pacman is busy)
+  --no-notify  no desktop notification
+  --no-cli     leave the CLI tools out
+  --retry      count this check as the retry of a failed one"""
 NOT_DUE_EXIT = 76
+# The deadline --follow puts its check under once its wait is over, as
+# the panel puts every other check under it (Scheduler.checkDeadlineSec
+# and killAfterSec): TERM, then KILL this much later.
+CHECK_DEADLINE_SEC = 600
+KILL_AFTER_SEC = 10
 DAY_OLD_SEC = 1441 * 60
 
 
@@ -122,6 +146,17 @@ class Locks:
                 raise Exit(75)
             self.drop_local()
 
+    def follow(self):
+        """--follow's wait, before its check: up to 11 min for a check
+        that holds the check's lock, which it then lets go at once; exits
+        75 when the lock stays held past that. Whatever takes the lock
+        after this wait started after the run was asked for."""
+        self.check_fd = lock_open(os.path.join(self.state_dir, ".check.lock"))
+        if not flock(self.check_fd, 660):
+            err("omabump-check: the running check held the lock for over 11 min; no check ran")
+            raise Exit(75)
+        self.close()
+
     def drop_local(self):
         close(self.local_fd)
         self.local_fd = None
@@ -184,7 +219,7 @@ def sweep(env):
 class Options:
     def __init__(self):
         self.notify = self.with_cli = None
-        self.wait = self.local = self.retry = self.if_due = False
+        self.wait = self.follow = self.local = self.retry = self.if_due = False
         self.interval = ""
 
 
@@ -199,6 +234,8 @@ def parse(argv):
             o.with_cli = False
         elif a == "--wait":
             o.wait = True
+        elif a == "--follow":
+            o.follow = True
         elif a == "--local":
             o.local = True
         elif a == "--retry":
@@ -212,6 +249,8 @@ def parse(argv):
         else:
             return None
     if o.local and (o.wait or o.retry or o.if_due):
+        return None
+    if o.follow and (o.local or o.wait or o.retry or o.if_due):
         return None
     if o.if_due:
         if not re.fullmatch(r"[1-9][0-9]{0,8}", o.interval) or o.wait or o.retry:
@@ -263,6 +302,8 @@ class Checker:
             err(msg)
             raise Exit(1)
         os.makedirs(env.state_dir, exist_ok=True)
+        if o.follow:
+            self.follow()
         self.locks.take(o)
         self.settings = load_quiet(env.shell_json, err)
         s = self.settings
@@ -274,6 +315,28 @@ class Checker:
         if o.local:
             raise Exit(local.refresh(env, self.settings, self.with_cli, err))
         self.check(now_s)
+
+    def follow(self):
+        """--follow: once no check holds the lock (Locks.follow), says
+        "started" on stdout and becomes the same check without it, under
+        the deadline (timeout, as the panel runs every other check). That
+        check takes the lock as a plain one does: when another check took
+        it first, it exits 75 and leaves the answer to that one. The few
+        tens of ms it takes to start let every run that waited for the
+        same check, or started with this one (another monitor's bar),
+        reach the lock together: the first to take it checks for all."""
+        o = self.o
+        self.locks.follow()
+        sys.stdout.write("started\n")
+        sys.stdout.flush()
+        argv = ["timeout", "-k", str(KILL_AFTER_SEC), str(CHECK_DEADLINE_SEC),
+                os.path.join(self.env.plugin_dir, "bin", "omabump-check")]
+        argv += ["--no-notify"] * (o.notify is False) + ["--no-cli"] * (o.with_cli is False)
+        try:
+            os.execvp(argv[0], argv)
+        except OSError as e:
+            err(f"omabump-check: {argv[0]}: {e.strerror}")
+            raise Exit(1)
 
     def cleanup(self):
         if self.tmp:
@@ -420,6 +483,9 @@ class Fresh:
 def main(argv):
     signal.signal(signal.SIGINT, signal.SIG_DFL)
     signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    if argv in (["--help"], ["-h"]):
+        print(HELP)
+        return 0
     env = Env()
     pins = load_pins(env.shipped_pins, env.user_pins, err)
     opts = parse(argv)

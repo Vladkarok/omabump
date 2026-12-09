@@ -38,15 +38,11 @@ else
   lock_wait=$(sched_value lockWaitSec) kill_after=$(sched_value killAfterSec)
   check_deadline=$(sched_value checkDeadlineSec) local_deadline=$(sched_value localDeadlineSec)
   started_word=$(sched_value startedWord | jq -r .) due_word=$(sched_value dueWord | jq -r .)
-  wait_script=$(sched_value waitScript | jq -r .)
 
   # The fake tools. pacman knows only $proto/pkgs, and its lock is
-  # $proto/pacman-db/db.lck. flock, first on PATH only for proto_flock's
-  # runs, notes each call's arguments in $proto/flock.log and waits 0.2 s
-  # where it was asked to wait longer, so a held lock reads as one held past
-  # the wait without the wait.
+  # $proto/pacman-db/db.lck.
   proto=$scratch/proto
-  mkdir -p "$proto/bin" "$proto/flock" "$proto/home" "$proto/pacman-db"
+  mkdir -p "$proto/bin" "$proto/home" "$proto/pacman-db"
   cat >"$proto/bin/pacman" <<'PACMAN'
 #!/bin/sh
 [ "$1" = -Q ] || exit 1
@@ -56,48 +52,38 @@ PACMAN
   printf '#!/bin/sh\nexit 7\n' >"$proto/bin/curl"
   printf '#!/bin/sh\nexit 1\n' | tee "$proto/bin/git" "$proto/bin/sudo" >/dev/null
   printf '#!/bin/sh\necho "{}"\n' >"$proto/bin/mise"
-  real_flock=$(command -v flock)
-  # shellcheck disable=SC2016 # the fake flock's text, expanded by its sh
-  printf '#!/bin/sh\necho "$*" >>"%s/flock.log"\nif [ "$1" = -w ]; then shift 2; exec "%s" -w 0.2 "$@"; fi\nexec "%s" "$@"\n' \
-    "$proto" "$real_flock" "$real_flock" >"$proto/flock/flock"
-  chmod +x "$proto/bin/"* "$proto/flock/flock"
+  chmod +x "$proto/bin/"*
   : >"$proto/pkgs"
   proto_env=(HOME="$proto/home" XDG_CONFIG_HOME="$proto/config" XDG_STATE_HOME="$proto/state"
     XDG_CACHE_HOME="$proto/cache" OMARCHY_PATH="$proto/omarchy" OMABUMP_TEST_PKGS="$proto/pkgs")
-  # The state directory and the lock as Main.qml names them, under this
-  # XDG_STATE_HOME: the lock a Refresh waits on, the file it watches.
+  # The state directory and the status file as Main.qml names them, under
+  # this XDG_STATE_HOME: the file it watches. The checker's lock is beside it.
   qml_dir=$(sed -n 's|^    + "\(/omarchy/plugins/[^"]*\)"$|\1|p' "$root/Main.qml")
-  qml_lock=$(sed -n 's|^  readonly property string lockPath: stateDir + "\([^"]*\)"$|\1|p' "$root/Main.qml")
   qml_status=$(sed -n 's|^  readonly property string statusPath: stateDir + "\([^"]*\)"$|\1|p' "$root/Main.qml")
-  check "Main.qml's state directory, lock and status file are read from it" test -n "$qml_dir" -a -n "$qml_lock" -a -n "$qml_status"
-  qml_lock=$proto/state$qml_dir$qml_lock qml_status=$proto/state$qml_dir$qml_status
+  check "Main.qml's state directory and status file are read from it" test -n "$qml_dir" -a -n "$qml_status"
+  qml_status=$proto/state$qml_dir$qml_status
+  check_lock=$(dirname "$qml_status")/.check.lock
   check_script=$root/bin/omabump-check
 
   # proto_run <command...>: runs it as the shell would, stdout to
-  # $proto/out, stderr to $proto/err; prints its exit. proto_flock runs it
-  # with the noting flock, from an empty $proto/flock.log.
+  # $proto/out, stderr to $proto/err; prints its exit.
   proto_run() {
     env "${proto_env[@]}" PATH="$proto/bin:$PATH" timeout -k 5 120 "$@" </dev/null >"$proto/out" 2>"$proto/err"
-    echo $?
-  }
-  proto_flock() {
-    : >"$proto/flock.log"
-    env "${proto_env[@]}" PATH="$proto/flock:$proto/bin:$PATH" timeout -k 5 120 "$@" </dev/null >"$proto/out" 2>"$proto/err"
     echo $?
   }
   # widget_command <function> <arguments as JSON>: the command line
   # Scheduler.js builds, into the array cmd. check_args <options as JSON>
   # and local_args: the scheduler's arguments to checkCommand and to
-  # localCommand (Show CLI tools off), with Main.qml's paths.
+  # localCommand (Show CLI tools off), with Main.qml's checker.
   widget_command() { mapfile -d '' cmd < <(sched_call "$1" <<<"$2" | jq -j '.[] | ., "\u0000"'); }
-  check_args() { jq -nc --arg c "$check_script" --arg l "$qml_lock" --argjson o "$1" '[$c, $l, $o]'; }
+  check_args() { jq -nc --arg c "$check_script" --argjson o "$1" '[$c, $o]'; }
   local_args=$(jq -nc --arg c "$check_script" '[$c, false]')
   # The checker locks in process: py_waits <local|check> reads the waits
   # it takes on .local.lock or .check.lock from lib/omabump/check.py.
   py_waits() { sed -n "s/.*flock(self\.$1_fd, \([0-9]*\)).*/\1/p" "$root/lib/omabump/check.py" | sort -u | paste -sd' '; }
   # outcome <function> <exit> [waited]: what Scheduler.js makes of the exit.
   outcome() { sched_call "$1" <<<"[$2${3:+, $3}]" | jq -r .; }
-  timer_opts='{"wait": false, "ifDue": true, "intervalSec": 3600, "notify": false, "showCli": false}'
+  timer_opts='{"follow": false, "ifDue": true, "intervalSec": 3600, "notify": false, "showCli": false}'
 
   # Waits up to 5 s for a file to appear.
   until_exists() { local _; for _ in {1..250}; do [[ -e $1 ]] && return; sleep 0.02; done; }
@@ -130,7 +116,7 @@ PACMAN
   # The poll's run (Scheduler.js's tick) with no check yet: one is due, and the
   # checker says so before it checks. It writes the file Main.qml watches.
   widget_command checkCommand "$(check_args "$timer_opts")"
-  rc=$(proto_flock "${cmd[@]}")
+  rc=$(proto_run "${cmd[@]}")
   same "--if-due, a check due: the checker's first word on stdout is Scheduler.dueWord, then the check runs" \
     "$due_word|ok" "$(head -1 "$proto/out")|$(outcome checkOutcome "$rc" false)"
   check "the check writes status.json where Main.qml reads it" test -f "$qml_status" -a -s "$qml_status"
@@ -152,7 +138,7 @@ PACMAN
   jq '.schemaVersion = 1' "$qml_status" >"$proto/old-status.json" && mv "$proto/old-status.json" "$qml_status"
   echo "$(date +%s) 1" >"$(dirname "$qml_status")/check-attempt"
   widget_command checkCommand "$(check_args "$timer_opts")"
-  rc=$(proto_flock "${cmd[@]}")
+  rc=$(proto_run "${cmd[@]}")
   same "--if-due over a file of an older schema, a retry just attempted: due at once, and the file written anew" \
     "$due_word|ok|$(model_value schemaVersion)" \
     "$(head -1 "$proto/out")|$(outcome checkOutcome "$rc" false)|$(jq .schemaVersion "$qml_status")"
@@ -166,64 +152,54 @@ PACMAN
   rc=$(proto_run "${cmd[@]}")
   same "--local with nothing new: exit 0, done" "0|done" "$rc|$(outcome localOutcome "$rc")"
 
-  # --- the lock Main.qml names, held
+  # --- the checker's lock, held
 
   # Another check holds the lock (another bar, a terminal): the timer's run
   # leaves on it, as does a local refresh, by the exit Scheduler.js reads as
   # leaving. The checker tries the lock again behind .local.lock, which it
   # waits for as long as a local refresh may run.
-  hold_lock "$qml_lock"
+  hold_lock "$check_lock"
   widget_command checkCommand "$(check_args "$(jq -c '.ifDue = false' <<<"$timer_opts")")"
-  rc=$(proto_flock "${cmd[@]}")
-  same "a check, Main.qml's lock held: exits Scheduler.lockBusyExit, read as one that left on it" \
+  rc=$(proto_run "${cmd[@]}")
+  same "a check, the lock held: exits Scheduler.lockBusyExit, read as one that left on it" \
     "$busy_exit|left" "$rc|$(outcome checkOutcome "$rc" false)"
   widget_command checkCommand "$(check_args "$timer_opts")"
   rc=$(proto_run "${cmd[@]}")
-  same "--if-due, Main.qml's lock held: exits Scheduler.lockBusyExit, says nothing" "$busy_exit|" "$rc|$(cat "$proto/out")"
+  same "--if-due, the lock held: exits Scheduler.lockBusyExit, says nothing" "$busy_exit|" "$rc|$(cat "$proto/out")"
   widget_command localCommand "$local_args"
   rc=$(proto_run "${cmd[@]}")
-  same "--local, Main.qml's lock held: exits Scheduler.lockBusyExit, read as one that left" \
+  same "--local, the lock held: exits Scheduler.lockBusyExit, read as one that left" \
     "$busy_exit|left" "$rc|$(outcome localOutcome "$rc")"
-  # The installer's refresh passes --wait (the widget never does: see
-  # tests/model.test.mjs's checkCommand). The widget's own wait
-  # (Scheduler.lockWaitSec) lasts as long as the checker's, and both outlast a
-  # check: its deadline and the KILL after it.
-  same "Scheduler.lockWaitSec is as long as the checker's --wait" "$lock_wait" "$(py_waits check)"
+  # The installer's refresh passes --wait, the widget's Refresh --follow
+  # (never --wait: see tests/scheduler.test.mjs's checkCommand). Both wait
+  # as long (Scheduler.lockWaitSec), and both outlast a check: its deadline
+  # and the KILL after it, which --follow sets itself after its wait.
+  same "Scheduler.lockWaitSec is as long as the checker's --wait and --follow" "$lock_wait" "$(py_waits check)"
+  same "--follow puts its check under Scheduler.checkCommand's deadline" "$check_deadline $kill_after" \
+    "$(sed -n 's/^CHECK_DEADLINE_SEC = \([0-9]*\)$/\1/p; s/^KILL_AFTER_SEC = \([0-9]*\)$/\1/p' \
+      "$root/lib/omabump/check.py" | paste -sd' ')"
   same "Scheduler.dueSlackSec is the checker's DUE_SLACK_SEC: a local refresh is due when a check would be" \
     "$(sed -n 's/^DUE_SLACK_SEC = \([0-9]*\)$/\1/p' "$root/lib/omabump/state.py")" "$(sched_value dueSlackSec)"
   check "and a check under Scheduler.checkCommand's deadline ends before that wait gives up" \
     test "$(( check_deadline + kill_after ))" -le "$(py_waits check)"
   let_go
 
-  # --- waitScript (Scheduler.waitScript), as Scheduler.checkCommand runs it
+  # --- a Refresh's run (Scheduler.checkCommand with follow): --follow
 
-  # Lock, seconds, then the command.
-  wait_lock=$proto/wait/.check.lock
-  mkdir -p "$proto/wait"
-  run_wait() { bash -c "$wait_script" omabump-wait "$@" | paste -sd'|'; }
-  same "waitScript: a free lock says Scheduler.startedWord and runs the command at once" "$started_word|a b" \
-    "$(run_wait "$wait_lock" 5 echo a b)"
-  hold_lock "$wait_lock"
-  (sleep 0.3; : >"$proto/go") &
-  same "waitScript: a held lock is waited for, then the command runs" "$started_word|released" \
-    "$(run_wait "$wait_lock" 5 cat "$proto/released")"
-  let_go
-  # Its exit for a lock held past the wait is the one Scheduler.js reads as a
-  # check that never ran: the -E, the test and the exit in it all count.
-  hold_lock "$wait_lock"
-  out=$(bash -c "$wait_script" omabump-wait "$wait_lock" 0.2 echo ran); rc=$?
-  same "waitScript: a lock held past the wait runs nothing and exits Scheduler.lockBusyExit, read as not run" \
-    "|$busy_exit|notRun" "$out|$rc|$(outcome checkOutcome "$rc" true)"
-  let_go
-  same "waitScript: no lock directory yet, nothing to wait for" "$started_word|ran" \
-    "$(run_wait "$proto/wait/none/.check.lock" 5 echo ran)"
-  same "waitScript: the command's exit status is the run's" "$started_word|exit 3" \
-    "$( { bash -c "$wait_script" omabump-wait "$wait_lock" 5 bash -c 'exit 3'; echo "exit $?"; } | paste -sd'|')"
-  # A Refresh's run: the wait, then the check under its deadline.
-  widget_command checkCommand "$(check_args "$(jq -c '.wait = true | .ifDue = false' <<<"$timer_opts")")"
+  # The lock free: the word at once, then the check under the deadline.
+  widget_command checkCommand "$(check_args "$(jq -c '.follow = true | .ifDue = false' <<<"$timer_opts")")"
   rc=$(proto_run "${cmd[@]}")
   same "a Refresh's run, the lock free: Scheduler.startedWord, then a check that completes" "$started_word|ok" \
     "$(head -1 "$proto/out")|$(outcome checkOutcome "$rc" true)"
+  # Held by a check that ends: the run waits for it, says the word only
+  # then, and checks.
+  hold_lock "$check_lock"
+  (sleep 0.5; : >"$proto/go") &
+  rc=$(proto_run "${cmd[@]}")
+  same "a Refresh's run behind a check: waits for it, says Scheduler.startedWord after it, then checks" \
+    "released|$started_word|ok" "$(cat "$proto/released")|$(head -1 "$proto/out")|$(outcome checkOutcome "$rc" true)"
+  let_go
+  check "and the check it ran is after the one it waited for" test "$qml_status" -nt "$proto/released"
 fi
 
 # --- Main.qml and the scheduler ---------------------------------------------

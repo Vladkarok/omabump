@@ -1,0 +1,15 @@
+{
+  "about": "--follow behind a check, and another check takes the lock once it is let go: says started, then leaves the check to that one, exit 75, nothing written",
+  "run": {"cmd": "check", "args": ["--follow", "--no-notify"], "timeout": 60},
+  "world": {
+    "settings": {"showCli": false},
+    "locks": [{"path": "$STATE/.check.lock", "releaseAfter": 1.5, "retakeOn": "started\n"}]
+  },
+  "expect": {
+    "exit": 75,
+    "stdout": [{"equals": "started\n"}],
+    "stderr": [{"equals": "omabump-check: another check is running and will write status.json; no check ran (--wait runs one after it)\n"}],
+    "status": null,
+    "calls": [{"filter": "^(curl|pacman|pacman-conf|mise) |^git (?!config )", "count": 0}]
+  }
+}

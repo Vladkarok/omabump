@@ -29,8 +29,6 @@ Item {
   readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || home + "/.local/state")
     + "/omarchy/plugins/io.github.vladkarok.omabump"
   readonly property string statusPath: stateDir + "/status.json"
-  // The lock bin/omabump-check holds while it runs.
-  readonly property string lockPath: stateDir + "/.check.lock"
   // A file URL percent-encodes spaces and non-ASCII characters in the path.
   readonly property string binDir: decodeURIComponent(String(Qt.resolvedUrl("bin"))
     .replace(/^file:\/\//, "").replace(/[?#].*$/, ""))
@@ -53,7 +51,7 @@ Item {
 
   // The scheduler's state (Scheduler.initial lists it): only send()
   // replaces it.
-  property var sched: Scheduler.initial({ checkScript: checkScript, lockPath: lockPath })
+  property var sched: Scheduler.initial({ checkScript: checkScript })
 
   // The rows, each its view with its pkg (Model.parseStatus).
   property var apps: []
@@ -197,8 +195,8 @@ Item {
     // A run that could not start (Quickshell logs why) reports no exit.
     onRunningChanged: if (!running && root.sched.check !== "idle") root.send("checkExited", { code: Scheduler.noStartExit })
 
-    // waitScript's word that the wait is over, and the checker's that a
-    // check is due (--if-due).
+    // The checker's words: its wait is over (--follow), a check is due
+    // (--if-due).
     stdout: SplitParser {
       onRead: function(line) { root.send("checkSaid", { line: line }) }
     }

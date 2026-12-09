@@ -1,0 +1,17 @@
+{
+  "about": "--follow while another check holds the lock: waits for it without a word, says started once it is let go, then checks, exit 0",
+  "run": {"cmd": "check", "args": ["--follow", "--no-notify"], "timeout": 60},
+  "world": {
+    "settings": {"showCli": false},
+    "locks": [{"path": "$STATE/.check.lock", "releaseAfter": 1.5}]
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [{"equals": "started\n"}],
+    "stderr": [{"equals": ""}],
+    "status": [
+      {"q": ".runError", "equals": ""},
+      {"q": ".checking", "equals": false}
+    ]
+  }
+}

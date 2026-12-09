@@ -585,8 +585,11 @@ class World:
 
     def hold_locks(self):
         """Takes each lock of world.locks: a path, or {"path", "releaseAfter":
-        seconds} for one let go while the command runs."""
+        seconds} for one let go while the command runs, which "retakeOn"
+        takes again, to the end, once the run has said that text on stdout
+        (another run that takes the lock first)."""
         self.timed_locks = []
+        self.retakes = []
         for raw in self.case.spec.get("world", {}).get("locks", []):
             spec = raw if isinstance(raw, dict) else {"path": raw}
             path = self.expand(spec["path"])
@@ -595,7 +598,24 @@ class World:
             fcntl.flock(fd, fcntl.LOCK_EX)
             if "releaseAfter" in spec:
                 self.timed_locks.append([time.monotonic() + spec["releaseAfter"], fd])
+                if "retakeOn" in spec:
+                    self.retakes.append([path, spec["retakeOn"].encode()])
             else:
+                self.locks.append(fd)
+
+    def retake_locks(self, out):
+        """Takes again each released lock whose text the run's stdout (out,
+        so far) now holds; one still held stays a problem of the case."""
+        for entry in list(self.retakes):
+            if entry[1] in out:
+                self.retakes.remove(entry)
+                fd = os.open(entry[0], os.O_WRONLY | os.O_CREAT, 0o644)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    os.close(fd)
+                    self.retake_failed.append(entry[0])
+                    continue
                 self.locks.append(fd)
 
     def release_due_locks(self, all_=False):
@@ -678,6 +698,7 @@ class World:
         env.update(self.expand(run.get("env", {})))
         stdin = run.get("stdin")
         self.hold_locks()
+        self.retake_failed = []
         start = time.monotonic()
         self.signal_at = None
         self.hang_alive = False
@@ -726,7 +747,14 @@ class World:
             if "signal" in run or self.timed_locks:
                 # The output read by threads while the runner watches the run.
                 def drain(name, f):
-                    bufs[name] = f.read()
+                    if name != "out" or not self.retakes:
+                        bufs[name] = f.read()
+                        return
+                    data = b""
+                    while chunk := f.read1(65536):
+                        data += chunk
+                        self.retake_locks(data)
+                    bufs[name] = data
                 threads = [threading.Thread(target=drain, args=(n, f)) for n, f in (("out", proc.stdout), ("err", proc.stderr))]
                 for t in threads:
                     t.start()
@@ -907,6 +935,10 @@ def judge(world, rc, out, err, timed_out):
     out, err = world.normalize(out), world.normalize(err)
     if timed_out:
         problems.append("timed out")
+    for path in world.retake_failed:
+        problems.append(f"the runner could not take {world.normalize(path)} again: it was held")
+    for path, text in world.retakes:
+        problems.append(f"the run never said {text.decode()!r}, so {world.normalize(path)} was not taken again")
     if "hangStopped" in exp and world.hang_alive == exp["hangStopped"]:
         problems.append("the hanging command " + ("was still running" if world.hang_alive else "was stopped"))
     if "maxSecondsAfterSignal" in exp:
