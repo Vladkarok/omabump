@@ -1,12 +1,15 @@
-// Tests for Model.js, the panel's own part: the words, in English,
-// Ukrainian and Russian; what the settings change between checks (mute,
-// skip, Show CLI tools, Build now); status.json as the panel reads it; the
-// layout, the keys and why this shell's check failed (when it runs one is
-// tests/scheduler.test.mjs's). What a row shows and offers
-// is the checker's (lib/omabump/view.py, tests/py/test_view.py): the rows
-// here are views as it writes them. Prints TAP, which tests/model.sh hands
-// to tests/run; exits non-zero when any test fails.
+// Tests for Model.js, the panel's own part, through the functions the QML
+// calls: the words, in English, Ukrainian and Russian; what the settings
+// change between checks (mute, skip, Show CLI tools, Build now);
+// status.json as the panel reads it; the layout, the keys and why this
+// shell's check failed (when it runs one is tests/scheduler.test.mjs's).
+// What a row shows and offers is the checker's (lib/omabump/view.py,
+// tests/py/test_view.py): the rows here are read from status.json as the
+// checker writes it from their facts (tests/status-file.py), never made by
+// hand. Prints TAP, which tests/model.sh hands to tests/run; exits
+// non-zero when any test fails.
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import { loadModel, root } from "./model.mjs"
@@ -21,9 +24,8 @@ const tr = translator(m, "en")
 const uk = translator(m, "uk")
 const ru = translator(m, "ru")
 
-// A row's card (Model.rowCard and the buttons' cards) as lines of text:
-// the title with its tag, each version as "label value (tone)" and its
-// tag, each sentence after its key.
+// A card (Model.card) as lines of text: the title with its tag, each
+// version as "label value (tone)" and its tag, each sentence after its key.
 function cardText(c) {
   if (!c) return c
   const out = []
@@ -32,65 +34,80 @@ function cardText(c) {
   for (const l of c.lines) out.push(l.key !== "" ? `${l.key} ${l.text}` : l.text)
   return out
 }
+// The card of the row (button ""), or of one of its buttons.
+const cardOf = (t, app, button, muted = [], skipped = {}, step = "") => m.card(t, app, button, muted, skipped, step)
 
 // A part, as the checker writes them: {key, args}.
 const P = (key, ...args) => ({ key, args })
-// A row as Model.parseStatus hands it on: the view the checker wrote for
-// it (lib/omabump/view.py), with its pkg.
-function view(fields) {
-  return Object.assign({
-    pkg: "app", label: "App", section: "desktop", listed: true, icon: "", iconLight: "", installed: "1.0.0",
-    latest: "1.0.0", newer: "", checking: false, stale: false, unchecked: false, error: "", skipped: false,
-    skipOver: "", line: [], actions: [], tips: {}, notes: "", card: { versions: [], lines: [] }
-  }, fields)
-}
 // QML hands lists over as QVariantList: indexable, with a length, not an Array.
 function variantList(items) {
   const list = { length: items.length }
   items.forEach((item, i) => { list[i] = item })
   return list
 }
-// A version on a card, as the checker writes it.
-const V = (label, value, tone, newest) => ({ label, value, tone, newest: !!newest })
-const L = (key, ...parts) => ({ key, text: parts })
 
-// Views of rows, as a check writes them.
-const update = view({ pkg: "claude-desktop", label: "Claude", latest: "1.1.0", newer: "update",
-  actions: ["update"], tips: { update: P("row.updateTip", "1.0.0", "1.1.0") } })
-const miseUpdate = view({ pkg: "mise:claude", label: "Claude Code", section: "cli", installed: "2.0.0", latest: "2.0.1",
-  newer: "update", actions: ["update"] })
-const indicator = view({ pkg: "kimi", latest: "2.0", newer: "waiting", line: [P("row.noRoute")] })
-const ahead = view({ pkg: "a", label: "Codex", latest: "2.0", newer: "ahead", actions: ["build"] })
-const sameVersion = view({ pkg: "z-code", installed: "2.0", latest: "2.0", line: [P("row.installedAs", "z-code-bin")],
-  actions: ["switch"], tips: { switch: P("row.switchTip", "z-code-bin", "z-code") } })
-const appImage = view({ pkg: "t3code-bin", label: "T3 Code", installed: "0.1.0", latest: "0.1.1", newer: "waiting",
-  line: [P("note.updatesItselfOpen", "T3 Code")] })
-// The rows of the owner's panel on 2026-12-06: Codex ahead of the repo
-// with Build now, a current repo row, the same with an Update, and a
-// vendor package whose feed failed.
-const codex = view({ pkg: "openai-codex-desktop", label: "Codex", installed: "26.1123.101703", latest: "26.1201.41126",
-  newer: "ahead", line: [P("note.notInRepo")], actions: ["build"],
-  card: { versions: [V("tip.labelInstalled", "26.1123.101703-1", "dim"), V("tip.labelRepo", "26.1123.101703-1", "plain"),
-    V("tip.labelVendor", "26.1201.41126", "warning", true)],
-  lines: [L("", P("note.notInRepo")), L("b", P("tip.buildAt", "cc0fd12"))] } })
-const current = view({ pkg: "claude-desktop", label: "Claude Desktop", installed: "18.35363.2", latest: "18.35363.2",
-  card: { versions: [V("tip.labelInstalled", "18.35363.2-1", "dim"), V("tip.labelRepo", "18.35363.2-1", "plain"),
-    V("tip.labelVendor", "18.35363.2", "plain", true)], lines: [L("", P("tip.repo"))] } })
-const repoUpdate = view({ pkg: "claude-desktop", label: "Claude Desktop", installed: "18.35363.1", latest: "18.35363.2",
-  newer: "update", actions: ["update"], tips: { update: P("row.updateTip", "18.35363.1-1", "18.35363.2-1") },
-  card: { versions: [V("tip.labelInstalled", "18.35363.1-1", "dim"), V("tip.labelRepo", "18.35363.2-1", "urgent"),
-    V("tip.labelVendor", "18.35363.2", "plain", true)], lines: [L("Enter", P("tip.updateRepo", "18.35363.2-1"))] } })
-const feedFailed = view({ pkg: "zcode", label: "ZCode", installed: "4.1.2", latest: "4.1.3", newer: "update", stale: true,
-  error: "feed answered 503", line: [P("row.checkFailed", "feed answered 503")], actions: ["update"],
-  tips: { update: P("row.updateTip", "4.1.2", "4.1.3") },
-  card: { versions: [V("tip.labelInstalled", "4.1.2-1", "dim"), V("tip.labelVendor", "4.1.3", "latest", true)],
-    lines: [L("", P("row.checkFailed", "feed answered 503")), L("Enter", P("tip.updateVendorPkg", "4.1.3"))] } })
-// A row with the link to its release notes.
-const noted = view({ pkg: "crush-bin", label: "Crush", installed: "0.104.0", latest: "0.105.0", newer: "update",
-  actions: ["update"], notes: "https://github.com/charmbracelet/crush/releases/tag/v0.105.0",
-  tips: { update: P("row.updateTip", "0.104.0", "0.105.0"), notes: P("row.notesTip", "0.105.0") },
-  card: { versions: [V("tip.labelInstalled", "0.104.0-1", "dim"), V("tip.labelVendor", "0.105.0", "latest", true)],
-    lines: [L("Enter", P("tip.update", "0.105.0")), L("n", P("row.notesTip", "0.105.0"))] } })
+// The commit Build now builds at, as a check writes it.
+const commit = "cc0fd12aabbccddeeff00112233445566778899a"
+// The text of status.json as a check writes it from each document of
+// facts (tests/status-file.py: each row's view made by view.row_view).
+function checkerFiles(docs) {
+  const out = execFileSync("python3", ["-I", path.join(root, "tests", "status-file.py")],
+    { input: JSON.stringify(docs), timeout: 60000, stdio: ["pipe", "pipe", "inherit"] })
+  return JSON.parse(out)
+}
+// One status.json of these rows' facts, as its text.
+const checkerFile = (rows, fields) => checkerFiles([Object.assign({ apps: rows, omarchyPkgs: { commit: commit } }, fields)])[0]
+// The row of each name's facts as Model.parseStatus hands it on (its view,
+// with its pkg), each from a check of its own.
+function rowsOf(facts) {
+  const names = Object.keys(facts)
+  const files = checkerFiles(names.map(name => ({ apps: [facts[name]], omarchyPkgs: { commit: commit } })))
+  return Object.fromEntries(names.map((name, i) => [name, m.parseStatus(files[i], true).apps[0]]))
+}
+
+// The facts of each row as a check writes them (lib/omabump/row.py): an
+// update, a mise tool's, an indicator app's newer release, a release only
+// the vendor has, the same app under another name, a self-updating copy,
+// a current row, and the owner's panel on 2026-12-06: Codex ahead of the
+// repo with Build now, a current repo row, the same with an Update, and a
+// vendor package whose feed failed; a row with the link to its release
+// notes, and one whose newest version no skip may hold.
+const R = rowsOf({
+  update: { pkg: "claude-desktop", label: "Claude", latest: "1.1.0", updateAvailable: true },
+  miseUpdate: { pkg: "mise:claude", label: "Claude Code", source: "mise", installed: "2.0.0", latest: "2.0.1",
+    versionFrom: "mise", updateAvailable: true },
+  indicator: { pkg: "kimi", source: "indicator", installable: false, latest: "2.0", updateAvailable: true },
+  ahead: { pkg: "a", label: "Codex", latest: "2.0", ahead: true, buildable: true, updateAvailable: true,
+    installable: false, held: true, noteParts: [P("note.notInRepo")] },
+  sameVersion: { pkg: "z-code", source: "vendor-pkg", installedName: "z-code-bin", installed: "2.0-1", latest: "2.0",
+    switchable: true },
+  appImage: { pkg: "t3code-bin", label: "T3 Code", installedName: "~/.local/share/t3code/T3-Code.AppImage",
+    installed: "0.1.0", latest: "0.1.1", updateAvailable: true, installable: false, selfUpdating: true,
+    noteParts: [P("note.updatesItselfOpen", "T3 Code")] },
+  unknown: { pkg: "t3code-bin", label: "T3 Code", installedName: "~/.local/share/t3code/T3-Code.AppImage",
+    installed: "", latest: "", installable: false, selfUpdating: true, unchecked: true },
+  plain: { pkg: "app" },
+  codex: { pkg: "openai-codex-desktop", label: "Codex", installed: "26.1123.101703-1", repoVersion: "26.1123.101703-1",
+    vendorVersion: "26.1201.41126", latest: "26.1201.41126", ahead: true, buildable: true, updateAvailable: true,
+    installable: false, held: true, noteParts: [P("note.notInRepo")] },
+  current: { pkg: "claude-desktop", label: "Claude Desktop", installed: "18.35363.2-1", repoVersion: "18.35363.2-1",
+    vendorVersion: "18.35363.2", latest: "18.35363.2" },
+  repoUpdate: { pkg: "claude-desktop", label: "Claude Desktop", installed: "18.35363.1-1", repoVersion: "18.35363.2-1",
+    vendorVersion: "18.35363.2", latest: "18.35363.2", updateAvailable: true },
+  feedFailed: { pkg: "zcode", label: "ZCode", source: "vendor-pkg", installed: "4.1.2-1", latest: "4.1.3",
+    updateAvailable: true, stale: true, error: "feed answered 503" },
+  noted: { pkg: "crush-bin", label: "Crush", installed: "0.104.0-1", latest: "0.105.0", updateAvailable: true,
+    releaseNotes: "https://github.com/charmbracelet/crush/releases/tag/v0.105.0", releaseNotesVersion: "0.105.0" },
+  changelog: { pkg: "crush-bin", label: "Crush", installed: "0.104.0-1", latest: "0.105.0", updateAvailable: true,
+    releaseNotes: "https://charm.sh/changelog", releaseNotesVersion: "0.105.0", releaseNotesChangelog: true },
+  unskippable: { pkg: "e", latest: "1..2", updateAvailable: true },
+  epoch: { pkg: "e", latest: "1:2.0-1", updateAvailable: true },
+  failed: { pkg: "app", error: "e", stale: true },
+  held: { pkg: "a", label: "Codex", latest: "2.0", ahead: true, updateAvailable: true, installable: false, held: true,
+    buildNoteParts: [P("build.hold", "48", { date: new Date(2026, 10, 13, 14, 5).getTime() / 1000 })] }
+})
+const { update, miseUpdate, indicator, ahead, sameVersion, appImage, plain, codex, current, repoUpdate, feedFailed,
+  noted } = R
 
 // --- the checker's words -----------------------------------------------------------
 
@@ -121,11 +138,6 @@ test("partsText: a note's clauses joined, none for no list", () => {
 
 // --- settings -------------------------------------------------------------------
 
-test("setting: the value, else the fallback for missing and null", () => {
-  same([m.setting({ a: 0 }, "a", 5), m.setting({ a: null }, "a", 5), m.setting({}, "a", 5), m.setting(null, "a", 5)],
-    [0, 5, 5, 5])
-})
-
 test("boolSetting: booleans, and true/false strings in any case and padding", () => {
   const s = { t: true, f: false, st: " TRUE ", sf: "False", junk: "maybe", one: 1 }
   same(["t", "f", "st", "sf"].map(k => m.boolSetting(s, k, null)), [true, false, true, false])
@@ -134,7 +146,7 @@ test("boolSetting: booleans, and true/false strings in any case and padding", ()
 test("boolSetting: anything else, or nothing, is the fallback", () => {
   const s = { junk: "maybe", one: 1, nul: null }
   same(["junk", "one", "nul", "none"].map(k => m.boolSetting(s, k, true)), [true, true, true, true])
-  same(m.boolSetting(s, "junk", false), false)
+  same([m.boolSetting(s, "junk", false), m.boolSetting(null, "x", false)], [false, false])
 })
 
 test("showCli on by default, showMise (its name until 0.1.19) not read; buildAhead off by default", () => {
@@ -144,8 +156,8 @@ test("showCli on by default, showMise (its name until 0.1.19) not read; buildAhe
 
 test("refreshIntervalSec: between five minutes and a day, 3600 for anything unusable", () => {
   same([{}, { refreshIntervalSec: 60 }, { refreshIntervalSec: 999999 }, { refreshIntervalSec: "900" },
-    { refreshIntervalSec: "abc" }, { refreshIntervalSec: 0 }].map(s => m.refreshIntervalSec(s)),
-    [3600, 300, 86400, 900, 3600, 3600])
+    { refreshIntervalSec: "abc" }, { refreshIntervalSec: 0 }, { refreshIntervalSec: null }].map(s => m.refreshIntervalSec(s)),
+    [3600, 300, 86400, 900, 3600, 3600, 3600])
 })
 
 // --- mute and skip settings ------------------------------------------------------------
@@ -160,9 +172,9 @@ test("mutedApps: a setting that is not a list is nothing", () => {
   same([m.mutedApps({ mutedApps: "a,b" }), m.mutedApps({ mutedApps: { a: 1 } }), m.mutedApps({})], [[], [], []])
 })
 
-test("skippedVersions: versions Omabump stores only; whether one applies is the checker's", () => {
+test("skippedVersions: every string; which versions a skip may hold is the checker's", () => {
   same(m.skippedVersions({ skippedVersions: { a: "1.0", "mise:b": "2.0-beta.1", d: 3, e: null, f: "", g: "1..2" } }),
-    { a: "1.0", "mise:b": "2.0-beta.1" })
+    { a: "1.0", "mise:b": "2.0-beta.1", f: "", g: "1..2" })
 })
 
 test("mutedApps and skippedVersions: only the first quietMax strings count", () => {
@@ -183,17 +195,9 @@ test("skippedVersions: a list or a string is nothing", () => {
 
 // --- mute and skip -------------------------------------------------------------------
 
-test("appFor and appName: the listed row, else null and the pkg", () => {
-  const apps = [update, miseUpdate]
-  same([m.appFor(apps, "mise:claude").label, m.appFor(apps, "x"), m.appName(apps, "claude-desktop"), m.appName(apps, "x")],
-    ["Claude Code", null, "Claude", "x"])
-})
-
-test("isMuted and skippedVersion: by pkg", () => {
+test("isMuted: by pkg", () => {
   same([m.isMuted(["claude-desktop"], update), m.isMuted(["claude-desktop"], miseUpdate), m.isMuted(["x"], null)],
     [true, false, false])
-  same([m.skippedVersion({ "claude-desktop": "1.1.0" }, update), m.skippedVersion({}, update), m.skippedVersion({ toString: "1" }, view({ pkg: "x" }))],
-    ["1.1.0", "", ""])
 })
 
 test("isSkipped: K shows at once, unskipping ends it at once, a newer release ends it", () => {
@@ -213,21 +217,15 @@ test("isSkipped: K shows at once, unskipping ends it at once, a newer release en
 
 test("isSkipped and isQuiet: a skip counts only on a row with a newer version", () => {
   const skipped = { "claude-desktop": "1.1.0", app: "1.0.0" }
-  same([m.isSkipped(skipped, update), m.isSkipped(skipped, view({})), m.isSkipped(skipped, null),
+  same([m.isSkipped(skipped, update), m.isSkipped(skipped, plain), m.isSkipped(skipped, null),
     m.isSkipped({}, Object.assign({}, update, { skipped: true }))], [true, false, false, false])
   same([m.isQuiet([], skipped, update), m.isQuiet(["mise:claude"], {}, miseUpdate), m.isQuiet([], {}, update)], [true, true, false])
 })
 
-test("skipKept: kept until a run found that very skip over", () => {
-  const apps = [Object.assign({}, update, { skipOver: "1.0.5" }), view({ pkg: "stale" })]
-  same([m.skipKept(apps, "claude-desktop", "1.0.5"), m.skipKept(apps, "claude-desktop", "1.1.0"),
-    m.skipKept(apps, "stale", "1.0"), m.skipKept(apps, "unlisted", "1.0")], [false, true, true, true])
-})
-
-test("liveSkips: drops the skips a run found over", () => {
-  same(m.liveSkips([Object.assign({}, update, { skipOver: "1.0.5" }), Object.assign({}, miseUpdate, { latest: "2.0.2", skipOver: "2.0.1" })],
-    { "claude-desktop": "1.0.5", "mise:claude": "2.0.1", other: "3.0" }), { other: "3.0" })
-  same(m.liveSkips([update], { "claude-desktop": "1.2.0" }), { "claude-desktop": "1.2.0" })
+test("isSkipped: a skip of a version no skip may hold applies only once the checker says so", () => {
+  // Set by hand: the checker ignores it (load_quiet), and so does the panel.
+  same([m.isSkipped({ e: "1..2" }, R.unskippable), m.isSkipped({ e: "1..2" }, Object.assign({}, R.unskippable, { skipped: true })),
+    m.isSkipped({ e: "1:2.0-1" }, R.epoch)], [false, true, true])
 })
 
 test("mutedToggled: m mutes, and unmutes", () => {
@@ -239,20 +237,21 @@ test("skipToggled: K skips the newest version, and unskips", () => {
   same(m.skipToggled({ x: "1", "claude-desktop": "1.1.0" }, update), { skips: { x: "1" } })
 })
 
-test("skipToggled: nothing without a newer version, a note for a version Omabump does not store", () => {
-  same(m.skipToggled({}, view({})), null)
-  const refused = m.skipToggled({}, view({ latest: "1..2", newer: "update" }))
+test("skipToggled: nothing without a newer version, a note for a version no skip may hold (the row's skippable)", () => {
+  same(m.skipToggled({}, plain), null)
+  const refused = m.skipToggled({}, R.unskippable)
   same(refused, { note: P("row.skipRefused", "1..2") })
-  same(m.skipToggled({}, view({ pkg: "e", latest: "1:2.0-1", newer: "update" })), { skips: { e: "1:2.0-1" } })
+  same(m.skipToggled({}, R.epoch), { skips: { e: "1:2.0-1" } })
   same([m.partText(tr, refused.note), m.partText(uk, refused.note)],
     ["Cannot skip 1..2: not a version Omabump stores", "Не вдається пропустити 1..2: Omabump не зберігає таку версію"])
 })
 
-test("quietText: listed rows only, and skips the settings keep", () => {
-  const apps = [update, miseUpdate, view({ pkg: "old", label: "Old", skipOver: "1.5" })]
+test("quietText: listed rows only, and skips the settings keep (until a run found one over)", () => {
+  const old = rowsOf({ old: { pkg: "old", label: "Old", latest: "2.0", updateAvailable: true, skipEnded: "1.5" } }).old
+  const apps = [update, miseUpdate, old]
   same(m.quietText(tr, apps, ["mise:claude", "unlisted"], { "claude-desktop": "1.1.0", old: "1.5", gone: "1.0" }),
     "Muted: Claude Code · Skipped: Claude 1.1.0")
-  same(m.quietText(tr, apps, [], {}), "")
+  same([m.quietText(tr, apps, [], { old: "1.0" }), m.quietText(tr, apps, [], {})], ["Skipped: Old 1.0", ""])
 })
 
 test("quietCleared: Clear keeps what the line leaves out", () => {
@@ -260,9 +259,13 @@ test("quietCleared: Clear keeps what the line leaves out", () => {
     { mutedApps: ["hidden"], skippedVersions: { "mise:x": "1" } })
 })
 
-test("settingsEntry: the whole entry, id first, changes merged, dead skips dropped", () => {
+test("settingsEntry: the whole entry, id first, changes merged, skips a run found over dropped", () => {
+  const over = rowsOf({ over: { pkg: "claude-desktop", latest: "1.1.0", updateAvailable: true, skipEnded: "1.0.5" },
+    mise: { pkg: "mise:claude", source: "mise", installed: "2.0.0", latest: "2.0.2", updateAvailable: true, skipEnded: "2.0.1" } })
   same(m.settingsEntry("w", { id: "w", notify: true, skippedVersions: { "claude-desktop": "1.0.5" } }, { notify: false },
-    [Object.assign({}, update, { skipOver: "1.0.5" })], { "claude-desktop": "1.0.5" }), { id: "w", notify: false, skippedVersions: {} })
+    [over.over], { "claude-desktop": "1.0.5" }), { id: "w", notify: false, skippedVersions: {} })
+  same(m.settingsEntry("w", {}, { notify: false }, [over.over, over.mise], { "claude-desktop": "1.0.5", "mise:claude": "2.0.1", other: "3.0" }),
+    { id: "w", notify: false, skippedVersions: { other: "3.0" } })
   // A hand-set skip no check has read survives a write of another setting.
   same(m.settingsEntry("w", { skippedVersions: { "claude-desktop": "1.2.0" } }, { mutedApps: ["a"] }, [update],
     { "claude-desktop": "1.2.0" }), { id: "w", skippedVersions: { "claude-desktop": "1.2.0" }, mutedApps: ["a"] })
@@ -276,30 +279,27 @@ test("settingsEntry: the whole entry, id first, changes merged, dead skips dropp
 
 // --- counts ----------------------------------------------------------------------------
 
-const rows = [
-  update,                                                                        // update
-  view({ pkg: "muted", latest: "2.0", newer: "update" }),                        // quiet (muted)
-  view({ pkg: "skip", latest: "2.0", newer: "update" }),        // quiet (skipped)
-  view({ pkg: "waiting", latest: "3.0", newer: "waiting" }),                     // waiting
-  view({ pkg: "failed", error: "feed down", stale: true }),                      // error, stale
-  view({ pkg: "mutedfail", error: "feed down", stale: true }),                   // muted error
-  view({ pkg: "mise:u", section: "cli", unchecked: true, latest: "" }),          // unchecked
-  view({ pkg: "a", latest: "2.0", newer: "ahead" }),                             // ahead
-  view({ pkg: "b", latest: "2.0", newer: "ahead" })                              // ahead, muted
-]
+const counted = rowsOf({
+  update: { pkg: "claude-desktop", label: "Claude", latest: "1.1.0", updateAvailable: true },
+  muted: { pkg: "muted", latest: "2.0", updateAvailable: true },
+  skip: { pkg: "skip", latest: "2.0", updateAvailable: true },
+  waiting: { pkg: "waiting", source: "indicator", installable: false, latest: "3.0", updateAvailable: true },
+  failed: { pkg: "failed", error: "feed down", stale: true },
+  mutedfail: { pkg: "mutedfail", error: "feed down", stale: true },
+  unchecked: { pkg: "mise:u", source: "mise", unchecked: true, latest: "" },
+  ahead: { pkg: "a", latest: "2.0", ahead: true, updateAvailable: true, installable: false, buildable: true },
+  aheadMuted: { pkg: "b", latest: "2.0", ahead: true, updateAvailable: true, installable: false, buildable: true }
+})
+const rows = Object.values(counted)
 const muted = ["muted", "mutedfail", "b"], skipped = { skip: "2.0" }
 
-test("updateCount, aheadCount, waitingCount and quietCount: by the newer version, quiet rows apart", () => {
-  same([m.updateCount(rows, muted, skipped), m.aheadCount(rows, muted, skipped), m.waitingCount(rows, muted, skipped),
-    m.quietCount(rows, muted, skipped)], [1, 1, 1, 3])
-})
-
-test("errorCount and mutedErrorCount split failures on mute", () => {
-  same([m.errorCount(rows, muted), m.mutedErrorCount(rows, muted)], [1, 1])
-})
-
-test("uncheckedCount and staleCount read their fields, staleCount leaves muted rows out", () => {
-  same([m.uncheckedCount(rows), m.staleCount(rows, muted)], [1, 1])
+test("summary: the rows counted by their newer version, quiet rows apart, failures split on mute", () => {
+  same(m.summary({ checkedAt: "x", appCount: 9 }, rows, muted, skipped), {
+    updateCount: 1, aheadCount: 1, waitingCount: 1, quietCount: 3, errorCount: 1, mutedErrorCount: 1,
+    uncheckedCount: 1, staleCount: 1, checkedAt: "x", appCount: 9 })
+  same(m.summary({}, variantList(rows), [], {}), {
+    updateCount: 3, aheadCount: 2, waitingCount: 1, quietCount: 0, errorCount: 2, mutedErrorCount: 0,
+    uncheckedCount: 1, staleCount: 2 })
 })
 
 test("barIconShown: always, unless only with updates; then for an update, a release ahead, a failure or an open panel", () => {
@@ -311,10 +311,9 @@ test("barIconShown: always, unless only with updates; then for an update, a rele
 })
 
 test("barIconShown: quiet updates and muted failures do not show it (the counts leave them out)", () => {
-  const apps = [view({ pkg: "a", newer: "update", latest: "2.0.0" }), view({ pkg: "b", error: "feed down" })]
-  const s = { updateCount: m.updateCount(apps, ["a", "b"], {}), aheadCount: 0, checkFailed: false, errorCount: m.errorCount(apps, ["a", "b"]) }
-  same([m.barIconShown(s, true, false), m.barIconShown(Object.assign({}, s, { updateCount: m.updateCount(apps, [], {}) }), true, false)],
-    [false, true])
+  const apps = [counted.update, counted.failed]
+  same([m.barIconShown(m.summary({}, apps, ["claude-desktop", "failed"], {}), true, false),
+    m.barIconShown(m.summary({}, apps, ["failed"], {}), true, false)], [false, true])
 })
 
 test("barIconLevel: urgent for an update, warning for releases only the vendor has", () => {
@@ -325,10 +324,10 @@ test("barIconLevel: urgent for an update, warning for releases only the vendor h
 
 // --- status.json -------------------------------------------------------------------------
 
-// A status.json of this schema with these rows (views) and fields.
-function statusFile(apps, fields) {
-  return JSON.stringify(Object.assign({ schemaVersion: m.schemaVersion,
-    apps: apps.map(a => { const { pkg, ...rest } = a; return { pkg: pkg, installed: "facts the panel does not read", view: rest } }) }, fields))
+// A status.json of this schema with these rows and fields, made by hand:
+// what a damaged or hand-made file holds.
+function handFile(apps, fields) {
+  return JSON.stringify(Object.assign({ schemaVersion: m.schemaVersion, apps: apps }, fields))
 }
 
 test("parseStatus: an empty file is null, a broken one throws", () => {
@@ -354,6 +353,14 @@ test("parseStatus: the fields the panel reads, each row its view with its pkg", 
   })
 })
 
+test("parseStatus: every field of a view the checker writes, as it wrote it", () => {
+  const text = checkerFile([{ pkg: "crush-bin", installed: "0.104.0-1", latest: "0.105.0", updateAvailable: true,
+    releaseNotes: "https://github.com/charmbracelet/crush/releases/tag/v0.105.0", releaseNotesVersion: "0.105.0" }])
+  const written = JSON.parse(text).apps[0].view
+  same([Object.keys(written).sort(), m.parseStatus(text, true).apps[0]], [Object.keys(m.emptyView).sort(),
+    Object.assign({}, written, { pkg: "crush-bin" })])
+})
+
 test("parseStatus: a file of an older schema is no check, which Main.qml then starts; a newer one is none either", () => {
   const empty = { current: false, apps: [], failures: [], checkedAt: "", checking: false, startedMs: 0, inventoryMs: 0,
     pkgsFollowing: false, pkgsNoteParts: [], runError: "" }
@@ -365,45 +372,60 @@ test("parseStatus: a file of an older schema is no check, which Main.qml then st
 })
 
 test("parseStatus: Show CLI tools off hides the CLI section, a pacman package in it included, and the CLI failures", () => {
-  const apps = [view({}), view({ pkg: "mise:x", section: "cli" }), view({ pkg: "claude-code", section: "cli" })]
-  const failures = [{ text: "m", rows: ["mise:x"], cli: true }, { text: "r", rows: [], cli: false }]
-  const read = (show) => m.parseStatus(statusFile(apps, { failures: failures }), show)
-  same([read(true).apps.map(a => a.pkg), read(false).apps.map(a => a.pkg), read(false).failures.map(f => f.text)],
-    [["app", "mise:x", "claude-code"], ["app"], ["r"]])
+  const text = checkerFile([{ pkg: "app" }, { pkg: "mise:x", source: "mise" }, { pkg: "claude-code", section: "cli" }],
+    { miseError: "mise ls failed", runError: "stopped" })
+  const read = (show) => m.parseStatus(text, show)
+  same([read(true).apps.map(a => a.pkg), read(false).apps.map(a => a.pkg), read(true).failures.length,
+    read(false).failures.map(f => f.cli)], [["app", "mise:x", "claude-code"], ["app"], 2, [false]])
 })
 
-test("parseStatus: a view field missing or of another type reads as empty, so it counts nothing", () => {
-  const text = JSON.stringify({ schemaVersion: m.schemaVersion, apps: [
+test("parseStatus: a view field missing or of another kind reads as empty, so it counts nothing", () => {
+  const apps = m.parseStatus(handFile([
     { pkg: "a", view: { label: "A", listed: true } },
-    { pkg: "b", view: { label: "B", listed: true, newer: 1, error: null, actions: "update", line: {}, card: [] } }] })
-  const apps = m.parseStatus(text, true).apps
-  same(apps.map(a => [a.pkg, a.label, a.newer, a.error, a.actions, a.line, a.card, a.section]),
-    [["a", "A", "", "", [], [], { versions: [], lines: [] }, "desktop"],
-      ["b", "B", "", "", [], [], { versions: [], lines: [] }, "desktop"]])
-  same([m.updateCount(apps, [], {}), m.quietCount(apps, [], {}), m.errorCount(apps, []), m.latestTone(null, false)], [0, 0, 0, "plain"])
+    { pkg: "b", view: { label: "B", listed: "true", newer: 1, error: null, actions: "update", line: {}, card: [], tips: null,
+      latestTone: 5, skippable: "true" } }]), true).apps
+  same(apps.map(a => [a.pkg, a.label, a.listed, a.newer, a.error, a.actions, a.line, a.card, a.tips, a.section, a.latestTone,
+    a.skippable]),
+  [["a", "A", true, "", "", [], [], { versions: [], lines: [] }, {}, "desktop", "plain", true],
+    ["b", "B", false, "", "", [], [], { versions: [], lines: [] }, {}, "desktop", "plain", true]])
+  const s = m.summary({}, apps, [], {})
+  same([s.updateCount, s.quietCount, s.errorCount, m.latestTone(apps[1], false), m.panelLayout(apps).rows.length], [0, 0, 0, "plain", 1])
 })
 
-test("parseStatus: installed may be a part (a self-updating copy's unknown version), worded, not blanked", () => {
+test("parseStatus: a part in a text field (installed), worded, not blanked; in any other, nothing", () => {
   const unknown = P("row.versionUnknown")
-  const text = JSON.stringify({ schemaVersion: m.schemaVersion, apps: [
+  const apps = m.parseStatus(handFile([
     { pkg: "a", view: { installed: unknown } }, { pkg: "b", view: { installed: { args: [] } } },
-    { pkg: "c", view: { installed: "1.0" } }] })
-  const apps = m.parseStatus(text, true).apps
-  same(apps.map(a => a.installed), [unknown, "", "1.0"])
-  same(apps.map(a => m.installedText(tr, a)), ["version unknown", "", "1.0"])
+    { pkg: "c", view: { installed: "1.0" } },
+    { pkg: "d", view: { listed: true, error: unknown, newer: unknown, latest: unknown, label: unknown, icon: unknown } }]),
+  true).apps
+  same(apps.map(a => a.installed), [unknown, "", "1.0", ""])
+  same(apps.map(a => m.installedText(tr, a)), ["version unknown", "", "1.0", ""])
+  same([apps[3].error, apps[3].newer, apps[3].latest, apps[3].label, apps[3].icon], ["", "", "", "", ""])
+  const s = m.summary({}, apps, [], {})
+  same([s.errorCount, s.quietCount, s.updateCount], [0, 0, 0])
+})
+
+test("parseStatus: a view an older checker wrote (0.6.0's) reads its newest version plain, and K stores it", () => {
+  const view = JSON.parse(JSON.stringify(update))
+  delete view.latestTone
+  delete view.skippable
+  const old = m.parseStatus(handFile([{ pkg: "claude-desktop", view: view }]), true).apps[0]
+  same([m.latestTone(old, false), m.skipToggled({}, old), m.isSkipped({ "claude-desktop": "1.1.0" }, old)],
+    ["plain", { skips: { "claude-desktop": "1.1.0" } }, true])
 })
 
 test("parseStatus: no inventoryAt, or one that is no time, is 0", () => {
-  same([statusFile([]), statusFile([], { inventoryAt: "" }), statusFile([], { inventoryAt: "soon" })]
+  same([handFile([]), handFile([], { inventoryAt: "" }), handFile([], { inventoryAt: "soon" })]
     .map(text => m.parseStatus(text, true).inventoryMs), [0, 0, 0])
 })
 
 test("failureText: this shell's own failure first, then the first of the check's that counts", () => {
-  const apps = [view({ pkg: "a" }), view({ pkg: "mise:b", section: "cli" })]
-  const run = { text: "r", rows: [], cli: false }, pkgs = { text: "p", rows: ["a"], cli: false }
+  const apps = [R.plain, Object.assign({}, R.plain, { pkg: "mise:b", section: "cli" })]
+  const run = { text: "r", rows: [], cli: false }, pkgs = { text: "p", rows: ["app"], cli: false }
   const mise = { text: "m", rows: variantList(["mise:b"]), cli: true }
-  same([m.failureText("c", [run], apps, []), m.failureText("", [run, pkgs], apps, ["a"]), m.failureText("", [pkgs, mise], apps, []),
-    m.failureText("", [pkgs, mise], apps, ["a"]), m.failureText("", [pkgs, mise], apps, ["a", "mise:b"]),
+  same([m.failureText("c", [run], apps, []), m.failureText("", [run, pkgs], apps, ["app"]), m.failureText("", [pkgs, mise], apps, []),
+    m.failureText("", [pkgs, mise], apps, ["app"]), m.failureText("", [pkgs, mise], apps, ["app", "mise:b"]),
     m.failureText("", [{ text: "x", rows: ["unlisted"], cli: false }], apps, []), m.failureText("", [], apps, [])],
   ["c", "r", "p", "m", "", "", ""])
 })
@@ -411,18 +433,19 @@ test("failureText: this shell's own failure first, then the first of the check's
 // --- this shell's checks ------------------------------------------------------------
 
 test("checkErrorText: none for a check that ran, else why", () => {
-  same([m.checkErrorText(tr, "ok", 0, 660), m.checkErrorText(tr, "failed", 3, 660), m.checkErrorText(tr, "notRun", 75, 660)],
-    ["", "Check failed (exit 3), see the shell log", "Check not run: another check held the lock for over 11 min"])
+  same([m.checkErrorText(tr, "", 0, 660), m.checkErrorText(tr, "ok", 0, 660), m.checkErrorText(tr, "failed", 3, 660),
+    m.checkErrorText(tr, "notRun", 75, 660)],
+    ["", "", "Check failed (exit 3), see the shell log", "Check not run: another check held the lock for over 11 min"])
 })
 
 // --- rows -----------------------------------------------------------------------------------
 
-test("offers, updatable, switchable, hasAction and primaryAction: the row's actions; Enter only updates", () => {
-  const both = view({ actions: variantList(["update", "build"]) })
-  same([update, ahead, sameVersion, indicator, both, null].map(a => [m.updatable(a), m.switchable(a), m.offers(a, "build"),
-    m.hasAction(a), m.primaryAction(a)]),
-  [[true, false, false, true, "update"], [false, false, true, true, ""], [false, true, false, true, ""],
-    [false, false, false, false, ""], [true, false, true, true, "update"], [false, false, false, false, ""]])
+test("updatable, switchable and primaryAction: the row's actions; Enter only updates", () => {
+  const both = Object.assign({}, update, { actions: variantList(["update", "build"]) })
+  same([update, ahead, sameVersion, indicator, appImage, both, null].map(a => [m.updatable(a), m.switchable(a),
+    m.primaryAction(a)]),
+  [[true, false, "update"], [false, false, ""], [false, true, ""], [false, false, ""], [false, false, ""],
+    [true, false, "update"], [false, false, ""]])
 })
 
 test("buildStep: Build now runs with the setting on; off, it explains first, then turns the setting on", () => {
@@ -436,146 +459,137 @@ test("buildStep: Build now runs with the setting on; off, it explains first, the
     assert.ok(note.length <= 100, `the ${code} note fits the row's five lines beside the button: ${note.length} characters`)
   }
   same(["build", "explain", "enable"].map(step => m.buildButtonText(tr, step)), ["Build now", "Build now", "Turn on"])
-  same(["build", "explain", "enable"].map(step => cardText(m.buildCard(tr, ahead, step))),
+  same(["build", "explain", "enable"].map(step => cardText(cardOf(tr, ahead, "build", [], {}, step))),
     [["b Build 2.0 from Omarchy's recipe in a terminal. Not signed by Omarchy"], ["b Build now is off: it builds here, without Omarchy's signature. Press for details"],
       ["b Turn on Build now; the next b builds 2.0. Not signed by Omarchy"]])
-  same([m.buildCard(tr, ahead, ""), m.buildCard(tr, null, "build")], [null, null])
+  same([cardOf(tr, ahead, "build", [], {}, ""), cardOf(tr, null, "build", [], {}, "build")], [null, null])
 })
 
-test("latestTone and versionTone: the row's newer version in its colour, a quiet row's dim", () => {
-  same([update, ahead, indicator, view({})].map(a => m.latestTone(a, false)), ["urgent", "warning", "plain", "plain"])
-  same(m.latestTone(update, true), "dim")
-  same([["latest", false], ["latest", true], ["urgent", false], ["urgent", true], ["warning", true], ["plain", true], ["dim", false]]
-    .map(([tone, quiet]) => m.versionTone(ahead, tone, quiet)), ["warning", "dim", "urgent", "dim", "dim", "plain", "dim"])
+test("latestTone: the colour the checker gave the row's newest version, a quiet row's dim", () => {
+  same([update, ahead, indicator, plain, null].map(a => m.latestTone(a, false)), ["urgent", "warning", "plain", "plain", "plain"])
+  same([m.latestTone(update, true), m.latestTone(null, true)], ["dim", "dim"])
 })
 
 test("installedText: the checker's text, a version or a part", () => {
-  same([m.installedText(tr, update), m.installedText(tr, view({ installed: P("row.versionUnknown") })),
-    m.installedText(uk, view({ installed: P("row.versionUnknown") })), m.installedText(tr, null)],
-  ["1.0.0", "version unknown", "версія невідома", ""])
+  same([m.installedText(tr, update), m.installedText(tr, R.unknown), m.installedText(uk, R.unknown), m.installedText(tr, null)],
+    ["1.0.0", "version unknown", "версія невідома", ""])
 })
 
 test("extraLine: a check of the row, then the last key's note, then the checker's line", () => {
   const refused = P("row.skipRefused", "1..2")
-  const failed = view({ line: [P("row.checkFailed", "e")] })
+  const failed = R.failed
   same([m.extraLine(tr, Object.assign({}, failed, { checking: true }), refused), m.extraLine(tr, failed, refused),
-    m.extraLine(tr, failed, ""), m.extraLine(tr, failed, undefined), m.extraLine(tr, indicator, null), m.extraLine(tr, view({}), ""),
+    m.extraLine(tr, failed, ""), m.extraLine(tr, failed, undefined), m.extraLine(tr, indicator, null), m.extraLine(tr, plain, ""),
     m.extraLine(tr, null, ""), m.extraLine(uk, appImage, "")],
   ["Checking…", "Cannot skip 1..2: not a version Omabump stores", "Check failed: e", "Check failed: e", "No install route", "", "",
     "Оновлюється сама: відкрийте T3 Code, щоб оновити"])
-  const ends = new Date(2026, 10, 13, 14, 5).getTime() / 1000
-  same(m.extraLine(tr, view({ line: [P("build.holdShort", { date: ends })] }), ""), "Build now from Nov 13 14:05")
+  same(m.extraLine(tr, R.held, ""), "Build now from Nov 13 14:05")
 })
 
 test("firstActionIndex: the first row with something to do that is not quiet", () => {
-  same([m.firstActionIndex([view({}), update, sameVersion], [], {}), m.firstActionIndex([view({}), update, sameVersion], ["claude-desktop"], {}),
-    m.firstActionIndex([view({})], [], {}), m.firstActionIndex([], [], {})], [1, 2, 0, 0])
+  same([m.firstActionIndex([plain, update, sameVersion], [], {}), m.firstActionIndex([plain, update, sameVersion], ["claude-desktop"], {}),
+    m.firstActionIndex([plain], [], {}), m.firstActionIndex([], [], {})], [1, 2, 0, 0])
   // A row with no install route, or a copy that updates itself, has nothing to do.
   same([m.firstActionIndex([indicator, update], [], {}), m.firstActionIndex([appImage, update], [], {}),
-    m.firstActionIndex([view({}), indicator], [], {})], [1, 1, 0])
+    m.firstActionIndex(variantList([plain, indicator]), [], {})], [1, 1, 0])
 })
 
 test("cursorIndex: the app moved to by hand while listed, else the first row with something to do", () => {
-  const plain = view({ pkg: "a" }), moved = [update, plain, indicator]
-  same([m.cursorIndex(moved, "a", true, [], {}), m.cursorIndex([plain, indicator, update], "gone", true, [], {}),
-    m.cursorIndex([plain, update], "a", false, [], {}), m.cursorIndex([], "a", true, [], {})], [1, 2, 1, 0])
+  const moved = [update, plain, indicator]
+  same([m.cursorIndex(moved, "app", true, [], {}), m.cursorIndex([plain, indicator, update], "gone", true, [], {}),
+    m.cursorIndex([plain, update], "app", false, [], {}), m.cursorIndex([], "app", true, [], {})], [1, 2, 1, 0])
 })
 
 // --- the row's card ---------------------------------------------------------------------
 
-test("rowCard: the checker's card in English", () => {
-  same(cardText(m.rowCard(tr, codex, [], {})), ["Codex", "Installed 26.1123.101703-1 (dim)", "Omarchy's repo 26.1123.101703-1 (plain)",
-    "Vendor 26.1201.41126 (warning)", "Not in Omarchy's repo yet", "b Build now: builds it from Omarchy's recipe (cc0fd12). Not signed by Omarchy"])
-  same(cardText(m.rowCard(tr, current, [], {})), ["Claude Desktop", "Installed 18.35363.2-1 (dim)",
-    "Omarchy's repo 18.35363.2-1 (plain)", "Vendor 18.35363.2 (plain)", "Updates from Omarchy's repo"])
-  same(cardText(m.rowCard(tr, repoUpdate, [], {})), ["Claude Desktop", "Installed 18.35363.1-1 (dim)",
-    "Omarchy's repo 18.35363.2-1 (urgent)", "Vendor 18.35363.2 (plain)", "Enter Update: installs 18.35363.2-1 from Omarchy's repo"])
-  // The newest version's tone is the row's own; a stale row says so there.
-  same(cardText(m.rowCard(tr, feedFailed, [], {})), ["ZCode", "Installed 4.1.2-1 (dim)", "Vendor 4.1.3 (urgent) · last known",
+// Which versions and sentences a card holds is the checker's
+// (tests/py/test_view.py); the panel words them, titles the card, gives
+// the newest version the row's colour and tags it.
+test("card: the checker's card of the row, worded, its title first, the newest version in the row's colour", () => {
+  same(cardText(cardOf(tr, feedFailed, "")), ["ZCode", "Installed 4.1.2-1 (dim)", "Vendor 4.1.3 (urgent) · last known",
     "Check failed: feed answered 503", "Enter Update: installs the vendor's Arch package of 4.1.3"])
-  same(m.rowCard(tr, null, [], {}), null)
+  same([cardText(cardOf(tr, codex, ""))[0], cardOf(tr, null, "")], ["Codex", null])
 })
 
-test("rowCard: a quiet row's update and vendor release dim, its tags on the newest version's line", () => {
-  same(cardText(m.rowCard(tr, repoUpdate, ["claude-desktop"], {})).slice(0, 4), ["Claude Desktop [muted]", "Installed 18.35363.1-1 (dim)",
+test("card: a quiet row's update and vendor release dim, its tags on the newest version's line", () => {
+  same(cardText(cardOf(tr, repoUpdate, "", ["claude-desktop"])).slice(0, 4), ["Claude Desktop [muted]", "Installed 18.35363.1-1 (dim)",
     "Omarchy's repo 18.35363.2-1 (dim)", "Vendor 18.35363.2 (plain)"])
-  same(cardText(m.rowCard(tr, codex, ["openai-codex-desktop"], {})).slice(2, 4), ["Omarchy's repo 26.1123.101703-1 (plain)", "Vendor 26.1201.41126 (dim)"])
-  same(cardText(m.rowCard(tr, feedFailed, [], { zcode: "4.1.3" })).slice(0, 3), ["ZCode", "Installed 4.1.2-1 (dim)",
+  same(cardText(cardOf(tr, codex, "", ["openai-codex-desktop"])).slice(2, 4), ["Omarchy's repo 26.1123.101703-1 (plain)", "Vendor 26.1201.41126 (dim)"])
+  same(cardText(cardOf(tr, feedFailed, "", [], { zcode: "4.1.3" })).slice(0, 3), ["ZCode", "Installed 4.1.2-1 (dim)",
     "Vendor 4.1.3 (dim) · last known, skipped"])
   // No newest version: a tag has no line to go on.
-  same(cardText(m.rowCard(tr, Object.assign({}, feedFailed, { card: { versions: [V("tip.labelInstalled", "4.1.2-1", "dim")], lines: [] } }), [], {})),
+  same(cardText(cardOf(tr, Object.assign({}, feedFailed, { card: { versions: [feedFailed.card.versions[0]], lines: [] } }), "")),
     ["ZCode", "Installed 4.1.2-1 (dim)"])
 })
 
-test("rowCard: the same rows in Ukrainian and Russian", () => {
-  same(cardText(m.rowCard(uk, codex, [], {})), ["Codex",
+test("card: the same rows in Ukrainian and Russian", () => {
+  same(cardText(cardOf(uk, codex, "")), ["Codex",
     "Встановлено 26.1123.101703-1 (dim)", "repo Omarchy 26.1123.101703-1 (plain)", "Vendor 26.1201.41126 (warning)",
     "Ще немає в repo Omarchy", "b Build now: збирає її за рецептом Omarchy (cc0fd12). Без підпису Omarchy"])
-  same(cardText(m.rowCard(uk, repoUpdate, [], {})).slice(2), ["repo Omarchy 18.35363.2-1 (urgent)", "Vendor 18.35363.2 (plain)",
+  same(cardText(cardOf(uk, repoUpdate, "")).slice(2), ["repo Omarchy 18.35363.2-1 (urgent)", "Vendor 18.35363.2 (plain)",
     "Enter Оновити: встановлює 18.35363.2-1 з repo Omarchy"])
-  same(cardText(m.rowCard(uk, current, [], {})).slice(-1), ["Оновлюється з repo Omarchy"])
-  same(cardText(m.rowCard(uk, feedFailed, ["zcode"], {})), ["ZCode [приглушено]", "Встановлено 4.1.2-1 (dim)",
+  same(cardText(cardOf(uk, current, "")).slice(-1), ["Оновлюється з repo Omarchy"])
+  same(cardText(cardOf(uk, feedFailed, "", ["zcode"])), ["ZCode [приглушено]", "Встановлено 4.1.2-1 (dim)",
     "Vendor 4.1.3 (dim) · остання відома", "Перевірка не вдалася: feed answered 503",
     "Enter Оновити: встановлює Arch-пакет 4.1.3 від vendor"])
-  same(cardText(m.rowCard(ru, codex, [], {})), ["Codex",
+  same(cardText(cardOf(ru, codex, "")), ["Codex",
     "Установлено 26.1123.101703-1 (dim)", "repo Omarchy 26.1123.101703-1 (plain)", "Vendor 26.1201.41126 (warning)",
     "Ещё нет в repo Omarchy", "b Build now: собирает её по рецепту Omarchy (cc0fd12). Без подписи Omarchy"])
-  same(cardText(m.rowCard(ru, repoUpdate, [], {})).slice(-1), ["Enter Обновить: устанавливает 18.35363.2-1 из repo Omarchy"])
-  same(cardText(m.rowCard(ru, current, [], {})).slice(-1), ["Обновляется из repo Omarchy"])
-  same(cardText(m.rowCard(ru, feedFailed, [], { zcode: "4.1.3" })).slice(2, 4), ["Vendor 4.1.3 (dim) · последняя известная, пропущено",
+  same(cardText(cardOf(ru, repoUpdate, "")).slice(-1), ["Enter Обновить: устанавливает 18.35363.2-1 из repo Omarchy"])
+  same(cardText(cardOf(ru, current, "")).slice(-1), ["Обновляется из repo Omarchy"])
+  same(cardText(cardOf(ru, feedFailed, "", [], { zcode: "4.1.3" })).slice(2, 4), ["Vendor 4.1.3 (dim) · последняя известная, пропущено",
     "Проверка не удалась: feed answered 503"])
 })
 
-test("rowCard: lists from status.json are QML sequences, and the card's are plain arrays", () => {
+test("card: lists from status.json are QML sequences, and the card's are plain arrays", () => {
   const seq = Object.assign({}, codex, { card: { versions: variantList(codex.card.versions),
     lines: variantList(codex.card.lines.map(l => ({ key: l.key, text: variantList(l.text) }))) } })
-  const c = m.rowCard(uk, seq, [], {})
+  const c = cardOf(uk, seq, "")
   same([Array.isArray(c.versions), Array.isArray(c.lines), c.versions.every(v => typeof v.label === "string" && typeof v.tone === "string"),
     c.lines.every(l => typeof l.key === "string" && typeof l.text === "string"), c.lines[0].text], [true, true, true, true, "Ще немає в repo Omarchy"])
 })
 
-test("button cards: one short line each, its key first", () => {
-  same([m.updateCard(tr, repoUpdate), m.switchCard(tr, sameVersion), m.skipCard(tr, {}, repoUpdate),
-    m.skipCard(tr, { "claude-desktop": "18.35363.2" }, repoUpdate), m.muteCard(tr, [], repoUpdate), m.muteCard(tr, ["claude-desktop"], repoUpdate)]
+test("card: a button's is one short line, its key first", () => {
+  same([cardOf(tr, repoUpdate, "update"), cardOf(tr, sameVersion, "switch"), cardOf(tr, repoUpdate, "skip"),
+    cardOf(tr, repoUpdate, "skip", [], { "claude-desktop": "18.35363.2" }), cardOf(tr, repoUpdate, "mute"),
+    cardOf(tr, repoUpdate, "mute", ["claude-desktop"])]
     .map(cardText), [["Enter 18.35363.1-1 → 18.35363.2-1, in a terminal"], ["w Replace z-code-bin with z-code in a terminal; pacman asks first"],
       ["K Skip 18.35363.2: quiet until a newer version"], ["K Unskip 18.35363.2"], ["m Mute: no badge, no notification"], ["m Unmute"]])
   // No row, or a tip the checker did not write: no card.
-  same([m.updateCard(tr, null), m.switchCard(tr, null), m.skipCard(tr, {}, null), m.updateCard(tr, ahead), m.switchCard(tr, update)],
-    [null, null, null, null, null])
+  same([cardOf(tr, null, "update"), cardOf(tr, null, "switch"), cardOf(tr, null, "skip"), cardOf(tr, ahead, "update"),
+    cardOf(tr, update, "switch")], [null, null, null, null, null])
   // Two lines at most at the card's width: about 90 characters.
   for (const code of shipped()) {
     const t = translator(m, code)
-    const texts = [m.buildCard(t, codex, "build"), m.buildCard(t, codex, "explain"), m.buildCard(t, codex, "enable"),
-      m.updateCard(t, repoUpdate), m.switchCard(t, sameVersion), m.skipCard(t, {}, repoUpdate), m.muteCard(t, [], repoUpdate),
-      m.notesCard(t, noted)].map(c => c.lines[0].text)
+    const texts = [cardOf(t, codex, "build", [], {}, "build"), cardOf(t, codex, "build", [], {}, "explain"),
+      cardOf(t, codex, "build", [], {}, "enable"), cardOf(t, repoUpdate, "update"), cardOf(t, sameVersion, "switch"),
+      cardOf(t, repoUpdate, "skip"), cardOf(t, repoUpdate, "mute"), cardOf(t, noted, "notes")].map(c => c.lines[0].text)
     for (const text of texts) assert.ok(text.length <= 90, `${code}: "${text}" is ${text.length} characters`)
-    assert.ok(/Omarchy/.test(m.buildCard(t, codex, "build").lines[0].text), `${code}: Build now's card says who has not signed it`)
+    assert.ok(/Omarchy/.test(cardOf(t, codex, "build", [], {}, "build").lines[0].text), `${code}: Build now's card says who has not signed it`)
   }
 })
 
 // --- release notes ------------------------------------------------------------------
 
-test("notesUrl: the checker's link, checked again before the browser gets it", () => {
+test("notesUrl: the checker's link; nothing but an https one reaches the browser", () => {
   same([m.notesUrl(noted), m.notesUrl(Object.assign({}, noted, { notes: "http://x.com/" })),
-    m.notesUrl(Object.assign({}, noted, { notes: "https://x.com/<img>" })), m.notesUrl(view({})), m.notesUrl(null)],
+    m.notesUrl(Object.assign({}, noted, { notes: "file:///etc/passwd" })), m.notesUrl(plain), m.notesUrl(null)],
   [noted.notes, "", "", "", ""])
 })
 
-test("release notes: the row's card says n, the button's card the version; the full footer does not", () => {
-  const lines = cardText(m.rowCard(tr, noted, [], {}))
-  same(lines.slice(-2), ["Enter Update: installs 0.105.0", "n Release notes for 0.105.0, in the browser"])
-  same([cardText(m.notesCard(tr, noted)), m.notesCard(tr, view({})), m.notesCard(tr, null),
-    m.notesCard(tr, Object.assign({}, noted, { notes: "http://x.com/" }))],
+test("release notes: the button's card says the version; the full footer does not say n", () => {
+  same([cardText(cardOf(tr, noted, "notes")), cardOf(tr, plain, "notes"), cardOf(tr, null, "notes"),
+    cardOf(tr, Object.assign({}, noted, { notes: "http://x.com/" }), "notes")],
   [["n Release notes for 0.105.0, in the browser"], null, null, null])
-  same([m.notesCard(uk, noted).lines[0].text, m.notesCard(ru, noted).lines[0].text],
+  same([cardOf(uk, noted, "notes").lines[0].text, cardOf(ru, noted, "notes").lines[0].text],
     ["Що нового у 0.105.0: відкрити в браузері", "Что нового в 0.105.0: открыть в браузере"])
   same(m.hintText(tr, false, noted, 2, [], {}, ""), "Enter update · K skip · m mute · Esc close")
 })
 
 test("release notes: a link to a changelog page is worded as the changelog", () => {
-  const changelog = Object.assign({}, noted, { tips: Object.assign({}, noted.tips, { notes: P("row.changelogTip") }) })
-  same([cardText(m.notesCard(tr, changelog)), m.notesCard(uk, changelog).lines[0].text, m.notesCard(ru, changelog).lines[0].text],
-    [["n Changelog, in the browser"], "Журнал змін: відкрити в браузері", "Список изменений: открыть в браузере"])
+  same([cardText(cardOf(tr, R.changelog, "notes")), cardOf(uk, R.changelog, "notes").lines[0].text,
+    cardOf(ru, R.changelog, "notes").lines[0].text],
+  [["n Changelog, in the browser"], "Журнал змін: відкрити в браузері", "Список изменений: открыть в браузере"])
 })
 
 test("release notes: the note when the browser could not be asked to open the link", () => {
@@ -598,15 +612,11 @@ test("cardPlace: beside the panel on the side with room, level with the row; bel
   same(m.cardPlace(Object.assign({}, g, { screenWidth: 300, cardLeft: 5, cardRight: 295, contentLeft: 25, contentRight: 275 })).width, 250)
 })
 
-test("iconPathOk: relative paths inside the plugin only", () => {
-  same(["assets/a.svg", "", "/etc/a.svg", "file:a", "a\\b", "assets/../../a.svg", "..a/b.svg"].map(p => m.iconPathOk(p)),
-    [true, false, false, false, false, false, true])
-})
-
-test("iconPath: the light twin on a light surface, nothing unsafe", () => {
-  const app = view({ icon: "assets/codex.svg", iconLight: "assets/codex-light.svg" })
-  same([m.iconPath(app, false), m.iconPath(app, true), m.iconPath(view({ icon: "/x.svg" }), false), m.iconPath(null, true)],
-    ["assets/codex.svg", "assets/codex-light.svg", "", ""])
+test("iconPath: the light twin on a light surface, relative paths inside the plugin only", () => {
+  const app = Object.assign({}, plain, { icon: "assets/codex.svg", iconLight: "assets/codex-light.svg" })
+  same([m.iconPath(app, false), m.iconPath(app, true), m.iconPath(null, true)], ["assets/codex.svg", "assets/codex-light.svg", ""])
+  same(["assets/a.svg", "", "/etc/a.svg", "file:a", "a\\b", "assets/../../a.svg", "..a/b.svg"]
+    .map(p => m.iconPath(Object.assign({}, plain, { icon: p }), false)), ["assets/a.svg", "", "", "", "", "", "..a/b.svg"])
 })
 
 // The QML calls luminance and clamp itself; no other function here does.
@@ -616,8 +626,13 @@ test("luminance: black is 0, white is 1", () => {
 
 // --- the panel's layout ----------------------------------------------------------------------
 
-const self = (fields) => view(Object.assign({ pkg: "self:omabump", label: "Omabump", section: "plugin", listed: false }, fields))
-const mise = (pkg) => view({ pkg: pkg, section: "cli" })
+const L = rowsOf({
+  self: { pkg: "self:omabump", label: "Omabump", source: "self", installed: "0.6.0", latest: "0.6.0" },
+  selfListed: { pkg: "self:omabump", label: "Omabump", source: "self", installed: "0.6.0", latest: "0.6.1", updateAvailable: true },
+  a: { pkg: "a" }, b: { pkg: "b" }, c: { pkg: "c" },
+  miseA: { pkg: "mise:a", source: "mise" }, miseC: { pkg: "mise:c", source: "mise" }, miseD: { pkg: "mise:d", source: "mise" },
+  e: { pkg: "e", section: "plugin", latest: "2.0", updateAvailable: true }
+})
 const pkgsOf = (list) => list.map(app => app.pkg)
 function sections(layout) {
   return { desktop: pkgsOf(layout.desktop), cli: pkgsOf(layout.cli), plugin: pkgsOf(layout.plugin),
@@ -625,22 +640,21 @@ function sections(layout) {
 }
 
 test("panelLayout: desktop apps, then CLI tools, then Omabump's own row, each in the order the check listed", () => {
-  const apps = [mise("mise:a"), view({ pkg: "b" }), self({ listed: true }), view({ pkg: "c" }), mise("mise:d"),
-    view({ pkg: "e", section: "plugin", listed: true })]
-  same(sections(m.panelLayout(apps)), {
+  same(sections(m.panelLayout([L.miseA, L.b, L.selfListed, L.c, L.miseD, L.e])), {
     desktop: ["b", "c"], cli: ["mise:a", "mise:d"], plugin: ["self:omabump", "e"],
     rows: ["b", "c", "mise:a", "mise:d", "self:omabump", "e"], offsets: { desktop: 0, cli: 2, plugin: 4 }
   })
 })
 
 test("panelLayout: a row the checker does not list is left out of every section", () => {
-  same(sections(m.panelLayout([view({ pkg: "b" }), self({}), mise("mise:a"), view({ pkg: "z", listed: "true" })])), {
+  same(sections(m.panelLayout([L.b, L.self, L.miseA])), {
     desktop: ["b"], cli: ["mise:a"], plugin: [], rows: ["b", "mise:a"], offsets: { desktop: 0, cli: 1, plugin: 2 }
   })
 })
 
 test("panelLayout: with Show CLI tools off (parseStatus drops the CLI rows) the CLI section is empty", () => {
-  const text = statusFile([mise("mise:a"), view({ pkg: "b" }), self({ listed: true })])
+  const text = checkerFile([{ pkg: "mise:a", source: "mise" }, { pkg: "b" },
+    { pkg: "self:omabump", source: "self", installed: "0.6.0", latest: "0.6.1", updateAvailable: true }])
   same(sections(m.panelLayout(m.parseStatus(text, false).apps)), {
     desktop: ["b"], cli: [], plugin: ["self:omabump"], rows: ["b", "self:omabump"], offsets: { desktop: 0, cli: 1, plugin: 1 }
   })
@@ -648,12 +662,12 @@ test("panelLayout: with Show CLI tools off (parseStatus drops the CLI rows) the 
 
 test("panelLayout: no rows, and a QVariantList of rows", () => {
   same(sections(m.panelLayout([])), { desktop: [], cli: [], plugin: [], rows: [], offsets: { desktop: 0, cli: 0, plugin: 0 } })
-  same(sections(m.panelLayout(variantList([mise("mise:a"), view({ pkg: "b" })]))),
+  same(sections(m.panelLayout(variantList([L.miseA, L.b]))),
     { desktop: ["b"], cli: ["mise:a"], plugin: [], rows: ["b", "mise:a"], offsets: { desktop: 0, cli: 1, plugin: 2 } })
 })
 
 test("rowPlace: each section's edges, with all three sections", () => {
-  const layout = m.panelLayout([view({ pkg: "a" }), view({ pkg: "b" }), mise("mise:c"), mise("mise:d"), self({ listed: true })])
+  const layout = m.panelLayout([L.a, L.b, L.miseC, L.miseD, L.selfListed])
   same([0, 1, 2, 3, 4].map(i => m.rowPlace(layout, i)), [
     { section: "desktop", index: 0, first: true }, { section: "desktop", index: 1, first: false },
     { section: "cli", index: 0, first: true }, { section: "cli", index: 1, first: false },
@@ -662,19 +676,19 @@ test("rowPlace: each section's edges, with all three sections", () => {
 
 test("rowPlace: empty sections are passed over", () => {
   // No desktop apps: row 0 is the first CLI.
-  const noDesktop = m.panelLayout([mise("mise:c"), self({ listed: true })])
+  const noDesktop = m.panelLayout([L.miseC, L.selfListed])
   same([0, 1].map(i => m.rowPlace(noDesktop, i)),
     [{ section: "cli", index: 0, first: true }, { section: "plugin", index: 0, first: true }])
   // No CLIs: the self row follows the desktop apps.
-  const noCli = m.panelLayout([view({ pkg: "a" }), self({ listed: true })])
+  const noCli = m.panelLayout([L.a, L.selfListed])
   same([0, 1].map(i => m.rowPlace(noCli, i)),
     [{ section: "desktop", index: 0, first: true }, { section: "plugin", index: 0, first: true }])
   // Only the self row.
-  same(m.rowPlace(m.panelLayout([self({ listed: true })]), 0), { section: "plugin", index: 0, first: true })
+  same(m.rowPlace(m.panelLayout([L.selfListed]), 0), { section: "plugin", index: 0, first: true })
 })
 
 test("rowPlace: past the last row, or with no rows, no section's first row", () => {
-  const layout = m.panelLayout([view({ pkg: "a" }), mise("mise:c")])
+  const layout = m.panelLayout([L.a, L.miseC])
   same(m.rowPlace(layout, 2), { section: "plugin", index: 0, first: false })
   same(m.rowPlace(layout, 3), { section: "plugin", index: 1, first: false })
   same(m.rowPlace(m.panelLayout([]), 0), { section: "plugin", index: 0, first: false })
@@ -683,7 +697,7 @@ test("rowPlace: past the last row, or with no rows, no section's first row", () 
 test("hintText: the keys the cursor's row takes", () => {
   same([m.hintText(tr, true, update, 3, [], {}), m.hintText(tr, false, update, 3, [], {}),
     m.hintText(tr, false, update, 3, ["claude-desktop"], { "claude-desktop": "1.1.0" }),
-    m.hintText(tr, false, indicator, 3, [], {}), m.hintText(tr, false, sameVersion, 3, [], {}), m.hintText(tr, false, view({}), 3, [], {}),
+    m.hintText(tr, false, indicator, 3, [], {}), m.hintText(tr, false, sameVersion, 3, [], {}), m.hintText(tr, false, plain, 3, [], {}),
     m.hintText(tr, false, appImage, 3, [], {}), m.hintText(tr, false, null, 3, [], {}), m.hintText(tr, false, null, 0, [], {})], [
     "Space change · Esc back", "Enter update · K skip · m mute · Esc close", "Enter update · K unskip · m unmute · Esc close",
     "↑↓ select · r refresh · s settings · K skip · m mute", "w switch package · m mute · Esc close",
@@ -740,49 +754,48 @@ test("checkedText: how long ago the last check ended", () => {
     ["checking", "not checked yet", "", "checked just now", "checked 45 min ago", "checked 5 h ago", "checked 3 d ago", "checked just now"])
 })
 
-test("intervalLabel and intervalOptions: a hand-set value stays selectable", () => {
-  same([m.intervalLabel(tr, 7200), m.intervalLabel(tr, 300), m.intervalLabel(tr, 90)], ["2 h", "5 min", "90 s"])
+test("intervalOptions: each in hours, minutes or seconds; a hand-set value stays selectable", () => {
   same(m.intervalOptions(tr, [300, 3600], 3600), [{ value: "300", label: "5 min" }, { value: "3600", label: "1 h" }])
-  same(m.intervalOptions(tr, [300, 3600], 90), [{ value: "90", label: "90 s" }, { value: "300", label: "5 min" }, { value: "3600", label: "1 h" }])
+  same(m.intervalOptions(tr, [300, 3600, 7200], 90), [{ value: "90", label: "90 s" }, { value: "300", label: "5 min" },
+    { value: "3600", label: "1 h" }, { value: "7200", label: "2 h" }])
 })
 
 // The checker's state as Main.qml's summary holds it.
 function summary(fields) {
   return Object.assign({
-    checking: false, checkFailed: false, checkedAt: "2026-10-07T11:00:00Z", appCount: 3, updateCount: 0, waitingCount: 0,
-    quietCount: 0, errorCount: 0, mutedErrorCount: 0, uncheckedCount: 0, staleCount: 0, pkgsFollowing: false
+    checking: false, checkFailed: false, checkedAt: "2026-10-07T11:00:00Z", appCount: 3, updateCount: 0, aheadCount: 0,
+    waitingCount: 0, quietCount: 0, errorCount: 0, mutedErrorCount: 0, uncheckedCount: 0, staleCount: 0, pkgsFollowing: false
   }, fields)
 }
+// The hero's state, without what quiet rows hold back.
+const hero = (t, s, checked = "") => m.heroMeta(t, Object.assign({}, s, { quietCount: 0 }), false, checked)
 
-test("quietNote: muted and skipped updates, and with failures a muted row's failure", () => {
-  const s = summary({ quietCount: 2, mutedErrorCount: 1 })
-  same([m.quietNote(tr, s, false), m.quietNote(tr, s, true), m.quietNote(tr, summary({ mutedErrorCount: 2 }), true), m.quietNote(tr, summary({}), true)],
-    ["+2 muted/skipped", "+2 muted/skipped, check failed for 1 muted app", "check failed for 2 muted apps", ""])
-})
-
-test("heroState: one state, the most pressing", () => {
+test("heroMeta: one state, the most pressing", () => {
   same([summary({ checkFailed: true, updateCount: 2 }), summary({ updateCount: 1 }), summary({ updateCount: 2, waitingCount: 1 }),
     summary({ waitingCount: 2 }), summary({ waitingCount: 1, staleCount: 1 }),
     summary({ staleCount: 1, errorCount: 1 }), summary({ errorCount: 1 }), summary({ checkedAt: "" }), summary({ uncheckedCount: 2 }),
-    summary({}), summary({ appCount: 0 })].map(s => m.heroState(tr, s, "checked 5 min ago").text),
+    summary({}), summary({ appCount: 0 })].map(s => hero(tr, s, "checked 5 min ago")),
     ["Check failed", "1 update", "2 updates", "2 newer, no Update here", "1 newer, no Update here",
       "Last known, checked 5 min ago", "Check failed", "Not checked yet",
       "All checked current, 2 unchecked", "All current", ""])
 })
 
-test("heroMeta: Settings, Checking…, or the state and what quiet rows hold back", () => {
+test("heroMeta: Settings, Checking…, or the state and what quiet rows hold back (not a muted row's failure)", () => {
   same([m.heroMeta(tr, summary({ checking: true }), true, ""), m.heroMeta(tr, summary({ checking: true }), false, ""),
     m.heroMeta(tr, summary({ quietCount: 1, mutedErrorCount: 1 }), false, ""), m.heroMeta(tr, summary({ checkedAt: "", quietCount: 1 }), false, ""),
-    m.heroMeta(tr, summary({ appCount: 0 }), false, "")], ["Settings", "Checking…", "All current (+1 muted/skipped)", "Not checked yet", ""])
+    m.heroMeta(tr, summary({ appCount: 0 }), false, ""), m.heroMeta(tr, summary({ updateCount: 1, quietCount: 2 }), false, "")],
+  ["Settings", "Checking…", "All current (+1 muted/skipped)", "Not checked yet", "", "1 update (+2 muted/skipped)"])
 })
 
-test("tooltipText: the full count, as IPC status says it too", () => {
+test("tooltipText: the full count, as IPC status says it too, and a muted row's failure", () => {
   same([summary({ updateCount: 2, waitingCount: 1, errorCount: 1, staleCount: 1, uncheckedCount: 1, quietCount: 1 }),
     summary({ checkFailed: true, errorCount: 1 }), summary({ errorCount: 2 }), summary({ uncheckedCount: 1 }),
-    summary({ mutedErrorCount: 1 })].map(s => m.tooltipText(tr, s)), [
+    summary({ mutedErrorCount: 1 }), summary({ quietCount: 2, mutedErrorCount: 1 }), summary({ mutedErrorCount: 2 })]
+    .map(s => m.tooltipText(tr, s)), [
     "Omabump: 2 updates, 1 newer without an install path, check failed for 1 app, last known for 1 app, 1 unchecked (+1 muted/skipped)",
     "Omabump: check failed", "Omabump: check failed for 2 apps", "Omabump: All checked current, 1 unchecked",
-    "Omabump up to date (check failed for 1 muted app)"])
+    "Omabump up to date (check failed for 1 muted app)", "Omabump up to date (+2 muted/skipped, check failed for 1 muted app)",
+    "Omabump up to date (check failed for 2 muted apps)"])
 })
 
 test("followingText: the footer line", () => {
@@ -796,10 +809,10 @@ test("tooltipText: the bar icon's tooltip and IPC status", () => {
     "Omabump up to date", "Omabump up to date (+1 muted/skipped)", "Omabump: 1 update", "Omabump: not checked yet",
     "Omabump: none installed", "Omabump up to date\nomarchy-pkgs: following master (unpinned)"])
 })
-test("heroState and tooltipText: updates, then ahead of the repo", () => {
-  const s = { checking: false, checkFailed: false, checkedAt: "x", appCount: 3, updateCount: 2, aheadCount: 1, waitingCount: 0,
-    quietCount: 0, errorCount: 0, mutedErrorCount: 0, uncheckedCount: 0, staleCount: 0, pkgsFollowing: false }
-  same([m.heroState(tr, s, "").text, m.heroState(tr, Object.assign({}, s, { updateCount: 0 }), "").text, m.tooltipText(tr, s),
+
+test("heroMeta and tooltipText: updates, then ahead of the repo", () => {
+  const s = summary({ checkedAt: "x", updateCount: 2, aheadCount: 1 })
+  same([hero(tr, s), hero(tr, Object.assign({}, s, { updateCount: 0 })), m.tooltipText(tr, s),
     m.tooltipText(tr, Object.assign({}, s, { updateCount: 0 }))],
     ["2 updates · 1 ahead of the repo", "1 ahead of the repo", "Omabump: 2 updates, 1 ahead of the repo", "Omabump: 1 ahead of the repo"])
 })
@@ -911,32 +924,32 @@ test("uk: counts take the plural form of the count (1, 2, 5, 11, 21)", () => {
   const now = Date.parse("2026-10-07T12:00:00Z")
   same([1, 2, 5, 11, 21].map(d => m.checkedText(uk, false, at(d), now)),
     ["перевірено 1 день тому", "перевірено 2 дні тому", "перевірено 5 днів тому", "перевірено 11 днів тому", "перевірено 21 день тому"])
-  same([1, 2, 5, 21].map(n => m.heroState(uk, summary({ updateCount: n }), "").text),
+  same([1, 2, 5, 21].map(n => hero(uk, summary({ updateCount: n }))),
     ["1 оновлення", "2 оновлення", "5 оновлень", "21 оновлення"])
-  same([1, 2, 5, 21].map(n => m.summary(uk, summary({ errorCount: n })).text),
-    ["перевірка не вдалася для 1 програми", "перевірка не вдалася для 2 програм", "перевірка не вдалася для 5 програм",
-      "перевірка не вдалася для 21 програми"])
+  same([1, 2, 5, 21].map(n => m.tooltipText(uk, summary({ errorCount: n }))),
+    ["Omabump: перевірка не вдалася для 1 програми", "Omabump: перевірка не вдалася для 2 програм",
+      "Omabump: перевірка не вдалася для 5 програм", "Omabump: перевірка не вдалася для 21 програми"])
 })
 
 test("uk: the header's two counts, each in its own form", () => {
   same(m.heroMeta(uk, summary({ updateCount: 2, aheadCount: 5, quietCount: 1 }), false, ""),
     "2 оновлення · 5 новіших, ніж у repo (+1 приглушено/пропущено)")
-  same(m.heroState(uk, summary({ updateCount: 21, aheadCount: 1 }), "").text, "21 оновлення · 1 новіша, ніж у repo")
+  same(hero(uk, summary({ updateCount: 21, aheadCount: 1 })), "21 оновлення · 1 новіша, ніж у repo")
 })
 
 test("ru: counts take the plural form of the count (1, 2, 5, 11, 22)", () => {
-  same([1, 2, 5, 11, 22].map(n => m.heroState(ru, summary({ updateCount: n }), "").text),
+  same([1, 2, 5, 11, 22].map(n => hero(ru, summary({ updateCount: n }))),
     ["1 обновление", "2 обновления", "5 обновлений", "11 обновлений", "22 обновления"])
   same(m.tooltipText(ru, summary({ updateCount: 3, aheadCount: 1 })), "Omabump: 3 обновления, 1 новее, чем в repo")
 })
 
 test("a language Omabump has no catalog for, or a key its catalog lacks, reads English", () => {
   const pt = m.catalogTranslator([{ strings: {}, plural: () => "other" }, { strings: english, plural: m.englishPlural }], String)
-  same(m.heroState(pt, summary({ updateCount: 1 }), "").text, "1 update")
+  same(hero(pt, summary({ updateCount: 1 })), "1 update")
   const partial = m.catalogTranslator([{ strings: { "count.updates": { other: "%1 x" } }, plural: () => "one" },
     { strings: english, plural: m.englishPlural }], String)
   // The form the translation lacks is its other form, as Plural.pick has it.
-  same([m.heroState(partial, summary({ updateCount: 1 }), "").text, m.heroMeta(partial, summary({}), true, "")], ["1 x", "Settings"])
+  same([hero(partial, summary({ updateCount: 1 })), m.heroMeta(partial, summary({}), true, "")], ["1 x", "Settings"])
 })
 
 // --- rules the checker applies too ---------------------------------------------------
@@ -945,27 +958,29 @@ test("a language Omabump has no catalog for, or a key its catalog lacks, reads E
 // checker to.
 const shared = JSON.parse(fs.readFileSync(path.join(root, "tests", "shared-rules.json"), "utf8"))
 
-test("skipVersionOk: the skips a settings write may hold, as skip_version_ok has them", () => {
-  same(shared.skipVersion.map(([v]) => [v, m.skipVersionOk(v)]), shared.skipVersion)
-})
-
-test("mutedApps and skippedVersions: what load_quiet keeps of the widget's entry", () => {
-  for (const c of shared.quiet)
-    same({ name: c.name, muted: m.mutedApps(c.entry).slice().sort(), skipped: m.skippedVersions(c.entry) },
-      { name: c.name, muted: c.muted, skipped: c.skipped })
-})
-
-test("notesUrlOk: the links the panel opens, as notes_url_ok has them", () => {
-  same(shared.notesUrl.map(([u]) => [u, m.notesUrlOk(u)]), shared.notesUrl)
+test("mutedApps and skippedVersions: what load_quiet keeps of the widget's entry, and every skip of the first 200", () => {
+  for (const c of shared.quiet) {
+    const skips = m.skippedVersions(c.entry)
+    // load_quiet keeps of those only the versions a skip may hold, which
+    // the panel leaves to the checker (isSkipped).
+    same({ name: c.name, muted: m.mutedApps(c.entry).slice().sort(),
+      skipped: Object.fromEntries(Object.entries(skips).filter(([pkg]) => pkg in c.skipped)) },
+    { name: c.name, muted: c.muted, skipped: c.skipped })
+    const strings = Object.entries(c.entry.skippedVersions).filter(([, v]) => typeof v === "string").slice(0, m.quietMax)
+    same({ name: c.name, skips: skips }, { name: c.name, skips: Object.fromEntries(strings) })
+  }
 })
 
 test("failureText: a failure of the check counts as failure_counts has it", () => {
-  for (const c of shared.failures) {
-    const apps = c.shown.map(pkg => view({ pkg: pkg, section: pkg.startsWith("mise:") ? "cli" : "desktop" }))
-    const read = m.parseStatus(statusFile(apps, { failures: [c.failure] }), c.showCli)
+  const facts = { a: { pkg: "a" }, b: { pkg: "b" }, v: { pkg: "v" }, "mise:m": { pkg: "mise:m", source: "mise" } }
+  const files = checkerFiles(shared.failures.map(c => ({ apps: c.shown.map(pkg => facts[pkg]) })))
+  shared.failures.forEach((c, i) => {
+    const file = JSON.parse(files[i])
+    file.failures = [c.failure]
+    const read = m.parseStatus(JSON.stringify(file), c.showCli)
     same({ name: c.name, counts: m.failureText("", read.failures, read.apps, c.muted) !== "" },
       { name: c.name, counts: c.counts })
-  }
+  })
 })
 
 done()

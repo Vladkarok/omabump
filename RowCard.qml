@@ -7,8 +7,8 @@ import qs.Ui
 import "Model.js" as Model
 import "." as Omabump
 
-// A row's card beside the panel: the row's (Model.rowCard) or one of its
-// buttons' (Model.updateCard and the others). The shell's own tooltip,
+// A row's card beside the panel: the row's or one of its buttons'
+// (Model.card). The shell's own tooltip,
 // a popup the panel's window (the whole screen) draws above everything,
 // so it can sit outside the panel's card: Model.cardPlace puts it beside
 // the card, level with the row, else below the row. card is kept while

@@ -266,14 +266,22 @@ check "and reads some" grep -q 'file\.startedAt' <<<"$status_reads"
 if command -v node >/dev/null 2>&1; then
   same "Model.emptyView has every field of a row's view, and no other" "$(grep -vx pkg <<<"$view_fields" | paste -sd' ')" \
     "$(model_value emptyView | jq -r 'keys | sort | join(" ")')"
-  # Each field read as the type the checker writes it (view.VIEW_TYPES,
-  # which tests/py/test_view.py holds every view it makes to): a field
-  # that may hold a part is read as one, never blanked.
-  view_types=$(python3 -I -c 'import json, sys; sys.path.insert(0, sys.argv[1]); from omabump import view
-print(json.dumps(view.VIEW_TYPES, sort_keys=True, separators=(",", ":")))' "$root/lib" </dev/null)
-  same "Model.viewTypes is view.VIEW_TYPES" "$view_types" "$(model_value viewTypes | jq -cS .)"
+  # Each field read as the kind the checker writes it (view.VIEW_TYPES,
+  # which tests/py/test_view.py holds every view it makes to), by the kind
+  # of its default: a string for a string or a text, and a part in a text
+  # field (Model.textFields), which is read, never blanked.
+  view_kinds=$(python3 -I -c 'import json, sys; sys.path.insert(0, sys.argv[1]); from omabump import view
+kinds = {"string": "string", "text": "string", "bool": "boolean", "list": "array", "object": "object"}
+print(json.dumps({k: kinds[t] for k, t in view.VIEW_TYPES.items()}, sort_keys=True, separators=(",", ":")))' \
+    "$root/lib" </dev/null)
+  same "and each of its defaults is of the kind view.VIEW_TYPES gives the field" "$view_kinds" \
+    "$(model_value emptyView | jq -cS 'map_values(type)')"
   same "and every field of a row's view has its type" "$(grep -vx pkg <<<"$view_fields" | paste -sd' ')" \
-    "$(jq -r 'keys | sort | join(" ")' <<<"$view_types")"
+    "$(jq -r 'keys | sort | join(" ")' <<<"$view_kinds")"
+  same "Model.textFields are the fields view.VIEW_TYPES says may hold a part" \
+    "$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); from omabump import view
+print(" ".join(sorted(k for k, t in view.VIEW_TYPES.items() if t == "text")))' "$root/lib" </dev/null)" \
+    "$(model_value textFields | jq -r 'sort | join(" ")')"
 fi
 refuse "Model.js compares no versions" grep -qiE 'vercmp\(|rpmvercmp' "$root/Model.js"
 refuse "Model.js reads no note by its words" grep -qE 'holdNote|Build now from |indexOf\("All current' "$root/Model.js"
@@ -283,9 +291,9 @@ same "Model.js caps the quiet settings where load_quiet does" \
   "$(sed -n 's/^QUIET_MAX = \([0-9]*\)$/\1/p' "$root/lib/omabump/settings.py")" \
   "$(sed -n 's/^var quietMax = \([0-9]*\)$/\1/p' "$root/Model.js")"
 
-# The link to a row's release notes: the panel opens the view's notes
-# only by the rule the checker wrote it by (Model.notesUrl, notes_url_ok),
-# and only from Panel.qml.
+# The link to a row's release notes: the panel opens the view's notes,
+# which the checker writes only by notes_url_ok, and only an https one
+# (Model.notesUrl), and only from Panel.qml.
 check "Panel.qml closes only once the browser has the link" grep -q '^    if (Qt.openUrlExternally(url)) {$' "$root/Panel.qml"
 check "the release notes button gives way to two of Update, Build now and Switch" \
   grep -q 'appRow.hasNotes && appRow.textButtons < 2$' "$root/AppRow.qml"

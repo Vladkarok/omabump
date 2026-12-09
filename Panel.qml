@@ -59,7 +59,6 @@ Panel {
   // every row is rebuilt, tooltips and all; otherwise that happened in
   // every monitor's closed panel too.
   readonly property bool rowsShown: root.opened || panel.visible
-  readonly property int updateCount: checker.updateCount
   readonly property bool iconOnlyWithUpdates: Model.boolSetting(root.settings, "barIconOnlyWithUpdates", false)
 
   property int rowIndex: 0

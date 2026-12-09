@@ -5,6 +5,7 @@
 Changed
 
 - A check is faster and the panel reloads less. The checker reads the version feeds side by side instead of one after another, and writes `status.json` at a check's start and end instead of after every row as well. On a machine with 16 apps a check took about 0.7 s instead of 3.1 s (median of 20 runs), and each bar's panel rereads the file twice a check instead of 18 times. While a check runs, every row says it is being checked until the check ends. The check makes the same requests as before.
+- A skip set by hand in `shell.json` to a version Omabump does not store (`1..2`) is now listed in the settings until you clear it, instead of being dropped by the panel's next settings write. It still silences nothing: the checker ignores it, and so does the panel.
 
 ## 0.6.0 (2026-12-09)
 
