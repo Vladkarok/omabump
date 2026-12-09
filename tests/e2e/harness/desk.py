@@ -33,7 +33,17 @@ PANEL_REGION = "384x652+1532+26"
 CARD_REGION = "350x652+1180+26"
 AWAY = (900, 600)
 DEFAULTS = {"buildAhead": False, "mutedApps": [], "skippedVersions": {}}
-_SCENE_DEFAULTS = {"select": "first", "row": [1640, 155], "button": [1780, 155]}
+# The first row's main button: its text button nearest the icons, Update
+# or Build now (Build now on a row with both, which has no notes button).
+# The icons right of it (release notes, Skip, Mute) and the scroll bar fix
+# its right edge, at x 1777 with the notes button there; the word, which
+# the language sets, moves only its left edge, so a label much narrower
+# than "Update" would leave the point. The point is well in from the right
+# edge: 1780 was in the gap once the notes button came.
+_SCENE_DEFAULTS = {"select": "first", "row": [1640, 155], "button": [1750, 155]}
+# How many pixels of CARD_REGION at least a button's own card changes from
+# the row's (lab shell-check and lab shots).
+OWN_CARD_PIXELS = 1500
 
 
 def _load(name):
@@ -69,6 +79,12 @@ def fixture(sc):
     if parsed is None:
         raise LabError(f"shots scenario '{sc.get('name')}': not a status.json of schema {state.STATUS_SCHEMA}")
     return parsed.to_json()
+
+
+def has_main_button(sc):
+    """Whether the scenario sc's target row offers Update, Build now or
+    Switch: a main button, whose own card the shot at sc's button shows."""
+    return any(row["pkg"] == sc.get("target") and row["view"]["actions"] for row in fixture(sc)["apps"])
 
 
 def _jq_true(v):

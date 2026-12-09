@@ -114,7 +114,7 @@ def drive(check):
     # Its own card: unlike no card, and unlike the row's.
     d_open = diff("2-open", "4-button-hover", desk.CARD_REGION)
     d_row = diff("3-row-hover", "4-button-hover", desk.CARD_REGION)
-    check(d_open > 1500 and d_row > 1500,
+    check(d_open > desk.OWN_CARD_PIXELS and d_row > desk.OWN_CARD_PIXELS,
           f"hovering the Update button shows its own card ({d_open} pixels from no card, {d_row} from the row's)")
     d = diff("5-pointer-away", "6-down", desk.FRAME)
     check(d > 1000, f"Down moves the keyboard selection ({d} pixels changed)")

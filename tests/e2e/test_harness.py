@@ -1,7 +1,8 @@
 #!/usr/bin/env -S python3 -I
 """Unit tests of the lab's host harness (tests/e2e/harness), without the
 VM: every module imports, vm.run bounds a command and all it started, and
-the shot fixtures build.
+the shot fixtures build, and a button shot that shows the row's card fails
+`lab shots`.
 
     python3 -I tests/e2e/test_harness.py
 """
@@ -20,7 +21,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
 
 import harness  # noqa: E402
-from harness import desk, vm  # noqa: E402
+from harness import desk, shots, vm  # noqa: E402
 from omabump import state, view  # noqa: E402 (lib/, on the path harness.desk gives)
 
 # Every field of a row's view, as the checker writes it.
@@ -123,6 +124,30 @@ class Shots(unittest.TestCase):
             if not sc.get("only") and not sc.get("keepOrder"):
                 self.assertEqual(apps[0]["pkg"], sc["target"], name)
             self.assertEqual(len(desk.select_keys(sc)), 17)
+
+    def test_main_buttons(self):
+        # The rows with nothing to install have no main button
+        # (tests/e2e/README.md); the others' last shot must show its card.
+        without = {"row-error", "current", "self-updating"}
+        for name in desk.names():
+            self.assertEqual(desk.has_main_button(desk.scenario(name)), name not in without, name)
+
+    def test_a_button_shot_showing_the_rows_card_is_a_miss(self):
+        # 4-button shot against 3-row: the pixels of the card region that
+        # changed. A row without a main button is never a miss.
+        changed = {"repo-update": 0, "self": desk.OWN_CARD_PIXELS + 1, "current": 0}
+
+        def pixels_differ(a, b, region):
+            self.assertEqual(region, desk.CARD_REGION)
+            name = os.path.basename(a).removesuffix("-3-row.png")
+            self.assertEqual(b, os.path.join("full", f"{name}-4-button.png"))
+            return changed[name]
+        real = desk.pixels_differ
+        desk.pixels_differ = pixels_differ
+        try:
+            self.assertEqual(shots.missed_buttons(list(changed), "full"), ["repo-update"])
+        finally:
+            desk.pixels_differ = real
 
 
 if __name__ == "__main__":
