@@ -69,7 +69,7 @@ PARTS = {
     # The workflows' scripts, .github/scripts.
     "pin-watch": Part(unittests("tests/workflows/test_pin_watch.py")),
     "apps-watch": Part(unittests("tests/workflows/test_apps_watch.py")),
-    "live-canary": Part(bash("live-canary")),
+    "live-canary": Part(unittests("tests/workflows/test_live_canary.py")),
     # bash -n and shellcheck of the bash that is left.
     "lint": Part(unittests("tests/lint.py")),
 }
