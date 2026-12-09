@@ -47,116 +47,7 @@ class HomeFile(unittest.TestCase):
             os.unlink(f.name)
 
 
-def proc_state(pid):
-    """The one-letter state /proc/<pid>/stat gives (S, T, Z...)."""
-    with open(f"/proc/{pid}/stat", "rb") as f:
-        stat = f.read()
-    return stat[stat.rfind(b")") + 2:].split()[0].decode()
-
-
-def fake_proc(root, pid, children=None, task=True):
-    """A /proc of one process under root: task/<pid>/children holding
-    children, a children that cannot be read as a file (None), or no task
-    directory."""
-    os.makedirs(f"{root}/{pid}", exist_ok=True)
-    if task:
-        os.makedirs(f"{root}/{pid}/task/{pid}", exist_ok=True)
-        path = f"{root}/{pid}/task/{pid}/children"
-        if children is None:
-            os.mkdir(path)
-        else:
-            with open(path, "w") as f:
-                f.write("".join(f"{c} " for c in children))
-
-
 class Procs(unittest.TestCase):
-    def kill_tree(self, proc):
-        for pid in procs._children(proc.pid) or []:
-            try:
-                os.kill(pid, 9)
-            except ProcessLookupError:
-                pass
-        proc.kill()
-        proc.wait()
-
-    def test_a_sudo_still_asking_is_stopped_one_running_its_command_is_not(self):
-        # A run that a TERM ends while sudo is in the foreground: a sudo
-        # with no child has not run its command (it asks for the password),
-        # and once answered would cache a credential after the run's last
-        # sudo -k; one whose command runs is left to it, running.
-        asking = subprocess.Popen(["sleep", "30"])
-        procs._end_asking_sudo(asking)
-        self.assertEqual(asking.wait(5), -15)
-        running = subprocess.Popen(["sh", "-c", "sleep 30 & wait"])
-        try:
-            for _ in range(100):
-                if procs._children(running.pid):
-                    break
-                time.sleep(0.02)
-            procs._end_asking_sudo(running)
-            self.assertIsNone(running.poll())
-            self.assertNotEqual(proc_state(running.pid), "T")
-        finally:
-            self.kill_tree(running)
-
-    def test_children_are_read_from_the_tasks_of_the_process(self):
-        with tempfile.TemporaryDirectory() as root:
-            fake_proc(root, 42, [43, 44])
-            self.assertEqual(procs._children(42, root), [43, 44])
-            fake_proc(root, 50, [])
-            self.assertEqual(procs._children(50, root), [])
-
-    def test_children_that_cannot_be_read_are_unknown(self):
-        # hidepid=1 or 2 hides root's processes, sudo among them; a kernel
-        # without CONFIG_PROC_CHILDREN has no children file.
-        with tempfile.TemporaryDirectory() as root:
-            self.assertIsNone(procs._children(42, root))
-            fake_proc(root, 43, task=False)
-            self.assertIsNone(procs._children(43, root))
-            fake_proc(root, 44, children=None)
-            self.assertIsNone(procs._children(44, root))
-
-    def test_a_sudo_whose_children_cannot_be_read_is_left_running(self):
-        # With /proc hidepid, a sudo running pacman looks like one with no
-        # child: never ended when that cannot be told, and not left
-        # stopped either.
-        with tempfile.TemporaryDirectory() as root:
-            for children in ("hidden", "unreadable"):
-                with self.subTest(children=children):
-                    asking = subprocess.Popen(["sleep", "30"])
-                    try:
-                        if children == "unreadable":
-                            fake_proc(root, asking.pid, children=None)
-                        procs._end_asking_sudo(asking, root)
-                        time.sleep(0.1)
-                        self.assertIsNone(asking.poll())
-                        self.assertNotEqual(proc_state(asking.pid), "T")
-                    finally:
-                        self.kill_tree(asking)
-
-    def test_a_sudo_that_starts_its_command_while_it_is_looked_at_is_not_ended(self):
-        # sudo is stopped before its children are read: a command it
-        # started just before shows, and it cannot start one after.
-        calls = []
-        real = procs._children
-
-        def children(pid, proc_dir="/proc"):
-            calls.append(proc_state(pid))
-            return real(pid, proc_dir)
-        running = subprocess.Popen(["sh", "-c", "sleep 30 & wait"])
-        try:
-            for _ in range(100):
-                if real(running.pid):
-                    break
-                time.sleep(0.02)
-            with mock.patch.object(procs, "_children", children):
-                procs._end_asking_sudo(running)
-            self.assertEqual(calls, ["T"])
-            self.assertIsNone(running.poll())
-            self.assertNotEqual(proc_state(running.pid), "T")
-        finally:
-            self.kill_tree(running)
-
     def test_output_and_status(self):
         r = procs.run(["sh", "-c", "echo out; echo err >&2; exit 3"])
         self.assertEqual((r.rc, r.out, r.err), (3, b"out\n", b"err\n"))
@@ -426,10 +317,11 @@ class ForegroundSignals(unittest.TestCase):
         os.kill(pid, signal.SIGKILL)
         return pid, True
 
-    def test_a_term_while_sudo_starts_ends_the_asking_sudo(self):
+    def test_a_term_while_sudo_starts_ends_the_run_and_leaves_sudo_alone(self):
         # The TERM comes as Popen returns, before fg is waiting on the
-        # command: blocked until then, it ends the run with the asking sudo
-        # known and ended, not left to cache a credential after the run.
+        # command: blocked until then, it ends the run with the command
+        # known. sudo itself is never signalled: whether it still asks or
+        # already runs pacman cannot be told for certain from outside.
         rc, out, err = child_py(
             "real = subprocess.Popen\n"
             "def popen(*a, **k):\n"
@@ -448,7 +340,7 @@ class ForegroundSignals(unittest.TestCase):
             "except procs.Signalled as e:\n"
             "    print('signalled', e.signum)\n", self.bin)
         self.assertEqual(out, ["signalled", str(int(signal.SIGTERM))], err)
-        self.assertFalse(self.sudo_after()[1])
+        self.assertTrue(self.sudo_after()[1])
 
     def test_a_signal_before_the_command_starts_ends_the_run_with_none_started(self):
         # The TERM comes once fg has blocked the signals, before the fork:

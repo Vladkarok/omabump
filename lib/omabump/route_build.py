@@ -70,7 +70,10 @@ _SOURCE_NAME = re.compile(r"[A-Za-z0-9@%+,_~][A-Za-z0-9@%+,._~-]*")
 _DEP = re.compile(r"([A-Za-z0-9@_+][A-Za-z0-9@._+-]*)((<|<=|=|>=|>)[A-Za-z0-9._+:~-]+)?")
 # A function named check in the recipe: makepkg runs it, and wants its
 # checkdepends, only when there is one.
-_CHECK_FUNC = re.compile(r"^[ \t]*(?:function[ \t]+check\b|check[ \t]*\([ \t]*\))", re.M)
+_CHECK_FUNC = re.compile(r"(?:^|[;&|{}()\s])(?:function[ \t]+check\b|check[ \t]*\([ \t]*\))", re.M)
+# Shell this reader cannot follow: control flow, which may skip or repeat
+# an assignment, and code that defines what it runs at run time.
+_SHELL_FLOW = re.compile(r"(?:^|[;&|\s(])(?:if|case|for|while|until|select|eval|source|\.)(?=\s)|&&|\|\|", re.M)
 _BUILDENV_START = re.compile(r"[ \t]*BUILDENV[ \t]*(\+?)=[ \t]*\(")
 # What makepkg reads from your environment that would choose its pacman,
 # the way to root, its configuration or the recipe file: none of it
@@ -210,6 +213,8 @@ def buildenv(texts):
     in a form this does not read (an expansion, an element, a command)."""
     value = []
     for text in texts:
+        if "BUILDENV" in text and _SHELL_FLOW.search(_uncommented(text)):
+            return None
         on = False
         for line in text.split("\n"):
             if not on:
@@ -238,13 +243,21 @@ def buildenv(texts):
     return value
 
 
+def _uncommented(text):
+    """text without its comment lines (a # that starts a line's words)."""
+    return "\n".join(line for line in text.split("\n") if not line.lstrip().startswith("#"))
+
+
 def runs_check(recipe_text, conf_texts):
     """Whether makepkg -fC runs the recipe's check(), and so wants its
     checkdepends, as makepkg decides it: a check function there, and
     BUILDENV's last word of check and !check not !check. A configuration
-    this cannot read, or a recipe that names BUILDENV itself, counts as
-    checks on, makepkg's default."""
-    if not _CHECK_FUNC.search(recipe_text):
+    this cannot read (control flow, an expansion), a recipe that names
+    BUILDENV itself, or one that may define check() at run time (eval,
+    source) counts as checks on, makepkg's default: a check dependency
+    installed that was not needed costs less than a build makepkg refuses."""
+    plain = _uncommented(recipe_text)
+    if not _CHECK_FUNC.search(plain) and not re.search(r"(?:^|[;&|\s(])(?:eval|source|\.)(?=\s)", plain, re.M):
         return False
     # makepkg decides after sourcing the recipe, which may set BUILDENV.
     if "BUILDENV" in recipe_text:

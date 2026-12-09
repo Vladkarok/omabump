@@ -474,10 +474,16 @@ def fg(argv, *, stdin=None, stdout=None, stderr=None, env=None, cwd=None):
 
     Once the run's signals are armed, TERM, INT and HUP are blocked from
     before the command starts until it is the one in the foreground: one
-    that comes meanwhile is handled then, with the command known (a sudo
-    still asking is ended, _end_asking_sudo), never between the two. The
-    command itself starts with them unblocked and at their default (an
-    ignored one stays ignored, as exec leaves it)."""
+    that comes meanwhile is handled then, with the command known, never
+    between the two. The command itself starts with them unblocked and at
+    their default (an ignored one stays ignored, as exec leaves it).
+
+    A sudo in the foreground is never signalled by the run: whether it
+    still asks for the password or already runs its command (pacman
+    installing) cannot be told for certain from outside (sudo blocks
+    signals while it forks its command), and a sudo ended under a running
+    pacman could leave a transaction half done. A sudo left asking can
+    only cache a credential in your own terminal, for sudo's timeout."""
     global spawned, _foreground, _int_pending
     flush()
     old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, _SIGNALS) if _armed else None
@@ -508,10 +514,6 @@ def fg(argv, *, stdin=None, stdout=None, stderr=None, env=None, cwd=None):
                 signal.pthread_sigmask(signal.SIG_SETMASK, mask)
             _foreground = proc
             rc = proc.wait()
-        except Signalled:
-            if argv[0] == "sudo" and list(argv[1:]) != ["-k"]:
-                _end_asking_sudo(proc)
-            raise
         finally:
             _foreground = None
     finally:
@@ -534,91 +536,6 @@ def _child_signals(mask):
                 signal.signal(sig, signal.SIG_DFL)
         signal.pthread_sigmask(signal.SIG_SETMASK, mask)
     return reset
-
-
-def _children(pid, proc_dir="/proc"):
-    """The pids whose parent is pid, from each of its threads'
-    task/<tid>/children; None when any of that cannot be read (/proc
-    mounted hidepid=1 or 2 hides a root process, a kernel without
-    CONFIG_PROC_CHILDREN has no such file): then nobody can say."""
-    task = f"{proc_dir}/{pid}/task"
-    try:
-        tids = [t for t in os.listdir(task) if t.isdigit()]
-    except OSError:
-        return None
-    if not tids:
-        return None
-    out = []
-    for tid in tids:
-        try:
-            with open(f"{task}/{tid}/children", "rb") as f:
-                words = f.read().split()
-        except OSError:
-            return None
-        try:
-            out += [int(w) for w in words]
-        except ValueError:
-            return None
-    return out
-
-
-def _end_asking_sudo(proc, proc_dir="/proc"):
-    """A TERM or HUP that ends the run while sudo runs in the foreground:
-    a sudo with no child of its own has not run its command yet, so it is
-    still asking for the password (or about to), and once answered it
-    would cache a credential after the run's last sudo -k. It is ended
-    only when that is certain: sudo is stopped first (SIGSTOP, which it
-    cannot catch, and waited for), so that it cannot start its command
-    while its children are read; with none it gets TERM (which sudo's
-    prompt dies of) and goes on to die of it. A sudo whose command runs
-    (pacman at its prompt or installing) is left alone, and so is one
-    whose children cannot be read (hidepid) or that does not stop within a
-    second: a sudo killed under a running pacman could leave a transaction
-    half done, while a sudo left asking can only cache a credential, in
-    your own terminal, for sudo's timeout."""
-    if proc.poll() is not None:
-        return
-    try:
-        proc.send_signal(signal.SIGSTOP)
-    except OSError:
-        return
-    end = False
-    try:
-        if _stopped(proc, 1.0):
-            end = _children(proc.pid, proc_dir) == []
-        if end:
-            proc.send_signal(signal.SIGTERM)
-    except OSError:
-        end = False
-    finally:
-        try:
-            proc.send_signal(signal.SIGCONT)
-        except OSError:
-            pass
-    if end:
-        try:
-            proc.wait(1)
-        except subprocess.TimeoutExpired:
-            pass
-
-
-def _stopped(proc, wait):
-    """True once proc is stopped, waited for up to wait seconds (its stop
-    report left for nobody: fg's wait never asks for one); False when it
-    has exited instead or is not stopped by then."""
-    deadline = time.monotonic() + wait
-    delay = 0.001
-    while True:
-        try:
-            info = os.waitid(os.P_PID, proc.pid, os.WSTOPPED | os.WEXITED | os.WNOHANG | os.WNOWAIT)
-        except ChildProcessError:
-            return False
-        if info is not None:
-            return info.si_code == os.CLD_STOPPED
-        if time.monotonic() >= deadline:
-            return False
-        time.sleep(delay)
-        delay = min(delay * 2, 0.05)
 
 
 def become(argv, *, env):

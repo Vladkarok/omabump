@@ -548,6 +548,21 @@ class RunsCheck(unittest.TestCase):
         self.assertTrue(route_build.runs_check(self.WITH + "BUILDENV+=(check)\n",
                                                [self.SYSTEM, "BUILDENV+=(!check)\n"]))
 
+    def test_control_flow_in_the_configuration_counts_as_checks_on(self):
+        # bash leaves check on here; a reader of plain assignments would
+        # take the !check inside the if.
+        for mine in ("BUILDENV=(check)\nif false; then\n  BUILDENV=(!check)\nfi\n",
+                     "[[ -n $NOCHECK ]] && BUILDENV+=(!check)\n",
+                     "for x in 1; do BUILDENV+=(!check); done\n"):
+            self.assertIsNone(route_build.buildenv([self.SYSTEM, mine]), mine)
+            self.assertTrue(route_build.runs_check(self.WITH, [self.SYSTEM, mine]), mine)
+
+    def test_check_defined_on_a_line_with_other_code_or_at_run_time(self):
+        for text in ("pkgname=app\nbuild() { make; }; check() { make test; }\n",
+                     "pkgname=app\neval 'check() { make test; }'\n",
+                     "pkgname=app\nsource ./more.sh\n"):
+            self.assertTrue(route_build.runs_check(text, [self.SYSTEM]), text)
+
     def test_a_form_it_does_not_read_counts_as_checks_on(self):
         for mine in ('BUILDENV=("${BUILDENV[@]/check/!check}")\n', "BUILDENV[3]=!check\n",
                      "BUILDENV=(!check); BUILDENV+=(check)\n", "BUILDENV=(!check\n"):
