@@ -6,8 +6,10 @@
 //
 // The checker decides what each row shows and offers, and writes it into
 // status.json as the row's view (lib/omabump/view.py, docs/internals.md's
-// status.json): its section, its actions, its second line, its card. What
-// is left here is the panel's own: the words, in the user's language;
+// status.json): its section, its actions, its second line, its card, the
+// colour of its newest version, the release notes link and whether K may
+// skip that version. What is left here is the panel's own: the words, in
+// the user's language;
 // what the user's settings change between checks (mute, skip, Show CLI
 // tools, Build now's setting), which no check has read yet; the layout,
 // the keys and the cursor; and why this shell's checks failed. When this
@@ -136,13 +138,6 @@ function isList(value) {
   return !!value && typeof value === "object" && typeof value.length === "number"
 }
 
-// Whether the list (an array or a QML sequence) holds value.
-function listHas(list, value) {
-  if (!isList(list)) return false
-  for (var i = 0; i < list.length; i++) if (list[i] === value) return true
-  return false
-}
-
 function setting(settings, name, fallback) {
   var value = settings ? settings[name] : undefined
   return value === undefined || value === null ? fallback : value
@@ -171,24 +166,6 @@ function refreshIntervalSec(settings) {
 
 // --- mute and skip settings ----------------------------------------------------
 
-// A version as mise or a feed prints it, or a full pacman version with its
-// epoch (a repo row's 1:2.0-1): skip_version_ok in lib/omabump/text.py,
-// which load_quiet applies to every skip it reads. skippedVersions drops
-// one it refuses and skipToggled refuses to store one: the panel would
-// show that skip while the checker never applies it.
-function versionOk(v) {
-  return v.length <= 64 && /^[0-9A-Za-z][A-Za-z0-9._+~]*$/.test(v) && v.indexOf("..") === -1
-}
-// full_version_ok: [epoch:]pkgver-pkgrel.
-function fullVersionOk(v) {
-  var m = /^(?:([0-9]{1,9}):)?(.*)-([0-9]+(?:\.[0-9]+)?)$/.exec(v)
-  return !!m && versionOk(m[2])
-}
-function skipVersionOk(v) {
-  if (typeof v !== "string") return false
-  return v.length <= 64 && /^[0-9A-Za-z][A-Za-z0-9._+~-]*$/.test(v) && v.indexOf("..") === -1 || fullVersionOk(v)
-}
-
 // load_quiet reads only the first quietMax strings of each setting, and
 // drops the ones it refuses after that cut, not before. The bar may hand
 // the skips over in another key order than shell.json has, so only past
@@ -210,8 +187,13 @@ function mutedApps(settings) {
   return out
 }
 
-// {pkg: version} the user skipped. Whether a skip still applies is the
-// checker's answer, the row's skipped (isSkipped).
+// {pkg: version} the user skipped, whatever the version: which versions a
+// skip may hold is the checker's (skip_version_ok, by which load_quiet
+// ignores the rest). A skip quiets a row only while the checker applied
+// the row's skip (its skipped: until the next check reads a skip changed
+// by hand, as for any other version) or while it is the row's newest
+// version and one a skip may hold (its skippable): K stores no other
+// (isSkipped).
 function skippedVersions(settings) {
   var map = setting(settings, "skippedVersions", {})
   var out = {}
@@ -220,7 +202,7 @@ function skippedVersions(settings) {
   for (var pkg in map) {
     if (typeof map[pkg] !== "string") continue
     if (n++ >= quietMax) break
-    if (skipVersionOk(map[pkg])) out[pkg] = map[pkg]
+    out[pkg] = map[pkg]
   }
   return out
 }
@@ -231,12 +213,6 @@ function skippedVersions(settings) {
 function appFor(apps, pkg) {
   for (var i = 0; i < apps.length; i++) if (apps[i].pkg === pkg) return apps[i]
   return null
-}
-
-// A row's label by pkg, from the last check, else the pkg itself.
-function appName(apps, pkg) {
-  var app = appFor(apps, pkg)
-  return app ? String(app.label) : pkg
 }
 
 function isMuted(muted, app) { return !!app && muted.indexOf(String(app.pkg)) !== -1 }
@@ -251,15 +227,15 @@ function skippedVersion(skipped, app) {
 // by vercmp or by string) and writes the answer as the row's skipped; the
 // panel compares no versions. Until a check has read a new skip, the
 // row's newest version being the skipped one stands in for that answer:
-// K stores exactly that, so a skip shows at once. A newer release comes
-// with skipped false and another newest version, and an install of the
-// skipped one with no newer version, so either ends the skip. There is a
-// skip only while the settings as they are now hold one, so an unskip
-// shows at once too.
+// K stores exactly that (of a version a skip may hold: skippable), so a
+// skip shows at once. A newer release comes with skipped false and another
+// newest version, and an install of the skipped one with no newer version,
+// so either ends the skip. There is a skip only while the settings as they
+// are now hold one, so an unskip shows at once too.
 function isSkipped(skipped, app) {
   var version = skippedVersion(skipped, app)
   return !!app && app.newer !== "" && version !== ""
-    && (app.skipped === true || version === app.latest)
+    && (app.skipped === true || version === app.latest && app.skippable === true)
 }
 
 // A row that signals nothing: muted, or at a skipped version.
@@ -275,15 +251,6 @@ function skipKept(apps, pkg, version) {
   return !app || app.skipOver !== String(version)
 }
 
-// The skips a settings write keeps: one goes once a run found it no
-// longer applies (a newer release than the skipped one, or that version or
-// a later one installed); one the last check cannot judge stays.
-function liveSkips(apps, skips) {
-  var out = {}
-  for (var pkg in skips) if (skipKept(apps, pkg, skips[pkg])) out[pkg] = skips[pkg]
-  return out
-}
-
 // mutedApps after m on app: unmuted if it was muted, else muted.
 function mutedToggled(muted, app) {
   var list = muted.filter(function(pkg) { return pkg !== app.pkg })
@@ -292,14 +259,14 @@ function mutedToggled(muted, app) {
 }
 
 // skippedVersions after K on app, as { skips }; { note } when its newest
-// version is not one the checker reads (skipVersionOk), the note as
+// version is not one a skip may hold (the row's skippable), the note as
 // partText reads it; null with nothing to skip.
 function skipToggled(skipped, app) {
   var skips = {}
   for (var pkg in skipped) if (pkg !== app.pkg) skips[pkg] = skipped[pkg]
   if (!isSkipped(skipped, app)) {
     if (app.newer === "" || app.latest === "") return null
-    if (!skipVersionOk(app.latest)) return { note: { key: "row.skipRefused", args: [app.latest] } }
+    if (app.skippable !== true) return { note: { key: "row.skipRefused", args: [app.latest] } }
     skips[app.pkg] = app.latest
   }
   return { skips: skips }
@@ -312,12 +279,15 @@ function skipToggled(skipped, app) {
 // until then.
 function quietText(tr, apps, muted, skipped) {
   var names = []
-  for (var i = 0; i < muted.length; i++)
-    if (appFor(apps, muted[i]) !== null) names.push(appName(apps, muted[i]))
+  for (var i = 0; i < muted.length; i++) {
+    var app = appFor(apps, muted[i])
+    if (app !== null) names.push(String(app.label))
+  }
   var skips = []
-  for (var pkg in skipped)
-    if (appFor(apps, pkg) !== null && skipKept(apps, pkg, skipped[pkg]))
-      skips.push(appName(apps, pkg) + " " + skipped[pkg])
+  for (var pkg in skipped) {
+    var row = appFor(apps, pkg)
+    if (row !== null && skipKept(apps, pkg, skipped[pkg])) skips.push(String(row.label) + " " + skipped[pkg])
+  }
   var parts = []
   if (names.length > 0) parts.push(say(tr, "settings.muted", [names.join(", ")]))
   if (skips.length > 0) parts.push(say(tr, "settings.skipped", [skips.join(", ")]))
@@ -337,71 +307,64 @@ function quietCleared(apps, muted, skipped) {
 // The widget's whole shell.json entry after changes: shell.json
 // hot-reloads and the bar injects the new settings, so the controls bind
 // to settings and a change writes the merged entry. Every write also drops
-// skips that no longer apply (liveSkips).
+// the skips that no longer apply: one goes once a run found it over (a
+// newer release than the skipped one, or that version or a later one
+// installed); one the last check cannot judge stays (skipKept).
 function settingsEntry(id, settings, changes, apps, skipped) {
   var entry = { id: id }
   for (var existing in settings) if (existing !== "id") entry[existing] = settings[existing]
   for (var key in changes) entry[key] = changes[key]
-  var skips = liveSkips(apps, changes.skippedVersions !== undefined ? changes.skippedVersions : skipped)
+  var from = changes.skippedVersions !== undefined ? changes.skippedVersions : skipped
+  var skips = {}
+  for (var pkg in from) if (skipKept(apps, pkg, from[pkg])) skips[pkg] = from[pkg]
   if (Object.keys(skips).length > 0 || entry.skippedVersions !== undefined) entry.skippedVersions = skips
   return entry
 }
 
 // --- counts --------------------------------------------------------------------
 
-function count(apps, test) {
-  var n = 0
-  for (var i = 0; i < apps.length; i++) if (test(apps[i])) n++
-  return n
-}
-
-// Counts, the urgent icon and the bar icon's visibility leave quiet rows
-// out; quietCount says how many newer versions that hides. Each counts
-// rows by the newer version they have (the row's newer): one Update
-// installs, one only the vendor has (Omarchy's repo does not have it yet,
-// and there is no Update meanwhile: the second level, in the theme's
-// warning colour), or one with no install path (an indicator-only app, a
-// feed that failed with a newer version known).
-function updateCount(apps, muted, skipped) {
-  return count(apps, function(app) { return app.newer === "update" && !isQuiet(muted, skipped, app) })
-}
-
-function aheadCount(apps, muted, skipped) {
-  return count(apps, function(app) { return app.newer === "ahead" && !isQuiet(muted, skipped, app) })
-}
-
-function waitingCount(apps, muted, skipped) {
-  return count(apps, function(app) { return app.newer === "waiting" && !isQuiet(muted, skipped, app) })
-}
-
-function quietCount(apps, muted, skipped) {
-  return count(apps, function(app) { return app.newer !== "" && isQuiet(muted, skipped, app) })
-}
-
-// Failed rows. Mute takes a row out of every signal, its failure too:
-// that shows on its own row, and in mutedErrorCount for the status text.
-// A skip silences one version, not the row, so a skipped row's failure
-// still counts.
-function errorCount(apps, muted) {
-  return count(apps, function(app) { return app.error !== "" && !isMuted(muted, app) })
-}
-
-function mutedErrorCount(apps, muted) {
-  return count(apps, function(app) { return app.error !== "" && isMuted(muted, app) })
-}
-
-// Rows whose newest version is unknown (a mise tool on no backend
-// Omabump queries, a self-updating app whose version is unknown or a
-// pre-release): no summary may call them current, muted or not (mute
-// silences an update, it does not make an unknown state known).
-function uncheckedCount(apps) {
-  return count(apps, function(app) { return app.unchecked === true })
-}
-
-// Rows showing the version from an earlier run because this one failed;
-// muted ones count in mutedErrorCount (a stale row has its error).
-function staleCount(apps, muted) {
-  return count(apps, function(app) { return app.stale === true && !isMuted(muted, app) })
+// The counts of the rows (apps), in one walk, by name, as the summaries
+// read them (Main.qml's summary, heroMeta, tooltipText, barIconShown):
+//   updateCount, aheadCount, waitingCount  rows by the newer version they
+//     have (the row's newer): one Update installs, one only the vendor has
+//     (Omarchy's repo does not have it yet, and there is no Update
+//     meanwhile: the second level, in the theme's warning colour), or one
+//     with no install path (an indicator-only app, a feed that failed with
+//     a newer version known); quiet rows left out
+//   quietCount       the newer versions quiet rows hold back
+//   errorCount       failed rows. Mute takes a row out of every signal,
+//     its failure too: that shows on its own row, and in mutedErrorCount
+//     for the status text. A skip silences one version, not the row, so a
+//     skipped row's failure still counts
+//   uncheckedCount   rows whose newest version is unknown (a mise tool on
+//     no backend Omabump queries, a self-updating app whose version is
+//     unknown or a pre-release): no summary may call them current, muted
+//     or not (mute silences an update, it does not make an unknown state
+//     known)
+//   staleCount       rows showing the version from an earlier run because
+//     this one failed; muted ones count in mutedErrorCount (a stale row
+//     has its error)
+// fields, the rest of the summary, come first in the answer.
+function summary(fields, apps, muted, skipped) {
+  var s = { updateCount: 0, aheadCount: 0, waitingCount: 0, quietCount: 0, errorCount: 0, mutedErrorCount: 0,
+    uncheckedCount: 0, staleCount: 0 }
+  for (var key in fields) s[key] = fields[key]
+  for (var i = 0; i < apps.length; i++) {
+    var app = apps[i], mutedRow = isMuted(muted, app)
+    if (app.newer !== "") {
+      if (mutedRow || isSkipped(skipped, app)) s.quietCount++
+      else if (app.newer === "update") s.updateCount++
+      else if (app.newer === "ahead") s.aheadCount++
+      else if (app.newer === "waiting") s.waitingCount++
+    }
+    if (app.error !== "") {
+      if (mutedRow) s.mutedErrorCount++
+      else s.errorCount++
+    }
+    if (app.unchecked === true) s.uncheckedCount++
+    if (app.stale === true && !mutedRow) s.staleCount++
+  }
+  return s
 }
 
 // Whether the bar shows its icon (Panel.qml's visible), s being Main.qml's
@@ -431,47 +394,42 @@ function barIconLevel(s) {
 // writes the file anew.
 var schemaVersion = 2
 
-// What a file of another schemaVersion reads as: no check (current
-// false), from an older checker (older) or a newer one.
-function emptyStatus(older) {
-  return { current: false, older: older, apps: [], failures: [], checkedAt: "", checking: false, startedMs: 0,
-    inventoryMs: 0, pkgsFollowing: false, pkgsNoteParts: [], runError: "" }
-}
-
-// What each field of a row's view holds (VIEW_TYPES in
-// lib/omabump/view.py, which tests/qml.sh holds this to): "string",
-// "text" (a string or a part, worded by partText), "bool", "list" or
-// "object".
-var viewTypes = {
-  label: "string", section: "string", listed: "bool", icon: "string", iconLight: "string", installed: "text",
-  latest: "string", newer: "string", checking: "bool", stale: "bool", unchecked: "bool", error: "string",
-  skipped: "bool", skipOver: "string", line: "list", actions: "list", tips: "object", notes: "string",
-  card: "object"
-}
-// Each field's value when the view lacks it, or holds it as another type:
-// a damaged or hand-made file shows a row with nothing to say, never an
-// update or a failure it does not have.
+// Each field of a row's view (VIEW_TYPES in lib/omabump/view.py, which
+// tests/qml.sh holds this to), and its value when the view lacks it or
+// holds a value of another kind (kind): a damaged or hand-made file shows
+// a row with nothing to say, never an update or a failure it does not
+// have. A view an older checker wrote (0.6.0's, within schema 2) lacks
+// the fields added since, until the next write: its newest version reads
+// plain, and K stores it, for the checker to judge.
 var emptyView = {
   label: "", section: "desktop", listed: false, icon: "", iconLight: "", installed: "", latest: "", newer: "",
   checking: false, stale: false, unchecked: false, error: "", skipped: false, skipOver: "", line: [], actions: [],
-  tips: {}, notes: "", card: { versions: [], lines: [] }
+  tips: {}, notes: "", card: { versions: [], lines: [] }, latestTone: "plain", skippable: true
 }
-function isObject(x) { return !!x && typeof x === "object" && !Array.isArray(x) }
-function viewValueOk(type, value) {
-  if (type === "text") return typeof value === "string" || isObject(value) && typeof value.key === "string"
-  if (type === "list") return Array.isArray(value)
-  if (type === "object") return isObject(value)
-  return typeof value === (type === "bool" ? "boolean" : "string")
+// The fields that may hold a part where a string may be (VIEW_TYPES'
+// "text"), which the panel words by partText (installedText).
+var textFields = ["installed"]
+// A value's kind: "list", "part" (an object with a key), "object", "null"
+// or its type.
+function kind(x) {
+  if (x === null) return "null"
+  if (Array.isArray(x)) return "list"
+  if (typeof x === "object") return typeof x.key === "string" ? "part" : "object"
+  return typeof x
 }
 function viewOf(v) {
   var out = {}
-  for (var key in viewTypes)
-    out[key] = viewValueOk(viewTypes[key], v[key]) ? v[key] : JSON.parse(JSON.stringify(emptyView[key]))
+  for (var key in emptyView) {
+    var want = kind(emptyView[key]), got = kind(v[key])
+    var ok = got === want || got === "part" && textFields.indexOf(key) !== -1
+    out[key] = ok ? v[key] : JSON.parse(JSON.stringify(emptyView[key]))
+  }
   return out
 }
 
 // status.json as the widget reads it, or null while it is empty. A file
-// of another schemaVersion reads as emptyStatus. The rows
+// of another schemaVersion reads as no check (current false), from an
+// older checker (older) or a newer one. The rows
 // are their views, each with its pkg; a check that ran before Show CLI
 // tools was turned off still lists the CLI rows and mise's failure, which
 // the panel leaves out. Throws on text that is not JSON.
@@ -480,7 +438,9 @@ function parseStatus(text, showCli) {
   var parsed = JSON.parse(String(text))
   var file = parsed && typeof parsed === "object" ? parsed : {}
   var version = typeof file.schemaVersion === "number" ? file.schemaVersion : 0
-  if (version !== schemaVersion) return emptyStatus(version < schemaVersion)
+  if (version !== schemaVersion)
+    return { current: false, older: version < schemaVersion, apps: [], failures: [], checkedAt: "", checking: false,
+      startedMs: 0, inventoryMs: 0, pkgsFollowing: false, pkgsNoteParts: [], runError: "" }
   var apps = []
   var rows = Array.isArray(file.apps) ? file.apps : []
   for (var i = 0; i < rows.length; i++) {
@@ -558,18 +518,18 @@ function failureText(checkError, failures, apps, muted) {
 
 // --- rows ------------------------------------------------------------------------
 
-// A row (app) is its view as the checker wrote it, with its pkg: label,
-// section, listed, icon, iconLight, installed, latest, newer, checking,
-// stale, unchecked, error, skipped, skipOver, line, actions,
-// tips, notes and card (docs/internals.md, status.json).
+// A row (app) is its view as the checker wrote it, with its pkg: the
+// fields of emptyView (docs/internals.md, status.json).
 
 // Whether the row offers action: "update", "build" or "switch".
-function offers(app, action) { return !!app && listHas(app.actions, action) }
+function offers(app, action) {
+  if (!app || !isList(app.actions)) return false
+  for (var i = 0; i < app.actions.length; i++) if (app.actions[i] === action) return true
+  return false
+}
 
 function updatable(app) { return offers(app, "update") }
 function switchable(app) { return offers(app, "switch") }
-
-function hasAction(app) { return !!app && isList(app.actions) && app.actions.length > 0 }
 
 // What Enter does: "update" when the plugin can install the row, else
 // nothing.
@@ -591,7 +551,7 @@ function buildStep(app, buildAheadOn, explainedPkg) {
 
 // The row's note while Build now is off and was asked for, as partText
 // reads it; null without a row. Short: the row has five narrow lines
-// beside the button. The button's card says the rest (buildCard).
+// beside the button. The button's card says the rest (card).
 function buildOffNote(app) {
   return app ? { key: "build.offNote", args: [] } : null
 }
@@ -599,44 +559,20 @@ function buildOffNote(app) {
 // The Build now button's text, by buildStep.
 function buildButtonText(tr, step) { return say(tr, step === "enable" ? "build.buttonEnable" : "build.button") }
 
-// How the row's "→ newest" reads: "dim" on a quiet row, "urgent" for an
-// update Update installs, "warning" for a release only the vendor has,
-// else "plain". RowVersions.qml and RowCard.qml map it to the theme's
-// colours.
+// How the row's "→ newest" reads: "dim" on a quiet row, else the
+// checker's colour for it (the row's latestTone): "urgent" for an update
+// Update installs, "warning" for a release only the vendor has, else
+// "plain". RowVersions.qml and RowCard.qml map it to the theme's colours.
 function latestTone(app, quiet) {
   if (quiet) return "dim"
-  if (!app) return "plain"
-  if (app.newer === "update") return "urgent"
-  return app.newer === "ahead" ? "warning" : "plain"
+  return app ? String(app.latestTone) : "plain"
 }
-
-// The tone of a version on the row's card: the checker's, the row's own
-// for "latest", and an update's or a vendor's release dim on a quiet row.
-function versionTone(app, tone, quiet) {
-  if (tone === "latest") return latestTone(app, quiet)
-  return quiet && (tone === "urgent" || tone === "warning") ? "dim" : String(tone)
-}
-
-// The rule for a release notes link the panel opens, checked again here
-// before the browser gets it: notes_url_ok's in lib/omabump/text.py, by
-// the same expressions. https, a host name of dotted labels whose last is
-// no number, an optional port from 1 to 65535, then a URL's plain
-// characters only: no blank, control character, quote, backslash, < or
-// >, no user part, and no % but an escape of two hex digits that is not a
-// control character, % or \.
-var notesUrlMax = 512
-function notesUrlOk(url) {
-  return typeof url === "string" && url.length <= notesUrlMax
-    && /^https:\/\/[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+(?::[0-9]{1,5})?(?:[\/?#][A-Za-z0-9._~%!$&()*+,;=:@\/?#-]*)?$/.test(url)
-    && !/^https:\/\/[^:\/?#]*\.(?:[0-9]+|0[Xx][0-9A-Fa-f]*)(?:[:\/?#]|$)/.test(url)
-    && !/%(?![0-9A-Fa-f]{2})|%(?:[01][0-9A-Fa-f]|7[Ff]|25|5[Cc])/.test(url)
-    && notesPortOk(/^https:\/\/[^:\/?#]*:([0-9]+)/.exec(url))
-}
-function notesPortOk(port) { return !port || Number(port[1]) >= 1 && Number(port[1]) <= 65535 }
 
 // The link to the release notes of the row's newer version (n, or the
-// row's button), or "".
-function notesUrl(app) { return app && notesUrlOk(app.notes) ? app.notes : "" }
+// row's button), or "". The checker writes only a link notes_url_ok takes
+// (docs/internals.md, Release notes); whatever a file says, the panel
+// hands the browser nothing but an https link.
+function notesUrl(app) { return app && String(app.notes).indexOf("https://") === 0 ? app.notes : "" }
 
 // The row's note when the browser could not be asked to open the link
 // (Qt.openUrlExternally failed), as partText reads it.
@@ -645,8 +581,10 @@ function notesFailedNote(app) { return app ? { key: "row.notesFailed", args: [] 
 // A fresh list puts the cursor on the first row with something to do (else
 // the first row), so Enter acts without an arrow key first.
 function firstActionIndex(rows, muted, skipped) {
-  for (var i = 0; i < rows.length; i++)
-    if (hasAction(rows[i]) && !isQuiet(muted, skipped, rows[i])) return i
+  for (var i = 0; i < rows.length; i++) {
+    var actions = rows[i].actions
+    if (isList(actions) && actions.length > 0 && !isQuiet(muted, skipped, rows[i])) return i
+  }
   return 0
 }
 
@@ -678,28 +616,49 @@ function extraLine(tr, app, actionNote) {
 
 // --- the row's card ------------------------------------------------------------
 
-// What the card beside the panel shows for a row under the pointer or for
-// one of its buttons (RowCard.qml), as
+// What the items of a list on one line are joined with ("2 updates, check
+// failed"; "last known, skipped"): each item is whole on its own.
+var listJoin = ", "
+
+// What the card beside the panel shows (RowCard.qml) for a row under the
+// pointer (button ""), or for one of its buttons (button "update",
+// "build", "switch", "notes", "skip" or "mute"), as
 //   { title, tag, versions: [{ label, value, tone, tag }], lines: [{ key, text }] }
 // title: the row's name ("" on a button's card); tag: "muted" beside it;
 // versions: a small table of the versions known, each in a tone (the
 // colours latestTone names); lines: plain sentences, a key first on one
 // that names what the key does (the footer's keys: never in a catalog).
-function card(title, tag, versions, lines) {
-  return { title: title, tag: tag, versions: versions, lines: lines }
-}
-function cardLine(key, text) { return { key: key, text: text } }
-
-// What the items of a list on one line are joined with ("2 updates, check
-// failed"; "last known, skipped"): each item is whole on its own.
-var listJoin = ", "
-
-// The card of a row under the pointer, the checker's (the row's card), in
-// the language, with what the settings change: a muted row's tag, the
-// tones of a quiet row, and on the newest version's line that it is from
-// an earlier check (stale) or skipped. null without a row.
-function rowCard(tr, app, muted, skipped) {
+// null without a row, and for a button with nothing to say.
+//
+// The row's card is the checker's (the row's card), in the language, with
+// what the settings change: a muted row's tag, the tones of a quiet row
+// (its update and vendor release dim), and on the newest version's line
+// that it is from an earlier check (stale) or skipped.
+//
+// A button's card is one short line, its key first. Update, Switch and
+// the release notes say what the checker wrote for them (the row's tips);
+// Build now by its step (buildStep's answer, step), Skip and Mute by the
+// settings.
+function card(tr, app, button, muted, skipped, step) {
   if (!app) return null
+  function one(key, text) { return { title: "", tag: "", versions: [], lines: [{ key: key, text: text }] } }
+  function tip(key, name) {
+    var tips = app.tips && typeof app.tips === "object" ? app.tips : {}
+    return tips[name] ? one(key, partText(tr, tips[name])) : null
+  }
+  if (button === "update") return tip("Enter", "update")
+  if (button === "switch") return tip("w", "switch")
+  if (button === "notes") return notesUrl(app) !== "" ? tip("n", "notes") : null
+  if (button === "build") {
+    if (step === "") return null
+    if (step === "enable") return one("b", say(tr, "build.tooltipEnable", [app.latest]))
+    if (step === "explain") return one("b", say(tr, "build.tooltipExplain"))
+    return one("b", say(tr, "build.tooltip", [app.latest]))
+  }
+  if (button === "skip")
+    return one("K", isSkipped(skipped, app) ? say(tr, "row.unskipTip", [skippedVersion(skipped, app)])
+      : say(tr, "row.skipTip", [app.latest]))
+  if (button === "mute") return one("m", say(tr, isMuted(muted, app) ? "row.unmuteTip" : "row.muteTip"))
   var quiet = isQuiet(muted, skipped, app)
   var tags = []
   if (app.stale === true) tags.push(say(tr, "tip.tagLastKnown"))
@@ -707,37 +666,17 @@ function rowCard(tr, app, muted, skipped) {
   var made = app.card && typeof app.card === "object" ? app.card : {}
   var versions = [], lines = []
   var vs = isList(made.versions) ? made.versions : []
-  for (var i = 0; i < vs.length; i++)
-    versions.push({ label: say(tr, vs[i].label), value: partText(tr, vs[i].value),
-      tone: versionTone(app, vs[i].tone, quiet), tag: vs[i].newest === true ? tags.join(listJoin) : "" })
+  for (var i = 0; i < vs.length; i++) {
+    var tone = vs[i].tone === "latest" ? latestTone(app, quiet)
+      : quiet && (vs[i].tone === "urgent" || vs[i].tone === "warning") ? "dim" : String(vs[i].tone)
+    versions.push({ label: say(tr, vs[i].label), value: partText(tr, vs[i].value), tone: tone,
+      tag: vs[i].newest === true ? tags.join(listJoin) : "" })
+  }
   var ls = isList(made.lines) ? made.lines : []
-  for (var j = 0; j < ls.length; j++) lines.push(cardLine(String(ls[j].key), partsText(tr, ls[j].text)))
-  return card(String(app.label), isMuted(muted, app) ? say(tr, "tip.tagMuted") : "", versions, lines)
+  for (var j = 0; j < ls.length; j++) lines.push({ key: String(ls[j].key), text: partsText(tr, ls[j].text) })
+  return { title: String(app.label), tag: isMuted(muted, app) ? say(tr, "tip.tagMuted") : "", versions: versions,
+    lines: lines }
 }
-
-// The cards of a row's buttons: one short line, its key first. Update,
-// Switch and the release notes say what the checker wrote for them (the
-// row's tips); Build now by buildStep, Skip and Mute by the settings.
-function buttonCard(key, text) { return card("", "", [], [cardLine(key, text)]) }
-function tipCard(key, app, name, tr) {
-  var tip = app && app.tips && typeof app.tips === "object" ? app.tips[name] : undefined
-  return tip ? buttonCard(key, partText(tr, tip)) : null
-}
-function updateCard(tr, app) { return tipCard("Enter", app, "update", tr) }
-function buildCard(tr, app, step) {
-  if (!app || step === "") return null
-  if (step === "enable") return buttonCard("b", say(tr, "build.tooltipEnable", [app.latest]))
-  if (step === "explain") return buttonCard("b", say(tr, "build.tooltipExplain"))
-  return buttonCard("b", say(tr, "build.tooltip", [app.latest]))
-}
-function switchCard(tr, app) { return tipCard("w", app, "switch", tr) }
-function skipCard(tr, skipped, app) {
-  if (!app) return null
-  return buttonCard("K", isSkipped(skipped, app) ? say(tr, "row.unskipTip", [skippedVersion(skipped, app)])
-    : say(tr, "row.skipTip", [app.latest]))
-}
-function muteCard(tr, muted, app) { return buttonCard("m", say(tr, isMuted(muted, app) ? "row.unmuteTip" : "row.muteTip")) }
-function notesCard(tr, app) { return notesUrl(app) !== "" ? tipCard("n", app, "notes", tr) : null }
 
 // Where the card goes (RowCard.qml), in the window's pixels (the
 // panel's window covers the screen): beside the panel's card on the side
@@ -762,21 +701,18 @@ function cardPlace(g) {
   return { side: "below", x: g.contentLeft, y: g.rowBottom + g.gap, width: Math.min(want, g.contentRight - g.contentLeft) }
 }
 
-// White marks ship a dark twin for light themes, the same convention the
-// first-party agents panel uses. Only relative paths inside this plugin
-// load: an absolute path, a URL or a ".." component shows the fallback.
-function iconPathOk(path) {
-  return path !== "" && path.charAt(0) !== "/" && path.indexOf(":") === -1
-    && path.indexOf("\\") === -1 && path.split("/").indexOf("..") === -1
-}
-
-// The row's mark, relative to the plugin, or "".
+// The row's mark, relative to the plugin, or "". White marks ship a dark
+// twin for light themes, the same convention the first-party agents panel
+// uses. Only relative paths inside this plugin load: an absolute path, a
+// URL or a ".." component shows the fallback.
 function iconPath(app, lightSurface) {
   if (!app) return ""
   var path = String(app.icon || "")
   var light = String(app.iconLight || "")
   if (light !== "" && lightSurface) path = light
-  return iconPathOk(path) ? path : ""
+  var ok = path !== "" && path.charAt(0) !== "/" && path.indexOf(":") === -1
+    && path.indexOf("\\") === -1 && path.split("/").indexOf("..") === -1
+  return ok ? path : ""
 }
 
 // Relative luminance of a color's r, g and b (0 to 1).
@@ -895,26 +831,26 @@ function checkedText(tr, checking, checkedAt, nowMs) {
   return sayCount(tr, "checked.days", Math.floor(hours / 24))
 }
 
-function intervalLabel(tr, sec) {
-  if (sec % 3600 === 0) return say(tr, "unit.hours", [tr.num(sec / 3600)])
-  if (sec % 60 === 0) return say(tr, "unit.minutes", [tr.num(sec / 60)])
-  return say(tr, "unit.seconds", [tr.num(sec)])
-}
-
-// A value set by hand that is not one of the choices stays selectable.
+// The check interval's choices, each labelled in hours, minutes or
+// seconds. A value set by hand that is not one of the choices stays
+// selectable.
 function intervalOptions(tr, choices, current) {
+  function label(sec) {
+    if (sec % 3600 === 0) return say(tr, "unit.hours", [tr.num(sec / 3600)])
+    if (sec % 60 === 0) return say(tr, "unit.minutes", [tr.num(sec / 60)])
+    return say(tr, "unit.seconds", [tr.num(sec)])
+  }
   var list = choices.slice()
   if (list.indexOf(current) === -1) {
     list.push(current)
     list.sort(function(a, b) { return a - b })
   }
-  return list.map(function(sec) { return { value: String(sec), label: intervalLabel(tr, sec) } })
+  return list.map(function(sec) { return { value: String(sec), label: label(sec) } })
 }
 
 // The summaries below read s, the checker's state (Main.qml's summary):
-// checking, checkFailed, checkedAt, appCount, the counts above by name
-// (updateCount, aheadCount, waitingCount, quietCount, errorCount,
-// mutedErrorCount, uncheckedCount, staleCount) and pkgsFollowing.
+// checking, checkFailed, checkedAt, appCount, the counts (summary) by name
+// and pkgsFollowing.
 
 // "1 ahead of the repo": the releases only the vendor has (aheadCount).
 function aheadText(tr, s) { return s.aheadCount > 0 ? sayCount(tr, "count.ahead", s.aheadCount) : "" }
@@ -939,12 +875,21 @@ function quietNote(tr, s, withFailures) {
 // A summary with what quiet rows hold back beside it.
 function withQuiet(tr, text, quiet) { return quiet !== "" ? say(tr, "summary.withQuiet", [text, quiet]) : text }
 
-// The hero's one state, as { kind, text }: kind "" (nothing to say),
-// "notChecked" or "state". All current, N updates, check failed, or last
-// known (rows from an earlier run because this one failed for them). "N
-// updates" counts what the bar icon counts, the rows with an Update
-// (updateCount); newer releases Omabump does not install (waitingCount)
-// are named apart, and only when there is no update to say first.
+// The hero says one thing, then what quiet rows hold back: Settings,
+// Checking…, or its one state. checked is checkedText's answer.
+//
+// The state, as { kind, text }: kind "" (nothing to say), "notChecked" or
+// "state". All current, N updates, check failed, or last known (rows from
+// an earlier run because this one failed for them). "N updates" counts
+// what the bar icon counts, the rows with an Update (updateCount); newer
+// releases Omabump does not install (waitingCount) are named apart, and
+// only when there is no update to say first.
+function heroMeta(tr, s, settingsOpen, checked) {
+  if (settingsOpen) return say(tr, "hero.settings")
+  if (s.checking) return say(tr, "common.checking")
+  var state = heroState(tr, s, checked)
+  return state.kind === "state" ? withQuiet(tr, state.text, quietNote(tr, s, false)) : state.text
+}
 function heroState(tr, s, checked) {
   function state(text) { return { kind: "state", text: text } }
   if (s.checkFailed) return state(say(tr, "hero.checkFailed"))
@@ -962,45 +907,28 @@ function heroState(tr, s, checked) {
   return s.appCount > 0 ? state(say(tr, "summary.allCurrent")) : { kind: "", text: "" }
 }
 
-// The hero says one thing (heroState), then what quiet rows hold back.
-// checked is checkedText's answer.
-function heroMeta(tr, s, settingsOpen, checked) {
-  if (settingsOpen) return say(tr, "hero.settings")
-  if (s.checking) return say(tr, "common.checking")
-  var state = heroState(tr, s, checked)
-  return state.kind === "state" ? withQuiet(tr, state.text, quietNote(tr, s, false)) : state.text
-}
+function followingText(tr, s) { return s.pkgsFollowing ? say(tr, "bar.following") : "" }
 
-// What the bar tooltip and the status IPC call summarise, with the full
-// count, as { kind, text }: kind "list" (the items, joined), "allCurrent",
-// "allCheckedCurrent" or "" (nothing checked, or nothing installed), and
-// text without what quiet rows hold back.
-function summary(tr, s) {
+// The bar icon's tooltip, which the status IPC call answers too: the full
+// count (every item, joined), else all current, all checked current, not
+// checked yet or none installed; with what quiet rows hold back beside it,
+// and the footer's line under it.
+function tooltipText(tr, s) {
+  var quiet = quietNote(tr, s, true)
   var parts = []
   if (s.updateCount > 0) parts.push(sayCount(tr, "count.updates", s.updateCount))
   if (s.aheadCount > 0) parts.push(aheadText(tr, s))
   if (s.waitingCount > 0) parts.push(sayCount(tr, "summary.waiting", s.waitingCount))
-  var failed = s.errorCount
   if (s.checkFailed) parts.push(say(tr, "summary.checkFailed"))
-  else if (failed > 0) parts.push(sayCount(tr, "summary.failedApps", failed))
+  else if (s.errorCount > 0) parts.push(sayCount(tr, "summary.failedApps", s.errorCount))
   if (s.staleCount > 0) parts.push(sayCount(tr, "summary.staleApps", s.staleCount))
-  if (parts.length > 0) {
-    if (s.uncheckedCount > 0) parts.push(sayCount(tr, "summary.unchecked", s.uncheckedCount))
-    return { kind: "list", text: parts.join(listJoin) }
-  }
-  if (s.checkedAt === "" || s.appCount === 0) return { kind: "", text: "" }
-  if (s.uncheckedCount > 0) return { kind: "allCheckedCurrent", text: sayCount(tr, "summary.allCheckedCurrent", s.uncheckedCount) }
-  return { kind: "allCurrent", text: say(tr, "summary.allCurrent") }
-}
-
-function followingText(tr, s) { return s.pkgsFollowing ? say(tr, "bar.following") : "" }
-
-function tooltipText(tr, s) {
-  var sum = summary(tr, s)
-  var quiet = quietNote(tr, s, true)
-  var text = sum.kind === "allCurrent" ? (quiet !== "" ? say(tr, "bar.upToDateQuiet", [quiet]) : say(tr, "bar.upToDate"))
-    : sum.kind !== "" ? say(tr, "bar.summary", [withQuiet(tr, sum.text, quiet)])
-    : s.checkedAt === "" ? say(tr, "bar.notChecked") : say(tr, "bar.noneInstalled")
+  if (parts.length > 0 && s.uncheckedCount > 0) parts.push(sayCount(tr, "summary.unchecked", s.uncheckedCount))
+  var text = parts.length > 0 ? say(tr, "bar.summary", [withQuiet(tr, parts.join(listJoin), quiet)])
+    : s.checkedAt === "" ? say(tr, "bar.notChecked")
+    : s.appCount === 0 ? say(tr, "bar.noneInstalled")
+    : s.uncheckedCount > 0
+      ? say(tr, "bar.summary", [withQuiet(tr, sayCount(tr, "summary.allCheckedCurrent", s.uncheckedCount), quiet)])
+    : quiet !== "" ? say(tr, "bar.upToDateQuiet", [quiet]) : say(tr, "bar.upToDate")
   var following = followingText(tr, s)
   if (following !== "") text += "\n" + following
   return text
