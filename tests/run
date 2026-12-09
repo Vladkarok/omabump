@@ -33,6 +33,7 @@ TESTS = os.path.join(ROOT, "tests")
 sys.path.insert(0, TESTS)
 
 from lint import bash_files  # noqa: E402
+from signals import Stopped, stop_on_signals  # noqa: E402
 
 
 class Part:
@@ -70,12 +71,15 @@ PARTS = {
     "pin-watch": Part(unittests("tests/workflows/test_pin_watch.py")),
     "apps-watch": Part(unittests("tests/workflows/test_apps_watch.py")),
     "live-canary": Part(unittests("tests/workflows/test_live_canary.py")),
+    # tests/run and tests/contract/run themselves: plans, scratch, TERM.
+    "runner": Part(unittests("tests/test_runner.py")),
     # bash -n and shellcheck of the bash that is left.
     "lint": Part(unittests("tests/lint.py")),
 }
 
 TAP_LINE = re.compile(r"(ok|not ok)(?: [0-9]+)?(?: - (.*))?")
-PLAN = re.compile(r"1\.\.([0-9]+)")
+# A plan of 0 counts only with its SKIP: the part said it had nothing to run.
+PLAN = re.compile(r"1\.\.([0-9]+)(\s+#\s*SKIP\b.*)?")
 
 
 class Count:
@@ -94,21 +98,6 @@ class Count:
         self.failed += 1
         why = "; ".join(w for w in why if w)
         print(f"FAIL {self.n} - {name}{': ' + why if why else ''}", flush=True)
-
-
-class Stopped(BaseException):
-    """TERM or HUP to tests/run: the running part is stopped as on Ctrl-C."""
-
-    def __init__(self, signum):
-        super().__init__(signum)
-        self.signum = signum
-
-
-def on_signal(signum, frame):
-    # A second signal does not cut the clean-up of the first short.
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)
-    signal.signal(signal.SIGHUP, signal.SIG_IGN)
-    raise Stopped(signum)
 
 
 def stop(proc):
@@ -140,7 +129,7 @@ def run_part(name, part, count, scratch):
     proc = subprocess.Popen(part.argv, cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True, errors="replace", process_group=0)
     try:
-        rc, timed_out, seen, failed, planned, last = read_part(proc, part, label, count)
+        rc, timed_out, seen, failed, planned, skipped, last = read_part(proc, part, label, count)
     except BaseException:
         stop(proc)
         raise
@@ -150,7 +139,7 @@ def run_part(name, part, count, scratch):
         count.fail(f"{name} ran to the end", [f"timed out after {part.timeout} s", tail])
     elif planned is None or planned != seen:
         count.fail(f"{name} ran to the end", [f"exit {rc}, {seen} of {planned if planned is not None else '?'} tests reported", tail])
-    elif seen == 0:
+    elif seen == 0 and not skipped:
         count.fail(f"{name} ran tests", [f"exit {rc}", tail])
     elif rc != 0 and not failed:
         count.fail(f"{name} ended well", [f"exit {rc}", tail])
@@ -158,8 +147,8 @@ def run_part(name, part, count, scratch):
 
 def read_part(proc, part, label, count):
     """The part's TAP, renumbered into count as it comes: its exit status,
-    whether it timed out, the tests it reported and failed, its plan and
-    its last lines."""
+    whether it timed out, the tests it reported and failed, its plan,
+    whether that plan skipped the part, and its last lines."""
     timed_out = threading.Event()
 
     def on_timeout():
@@ -168,7 +157,7 @@ def read_part(proc, part, label, count):
 
     timer = threading.Timer(part.timeout, on_timeout)
     timer.start()
-    seen, failed, planned, last = 0, 0, None, collections.deque(maxlen=5)
+    seen, failed, planned, skipped, last = 0, 0, None, False, collections.deque(maxlen=5)
     pending = None  # [ok, name, why lines] of the last result line
 
     def flush():
@@ -195,8 +184,9 @@ def read_part(proc, part, label, count):
                 # tests/contract/run --keep says where a case's files are.
                 if not line.startswith("#   kept "):
                     pending[2].append(line[4:])
-            elif PLAN.fullmatch(line):
-                planned = int(PLAN.fullmatch(line).group(1))
+            elif plan := PLAN.fullmatch(line):
+                planned = int(plan.group(1))
+                skipped = planned == 0 and plan.group(2) is not None
             else:
                 flush()
                 print(line, flush=True)
@@ -204,7 +194,21 @@ def read_part(proc, part, label, count):
         rc = proc.wait()
     finally:
         timer.cancel()
-    return rc, timed_out.is_set(), seen, failed, planned, last
+    return rc, timed_out.is_set(), seen, failed, planned, skipped, last
+
+
+def make_scratch(top):
+    """A fresh directory in top. Another run that ends removes top when it
+    is empty, which can fall between making top and the directory in it:
+    then it is made again."""
+    for _ in range(9):
+        os.makedirs(top, exist_ok=True)
+        try:
+            return tempfile.mkdtemp(dir=top)
+        except FileNotFoundError:
+            pass
+    os.makedirs(top, exist_ok=True)
+    return tempfile.mkdtemp(dir=top)
 
 
 def main(args):
@@ -225,16 +229,13 @@ def main(args):
     # Scratch space inside the checkout, never the system temp directory.
     top = os.path.join(ROOT, ".tests")
     count = Count()
-    signal.signal(signal.SIGTERM, on_signal)
-    signal.signal(signal.SIGHUP, on_signal)
+    stop_on_signals()
     start = time.monotonic()
     try:
         for name in args or PARTS:
             print(f"# {name}", flush=True)
             part_start = time.monotonic()
-            # Each time: another run that ended may have removed it.
-            os.makedirs(top, exist_ok=True)
-            scratch = tempfile.mkdtemp(dir=top)
+            scratch = make_scratch(top)
             try:
                 run_part(name, PARTS[name], count, scratch)
             finally:
@@ -245,7 +246,7 @@ def main(args):
         return 130
     except Stopped as e:
         print("tests/run: stopped", file=sys.stderr)
-        return 128 + e.signum
+        return e.status
     finally:
         try:
             os.rmdir(top)

@@ -36,5 +36,7 @@ same() { if [[ $3 == "$2" ]]; then pass "$1"; else fail "$1" "expected '$2', got
 
 # shellcheck source=/dev/null # tests/<part>.sh
 source "$root/tests/$part.sh"
-echo "1..$n"
+# A part that got to its end with no test skipped all of it (model without
+# node): its own SKIP line says why, and the plan says it was meant.
+if (( n == 0 )); then echo "1..0 # SKIP"; else echo "1..$n"; fi
 exit $(( failed > 0 ))
