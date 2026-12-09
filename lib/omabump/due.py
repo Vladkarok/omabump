@@ -13,7 +13,7 @@ RETRY_SEC = 300
 def run_recent(now, last, window):
     """Whether a run at last (epoch seconds, None for none) is within
     window seconds of now, less the slack that lets the bars on several
-    monitors agree on one check. The panel's Model.localDue is its
+    monitors agree on one check. The panel's Scheduler.localDue is its
     opposite, on the cases in tests/shared-rules.json."""
     return last is not None and now >= last and now - last < window - state.DUE_SLACK_SEC
 

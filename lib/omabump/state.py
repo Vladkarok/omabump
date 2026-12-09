@@ -25,7 +25,7 @@ from . import apps, jsonio, row, view
 STATUS_SCHEMA = 2
 FACTS_SCHEMAS = (1, 2)
 # The slack that lets the bars on several monitors agree on one check
-# (due.run_recent; the panel's Model.dueSlackSec, which tests/qml.sh reads
+# (due.run_recent; the panel's Scheduler.dueSlackSec, which tests/qml.sh reads
 # here).
 DUE_SLACK_SEC = 30
 _ALNUM = string.ascii_letters + string.digits

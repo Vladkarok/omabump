@@ -219,7 +219,7 @@ A black-box test in `tests/contract/cases`: a `case.json` with the `world` (stub
 A file in the plugin directory that moves root's paths (the staging directory, pacman's database, `/usr/bin`) for the contract tests. The shipped plugin has none. Owner: `env.py`.
 
 **Shared rules**:
-`tests/shared-rules.json`: the cases both the checker and `Model.js` must answer alike, for the rules each still applies (skip versions, settings, failures, whether a run is recent, release notes links).
+`tests/shared-rules.json`: the cases both the checker and the panel (`Model.js`, `Scheduler.js`) must answer alike, for the rules each still applies (skip versions, settings, failures, whether a run is recent, release notes links).
 
 **Lab**:
 The disposable lab VM where `tests/e2e/lab` runs the unmodified plugin against a fake Omarchy repo, feed and omarchy-pkgs, and drives the real panel.

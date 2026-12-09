@@ -1,5 +1,6 @@
-"""The rules the panel (Model.js) applies as well as the checker, on the
-cases in tests/shared-rules.json, which tests/model.test.mjs reads too:
+"""The rules the panel (Model.js, Scheduler.js) applies as well as the
+checker, on the cases in tests/shared-rules.json, which
+tests/model.test.mjs and tests/scheduler.test.mjs read too:
 the skips a settings write may hold, what each keeps of the widget's
 settings entry, whether a failure of the check counts, whether a run is
 recent enough that another is not due, and whether the panel may open a
