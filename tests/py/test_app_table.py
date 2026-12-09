@@ -167,6 +167,22 @@ class EntryRules(TableCase):
                          {"pkg": "mise:s", "source": "mise", "tool": "s", "section": "desktop"}])
         self.assertEqual(got, ["a", "b", "c", "s-cli", "s-desk"])
 
+    def test_companions_are_valid_repo_package_names_and_never_self_or_other_routes(self):
+        t = self.table([
+            {"pkg": "c-ok", "source": "repo", "companions": ["c-other"]},
+            {"pkg": "c-empty", "source": "repo", "companions": []},
+            {"pkg": "c-none", "source": "repo", "companions": None},
+            {"pkg": "c-self", "source": "repo", "companions": ["c-self"]},
+            {"pkg": "c-bad", "source": "repo", "companions": ["../bad"]},
+            {"pkg": "c-str", "source": "repo", "companions": "c-other"},
+            {"pkg": "c-ind", "source": "indicator", "companions": ["c-other"]},
+            {"pkg": "c-vend", "source": "vendor-pkg", "companions": ["c-other"]},
+            {"pkg": "mise:c", "source": "mise", "tool": "c", "companions": ["c-other"]},
+        ])
+        self.assertEqual([e.pkg for e in t if e.pkg.startswith(("c-", "mise:c"))], ["c-ok", "c-empty", "c-none"])
+        self.assertEqual(self.entry(t, "c-ok").companions, ("c-other",))
+        self.assertEqual(self.entry(t, "c-empty").companions, ())
+
 
 class Sources(TableCase):
     def test_source_self_unknown_or_none_is_dropped(self):

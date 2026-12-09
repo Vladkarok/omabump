@@ -169,7 +169,7 @@ class Run:
         self.source = self.installed_name = self.installed = ""
         self.route = route("")
         self.now = None
-        self.lock_fd = None
+        self.lock_fds = []
 
     # --- the setup -------------------------------------------------------------
 
@@ -204,14 +204,24 @@ class Run:
         self.staged_left = f"{self.env.cache_dir}/staged-left/{self.pkg}"
 
     def take_lock(self):
-        """One update per app at a time."""
+        """One update per app (and its companions) at a time; locked in
+        sorted order so mutual companions cannot deadlock."""
         d = f"{self.env.cache_dir}/locks"
         os.makedirs(d, exist_ok=True)
-        self.lock_fd = os.open(f"{d}/{self.pkg}.lock", os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_CLOEXEC, 0o666)
-        try:
-            fcntl.flock(self.lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            self.io.die(f"another update of {self.label} is already running")
+        self.lock_fds = []
+        for name in sorted({self.pkg, *self.app.companions}):
+            fd = os.open(f"{d}/{name}.lock", os.O_WRONLY | os.O_CREAT | os.O_CLOEXEC, 0o666)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                os.close(fd)
+                for held in self.lock_fds:
+                    os.close(held)
+                self.lock_fds = []
+                if name == self.pkg:
+                    self.io.die(f"another update of {self.label} is already running")
+                self.io.die(f"another update of {self.label} or its companion {name} is already running")
+            self.lock_fds.append(fd)
 
     def setup(self, argv):
         """Everything a run does before its route, in this order: the root
@@ -233,16 +243,17 @@ class Run:
         # good, with no next Update to remove it, so each is named.
         why = self.refusal_copy()
         if why:
-            for copy in staging.staged_left_copies(self):
-                bad = staging.staged_copy_unsafe(self, copy)
+            for rdir, copies in staging.staged_left_groups(self):
+                label = copies[0] if len(copies) == 1 else ", ".join(copies)
+                bad = staging.staged_copy_unsafe(self, copies[0])
                 if bad is not None:
                     self.io.err(f"omabump: a stopped Update of the {self.pkg} package recorded its staged copy in "
-                                f"{copy}, and no Update of {self.label} will remove it now; but {bad[0]} {bad[1]}, so "
+                                f"{label}, and no Update of {self.label} will remove it now; but {bad[0]} {bad[1]}, so "
                                 "look at it before you remove anything there")
                 else:
-                    self.io.err(f"omabump: a stopped Update of the {self.pkg} package left its staged copy in {copy}, "
+                    self.io.err(f"omabump: a stopped Update of the {self.pkg} package left its staged copy in {label}, "
                                 f"and no Update of {self.label} will remove it now; remove it with: "
-                                f"{staging.unstage_cmd(copy)}")
+                                f"{staging.unstage_cmd(copies, rdir)}")
             self.io.refuse(why)
         # The copies stopped runs left go first, whatever the run does next.
         staging.clear_staged_left(self)

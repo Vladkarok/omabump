@@ -139,6 +139,11 @@ class AppsJson(unittest.TestCase):
                 '2.39.0-6460267027103744/linux-x64/Antigravity.tar.gz"')
         self.assertEqual(feeds.regex_first(entry["feed"]["pattern"], body), "2.39.0")
 
+    def test_opencode_and_opencode_desktop_are_mutual_companions(self):
+        by_pkg = {a["pkg"]: a for a in self.apps}
+        self.assertEqual(by_pkg["opencode"].get("companions"), ["opencode-desktop"])
+        self.assertEqual(by_pkg["opencode-desktop"].get("companions"), ["opencode"])
+
 
 class PinsJson(unittest.TestCase):
     def test_pins_a_40_hex_commit(self):

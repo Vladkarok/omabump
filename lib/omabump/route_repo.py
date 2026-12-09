@@ -56,47 +56,92 @@ def install(run):
             hint = (hint + " " if hint else "") + ("Build now (b in the panel) builds it from Omarchy's recipe "
                                                    "meanwhile.")
         run.now.nothing_newer(run.installed, f"Omarchy's repo has {version}", said, hint)
-    return _install_file(run, version, file, sha)
+    companions = _companions(run, repo, file)
+    return _install_file(run, version, file, sha, companions)
 
 
-def _install_file(run, version, name, sha):
-    """Downloads and checks the repo's package file name, which
-    staging.stage_and_install installs. With --prepare it says each step
-    and stops before the download."""
-    pkg, env = run.pkg, run.env
+def _companions(run, repo, primary_file):
+    """Installed companion packages (apps.json "companions") whose repo
+    version is newer than what is installed, to be updated in the same
+    pacman -U transaction (split packages with exact version pins such as
+    opencode and opencode-desktop)."""
+    seen_pkgs = {run.pkg, run.installed_name}
+    seen_files = {primary_file}
+    out = []
+    for comp in run.app.companions:
+        if comp in seen_pkgs:
+            continue
+        seen_pkgs.add(comp)
+        line = run.now.package(comp)
+        if line is None:
+            continue
+        have = line.split(" ", 1)[1]
+        found = repo.lookup(comp)
+        if found is None:
+            run.io.refuse(f"Omarchy's repo has no {comp} package, which updates with {run.pkg}")
+        c_ver, c_file, c_sha = found
+        if not newer(c_ver, have):
+            continue
+        if c_file in seen_files:
+            run.io.refuse(f"Omarchy's repo lists the same file {c_file} for more than one package; not installing")
+        seen_files.add(c_file)
+        run.io.out(f"Companion {comp}: installed {have}, Omarchy's repo has {c_ver} (updating together)")
+        out.append((comp, have, c_ver, c_file, c_sha))
+    return out
+
+
+def _install_file(run, version, name, sha, companions=()):
+    """Downloads and checks the repo's package file name (and any
+    companions), which staging.stage_and_install installs together. With
+    --prepare it says each step and stops before the download."""
+    primary = (run.pkg, run.installed, version, name, sha)
+    env = run.env
     pkgdest = f"{env.cache_dir}/packages"
-    file, sig = f"{pkgdest}/{name}", f"{pkgdest}/{name}.sig"
-    # The file name is a single path component of the database entry's
-    # characters; only an epoch's ":" is percent-encoded.
-    url = f"{run.repo.server}/{name.replace(':', '%3A')}"
-    package = staging.Package(file, pkg, version, "sha256", sha, sig)
-    run.io.out(f"Package: {url}", f"sha256 in the repo's database: {sha}")
+    items = []
+    for name_pkg, have, ver, fname, fsha in (primary, *companions):
+        file, sig = f"{pkgdest}/{fname}", f"{pkgdest}/{fname}.sig"
+        # The file name is a single path component of the database entry's
+        # characters; only an epoch's ":" is percent-encoded.
+        url = f"{run.repo.server}/{fname.replace(':', '%3A')}"
+        pkg = staging.Package(file, name_pkg, ver, "sha256", fsha, sig, installed=have)
+        items.append((pkg, url, file, sig, fname, fsha, have))
+    main_pkg = items[0][0]
+    extra_pkgs = tuple(it[0] for it in items[1:])
+    for i, (pkg, url, file, sig, fname, fsha, have) in enumerate(items):
+        if i == 0:
+            run.io.out(f"Package: {url}", f"sha256 in the repo's database: {fsha}")
+        else:
+            run.io.out(f"Companion package ({pkg.name}): {url}", f"sha256 in the repo's database: {fsha}")
     if run.req.prepare:
-        run.io.out(f"Would download: {url} to {file}, and its signature {url}.sig to {sig}",
-                   f"Would check: sha256sum of {file} is {sha}",
-                   f"Would check: gpg --verify {sig} {file} (pacman's keyring) finds a good signature by a key pacman "
-                   "trusts",
-                   f"Would check: pacman -Qp {file} is {pkg} {version}, newer than the installed "
-                   f"{run.installed or 'nothing'}",
-                   f"Would check: every file in {file} is owned by root, in group root, tty, ftp or games")
-        if run.now.replaces_other:
-            run.io.out(f"Would check: {pkg} or {run.installed_name} declares a conflict with the other, and show their "
-                       "install scripts")
-        staging.would_stage(run, package)
+        for i, (pkg, url, file, sig, fname, fsha, have) in enumerate(items):
+            run.io.out(f"Would download: {url} to {file}, and its signature {url}.sig to {sig}",
+                       f"Would check: sha256sum of {file} is {fsha}",
+                       f"Would check: gpg --verify {sig} {file} (pacman's keyring) finds a good signature by a key "
+                       "pacman trusts",
+                       f"Would check: pacman -Qp {file} is {pkg.name} {pkg.version}, newer than the installed "
+                       f"{have or 'nothing'}",
+                       f"Would check: every file in {file} is owned by root, in group root, tty, ftp or games")
+            if i == 0 and run.now.replaces_other:
+                run.io.out(f"Would check: {pkg.name} or {run.installed_name} declares a conflict with the other, and "
+                           "show their install scripts")
+        staging.would_stage(run, main_pkg, extras=extra_pkgs)
         run.io.prepare_stop("Prepared: stopping before the download.")
+    all_files = tuple(p for _, _, file, sig, _, _, _ in items for p in (file, sig))
     with pkgcache.Leftovers(run.io, env.cache_dir) as files:
-        _download(run, files, url, file, sig, name, sha)
-        staging.stage_and_install(run, package, (file, sig),
+        for i, (_, url, file, sig, fname, fsha, _) in enumerate(items):
+            _download(run, files, url, file, sig, fname, fsha, has_prior=i > 0)
+        staging.stage_and_install(run, main_pkg, all_files,
                                   hint="if pacman stopped on a dependency, run omarchy update: it updates the rest of "
-                                       "the system with Omarchy's repo")
+                                       "the system with Omarchy's repo",
+                                  extras=extra_pkgs)
         files.done()
     return version
 
 
-def _download(run, files, url, file, sig, name, sha):
+def _download(run, files, url, file, sig, name, sha, has_prior=False):
     """The package and its signature into the cache, its sha256 and
     signature checked. files is the run's Leftovers: a bad download goes,
-    and the run says nothing stays."""
+    and when no earlier package stays the run says nothing stays."""
     got = pkgcache.cached_or_download(run.io, url, file, "sha256", sha)
     if got is None:
         run.io.die(f"could not download {url}")
@@ -106,7 +151,8 @@ def _download(run, files, url, file, sig, name, sha):
         run.io.die(f"could not download {url}.sig")
     if got != sha:
         pkgcache.rm_f(file, sig)
-        files.done()
+        if not has_prior:
+            files.done()
         run.io.die(f"sha256 of the download is {got}, Omarchy's repo database lists {sha}; removed the file, not "
                    "installing")
     run.io.out("sha256 matches.")
@@ -115,6 +161,7 @@ def _download(run, files, url, file, sig, name, sha):
     v = package_signature(sig, file, run.env)
     if not v.ok:
         pkgcache.rm_f(file, sig)
-        files.done()
+        if not has_prior:
+            files.done()
         run.io.die(f"the signature of {name} did not verify ({v.error}). Removed the download, not installing")
     run.io.out(f"Signature: good, by {v.signer}")

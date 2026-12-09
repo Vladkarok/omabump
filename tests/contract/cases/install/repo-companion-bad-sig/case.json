@@ -1,0 +1,34 @@
+{
+  "about": "a companion package whose signature does not verify stops before any sudo and removes the bad companion download",
+  "run": {"cmd": "install", "args": ["ct-desk"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-desk", "label": "CT Desk", "source": "repo", "companions": ["ct-cli"]}],
+    "installed": {"ct-desk": "1.0-1", "ct-cli": "1.0-1"},
+    "packages": {
+      "ct-desk-1.2": {"pkginfo": {"pkgname": "ct-desk", "pkgver": "1.2-1"}},
+      "ct-cli-1.2": {"pkginfo": {"pkgname": "ct-cli", "pkgver": "1.2-1"}}
+    },
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [
+        {"name": "ct-desk", "version": "1.2-1", "package": "ct-desk-1.2"},
+        {"name": "ct-cli", "version": "1.2-1", "package": "ct-cli-1.2", "sig": "bad"}
+      ]
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {
+        "contains": "omabump: the signature of ct-cli-1.2-1-x86_64.pkg.tar.zst did not verify (gpg exited 1: it is not a good signature from a key in pacman's keyring). Removed the download, not installing"
+      }
+    ],
+    "calls": [{"filter": "^sudo ", "count": 0}, {"filter": "^pacman -U", "count": 0}],
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-desk 1.0-1", "ct-cli 1.0-1"]},
+      {"path": "$CACHE/packages/ct-cli-1.2-1-x86_64.pkg.tar.zst", "exists": false},
+      {"path": "$CACHE/packages/ct-cli-1.2-1-x86_64.pkg.tar.zst.sig", "exists": false}
+    ]
+  }
+}

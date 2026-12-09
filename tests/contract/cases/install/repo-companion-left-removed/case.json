@@ -1,0 +1,54 @@
+{
+  "about": "two staged copies left in one run directory by an interrupted companion update are removed together in one sudo -k rm -f -d call",
+  "run": {"cmd": "install", "args": ["ct-desk"], "stdin": "n\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-desk", "label": "CT Desk", "source": "repo", "companions": ["ct-cli"]}],
+    "installed": {"ct-desk": "1.0-1", "ct-cli": "1.0-1"},
+    "packages": {
+      "ct-desk-1.2": {"pkginfo": {"pkgname": "ct-desk", "pkgver": "1.2-1"}},
+      "ct-cli-1.2": {"pkginfo": {"pkgname": "ct-cli", "pkgver": "1.2-1"}}
+    },
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [
+        {"name": "ct-desk", "version": "1.2-1", "package": "ct-desk-1.2"},
+        {"name": "ct-cli", "version": "1.2-1", "package": "ct-cli-1.2"}
+      ]
+    },
+    "files": {
+      "$STAGING": {"dir": true, "mode": "0755"},
+      "$STAGING/run.LeftPair01": {"dir": true, "mode": "0755"},
+      "$STAGING/run.LeftPair01/ct-desk-1.2-1-x86_64.pkg.tar.zst": "",
+      "$STAGING/run.LeftPair01/ct-cli-1.2-1-x86_64.pkg.tar.zst": "",
+      "$CACHE/staged-left/ct-desk": "$STAGING/run.LeftPair01/ct-desk-1.2-1-x86_64.pkg.tar.zst\n$STAGING/run.LeftPair01/ct-cli-1.2-1-x86_64.pkg.tar.zst\n"
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stdout": [
+      {
+        "contains": "Removed the staged copy a stopped run left: $STAGING/run.<RUN>/ct-desk-1.2-1-x86_64.pkg.tar.zst, $STAGING/run.<RUN>/ct-cli-1.2-1-x86_64.pkg.tar.zst\n"
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^sudo ",
+        "equals": [
+          "sudo -k rm -f -d -- $STAGING/run.<RUN>/ct-desk-1.2-1-x86_64.pkg.tar.zst $STAGING/run.<RUN>/ct-cli-1.2-1-x86_64.pkg.tar.zst $STAGING/run.<RUN>",
+          "sudo mkdir -m 0755 -- $STAGING/run.<RUN>",
+          "sudo install -o root -g root -m 0644 -- /dev/stdin $STAGING/run.<RUN>/ct-desk-1.2-1-x86_64.pkg.tar.zst",
+          "sudo install -o root -g root -m 0644 -- /dev/stdin $STAGING/run.<RUN>/ct-cli-1.2-1-x86_64.pkg.tar.zst",
+          "sudo pacman -U -- $STAGING/run.<RUN>/ct-desk-1.2-1-x86_64.pkg.tar.zst $STAGING/run.<RUN>/ct-cli-1.2-1-x86_64.pkg.tar.zst",
+          "sudo rm -f -d -- $STAGING/run.<RUN>/ct-desk-1.2-1-x86_64.pkg.tar.zst $STAGING/run.<RUN>/ct-cli-1.2-1-x86_64.pkg.tar.zst $STAGING/run.<RUN>",
+          "sudo -k"
+        ]
+      }
+    ],
+    "files": [
+      {"path": "$STAGING", "entries": []},
+      {"path": "$CACHE/staged-left/ct-desk", "exists": false},
+      {"path": "$ROOT/world/installed", "lines": ["ct-desk 1.0-1", "ct-cli 1.0-1"]}
+    ]
+  }
+}
