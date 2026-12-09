@@ -32,7 +32,9 @@ ROOT_RE = re.compile(r"(?<![\w-])(" + "|".join(sorted(ROOT_WORDS)) + r")(?![\w-]
 #     as written): every caller is listed, with the guard it keeps;
 #   - anywhere else, any other way to root, prefixed OUTSIDE: a command
 #     whose first word is (or may be) sudo, doas, pkexec, run0 or su, as a
-#     constant, a path, a variable or a parameter followed to its value; a
+#     constant, a path, a variable or a parameter followed to its value,
+#     past a wrapper (timeout, env, nice, setsid), and for os's exec and
+#     spawn functions the file they run; a
 #     shell -c string that names one; makepkg with -s, -i or -r (or a
 #     wrapper's arguments that could hold one); privileged imported by name
 #     or used other than by calling one of its functions; a command whose
@@ -45,7 +47,8 @@ PY_SPAWNERS = {
     ("subprocess", "check_output"), ("subprocess", "getoutput"), ("subprocess", "getstatusoutput"),
     ("os", "system"), ("os", "popen"), ("os", "execv"), ("os", "execve"), ("os", "execvp"), ("os", "execvpe"),
     ("os", "execl"), ("os", "execle"), ("os", "execlp"), ("os", "execlpe"), ("os", "spawnv"), ("os", "spawnve"),
-    ("os", "spawnvp"), ("os", "spawnvpe"), ("os", "spawnl"), ("os", "spawnlp"), ("os", "posix_spawn"),
+    ("os", "spawnvp"), ("os", "spawnvpe"), ("os", "spawnl"), ("os", "spawnle"), ("os", "spawnlp"),
+    ("os", "spawnlpe"), ("os", "posix_spawn"),
     ("os", "posix_spawnp"), ("pty", "spawn"), ("asyncio", "create_subprocess_exec"),
     ("asyncio", "create_subprocess_shell"),
 }
@@ -60,7 +63,16 @@ OS_FILE_ARGV = {
     "spawnv": (1, 2), "spawnve": (1, 2), "spawnvp": (1, 2), "spawnvpe": (1, 2),
     "posix_spawn": (0, 1), "posix_spawnp": (0, 1),
     "execl": (0, None), "execle": (0, None), "execlp": (0, None), "execlpe": (0, None),
-    "spawnl": (1, None), "spawnlp": (1, None),
+    "spawnl": (1, None), "spawnle": (1, None), "spawnlp": (1, None), "spawnlpe": (1, None),
+}
+# Commands that run the command after their own words: the reader judges
+# that one. Each maps its options that take a value (as their own word) to
+# True, and says how many words follow the options before the command.
+WRAPPERS = {
+    "timeout": ({"-k": True, "--kill-after": True, "-s": True, "--signal": True}, 1),
+    "nice": ({"-n": True, "--adjustment": True}, 0),
+    "setsid": ({}, 0),
+    "env": ({"-u": True, "--unset": True, "-C": True, "--chdir": True}, 0),
 }
 UNKNOWN = object()
 
@@ -173,7 +185,8 @@ class PyFile:
 
     def first_words(self, word, scope):
         """What the command word may be: its basename for a constant, a
-        path or an f-string with a constant tail; None where unknown."""
+        path, an f-string or an os.path.join with a constant tail; None
+        where unknown."""
         out = []
         for v in self.values(word, scope):
             if isinstance(v, ast.Constant) and isinstance(v.value, str):
@@ -184,6 +197,9 @@ class PyFile:
             elif isinstance(v, ast.Call) and isinstance(v.func, ast.Attribute) and v.func.attr == "which" \
                     and v.args and isinstance(v.args[0], ast.Constant):
                 out.append(str(v.args[0].value).rsplit("/", 1)[-1])
+            elif isinstance(v, ast.Call) and ast.unparse(v.func) == "os.path.join" and v.args \
+                    and isinstance(v.args[-1], ast.Constant) and isinstance(v.args[-1].value, str):
+                out.append(v.args[-1].value.rsplit("/", 1)[-1])
             else:
                 out.append(None)
         return out
@@ -224,7 +240,33 @@ def py_argvs(pf, call, scope):
     file = args[file_at]
     if argv_at is None:
         return [[file] + args[file_at + 2:len(args) - call.func.attr.endswith("e")]]
-    return [elts if elts is UNKNOWN or not elts else [file] + elts[1:] for elts in pf.words(args[argv_at], scope)]
+    # argv[0] the reader cannot see may be more than one word: as it is.
+    return [elts if elts is UNKNOWN or not elts or isinstance(elts[0], ast.Starred) else [file] + elts[1:]
+            for elts in pf.words(args[argv_at], scope)]
+
+
+def py_unwrap(elts, first):
+    """The argv a wrapper (WRAPPERS) whose word is first runs, or None
+    where a word of the wrapper's own is not a constant the reader can
+    place (it may hide where the command starts)."""
+    takes_value, positional = WRAPPERS[first]
+    i = 1
+    while i < len(elts):
+        e = elts[i]
+        if isinstance(e, ast.Starred):
+            return None
+        word = e.value if isinstance(e, ast.Constant) and isinstance(e.value, str) else None
+        if first == "env" and word is not None and "=" in word and not word.startswith("-"):
+            i += 1
+            continue
+        if word is None or not word.startswith("-") or word == "-":
+            break
+        if word == "--":
+            i += 1
+            break
+        i += 2 if takes_value.get(word) else 1
+    i += positional
+    return elts[i:] if i < len(elts) and not any(isinstance(e, ast.Starred) for e in elts[:i]) else None
 
 
 def py_makepkg_flags(pf, elts, scope, path_name):
@@ -298,6 +340,14 @@ def pycalls(path, src, name=None):
                               node.lineno))
                 continue
             firsts = pf.first_words(elts[0], scope)
+            # timeout 600 sudo ...: the command a wrapper runs is the one to judge.
+            while len(firsts) == 1 and firsts[0] in WRAPPERS:
+                inner = py_unwrap(elts, firsts[0])
+                if inner is None or isinstance(inner[0], ast.Starred):
+                    firsts = [None]
+                    break
+                elts = inner
+                firsts = pf.first_words(elts[0], scope)
             shape = py_shape(elts)
             if any(w is None for w in firsts):
                 found.append((path, where, "OUTSIDE: a command word this reader cannot follow: " + shape,

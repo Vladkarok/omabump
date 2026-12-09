@@ -61,6 +61,10 @@ def a(x):
     os.execvp("timeout", ["timeout", "9", *x])
     os.execl("/bin/doas", "doas", "id")
     os.spawnvp(os.P_WAIT, "true", x)
+    os.execv("/bin/bash", list(x))
+    procs.run(["timeout", "-k", "5", "60", "sudo", "id"])
+    procs.run(["env", "A=1", "nice", "-n", "5", "true"])
+    os.spawnle(os.P_WAIT, "/usr/bin/pkexec", "pkexec", "id", {})
 
 
 def b():
@@ -98,7 +102,11 @@ a\tOUTSIDE: {shutil.which('su')} -c id
 a\tOUTSIDE: {'sudo' if x else 'true'} id
 a\tOUTSIDE: a command word this reader cannot follow: {os.environ['X']} id
 a\tOUTSIDE: sudo id
+a\tOUTSIDE: a command word this reader cannot follow: timeout 9 {*x}
 a\tOUTSIDE: /bin/doas id
+a\tOUTSIDE: a command this reader cannot follow: os.execv('/bin/bash', list(x))
+a\tOUTSIDE: sudo id
+a\tOUTSIDE: /usr/bin/pkexec id
 mk\tOUTSIDE: makepkg -s through mk: makepkg --config c {*args}
 K.m\tprivileged.make_run_dir('/x')'''
 
