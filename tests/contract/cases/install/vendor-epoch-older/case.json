@@ -37,7 +37,7 @@
     "exit": 1,
     "stderr": [
       {
-        "contains": "vendor package: 2.0.0-1 is not newer than the installed ct-vendor 1:1.0.0-1; not installing"
+        "contains": "2.0.0-1 is not newer than the installed ct-vendor 1:1.0.0-1; not installing"
       }
     ],
     "calls": [{"filter": "^sudo ", "count": 0}],

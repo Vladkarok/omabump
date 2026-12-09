@@ -203,7 +203,7 @@ class FileUrl(unittest.TestCase):
         def stop(*lines):
             raise Stop(0)
         run.io.prepare_stop = stop
-        with mock.patch.object(route_repo.staging, "stage_and_install"):
+        with mock.patch.object(route_repo.staging, "would_stage"):
             with self.assertRaises(Stop):
                 route_repo._install_file(run, "1:2.0-1", name, SUM64)
         return next(x for x in out if x.startswith("Package: "))[len("Package: "):]

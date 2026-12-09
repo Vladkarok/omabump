@@ -14,11 +14,10 @@ import binascii
 import os
 import re
 
-from . import pkgcache, privileged, procs, staging, switch
+from . import pkgcache, privileged, procs, staging
 from .apps import per_arch
 from .feeds import FeedError, feed_version
 from .rules import row_newer, switch_target_ok
-from .text import full_version_ok, upstream_part
 
 _B64 = re.compile(r"[A-Za-z0-9+/]+=*")
 _HEX = {"sha256": re.compile(r"[0-9a-f]{64}"), "sha512": re.compile(r"[0-9a-f]{128}")}
@@ -146,10 +145,10 @@ def install(run):
 
 
 def _download_and_install(run, files, url, file, latest, algo, want):
-    """The package at url into file, its digest, name and version checked,
-    staged and installed; the full version installed. With --prepare it
-    stops before sudo. files: the Leftovers block it downloads in."""
-    pkg = run.pkg
+    """The package at url into file, its digest checked, and installed
+    (staging.stage_and_install, which reads its name and full version);
+    the full version installed. With --prepare it stops before sudo.
+    files: the Leftovers block it downloads in."""
     got = pkgcache.cached_or_download(run.io, url, file, algo, want)
     if got is None:
         run.io.die(f"could not download {url}")
@@ -158,50 +157,10 @@ def _download_and_install(run, files, url, file, latest, algo, want):
         files.done()
         run.io.die(f"{algo} of the download is {got}, the vendor publishes {want}; removed the file, not installing")
     run.io.out(f"{algo} matches.")
-    line = pkgcache.package_line(run.env, file)
-    if line is None:
-        run.io.die(f"cannot read {file}")
-    got_name, _, ver = line.partition(" ")
-    if " " not in line:
-        ver = line
-    if got_name != pkg:
-        run.io.die(f"the vendor package is '{got_name}', expected '{pkg}'")
-    if not full_version_ok(ver):
-        run.io.die(f"the vendor package has an odd version '{ver}'")
-    if upstream_part(ver) != latest:
-        run.io.die(f"the vendor package is {ver}, expected {latest}")
-    # The feed knows no epoch or pkgrel; the file does.
-    msg = run.now.why_not(ver)
-    if msg:
-        run.io.refuse(f"vendor package: {msg}; not installing")
-    # Before sudo, and under --prepare too; the staged copy is checked again.
-    staging.require_root_owners(run, file, line, f"the download stays in {file}")
-    run.io.out(f"Package file: {file} ({line})")
-    if run.req.prepare:
-        switch.show(run, file)
-        staging.stage_and_install(run, file, line, algo, want)
-        drop_orphan_link(run)
-        return ver
-    # A switch the package's conflicts rule out stops here, before sudo;
-    # its scripts are shown from the staged copy.
-    if run.now.replaces_other:
-        switch.require_conflict(run, file)
-    # The credential staging cached is needed once more, for the orphan
-    # link, and goes however this ends (sudo -k before the Leftovers
-    # message, or anything else).
-    try:
-        staging.stage_and_install(run, file, line, algo, want)
-        now = run.now.package(pkg)
-        if now is None:
-            run.io.die(f"pacman -Q {pkg} finds nothing after the install")
-        if now != f"{pkg} {ver}":
-            run.io.die(f"pacman -Q says '{now}', expected '{pkg} {ver}'")
-        run.io.out(f"Installed {now}.")
-        drop_orphan_link(run)
-    finally:
-        run.sudo.forget()
-    pkgcache.clean_after_install(run.io, file)
-    return ver
+    # The feed knows no epoch or pkgrel; the file does. The credential
+    # staging cached is needed once more, for the orphan link.
+    return staging.stage_and_install(run, staging.Package(file, run.pkg, latest, algo, want, upstream=True), (file,),
+                                     then=lambda: drop_orphan_link(run))
 
 
 def drop_orphan_link(run):

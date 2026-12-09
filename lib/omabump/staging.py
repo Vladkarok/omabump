@@ -1,5 +1,7 @@
-"""The root-owned copy pacman -U installs, and the records of copies a
-stopped run left (stage_and_install, clear_staged_left).
+"""Every pacman route's install, from the file it verified to installed
+(stage_and_install): the root-owned copy pacman -U installs, and the
+records of copies a stopped run left (clear_staged_left). A route only
+gets the file (a download, a build) and says what it must be (Package).
 
 pacman -U reads the package from a copy root makes, in a directory of this
 run's own, <staging>/run.<10 random letters or digits>, which root makes
@@ -24,6 +26,7 @@ Every root command is privileged's; the guards they rely on are here.
 """
 
 import contextlib
+import dataclasses
 import errno
 import os
 import re
@@ -32,11 +35,10 @@ import stat
 import string
 import unicodedata
 
-from . import privileged, procs, switch
-from .output import Stop
-from .pkgcache import file_digest
+from . import pkgcache, privileged, procs, switch
+from .output import AlreadyInstalled, Stop
 from .signature import package_signature
-from .text import term_safe
+from .text import full_version_ok, term_safe, upstream_part
 
 RUN_RE = re.compile(r"run\.[A-Za-z0-9]{10}")
 # A staged package file's name: letters, digits and what pacman file names
@@ -540,41 +542,74 @@ def run_dir_name(staging_dir):
     return f"{staging_dir}/run.{''.join(secrets.choice(_ALNUM) for _ in range(10))}"
 
 
-def stage_and_install(run, file, expect, algo="", want="", sig="", hint=""):
-    """Stages the verified file (expect is its "<name> <full version>"),
-    checks the copy and has pacman install it. algo and want, when given,
-    are the digest the copy must have; sig, a detached signature the copy
-    must carry (signature.package_signature), the signed file itself; hint,
-    a line to add when pacman fails. With --prepare it prints the commands
-    and calls no sudo."""
+@dataclasses.dataclass(frozen=True)
+class Package:
+    """The package file a route has in hand, and what it must be: name at
+    version, the full version, or with upstream the upstream part alone (a
+    vendor's feed knows no epoch or pkgrel; the file gives them). algo and
+    digest: what the route verified it by, which the copy must have too;
+    sig, on the repo route, the detached signature the copy must carry
+    (signature.package_signature)."""
+    file: str
+    name: str
+    version: str
+    algo: str = ""
+    digest: str = ""
+    sig: str = ""
+    upstream: bool = False
+
+
+def _locked(env):
+    return (f"pacman's lock file {env.pacman_lock} is there: a pacman is running, or one ended without removing "
+            "it")
+
+
+def would_stage(run, pkg, expect=""):
+    """--prepare: the commands the staging would run and the checks it
+    would make on the copy (expect: its "<name> <full version>", else
+    pkg's). Calls no sudo."""
     env = run.env
     env.pacman_paths()
-    locked = (f"pacman's lock file {env.pacman_lock} is there: a pacman is running, or one ended without "
-              "removing it")
-    name = file.rsplit("/", 1)[-1]
+    name = pkg.file.rsplit("/", 1)[-1]
     pkg_file_ok(run, name)
-    if run.req.prepare:
-        rdir = f"{env.staging_dir}/run.XXXXXXXXXX"
-        staged = f"{rdir}/{name}"
-        if os.path.exists(env.pacman_lock):
-            run.io.out(f"Would refuse while {locked}")
-        staging_parent(run)
-        run.io.out(f"Would run: sudo mkdir -m 0755 -- {rdir} (this run's own directory, the X's random)",
-                   f"Would run: sudo install -o root -g root -m 0644 -- /dev/stdin {staged} <{file}")
-        if algo:
-            run.io.out(f"Would check: {algo}sum of {staged} is {want}")
-        if sig:
-            run.io.out(f"Would check: gpg --verify {sig} {staged} (pacman's keyring) finds a good signature by a "
-                       "key pacman trusts")
-        run.io.out(f"Would check: pacman -Qp {staged} is {expect}",
-                   f"Would check: every file in {staged} is owned by root, in group root, tty, ftp or games",
-                   f"Would run: sudo pacman -U -- {staged} (pacman asks before it installs)",
-                   f"Would run: {unstage_cmd(staged)} (the copy, then its directory, whether pacman installed it "
-                   "or not)")
-        return
+    rdir = f"{env.staging_dir}/run.XXXXXXXXXX"
+    staged = f"{rdir}/{name}"
+    if os.path.exists(env.pacman_lock):
+        run.io.out(f"Would refuse while {_locked(env)}")
+    staging_parent(run)
+    run.io.out(f"Would run: sudo mkdir -m 0755 -- {rdir} (this run's own directory, the X's random)",
+               f"Would run: sudo install -o root -g root -m 0644 -- /dev/stdin {staged} <{pkg.file}")
+    if pkg.algo:
+        run.io.out(f"Would check: {pkg.algo}sum of {staged} is {pkg.digest}")
+    if pkg.sig:
+        run.io.out(f"Would check: gpg --verify {pkg.sig} {staged} (pacman's keyring) finds a good signature by a "
+                   "key pacman trusts")
+    run.io.out(f"Would check: pacman -Qp {staged} is {expect or f'{pkg.name} {pkg.version}'}",
+               f"Would check: every file in {staged} is owned by root, in group root, tty, ftp or games",
+               f"Would run: sudo pacman -U -- {staged} (pacman asks before it installs)",
+               f"Would run: {unstage_cmd(staged)} (the copy, then its directory, whether pacman installed it "
+               "or not)")
+
+
+def stage_and_install(run, pkg, files=(), hint="", then=None):
+    """Installs the file a route verified (pkg): the checks before sudo
+    (_ready), the root-owned copy, checked again, the version guard once
+    more, pacman -U and what pacman has after it; then (the vendor's
+    orphan link, with the credential still cached), sudo -k on every way
+    out, and files (the package and what came with it) removed once
+    installed or installed by something else first (never under
+    --prepare, which only says so). hint: a line for when
+    pacman fails. With --prepare it checks the file and says the rest.
+    The full version."""
     try:
-        _stage_and_install(run, file, name, expect, algo, want, sig, hint, locked)
-    except BaseException:
+        expect = _ready(run, pkg)
+        if run.req.prepare:
+            would_stage(run, pkg, expect)
+        else:
+            _stage_and_install(run, pkg, expect, hint)
+        if then is not None:
+            then()
+    except BaseException as e:
         # However the run ends from here (pacman refused or failed, a
         # check, a stop), the credential sudo cached goes now: before the
         # with blocks around this one clean up (the recipe's keyring, the
@@ -582,18 +617,48 @@ def stage_and_install(run, file, expect, algo="", want="", sig="", hint=""):
         if run.sudo.cached:
             procs.ending()
             run.sudo.forget()
+        if isinstance(e, AlreadyInstalled) and not run.req.prepare:
+            pkgcache.rm_f(*files)
         raise
+    if not run.req.prepare:
+        run.sudo.forget()
+        pkgcache.clean_after_install(run.io, *files)
+    return expect.split(" ", 1)[1]
 
 
-def _stage_and_install(run, file, name, expect, algo, want, sig, hint, locked):
-    env = run.env
-    if os.path.exists(env.pacman_lock):
-        run.io.die(f"{locked}. Not staging {name}; run {run.req.action} again once no pacman runs (if none does, "
-                   f"the lock file is stale: sudo rm {env.pacman_lock})")
-    version = expect.split(" ", 1)[1]
-    # What is installed may have moved since the file was checked (a build
-    # takes minutes, sudo may wait for a password): both names again.
-    run.now.check(version, "not installing")
+def _ready(run, pkg):
+    """The checks before sudo, on the file in your cache; its "<name>
+    <full version>". Under --prepare a switch's scripts are shown from it;
+    a real run shows them from the staged copy."""
+    env, file = run.env, pkg.file
+    name = file.rsplit("/", 1)[-1]
+    pkg_file_ok(run, name)
+    line = pkgcache.package_line(env, file)
+    if line is None:
+        run.io.die(f"cannot read {file}")
+    got, _, full = line.partition(" ")
+    if got != pkg.name or not full_version_ok(full) or (upstream_part(full) if pkg.upstream else full) != pkg.version:
+        run.io.die(f"the package is '{line}', expected '{pkg.name} {pkg.version}'; not installing")
+    env.pacman_paths()
+    if not run.req.prepare and os.path.exists(env.pacman_lock):
+        run.io.die(f"{_locked(env)}. Not staging {name}; run {run.req.action} again once no pacman runs (if none "
+                   f"does, the lock file is stale: sudo rm {env.pacman_lock})")
+    # What is installed may have moved since the run read it (a download
+    # or a build takes minutes).
+    run.now.guard(full, "not installing")
+    require_root_owners(run, file, line, f"the package stays in {file}")
+    run.io.out(f"Package file: {file} ({line})")
+    # A switch the package's conflicts rule out stops here, before sudo.
+    if run.req.prepare:
+        switch.show(run, file)
+    elif run.now.replaces_other:
+        switch.require_conflict(run, file)
+    return line
+
+
+def _stage_and_install(run, pkg, expect, hint):
+    env, file = run.env, pkg.file
+    name, full = file.rsplit("/", 1)[-1], expect.split(" ", 1)[1]
     # Opened here, as you, and root only writes what it reads.
     with _opened(run, file) as src:
         staging_parent(run)
@@ -612,7 +677,7 @@ def _stage_and_install(run, file, name, expect, algo, want, sig, hint, locked):
                 rc = privileged.copy_to_stage(src, staged)
             if rc != 0:
                 run.io.die(f"could not copy {file} to {staged}")
-            _check_copy(run, copy, file, expect, algo, want, sig)
+            _check_copy(run, copy, file, expect, pkg.algo, pkg.digest, pkg.sig)
             # A switch: the scripts pacman will run as root, read from the
             # copy pacman installs (root's, checked above), not from the
             # file in your cache.
@@ -624,10 +689,7 @@ def _stage_and_install(run, file, name, expect, algo, want, sig, hint, locked):
                     raise
             # Once more, with the password answered and the copy checked:
             # pacman takes its lock next.
-            why = run.now.why_not(version)
-            if why is not None:
-                copy.remove()
-                run.now.moved(why, f"removed {staged}, not installing")
+            run.now.guard(full, f"removed {staged}, not installing", copy.remove)
             # pacman asks "Proceed with installation?": that prompt is where
             # you can still stop. A run that ends meanwhile leaves the copy
             # to pacman.
@@ -636,18 +698,20 @@ def _stage_and_install(run, file, name, expect, algo, want, sig, hint, locked):
             # pacman fails when you answer n, and also when a hook or
             # install script fails after the package went in: what is
             # installed now tells them apart.
-            now = expect if rc == 0 else run.now.package(expect.split(" ", 1)[0]) or ""
+            now = run.now.package(pkg.name) or ""
             copy.remove()
-    if now == expect:
-        if rc != 0:
-            run.io.err(f"omabump: warning: pacman reported an error, but {expect} is installed; read pacman's output "
-                       "above for the hook or install script that failed")
-        switch.confirm_replaced(run, expect)
-        return
-    if hint:
-        run.io.err(f"omabump: {hint}")
-    run.io.die(f"pacman did not install {expect} (you answered no, or it failed above). The verified package stays "
-               f"in {file} for a retry")
+    if now != expect:
+        if rc == 0:
+            run.io.die(f"pacman -Q says '{now or 'nothing'}' after the install, expected '{expect}'")
+        if hint:
+            run.io.err(f"omabump: {hint}")
+        run.io.die(f"pacman did not install {expect} (you answered no, or it failed above). The verified package "
+                   f"stays in {file} for a retry")
+    if rc != 0:
+        run.io.err(f"omabump: warning: pacman reported an error, but {expect} is installed; read pacman's output "
+                   "above for the hook or install script that failed")
+    switch.confirm_replaced(run, expect)
+    run.io.out(f"Installed {now}.")
 
 
 def _check_copy(run, copy, file, expect, algo, want, sig):
@@ -658,7 +722,7 @@ def _check_copy(run, copy, file, expect, algo, want, sig):
     staged = copy.path
     if algo:
         try:
-            got = file_digest(algo, staged)
+            got = pkgcache.file_digest(algo, staged)
         except OSError:
             got = ""
         if got != want:

@@ -1,8 +1,8 @@
 """What is installed for the app while the installer runs, asked at the
-moment, and what the panel showed for it: the version guards every route
-keeps before it installs, and how a run ends when something else got
-there first (AlreadyInstalled) or the route is behind the panel
-(nothing_newer).
+moment, and what the panel showed for it: the one guard the staging asks
+before sudo and again before pacman (guard), and how a run ends when
+something else got there first (AlreadyInstalled) or the route is behind
+the panel (nothing_newer).
 """
 
 from . import procs, state
@@ -15,16 +15,19 @@ from .text import term_safe
 from .vercmp import newer
 
 
+def asked(env, name):
+    """"<name> <full version>" of name as pacman has it installed, asked
+    now, by its path; None when it is not. Only the exact name counts."""
+    r = procs.run([f"{env.tool_dir}/pacman", "-Q", "--", name], capture_err=False, env=procs.tool_env())
+    return r.line if r.rc == 0 and r.line.split(" ", 1)[0] == name else None
+
+
 class AskedNow(Installed):
     """installed_from as the installer reads it: pacman asked per name, at
     the moment, never a listing kept from earlier in the run."""
 
     def pacman_line(self, name):
-        r = procs.run([f"{self.env.tool_dir}/pacman", "-Q", "--", name], capture_err=False, env=procs.tool_env())
-        if r.rc != 0:
-            return None
-        line = r.line
-        return line if line.split(" ", 1)[0] == name else None
+        return asked(self.env, name)
 
 
 class InstalledNow:
@@ -40,19 +43,9 @@ class InstalledNow:
         # The panel's version, as panel_reached last read it.
         self.shown = ""
 
-    def package(self, *names):
-        """"<name> <full version>" of the first of names pacman has
-        installed, asked now; None when none is. Only exact names count."""
-        for name in names:
-            if not name:
-                continue
-            r = procs.run([f"{self.env.tool_dir}/pacman", "-Q", "--", name], capture_err=False, env=procs.tool_env())
-            if r.rc != 0:
-                continue
-            line = r.line
-            if line.split(" ", 1)[0] == name:
-                return line
-        return None
+    def package(self, name):
+        """asked, of name; None for no name."""
+        return asked(self.env, name) if name else None
 
     @property
     def replaces_other(self):
@@ -84,21 +77,38 @@ class InstalledNow:
                 return f"{self.pkg} is installed now, at {other.split(' ', 1)[1]}, which {full} is not newer than"
         return None
 
-    def check(self, full, after):
-        """why_not, once the package is in hand: ends the run when what is
-        installed has moved (moved)."""
-        why = self.why_not(full)
-        if why is not None:
-            self.moved(why, after)
-
-    def moved(self, why, after):
-        """Ends a run whose version why_not refused: installed meanwhile
-        at what the panel showed, nothing is left to do; else it dies with
-        why and after."""
-        have = self.version()
-        if not self.switch and self.panel_reached(have):
+    def guard(self, full, after, before=None):
+        """The one rule for what pacman has now, asked once the package is
+        in hand and again right before pacman. Returns when full may be
+        installed. When pacman has what this install would leave (the
+        package at full, or newer since the run started; on a
+        replacement, the other name gone too), something else got there
+        first: AlreadyInstalled. When what the run
+        started with changed meanwhile to something else, or why_not
+        refuses full, the run refuses with why and after. before runs
+        before either end (the staged copy removed)."""
+        name = self.installed_name or self.pkg
+        was = f"{name} {self.installed}" if self.installed else None
+        now = self.package(name)
+        if now is None and self.replaces_other:
+            # The old name gone: what took its place, if anything.
+            now = self.package(self.pkg)
+        have = now.split(" ", 1)[1] if now and now.startswith(f"{self.pkg} ") else None
+        # Newer counts only when it came meanwhile: an Update pressed on
+        # something newer already is refused below, as before.
+        done = have is not None and (have == full or (now != was and not newer(full, have)))
+        if not done:
+            if now != was:
+                why = f"{was or 'nothing'} changed to {now or 'nothing'} while this run worked"
+            else:
+                why = self.why_not(full)
+            if why is None:
+                return
+        if before is not None:
+            before()
+        if done:
             raise AlreadyInstalled(have)
-        self.io.die(f"{why}; {after}")
+        self.io.refuse(f"{why}; {after}")
 
     def panel(self):
         """This app's row in the last check's status.json, read now
