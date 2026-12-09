@@ -1,5 +1,6 @@
-"""What the panel shows: each row's view and the check's failures, made
-from the facts status.json holds when it is written (state.Status.to_json).
+"""What the panel shows of each row: its view, made from the facts
+status.json holds when it is written (state.Status.to_json). The check's
+failures, which the checker retries by, are state's.
 
 The checker, the local refresh and the installer read a row's facts
 (installed, latest, updateAvailable, ...); the panel reads its view and
@@ -12,14 +13,13 @@ string, {date: epoch seconds}, or {parts: [...]} for a whole note.
 
 What the user's settings change between checks (mute, skip, Show CLI
 tools, Build now's setting) stays the panel's: the view says what each
-needs (newer, skipped, skipOver, the rows a failure is about)."""
+needs (newer, skipped, skipOver)."""
 
 import re
 
+from .apps import SECTIONS
 from .i18n import part
 from .text import notes_url_ok
-
-SECTIONS = ("desktop", "cli", "plugin")
 
 
 def _text(row, key):
@@ -303,31 +303,3 @@ def row_view(row, pkgs_commit=""):
         "notes": notes,
         "card": {"versions": v.versions(), "lines": v.card_lines(pkgs_commit, [tips["notes"]] if notes else [])},
     }
-
-
-def failures(status):
-    """Why the check failed as a whole, first first: each {text, rows,
-    cli}. It counts unless every row in rows (none: it is about the whole
-    check) is muted or hidden, and, cli, while Show CLI tools is on: the
-    run's own error; omarchy-pkgs', about the unmuted rows the vendor is
-    ahead on (a check fetches it only for those); mise's, about the mise
-    rows (a self-updating copy takes no route of its source)."""
-    out = []
-    if status.run_error:
-        out.append({"text": status.run_error, "rows": [], "cli": False})
-    ahead = [r["pkg"] for r in status.apps if r.get("ahead") is True]
-    if status.omarchy_pkgs.error and ahead:
-        out.append({"text": status.omarchy_pkgs.error, "rows": ahead, "cli": False})
-    if status.mise_error:
-        mise = [r["pkg"] for r in status.apps if r.get("source") == "mise" and r.get("selfUpdating") is not True]
-        out.append({"text": status.mise_error, "rows": mise, "cli": True})
-    return out
-
-
-def failure_counts(failure, shown, muted, with_cli):
-    """Whether a failure (failures') counts, with these rows shown (by
-    pkg) and these muted. The panel applies the same rule
-    (Model.failureCounts)."""
-    if failure["cli"] and not with_cli:
-        return False
-    return not failure["rows"] or any(p in shown and p not in muted for p in failure["rows"])

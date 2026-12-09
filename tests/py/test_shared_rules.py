@@ -8,7 +8,7 @@ import json
 import os
 import unittest
 
-from omabump import settings, state, text, view
+from omabump import settings, state, text
 from unit_helpers import ROOT, Scratch
 
 ID = "io.github.vladkarok.omabump"
@@ -33,8 +33,8 @@ class SharedRules(Scratch):
     def test_failure_counts(self):
         for case in CASES["failures"]:
             with self.subTest(case["name"]):
-                self.assertIs(view.failure_counts(case["failure"], set(case["shown"]), case["muted"],
-                                                  case["showCli"]), case["counts"])
+                self.assertIs(state.failure_counts(case["failure"], set(case["shown"]), case["muted"],
+                                                   case["showCli"]), case["counts"])
 
     def test_run_recent(self):
         for case in CASES["recent"]:

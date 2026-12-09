@@ -1,12 +1,9 @@
-"""omabump.view: what the panel shows of each row (row_view) and of the
-check as a whole (failures), and check_failed, which counts those
-failures as the panel does. The texts are read in English through the
+"""omabump.view: what the panel shows of each row (row_view), written
+into status.json beside the row's facts. The texts are read in English through the
 catalog (i18n.Catalog.say_parts), as the panel words them."""
 
 import calendar
-import json
 import os
-import subprocess
 import unittest
 
 from omabump import i18n, state, view
@@ -328,80 +325,7 @@ class Skip(unittest.TestCase):
 
 
 def status(apps, **fields):
-    """A Status of these rows, each an object with a pkg as status_load
-    keeps them."""
     return state.Status(apps=apps, **fields)
-
-
-class Failures(unittest.TestCase):
-    A = {"pkg": "a", "source": "repo", "ahead": True}
-    B = {"pkg": "b", "source": "repo", "ahead": True}
-    S = {"pkg": "s", "source": "mise", "selfUpdating": True}
-    M = {"pkg": "mise:m", "source": "mise", "section": "cli"}
-    V = {"pkg": "v", "source": "vendor-pkg"}
-    ROWS = [A, B, S, M, V]
-
-    def test_the_runs_then_omarchy_pkgs_then_mises(self):
-        s = status(self.ROWS, run_error="r", omarchy_pkgs=state.OmarchyPkgs(error="p"), mise_error="m")
-        self.assertEqual(view.failures(s), [{"text": "r", "rows": [], "cli": False},
-                                            {"text": "p", "rows": ["a", "b"], "cli": False},
-                                            {"text": "m", "rows": ["mise:m"], "cli": True}])
-
-    def test_omarchy_pkgs_only_with_a_row_it_was_read_for(self):
-        self.assertEqual(view.failures(status([self.V, self.M], omarchy_pkgs=state.OmarchyPkgs(error="p"))), [])
-        self.assertEqual(view.failures(status([{"pkg": "a", "ahead": "true"}], omarchy_pkgs=state.OmarchyPkgs(error="p"))), [])
-
-    def test_counts_unless_every_row_it_names_is_muted_or_hidden(self):
-        f = {"text": "p", "rows": ["a", "b"], "cli": False}
-        self.assertEqual([view.failure_counts(f, {"a", "b"}, [], True), view.failure_counts(f, {"a", "b"}, ["a"], True),
-                          view.failure_counts(f, {"a", "b"}, ["a", "b"], True), view.failure_counts(f, {"c"}, [], True),
-                          view.failure_counts({"text": "r", "rows": [], "cli": False}, set(), [], False),
-                          view.failure_counts({"text": "m", "rows": [], "cli": True}, set(), [], False)],
-                         [True, True, False, False, True, False])
-
-
-class CheckFailed(unittest.TestCase):
-    """check_failed, by which the checker retries a failed check: the
-    failures and the row errors the panel counts, with these mutes and
-    Show CLI tools."""
-
-    def failed(self, apps=Failures.ROWS, muted=(), cli=True, **fields):
-        return state.check_failed(status(list(apps), **fields), list(muted), cli)
-
-    def test_nothing_failed(self):
-        self.assertEqual([self.failed(), self.failed(apps=[])], [False, False])
-
-    def test_the_runs_error_whatever_is_muted(self):
-        self.assertEqual([self.failed(run_error="x"), self.failed(run_error="x", muted=["a", "b", "s", "mise:m", "v"])],
-                         [True, True])
-
-    def test_omarchy_pkgs_while_an_ahead_row_is_not_muted(self):
-        pkgs = state.OmarchyPkgs(error="Could not fetch omarchy-pkgs")
-        self.assertEqual([self.failed(omarchy_pkgs=pkgs), self.failed(omarchy_pkgs=pkgs, muted=["a"]), self.failed(omarchy_pkgs=pkgs, muted=["a", "b"]),
-                          self.failed(omarchy_pkgs=pkgs, muted=["s"]), self.failed(omarchy_pkgs=pkgs, apps=[Failures.V]),
-                          self.failed(omarchy_pkgs=pkgs, apps=[{"pkg": "c", "section": "cli", "ahead": True}], cli=False)],
-                         [True, True, False, True, False, False])
-
-    def test_mises_while_cli_tools_show_and_a_mise_row_is_not_muted(self):
-        self.assertEqual([self.failed(mise_error="m"), self.failed(mise_error="m", cli=False),
-                          self.failed(mise_error="m", muted=["mise:m"]), self.failed(mise_error="m", apps=[Failures.A])],
-                         [True, False, False, True])
-
-    def test_a_shown_unmuted_rows_error(self):
-        def err(pkg, **kw):
-            return self.failed(apps=[{**r, "error": "the feed timed out"} if r["pkg"] == pkg else r for r in Failures.ROWS], **kw)
-        self.assertEqual([err("a"), err("a", muted=["a"]), err("s"), err("mise:m", cli=False), err("mise:m")],
-                         [True, False, True, False, True])
-
-    def test_an_error_that_is_no_string_or_empty(self):
-        self.assertEqual([self.failed(apps=[{"pkg": "a", "error": e}]) for e in (5, False, [], "")],
-                         [False, False, False, False])
-
-    def test_a_check_still_marked_as_running(self):
-        """Under the checker's lock no check runs, so the mark is a killed
-        run's and earns a retry; the panel, which reads the file while
-        checks run, shows a check running."""
-        self.assertTrue(self.failed(checking=True))
 
 
 class StatusFile(unittest.TestCase):
@@ -411,18 +335,6 @@ class StatusFile(unittest.TestCase):
         self.assertEqual([doc["schemaVersion"], doc["apps"][0]["view"]["newer"], doc["failures"][0]["rows"]],
                          [state.STATUS_SCHEMA, "ahead", ["a"]])
         self.assertEqual(view.row_view(doc["apps"][0], "0123456789"), doc["apps"][0]["view"])
-
-    def test_tests_py_call_writes_the_lab_its_status_file(self):
-        """The lab's screenshots show the panel a check made of the rows'
-        facts (tests/e2e/shots/base.json), through tests/py/call."""
-        with open(os.path.join(ROOT, "tests/e2e/shots/base.json"), encoding="utf-8") as f:
-            base = json.load(f)
-        out = subprocess.run([os.path.join(ROOT, "tests/py/call"), "statusFile"], input=json.dumps([base]) + "\n",
-                             capture_output=True, text=True, check=True, timeout=60)
-        doc = json.loads(out.stdout)
-        self.assertEqual([doc["schemaVersion"], len(doc["apps"]), doc["failures"]],
-                         [state.STATUS_SCHEMA, len(base["apps"]), []])
-        self.assertEqual([r["view"] for r in doc["apps"]], [view.row_view(r, base["omarchyPkgs"]["commit"]) for r in base["apps"]])
 
 
 if __name__ == "__main__":

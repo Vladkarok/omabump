@@ -17,7 +17,7 @@ import secrets
 import string
 from typing import TypedDict
 
-from . import jsonio, view
+from . import apps, jsonio, view
 
 # 2 since the panel reads each row's view: a file of 1 counts as no check.
 STATUS_SCHEMA = 2
@@ -157,7 +157,7 @@ class Status:
         return {"schemaVersion": STATUS_SCHEMA, "checkedAt": self.checked_at, "checking": self.checking,
                 "startedAt": self.started_at, "inventoryAt": self.inventory_at, "runError": self.run_error,
                 "retry": self.retry, "omarchyPkgs": self.omarchy_pkgs.to_json(), "miseError": self.mise_error,
-                "failures": view.failures(self), "apps": apps}
+                "failures": failures(self), "apps": apps}
 
     def row(self, pkg) -> StatusRow:
         """The row of pkg, {} when there is none."""
@@ -233,7 +233,7 @@ def status_load(path, finished=False):
 
 def _section(row):
     s = row.get("section")
-    return s if s in view.SECTIONS else "desktop"
+    return s if s in apps.SECTIONS else "desktop"
 
 
 def row_order(rows, order):
@@ -242,7 +242,7 @@ def row_order(rows, order):
     pos = {}
     for i, p in enumerate(order):
         pos.setdefault(p, i)
-    return sorted(rows, key=lambda r: (view.SECTIONS.index(_section(r)), pos.get(r.get("pkg"), len(pos))))
+    return sorted(rows, key=lambda r: (apps.SECTIONS.index(_section(r)), pos.get(r.get("pkg"), len(pos))))
 
 
 def shown_rows(status, with_cli):
@@ -250,13 +250,44 @@ def shown_rows(status, with_cli):
     return [r for r in status.apps if with_cli or _section(r) != "cli"]
 
 
+def failures(status):
+    """Why the check failed as a whole, first first, as status.json's
+    failures has them: each {text, rows, cli}. The run's own error;
+    omarchy-pkgs', about the rows the vendor is ahead on (a check fetches
+    it only for those); mise's, about the mise rows (a self-updating copy
+    takes no route of its source), cli. Which of them count is
+    failure_counts'."""
+    out = []
+    if status.run_error:
+        out.append({"text": status.run_error, "rows": [], "cli": False})
+    ahead = [r["pkg"] for r in status.apps if r.get("ahead") is True]
+    if status.omarchy_pkgs.error and ahead:
+        out.append({"text": status.omarchy_pkgs.error, "rows": ahead, "cli": False})
+    if status.mise_error:
+        mise = [r["pkg"] for r in status.apps if r.get("source") == "mise" and r.get("selfUpdating") is not True]
+        out.append({"text": status.mise_error, "rows": mise, "cli": True})
+    return out
+
+
+def failure_counts(failure, shown, muted, with_cli):
+    """Whether a failure (failures') counts, with these rows shown (by
+    pkg) and these muted: unless every row it names (none: it is about the
+    whole check) is muted or not shown, and a cli one only while Show CLI
+    tools is on. The rule check_failed retries a check by; the
+    panel applies the same one (Model.failureCounts), on the cases in
+    tests/shared-rules.json."""
+    if failure["cli"] and not with_cli:
+        return False
+    return not failure["rows"] or any(p in shown and p not in muted for p in failure["rows"])
+
+
 def check_failed(status, muted, with_cli):
     """Whether the last check failed, as the panel counts it: a failure of
-    the check that counts (view.failure_counts), an unmuted row's error,
-    or a run killed while it checked."""
+    the check that counts (failure_counts), an unmuted row's error, or a
+    run killed while it checked."""
     rows = shown_rows(status, with_cli)
     shown = {r["pkg"] for r in rows}
-    return (any(view.failure_counts(f, shown, muted, with_cli) for f in view.failures(status))
+    return (any(failure_counts(f, shown, muted, with_cli) for f in failures(status))
             or any(isinstance(r.get("error"), str) and r["error"] != "" and r["pkg"] not in muted for r in rows)
             or status.checking)
 

@@ -618,7 +618,7 @@ function showCliRun(settingsReady, timerTicked, running) {
 }
 
 // Whether a failure of the check (parseStatus's failures, as the checker
-// writes them: view.failures in lib/omabump/view.py) counts: it does
+// writes them: failures in lib/omabump/state.py) counts: it does
 // unless it names rows and every one of them is muted or not listed. The
 // rule the checker retries a failed check by (check_failed in
 // lib/omabump/state.py).
