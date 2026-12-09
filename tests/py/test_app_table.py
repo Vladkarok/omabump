@@ -333,7 +333,7 @@ class SignedSource(TableCase):
 
 class SignedSourceByName(TableCase):
     """Nor can a user's entry of its own reach a shipped repo app's package
-    by naming it among its installed names under another source, the
+    by naming it among its installed or tool names under another source, the
     shipped entry disabled or not: ignored and said."""
     SHIPPED = [{"pkg": "r", "label": "R", "source": "repo", "installed": ["r", "r-old"]},
                {"pkg": "i", "label": "I", "source": "indicator", "installed": ["i", "i-bin"]}]
@@ -355,6 +355,12 @@ class SignedSourceByName(TableCase):
                 t = self.table([{"pkg": "r", "disabled": True}, {**self.MINE, "installed": ["mine", name]}])
                 self.assertEqual([a.pkg for a in t], ["i"])
                 self.assertEqual(self.lines, [f'ignoring your apps.json entry for "mine": {self.why(name)}'])
+
+    def test_named_as_its_tool(self):
+        # find_app reaches an entry by its tool name too.
+        t = self.table([{"pkg": "r", "disabled": True}, {**self.MINE, "installed": ["mine"], "tool": ["x", "r"]}])
+        self.assertEqual([a.pkg for a in t], ["i"])
+        self.assertEqual(self.lines, [f'ignoring your apps.json entry for "mine": {self.why("r")}'])
 
     def test_an_override_of_another_entry_that_names_it(self):
         t = self.table([{"pkg": "i", "source": "vendor-pkg", "installed": ["i", "r"]}])

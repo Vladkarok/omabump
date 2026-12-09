@@ -7,6 +7,7 @@ install/selfupdate-*, install/blocked-prepare)."""
 import json
 import os
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -243,3 +244,25 @@ class SudoForget(unittest.TestCase):
                     sudo.forget()
         self.assertEqual(calls, ["sudo -k", "sudo -k"])
         self.assertFalse(sudo.cached)
+
+    def test_a_signal_during_the_installs_sudo_k_runs_it_again_before_leaving(self):
+        # Once pacman installed, stage_and_install drops the credential;
+        # a TERM or HUP that cuts that sudo -k short makes it run again
+        # there, with the signals ignored, before the blocks around the
+        # install (Build now's keyring and clone) clean up.
+        run = types.SimpleNamespace(req=types.SimpleNamespace(prepare=False), sudo=install.Sudo())
+        run.sudo.cached = True
+        calls = []
+
+        def forget():
+            calls.append("sudo -k")
+            if calls.count("sudo -k") == 1:
+                raise procs.Signalled(1)
+            return 0
+        with mock.patch.object(staging, "_ready", return_value="app 1.0-1"), \
+                mock.patch.object(staging, "_stage_and_install"), mock.patch.object(privileged, "forget", forget), \
+                mock.patch.object(procs, "ending", lambda: calls.append("ending")):
+            with self.assertRaises(procs.Signalled):
+                staging.stage_and_install(run, object(), then=lambda: calls.append("then"))
+        self.assertEqual(calls, ["then", "sudo -k", "ending", "sudo -k"])
+        self.assertFalse(run.sudo.cached)

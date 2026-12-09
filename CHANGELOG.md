@@ -23,6 +23,10 @@ Fixed
 - A TERM or HUP while sudo copies the package no longer runs `sudo -n rm` beside it: the copy is recorded for the next Update. A TERM or HUP never signals sudo itself: one still asking for the password is left in your terminal, since sudo may already be starting pacman. A `sudo -k` cut short is run again as the run ends.
 - A switch to a vendor package whose file name has no `.pkg.tar` printed the package's raw bytes as its install script; it now shows the package's `.INSTALL`.
 - `paths.json` is opened once, without following a link or blocking, and read only up to its size limit. A GPGDir from pacman-conf that is not a plain absolute path now refuses the package, as one that was not absolute did, and `pacmanGpgDir` in `paths.json` wins over pacman-conf, as `pacmanLock` does.
+- The omarchy-pkgs clone takes only your `http.*` git settings, read one key at a time: a setting whose value held a newline could pass git another key (an `insteadOf` among them).
+- A `pacman-conf` that fails while the repo route looks up pacman's keyring now refuses the package instead of checking it against `/etc/pacman.d/gnupg`.
+- An `apps.json` entry of your own that names a shipped repo package as its `tool` under another source is now ignored, as one that names it as its `pkg` or among its `installed` names is.
+- A HUP that cut short the `sudo -k` after a successful install left the credential cached while Build now cleaned up; that `sudo -k` now runs again at once.
 
 ## 0.6.0 (2026-12-09)
 

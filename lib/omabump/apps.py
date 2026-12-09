@@ -416,8 +416,8 @@ def repo_name_taken(names, merged):
     entry disabled or not."""
     if merged.get("source") == "repo":
         return ""
-    inst = merged.get("installed")
-    named = [merged.get("pkg")] + (inst if isinstance(inst, list) else [])
+    inst, tool = merged.get("installed"), merged.get("tool")
+    named = [merged.get("pkg")] + (inst if isinstance(inst, list) else []) + (_flatten([tool]) if _given(tool) else [])
     hit = next((n for n in named if isinstance(n, str) and n in names), None)
     if hit is None:
         return ""

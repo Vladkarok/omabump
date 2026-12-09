@@ -15,6 +15,9 @@ from .i18n import english, part
 from .text import term_safe
 
 PKGS_URL = "https://github.com/omacom/omarchy-pkgs.git"
+# A key of yours git forwards to the clone's calls: http.* only, one word.
+HTTP_KEY = re.compile(r"http\.[^\s\x00-\x1f\x7f]+")
+
 GIT_SAFE = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "protocol.allow=never",
             "-c", "protocol.https.allow=always", "-c", "gc.auto=0", "-c", "maintenance.auto=false"]
 GIT_ENV_DROP = ("GIT_CONFIG_PARAMETERS", "GIT_GRAFT_FILE", "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR",
@@ -137,10 +140,12 @@ class Clone:
         if self._http is None:
             pairs = []
             for scope in ("--system", "--global"):
-                r = procs.run(["git", "config", scope, "--get-regexp", r"^http\."], capture_err=False)
-                for line in r.text.split("\n"):
-                    key, _, value = line.partition(" ")
-                    if key:
+                # NUL-separated records, "key\nvalue": a value may hold a
+                # newline, which must not start a key of its own.
+                r = procs.run(["git", "config", scope, "--null", "--get-regexp", r"^http\."], capture_err=False)
+                for rec in r.text.split("\0"):
+                    key, _, value = rec.partition("\n")
+                    if HTTP_KEY.fullmatch(key):
                         pairs.append((key, value))
             self._http = pairs
         return self._http
