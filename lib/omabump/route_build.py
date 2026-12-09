@@ -674,8 +674,8 @@ def build_and_install(run, recipe_dir, want, target, keyring):
         if missing:
             install_deps(run, missing)
         run.io.out("After the build:")
-        staging.stage_and_install(run, match, f"{want} {target}", "sha256",
-                                  f"the one taken of {match} right after the build")
+        staging.would_stage(run, staging.Package(match, want, target, "sha256",
+                                                 f"the one taken of {match} right after the build"))
         # build_recipe puts the clone back; the run ends.
         run.io.out("Prepared: stopping before makepkg builds.")
         return
@@ -700,42 +700,28 @@ def build_and_install(run, recipe_dir, want, target, keyring):
             sha = pkgcache.file_digest("sha256", match)
         except OSError:
             run.io.die(f"cannot read {match}")
-        line = pkgcache.package_line(run.env, match)
-        if line is None:
-            run.io.die(f"cannot read {match}")
-        if line != f"{want} {target}":
-            run.io.die(f"built package is '{line}', expected '{want} {target}'")
-        msg = run.now.why_not(target)
-        if msg:
-            # Something else installed this version or a newer one while
-            # makepkg built (omarchy update, from the repo). Once that
-            # reached the version the panel showed, the build has nothing
-            # left to install and goes with its files.
-            have = run.now.version()
-            if run.now.panel_reached(have):
-                pkgcache.rm_f(*files)
-                clean_build_tree(run, recipe_dir, keyring)
-                clean_sources(run, recipe_dir, keyring)
-                left.done()
-                raise AlreadyInstalled(have)
-            run.io.die(f"{msg}; not installing")
-        # Before sudo stages it, as on the other routes; the staged copy is
-        # checked again, and a switch's scripts are shown from it.
-        staging.require_root_owners(run, match, line, f"the package stays in {match}")
-        staging.stage_and_install(run, match, f"{want} {target}", "sha256", sha)
-        # Before makepkg reads the recipe again.
-        run.sudo.forget()
-        pkgcache.clean_after_install(run.io, *files)
-        if run.sudo.cached:
-            # sudo -k failed: makepkg would read the recipe with the
-            # credential still cached.
-            run.io.err(f"omabump: sudo -k did not drop the cached credential, so makepkg does not read the recipe "
-                       f"again: the build tree stays in {os.environ['BUILDDIR']} and the sources in "
-                       f"{os.environ['SRCDEST']}")
-        else:
-            clean_build_tree(run, recipe_dir, keyring)
-            clean_sources(run, recipe_dir, keyring)
+        try:
+            staging.stage_and_install(run, staging.Package(match, want, target, "sha256", sha), files)
+        except AlreadyInstalled:
+            # Something else installed it while makepkg built (omarchy
+            # update, from the repo): the build goes with its files.
+            _clean_build(run, recipe_dir, keyring)
+            raise
+        _clean_build(run, recipe_dir, keyring)
         left.done()
+
+
+def _clean_build(run, recipe_dir, keyring):
+    """Once the package is installed: the build tree and the sources go,
+    unless sudo -k failed, when makepkg would read the recipe with the
+    credential still cached."""
+    if run.sudo.cached:
+        run.io.err(f"omabump: sudo -k did not drop the cached credential, so makepkg does not read the recipe "
+                   f"again: the build tree stays in {os.environ['BUILDDIR']} and the sources in "
+                   f"{os.environ['SRCDEST']}")
+        return
+    clean_build_tree(run, recipe_dir, keyring)
+    clean_sources(run, recipe_dir, keyring)
 
 
 def clean_build_tree(run, recipe_dir, keyring):

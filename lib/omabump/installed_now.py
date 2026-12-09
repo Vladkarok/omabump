@@ -1,8 +1,8 @@
 """What is installed for the app while the installer runs, asked at the
-moment, and what the panel showed for it: the version guards every route
-keeps before it installs, and how a run ends when something else got
-there first (AlreadyInstalled) or the route is behind the panel
-(nothing_newer).
+moment, and what the panel showed for it: the one guard the staging asks
+before sudo and again before pacman (guard), and how a run ends when
+something else got there first (AlreadyInstalled) or the route is behind
+the panel (nothing_newer).
 """
 
 from . import procs, state
@@ -77,21 +77,34 @@ class InstalledNow:
                 return f"{self.pkg} is installed now, at {other.split(' ', 1)[1]}, which {full} is not newer than"
         return None
 
-    def check(self, full, after):
-        """why_not, once the package is in hand: ends the run when what is
-        installed has moved (moved)."""
-        why = self.why_not(full)
-        if why is not None:
-            self.moved(why, after)
-
-    def moved(self, why, after):
-        """Ends a run whose version why_not refused: installed meanwhile
-        at what the panel showed, nothing is left to do; else it dies with
-        why and after."""
-        have = self.version()
-        if not self.switch and self.panel_reached(have):
-            raise AlreadyInstalled(have)
-        self.io.die(f"{why}; {after}")
+    def guard(self, full, after, before=None):
+        """The one rule for what pacman has now, asked once the package is
+        in hand and again right before pacman. Returns when full may be
+        installed. When pacman has what this install would leave (the
+        package at full; on a replacement, the other name gone too),
+        something else got there first: AlreadyInstalled. When what the run
+        started with changed meanwhile to something else, or why_not
+        refuses full, the run refuses with why and after. before runs
+        before either end (the staged copy removed)."""
+        name = self.installed_name or self.pkg
+        was = f"{name} {self.installed}" if self.installed else None
+        now = self.package(name)
+        if now is None and self.replaces_other:
+            # The old name gone: what took its place, if anything.
+            now = self.package(self.pkg)
+        done = now == f"{self.pkg} {full}"
+        if not done:
+            if now != was:
+                why = f"{was or 'nothing'} changed to {now or 'nothing'} while this run worked"
+            else:
+                why = self.why_not(full)
+            if why is None:
+                return
+        if before is not None:
+            before()
+        if done:
+            raise AlreadyInstalled(full)
+        self.io.refuse(f"{why}; {after}")
 
     def panel(self):
         """This app's row in the last check's status.json, read now

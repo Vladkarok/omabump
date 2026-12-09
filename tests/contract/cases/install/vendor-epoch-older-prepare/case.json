@@ -37,7 +37,7 @@
     "exit": 0,
     "stdout": [
       {
-        "contains": "Would refuse: vendor package: 2.0.0-1 is not newer than the installed ct-vendor 1:1.0.0-1; not installing\n"
+        "contains": "Would refuse: 2.0.0-1 is not newer than the installed ct-vendor 1:1.0.0-1; not installing\n"
       }
     ],
     "calls": [{"filter": "^sudo ", "count": 0}]

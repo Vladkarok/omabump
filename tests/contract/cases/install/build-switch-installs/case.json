@@ -94,6 +94,7 @@
       {
         "filter": "^pacman -Qip ",
         "equals": [
+          "pacman -Qip -- $CACHE/packages/ct-build-2.0.0-1-x86_64.pkg.tar",
           "pacman -Qip -- $STAGING/run.<RUN>/ct-build-2.0.0-1-x86_64.pkg.tar"
         ]
       }
