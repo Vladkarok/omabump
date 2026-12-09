@@ -81,8 +81,15 @@ def vm_lock():
         return
     path = os.environ.get("OMABUMP_LAB_LOCK") or os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp",
                                                                "omarchy-vm.lock")
-    wait = int(os.environ.get("OMABUMP_LAB_LOCK_WAIT") or 600)
-    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644)
+    try:
+        wait = float(os.environ.get("OMABUMP_LAB_LOCK_WAIT") or 600)
+    except ValueError:
+        raise LabError("OMABUMP_LAB_LOCK_WAIT is not a number of seconds") from None
+    try:
+        # As flock(1) opens it: read-only will do.
+        fd = os.open(path, os.O_RDONLY | os.O_CREAT | os.O_CLOEXEC, 0o644)
+    except OSError as e:
+        raise LabError(f"cannot open the lab VM's lock {path}: {e.strerror}") from None
     try:
         deadline = time.monotonic() + wait
         while True:
@@ -91,19 +98,25 @@ def vm_lock():
                 break
             except BlockingIOError:
                 if time.monotonic() >= deadline:
-                    raise LabError(f"the lab VM is in use: {path} was still held after {wait} s") from None
+                    raise LabError(f"the lab VM is in use: {path} was still held after {wait:g} s") from None
                 time.sleep(1)
         yield
     finally:
         os.close(fd)
 
 
+_stopping = False
+
+
 def _stop(signum, frame):
     """TERM or HUP (timeout(1), a closed terminal) ends the command as an
     error does, so that it still leaves the guest as it should. A second one
-    cannot cut that short."""
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)
-    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    cannot cut that short. (A handler, not SIG_IGN: the commands the cleanup
+    runs get the default back at exec, so a stop can still end them.)"""
+    global _stopping
+    if _stopping:
+        return
+    _stopping = True
     raise SystemExit(128 + signum)
 
 

@@ -50,6 +50,13 @@ def gh(*args):
         return subprocess.run(["gh", *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(args, 124, "", "gh did not finish within 60 s\n")
+    except OSError as e:
+        return subprocess.CompletedProcess(args, 127, "", f"gh: {e.strerror}\n")
+
+
+def jq_str(v):
+    """A version as the issue has always shown it, jq's: null when missing."""
+    return "null" if v is None else str(v)
 
 
 def open_issue():
@@ -69,10 +76,10 @@ def body(report, tap, log):
     """The issue's text: the versions before and after the update, the TAP
     output, and where the screenshots and the log are."""
     before, after = report.get("versionsBefore") or {}, report.get("versions") or {}
-    rows = [("Omarchy", "omarchy", f"{after.get('omarchy')} ({after.get('omarchyPackage')})"),
-            ("quickshell", "quickshell", after.get("quickshell")),
-            ("Hyprland", "hyprland", after.get("hyprland")),
-            ("kernel", "kernel", after.get("kernel"))]
+    rows = [("Omarchy", "omarchy", f"{jq_str(after.get('omarchy'))} ({jq_str(after.get('omarchyPackage'))})"),
+            ("quickshell", "quickshell", jq_str(after.get("quickshell"))),
+            ("Hyprland", "hyprland", jq_str(after.get("hyprland"))),
+            ("kernel", "kernel", jq_str(after.get("kernel")))]
     with open(tap, "rb") as f:
         tap_text = f.read(50000).decode(errors="replace")
     text = "\n".join([
@@ -157,8 +164,8 @@ def main(argv):
         say("shell-check passed")
         v = report.get("versions") or {}
         if issue and not change("issue", "close", issue, "--repo", REPO, "--comment",
-                                f"The lab's weekly run passes again on Omarchy {v.get('omarchy')}, "
-                                f"quickshell {v.get('quickshell')}, Hyprland {v.get('hyprland')}."):
+                                f"The lab's weekly run passes again on Omarchy {jq_str(v.get('omarchy'))}, "
+                                f"quickshell {jq_str(v.get('quickshell'))}, Hyprland {jq_str(v.get('hyprland'))}."):
             return 2
         return 0
 

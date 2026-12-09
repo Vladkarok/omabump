@@ -47,13 +47,17 @@ def note(msg):
 
 def run(argv, timeout, *, data=None, stdout=subprocess.PIPE, stderr=None, cwd=None):
     """argv bounded as timeout(1) bounds it: (exit, stdout as text), exit 124
-    when the time ran out."""
+    when the time ran out and 127, as a shell has it, when argv[0] cannot
+    run."""
     sys.stdout.flush()
     try:
         p = subprocess.run(argv, input=data, stdin=None if data is not None else subprocess.DEVNULL,
                            stdout=stdout, stderr=stderr, timeout=timeout, cwd=cwd)
     except subprocess.TimeoutExpired as e:
         return 124, _text(e.stdout)
+    except OSError as e:
+        note(f"{argv[0]}: {e.strerror}")
+        return 127, ""
     return p.returncode, _text(p.stdout)
 
 
