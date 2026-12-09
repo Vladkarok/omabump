@@ -243,7 +243,17 @@ def own_dir(path, uid):
         if why:
             return why, None
         done.append(c)
-    return "is /, not a directory of yours", None
+    if not done:
+        return "is /, not a directory of yours", None
+    d = "/" + "/".join(done)
+    try:
+        st = os.lstat(d)
+    except OSError as e:
+        return f"cannot be checked (stat {d}: {e.strerror})", None
+    if not stat.S_ISDIR(st.st_mode):
+        kind = _TYPES.get(stat.S_IFMT(st.st_mode), "weird file")
+        return f"is a {kind}, not a directory", None
+    return (None, d) if st.st_uid == uid else (f"is owned by uid {st.st_uid}, not by you", None)
 
 
 def _way_why_not(d, uid, st=None):

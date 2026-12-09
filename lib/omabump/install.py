@@ -294,6 +294,9 @@ class Run:
             try:
                 if stat.S_IMODE(os.lstat(real).st_mode) & 0o077:
                     os.chmod(real, 0o700)
+                mode = stat.S_IMODE(os.lstat(real).st_mode)
+                if mode & 0o077:
+                    why = f"is still mode {mode:o} after chmod 0700 (filesystem may ignore permissions)"
             except OSError as e:
                 why = f"cannot be made 0700 ({e.strerror})"
         if why:
