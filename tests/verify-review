@@ -130,20 +130,24 @@ def review_bash_era(sha, reviewer):
 
 def privileged_modules(sha, tree):
     """The modules with privileged calls, found by this checkout's reader,
-    and the calls that reach root outside privileged.py (an OUTSIDE line,
-    which the sudo-surface part fails on) as "file: command"."""
+    with procs.py, through which every command starts (the reader leaves
+    it to the reviewer), and the calls that reach root outside
+    privileged.py (an OUTSIDE line, which the sudo-surface part fails on)
+    as "file: command"."""
     modules = sorted(glob.glob("lib/omabump/*.py", root_dir=tree))
     r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tests", "sudo-surface.py"), "pycalls", *modules],
                        cwd=tree, stdin=subprocess.DEVNULL, capture_output=True, text=True)
     if r.returncode != 0:
         raise Die(f"tests/sudo-surface.py could not read lib/omabump at {sha[:12]}")
     rows = [line.split("\t") for line in r.stdout.split("\n") if line]
-    files = sorted({row[0] for row in rows if row[0]})
+    files = {row[0] for row in rows if row[0]}
     if not files:
         raise Die(f"no privileged calls found in lib/omabump at {sha[:12]}")
+    if os.path.exists(os.path.join(tree, "lib", "omabump", "procs.py")):
+        files.add("lib/omabump/procs.py")
     outside = [f"{row[0]}: {row[2].removeprefix('OUTSIDE: ')}" for row in rows
                if len(row) > 2 and row[2].startswith("OUTSIDE: ")]
-    return files, outside
+    return sorted(files), outside
 
 
 def say(text):

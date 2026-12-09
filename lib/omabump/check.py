@@ -479,10 +479,10 @@ class Checker:
         fd = self.locks.check_fd
         os.set_inheritable(fd, True)
         try:
-            os.execvpe("timeout", ["timeout", "-k", str(KILL_AFTER_SEC), str(CHECK_DEADLINE_SEC),
-                                   os.path.join(self.env.plugin_dir, "bin", "omabump-check")]
-                       + (["--no-notify"] if o.notify is False else [])
-                       + (["--no-cli"] if o.with_cli is False else []), {**os.environ, LOCK_FD_ENV: str(fd)})
+            procs.become(["timeout", "-k", str(KILL_AFTER_SEC), str(CHECK_DEADLINE_SEC),
+                          os.path.join(self.env.plugin_dir, "bin", "omabump-check")]
+                         + (["--no-notify"] if o.notify is False else [])
+                         + (["--no-cli"] if o.with_cli is False else []), {**os.environ, LOCK_FD_ENV: str(fd)})
         except OSError as e:
             err(f"omabump-check: timeout: {e.strerror}")
             raise Exit(1)

@@ -7,7 +7,10 @@ The tree is commit @COMMIT@, exported read-only into the current directory.
 Review these files whole, every line, not a diff; they are the ones that run
 something as root (sudo, or makepkg -s, which runs sudo pacman): every
 command run as root is a function of lib/omabump/privileged.py, and the
-others call those functions:
+others call those functions; lib/omabump/procs.py starts every process
+lib/omabump runs (tests/sudo-surface.py fails on any other module that
+touches a process-spawning API), and is not read by that test, so read
+it here:
 
 @FILES@
 

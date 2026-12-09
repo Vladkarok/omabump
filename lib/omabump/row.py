@@ -344,9 +344,10 @@ class Readings(Protocol):
 
 
 def _take(row, reading):
-    """Sets on row each field of a reading, by its name."""
-    for f in dataclasses.fields(reading):
-        setattr(row, f.name, getattr(reading, f.name))
+    """Sets on row each field of a reading, by its name (as asdict has
+    them: a reading's lists are copies)."""
+    for name, value in dataclasses.asdict(reading).items():
+        setattr(row, name, value)
 
 
 # --- the derivation --------------------------------------------------------------------

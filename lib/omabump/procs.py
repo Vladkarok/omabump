@@ -13,7 +13,14 @@ them close-on-exec).
 
 fg() runs a command in the terminal's foreground instead, with the
 installer's stdin, stdout and stderr: pacman's prompt, sudo's password,
-makepkg's and curl's output. stop_on_signals() is how the installer ends
+makepkg's and curl's output. become() replaces this process with a
+command, as a shell's exec.
+
+No other module of lib/omabump starts a process, by any API:
+tests/sudo-surface.py fails on one that touches subprocess, os's exec,
+spawn, fork, system or popen, pty, asyncio's subprocesses and the rest,
+so that every command lib/omabump runs is a call of run, fg or become,
+whose argv it reads. stop_on_signals() is how the installer ends
 on TERM, INT and HUP: the one handler raises Signalled, so that the run's
 with blocks unwind and clean up as they do for any other end, and lets a
 Ctrl-C that a foreground command survived pass as bash does (see
@@ -32,6 +39,8 @@ import time
 
 spawned = 0
 _running = set()
+# For a stream a command does without (fg's stdin, stdout, stderr).
+DEVNULL = subprocess.DEVNULL
 
 
 def _lc_all():
@@ -329,7 +338,7 @@ def flush():
 def fg(argv, *, stdin=None, stdout=None, stderr=None, env=None, cwd=None):
     """Runs argv in the terminal's foreground, in this process group, with
     this process's stdin, stdout and stderr unless given (a file
-    descriptor or subprocess.DEVNULL), and returns its exit status as a
+    descriptor or DEVNULL), and returns its exit status as a
     shell has it: 128 + n for a command a signal ended, 127 for one that
     is not there. A Ctrl-C meanwhile ends the run only when the command
     itself died of it (stop_on_signals)."""
@@ -356,6 +365,15 @@ def fg(argv, *, stdin=None, stdout=None, stderr=None, env=None, cwd=None):
         if rc == -signal.SIGINT:
             _stop(signal.SIGINT)
     return 128 - rc if rc < 0 else rc
+
+
+def become(argv, env):
+    """Replaces this process with argv, found on PATH, in env as given
+    (no base_env: the command is this process, under its own name). A
+    descriptor set inheritable stays open in it. Raises OSError when
+    argv cannot run; returns never otherwise."""
+    flush()
+    os.execvpe(argv[0], argv, env)
 
 
 def _say(line):

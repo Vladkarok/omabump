@@ -11,7 +11,6 @@ plugin's files under it.
 
 import os
 import shutil
-import subprocess
 
 from . import procs
 from .env import PLUGIN_ID
@@ -180,7 +179,7 @@ def merge(run, before, target, validate):
                 self_undo(run, before, "the update stopped part way")
             if rc != 0:
                 self_undo(run, before, f"git merge --ff-only {target} failed")
-            rc = procs.fg(validate + [run.env.plugin_dir], stdin=subprocess.DEVNULL)
+            rc = procs.fg(validate + [run.env.plugin_dir], stdin=procs.DEVNULL)
             if stopped:
                 self_undo(run, before, "the update stopped part way")
             if rc != 0:
