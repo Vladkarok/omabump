@@ -1,6 +1,6 @@
 name: Omarchy agent list
 
-# Once a week, compare the agents Omarchy installs (bin/omarchy-install-ai-cli)
+# Once a week, compare Omarchy's AI CLI/desktop lists and omarchy-pkgs recipes
 # with apps.json (.github/scripts/apps-watch). While they differ, keep one
 # issue open with the report; close it once they agree.
 on:
