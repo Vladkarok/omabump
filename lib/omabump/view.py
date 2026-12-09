@@ -20,7 +20,7 @@ import re
 from .apps import SECTIONS, route
 from .i18n import part
 from .row import Stored
-from .text import notes_url_ok
+from .text import notes_url_ok, skip_version_ok
 
 
 class _Row:
@@ -72,6 +72,12 @@ class _Row:
         if self.updatable:
             return "update"
         return "ahead" if self.ahead else "waiting"
+
+    @property
+    def latest_tone(self):
+        """The colour of the row's newest version: urgent for one Update
+        installs, warning for one only the vendor has, else plain."""
+        return {"update": "urgent", "ahead": "warning"}.get(self.newer, "plain")
 
     @property
     def section(self):
@@ -134,7 +140,8 @@ class _Row:
         """The card's versions, the installed one first. A tone is the
         row's own colour for the version: dim, plain, urgent (Update
         installs it), warning (only the vendor has it), or latest (as the
-        row's "→ newest" reads). newest marks the newest version's line."""
+        row's "→ newest" reads, the view's latestTone; a panel of 0.6.0
+        reads it so). newest marks the newest version's line."""
         out = []
 
         def add(label, value, tone):
@@ -244,15 +251,16 @@ def _short(p):
 
 # Each field of a view and what it holds: "string", "text" (a string or
 # one part), "bool", "list" (line: parts; actions: strings) or "object"
-# (tips: each a part; card). The panel reads each field by this table
-# (Model.viewTypes, which tests/qml.sh holds to it), so a field that comes
-# to hold a part must say so here; tests/py/test_view.py checks every view
-# it makes against it.
+# (tips: each a part; card). tests/py/test_view.py checks every view it
+# makes against it. The panel takes a field of the kind of its own
+# default (Model.emptyView), and a part in a text field (Model.textFields,
+# worded by partText): tests/qml.sh holds both to this table.
 VIEW_TYPES = {
     "label": "string", "section": "string", "listed": "bool", "icon": "string", "iconLight": "string",
     "installed": "text", "latest": "string", "newer": "string", "checking": "bool", "stale": "bool",
     "unchecked": "bool", "error": "string", "skipped": "bool", "skipOver": "string", "line": "list",
-    "actions": "list", "tips": "object", "notes": "string", "card": "object",
+    "actions": "list", "tips": "object", "notes": "string", "card": "object", "latestTone": "string",
+    "skippable": "bool",
 }
 
 
@@ -304,4 +312,9 @@ def row_view(row, pkgs_commit=""):
         "tips": tips,
         "notes": notes,
         "card": {"versions": v.versions(), "lines": v.card_lines(pkgs_commit, [tips["notes"]] if notes else [])},
+        # Added within schema 2, after 0.6.0: a panel of 0.6.0 ignores
+        # them.
+        "latestTone": v.latest_tone,
+        # K may store the newest version as a skip: one load_quiet reads.
+        "skippable": skip_version_ok(v.latest),
     }

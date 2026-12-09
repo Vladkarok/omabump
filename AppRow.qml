@@ -140,14 +140,8 @@ CursorSurface {
     // Worded only while it may show.
     cardNow: {
       if (!rowTip.hot) return null
-      var tr = appRow.look.tr, app = appRow.app, button = appRow.hoveredButton
-      if (button === "update") return Model.updateCard(tr, app)
-      if (button === "build") return Model.buildCard(tr, app, appRow.buildStep)
-      if (button === "switch") return Model.switchCard(tr, app)
-      if (button === "skip") return Model.skipCard(tr, appRow.skippedVersions, app)
-      if (button === "mute") return Model.muteCard(tr, appRow.mutedApps, app)
-      if (button === "notes") return Model.notesCard(tr, app)
-      return Model.rowCard(tr, app, appRow.mutedApps, appRow.skippedVersions)
+      return Model.card(appRow.look.tr, appRow.app, appRow.hoveredButton, appRow.mutedApps, appRow.skippedVersions,
+        appRow.buildStep)
     }
   }
 

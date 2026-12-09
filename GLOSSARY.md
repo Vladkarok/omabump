@@ -69,7 +69,7 @@ _Avoid_: waiting, hold (see ambiguities)
 A recipe's `min_release_age`: Build now is not offered for a release until it has been known that long. Owner: `pkgs.py` (`build_hold`).
 
 **Newer**:
-What kind of newer version a row has, in its view: `update` (Update installs it), `ahead` (only the vendor has it), `waiting` (no install path here) or empty. Counts, the bar icon and the colour of the newest version follow it. Owner: `view.py` (`_Row.newer`).
+What kind of newer version a row has, in its view: `update` (Update installs it), `ahead` (only the vendor has it), `waiting` (no install path here) or empty. Counts, the bar icon and the colour of the newest version (the view's `latestTone`) follow it. Owner: `view.py` (`_Row.newer`).
 
 **Stale**, **unchecked**, **unread**:
 A row's version is the last known one because this check could not read it; its newest version is not known (a skipped mise check, a self-updating app's pre-release or unknown version); a local refresh wrote it and no check has read it since. None of them may read as current.
@@ -187,7 +187,7 @@ _Avoid_: timer, when you mean the whole of it
 The setting (`showCli`) that lists or hides the `cli` section and its failures.
 
 **Card**:
-The box beside the panel for the row or button under the cursor: the versions Omabump knows and what each key does. Owner: `view.py` (`card`), `RowCard.qml`, `Model.js` (`rowCard`, `buttonCard`).
+The box beside the panel for the row or button under the cursor: the versions Omabump knows and what each key does. Owner: `view.py` (`card`), `RowCard.qml`, `Model.js` (`card`).
 _Avoid_: tooltip (the card replaced it in 0.3.4)
 
 **Release notes**:
@@ -223,7 +223,7 @@ A black-box test in `tests/contract/cases`: a `case.json` with the `world` (stub
 A file in the plugin directory that moves root's paths (the staging directory, pacman's database, `/usr/bin`) for the contract tests. The shipped plugin has none. Owner: `env.py`.
 
 **Shared rules**:
-`tests/shared-rules.json`: the cases both the checker and the panel (`Model.js`, `Scheduler.js`) must answer alike, for the rules each still applies (skip versions, settings, failures, whether a run is recent, release notes links).
+`tests/shared-rules.json`: the cases both the checker and the panel (`Model.js`, `Scheduler.js`) must answer alike, for the rules each still applies (the quiet settings, failures, whether a run is recent).
 
 **Lab**:
 The disposable lab VM where `tests/e2e/lab` runs the unmodified plugin against a fake Omarchy repo, feed and omarchy-pkgs, and drives the real panel.

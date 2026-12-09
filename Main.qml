@@ -77,22 +77,12 @@ Item {
   // header; checkFailed while there is one.
   readonly property string failureText: Model.failureText(checkError, failures, apps, mutedApps)
   readonly property bool checkFailed: failureText !== ""
-  readonly property int updateCount: Model.updateCount(apps, mutedApps, skippedVersions)
-  readonly property int aheadCount: Model.aheadCount(apps, mutedApps, skippedVersions)
-  readonly property int waitingCount: Model.waitingCount(apps, mutedApps, skippedVersions)
-  readonly property int quietCount: Model.quietCount(apps, mutedApps, skippedVersions)
-  readonly property int errorCount: Model.errorCount(apps, mutedApps)
-  readonly property int mutedErrorCount: Model.mutedErrorCount(apps, mutedApps)
-  readonly property int uncheckedCount: Model.uncheckedCount(apps)
-  readonly property int staleCount: Model.staleCount(apps, mutedApps)
   // What the hero, the bar tooltip and IPC status summarise (Model.heroMeta,
-  // Model.tooltipText).
-  readonly property var summary: ({
+  // Model.tooltipText): these, and the rows' counts (Model.summary).
+  readonly property var summary: Model.summary({
     checking: checking, checkFailed: checkFailed, checkedAt: checkedAt, appCount: apps.length,
-    updateCount: updateCount, aheadCount: aheadCount, waitingCount: waitingCount, quietCount: quietCount,
-    errorCount: errorCount, mutedErrorCount: mutedErrorCount, uncheckedCount: uncheckedCount,
-    staleCount: staleCount, pkgsFollowing: pkgsFollowing
-  })
+    pkgsFollowing: pkgsFollowing
+  }, apps, mutedApps, skippedVersions)
 
   // Hands an event to the scheduler and starts what it says to: the only
   // way a check or a local refresh starts. The state is kept first, so an
@@ -259,7 +249,8 @@ Item {
   // next check or until the panel opens.
   Timer {
     interval: Scheduler.localIntervalSec * 1000
-    running: root.sched.settingsReady && root.sched.statusRead && (root.updateCount > 0 || root.aheadCount > 0)
+    running: root.sched.settingsReady && root.sched.statusRead
+      && (root.summary.updateCount > 0 || root.summary.aheadCount > 0)
     repeat: true
     onTriggered: root.send("localTick")
   }

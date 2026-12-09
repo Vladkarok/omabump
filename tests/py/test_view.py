@@ -54,7 +54,7 @@ _TYPE_OK = {
 
 def typed(row_view):
     """row_view, once every field it has is one VIEW_TYPES names, of the
-    type it gives: what the panel reads it by (Model.viewTypes)."""
+    type it gives: what the panel reads it by (Model.emptyView's kinds)."""
     if sorted(row_view) != sorted(view.VIEW_TYPES):
         raise AssertionError(f"view fields {sorted(row_view)} are not VIEW_TYPES' {sorted(view.VIEW_TYPES)}")
     for key, kind in view.VIEW_TYPES.items():
@@ -129,6 +129,10 @@ class Newer(unittest.TestCase):
     def test_a_self_updating_copy_has_no_update_and_is_never_ahead(self):
         self.assertEqual([v(APPIMAGE)["newer"], v(APPIMAGE, installable=True)["newer"],
                           v(AHEAD, selfUpdating=True)["newer"]], ["waiting", "waiting", "waiting"])
+
+    def test_the_newest_versions_colour_follows_it(self):
+        self.assertEqual([v(f)["latestTone"] for f in (UPDATE, AHEAD, INDICATOR, APPIMAGE, {})],
+                         ["urgent", "warning", "plain", "plain", "plain"])
 
 
 class Actions(unittest.TestCase):
@@ -355,6 +359,12 @@ class Skip(unittest.TestCase):
     def test_skipped_only_on_a_row_with_a_newer_version(self):
         self.assertEqual([v(UPDATE, skipped=True)["skipped"], v(skipped=True)["skipped"], v(UPDATE)["skipped"]],
                          [True, False, False])
+
+    def test_skippable_while_the_newest_version_is_one_a_skip_may_hold(self):
+        # skip_version_ok's: a feed's version, or a full pacman one.
+        self.assertEqual([v(UPDATE, latest=latest)["skippable"] for latest in (
+            "1.1.0", "1:2.0-1", "1.0~rc1", "1..2", "1:2", "v1 ", "-1", "")],
+            [True, True, True, False, False, False, False, False])
 
     def test_skip_over_only_once_the_check_could_judge_it(self):
         ended = {"skipEnded": "1.1.0"}
