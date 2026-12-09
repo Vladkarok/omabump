@@ -1,7 +1,8 @@
-"""The repo route's parts a run cannot reach on its own: the version guard
+"""The repo route's part a run cannot reach on its own: the version guard
 the staging asks right before it stages (omabump.installed_now's
-InstalledNow.why_not and check, with what pacman has installed faked), and
-gpg's status lines read per signature (omabump.signature.status_verdict)."""
+InstalledNow.why_not and check, with what pacman has installed faked).
+gpg's status lines are read through package_signature, in
+test_install_helpers.PackageSignature."""
 
 import contextlib
 import io
@@ -10,7 +11,6 @@ import unittest
 from omabump.installed_now import InstalledNow
 from omabump.output import AlreadyInstalled, Output, Stop
 from omabump.row import Stored
-from omabump.signature import status_verdict
 
 
 class FakeNow(InstalledNow):
@@ -75,73 +75,6 @@ class Guard(unittest.TestCase):
         now = FakeNow({"rpapp-bin": "2.0.0-2"}, installed_name="rpapp-bin", installed="2.0.0-2", switch=True)
         self.assertEqual(now.why_not("2.0.0-1"), "2.0.0-1 is older than the installed rpapp-bin 2.0.0-2")
         self.assertIsNone(now.why_not("2.0.0-2"))
-
-
-FPR = "40DFB630FF42BCFFB047046CF0134EE680CAC571"
-
-
-def sig(cls="00", trust="TRUST_FULLY 0 pgp", good=True, extra=()):
-    lines = ["[GNUPG:] NEWSIG"]
-    if good:
-        lines.append("[GNUPG:] GOODSIG F0134EE680CAC571 Omarchy <pkgs@omarchy.org>")
-        valid = f"[GNUPG:] VALIDSIG {FPR} 2026-09-07 1788804152 0 4 0 22 10"
-        lines.append(valid + (f" {cls} {FPR}" if cls is not None else ""))
-    lines += list(extra)
-    if trust:
-        lines.append("[GNUPG:] " + trust)
-    return lines
-
-
-class StatusLines(unittest.TestCase):
-    def verdict(self, *sigs):
-        return status_verdict("\n".join(line for s in sigs for line in s) + "\n")
-
-    def test_good(self):
-        self.assertEqual(self.verdict(sig()), ("good", FPR, "Omarchy <pkgs@omarchy.org>"))
-        self.assertEqual(self.verdict(sig(trust="TRUST_ULTIMATE")), ("good", FPR, "Omarchy <pkgs@omarchy.org>"))
-
-    def test_text_signature_class_01(self):
-        self.assertEqual(self.verdict(sig("01")), "class 01")
-
-    def test_standalone_class_02(self):
-        self.assertEqual(self.verdict(sig("02")), "class 02")
-
-    def test_untrusted(self):
-        self.assertEqual(self.verdict(sig(trust="TRUST_UNDEFINED 0 pgp")), "untrusted")
-        self.assertEqual(self.verdict(sig(trust="TRUST_MARGINAL 0 pgp")), "untrusted")
-        self.assertEqual(self.verdict(sig(trust="")), "untrusted")
-
-    def test_no_class(self):
-        self.assertEqual(self.verdict(sig(None)), "noclass")
-
-    def test_none(self):
-        self.assertEqual(status_verdict(""), "none")
-        self.assertEqual(self.verdict(sig(good=False, trust="")), "none")
-        self.assertEqual(status_verdict("gpg: Good signature from x\n[GNUPG:]x GOODSIG\n"), "none")
-
-    def test_bad_anywhere_wins(self):
-        for word in ("BADSIG F0134EE680CAC571 x", "ERRSIG F0134EE680CAC571 1 10 00 1788804152 9 -",
-                     "EXPSIG F0134EE680CAC571 x", "EXPKEYSIG F0134EE680CAC571 x", "REVKEYSIG F0134EE680CAC571 x"):
-            with self.subTest(word=word):
-                self.assertEqual(self.verdict(sig(), ["[GNUPG:] NEWSIG", "[GNUPG:] " + word]), "bad")
-
-    def test_each_signature_on_its_own(self):
-        # A trust line belongs to its own signature: an untrusted good one
-        # before a trusted one of class 01 makes neither good.
-        self.assertEqual(self.verdict(sig(trust="TRUST_UNDEFINED 0 pgp"), sig("01")), "untrusted")
-        self.assertEqual(self.verdict(sig("01"), sig()), ("good", FPR, "Omarchy <pkgs@omarchy.org>"))
-        self.assertEqual(self.verdict(sig("01"), sig(trust="TRUST_UNDEFINED 0 pgp")), "untrusted")
-
-    def test_fingerprint_falls_back_to_the_key_used(self):
-        text = "\n".join(["[GNUPG:] NEWSIG", "[GNUPG:] GOODSIG F0134EE680CAC571 Omarchy",
-                          f"[GNUPG:] VALIDSIG {FPR} 2026-09-07 1788804152 0 4 0 22 10 00",
-                          "[GNUPG:] TRUST_FULLY 0 pgp"])
-        self.assertEqual(status_verdict(text), ("good", FPR, "Omarchy"))
-
-    def test_goodsig_without_a_user_id(self):
-        text = "\n".join(["[GNUPG:] GOODSIG F0134EE680CAC571", f"[GNUPG:] VALIDSIG {FPR} d t 0 4 0 22 10 00 {FPR}",
-                          "[GNUPG:] TRUST_FULLY"])
-        self.assertEqual(status_verdict(text), ("good", FPR, ""))
 
 
 if __name__ == "__main__":
