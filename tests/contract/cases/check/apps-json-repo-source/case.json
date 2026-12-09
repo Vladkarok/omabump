@@ -1,0 +1,60 @@
+{
+  "about": "your apps.json gives a shipped repo app (opencode) the vendor-pkg source: your entry is ignored, the row stays on Omarchy's repo and its error says why",
+  "run": {
+    "cmd": "check",
+    "args": [
+      "--no-notify"
+    ]
+  },
+  "world": {
+    "settings": {
+      "showCli": true
+    },
+    "apps": [
+      {
+        "pkg": "opencode",
+        "source": "vendor-pkg",
+        "feed": {
+          "type": "latest-yml",
+          "url": "https://vendor.example/oc/latest.yml"
+        },
+        "vendorPkg": "https://vendor.example/oc/opencode-{version}-1-x86_64.pkg.tar",
+        "checksum": "feed"
+      }
+    ],
+    "installed": {
+      "opencode": "1.0-1"
+    },
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [
+        {
+          "name": "opencode",
+          "version": "1.2-1"
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {
+        "q": ".apps[] | select(.pkg == \"opencode\") | .error",
+        "contains": "your apps.json entry is ignored: it changes the source Omabump ships, Omarchy's repo with its signed package, from \"repo\" to \"vendor-pkg\"; Omabump keeps its own entry (add yours under a pkg Omabump does not ship)"
+      },
+      {
+        "q": ".apps[] | select(.pkg == \"opencode\") | .source",
+        "equals": "repo"
+      },
+      {
+        "q": ".apps[] | select(.pkg == \"opencode\") | .repoVersion",
+        "equals": "1.2-1"
+      }
+    ],
+    "calls": [
+      {
+        "hasNot": "curl * https://vendor.example/*"
+      }
+    ]
+  }
+}

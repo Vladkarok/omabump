@@ -296,3 +296,36 @@ class SelfUpdateText(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SignedSource(TableCase):
+    """A user's apps.json cannot take a shipped repo app (its package signed
+    by Omarchy) off the repo: that entry is ignored, said, and the row's
+    error says so; any other change merges as before."""
+    SHIPPED = [{"pkg": "r", "label": "R", "source": "repo"},
+               {"pkg": "i", "label": "I", "source": "indicator"}]
+    WHY = ("it changes the source Omabump ships, Omarchy's repo with its signed package, from \"repo\" to "
+           "\"vendor-pkg\"; Omabump keeps its own entry (add yours under a pkg Omabump does not ship)")
+
+    def setUp(self):
+        super().setUp()
+        self.shipped = self.put("shipped.json", self.SHIPPED)
+
+    def test_a_repo_app_made_vendor_pkg_is_ignored_and_said(self):
+        t = self.table([{"pkg": "r", "label": "Mine", "source": "vendor-pkg",
+                         "vendorPkg": "https://x.example/r-{version}-1-x86_64.pkg.tar", "checksum": "feed",
+                         "feed": {"type": "latest-yml", "url": "https://x.example/latest.yml"}}])
+        r = self.entry(t, "r")
+        self.assertEqual((r.source, r.label), ("repo", "R"))
+        self.assertEqual(r.table_error, f"your apps.json entry is ignored: {self.WHY}")
+        self.assertEqual(self.lines, [f'ignoring your apps.json entry for "r": {self.WHY}'])
+
+    def test_other_changes_to_a_repo_app_merge(self):
+        t = self.table([{"pkg": "r", "label": "R2"}, {"pkg": "r", "source": "repo", "section": "cli"}])
+        r = self.entry(t, "r")
+        self.assertEqual((r.source, r.label, r.table_error), ("repo", "R2", ""))
+        self.assertEqual(self.lines, [])
+
+    def test_a_source_change_elsewhere_is_yours(self):
+        self.table([{"pkg": "i", "source": "mise", "section": "cli", "tool": "i"}])
+        self.assertFalse([line for line in self.lines if "ignoring your apps.json entry" in line])

@@ -377,7 +377,7 @@ def derive(app, got, stored: Stored, readings: Readings, settings):
         build_why(row, app.build_allowed, row.blocked, here.build_tools(), readings.recipe(row, stored))
     row_derive(row, settings, here.has_7z, readings.repo_error)
     _release_notes(row, stored)
-    row.error = error_text(row.route_error, row.feed_error)
+    row.error = error_text(app.table_error, row.route_error, row.feed_error)
     return row
 
 

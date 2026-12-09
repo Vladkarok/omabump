@@ -270,6 +270,9 @@ class App:
     config_dir: str = ""
     icon: str = ""
     icon_light: str = ""
+    # Why the user's apps.json entry for it was not taken (apps_table):
+    # the row's error.
+    table_error: str = ""
 
     @classmethod
     def from_entry(cls, e, user_feed=False):
@@ -375,10 +378,26 @@ def user_apps_ok(path, err):
     return None
 
 
+def source_change(shipped, mine):
+    """Why the user's entry mine may not be merged over the shipped entry
+    of the same pkg, or "": it takes a shipped repo app off the repo. A
+    shipped repo app is installed from Omarchy's repo, its package signed;
+    a user's apps.json could otherwise make it a vendor-pkg row, whose
+    package nothing signs, without the row saying so. The user can still
+    add an entry of their own under a pkg Omabump does not ship."""
+    if shipped is None or shipped.get("source") != "repo" or "source" not in mine or mine["source"] == "repo":
+        return ""
+    new = jsonio.compact(mine["source"])[:40]
+    return (f"it changes the source Omabump ships, Omarchy's repo with its signed package, from \"repo\" to {new}; "
+            "Omabump keeps its own entry (add yours under a pkg Omabump does not ship)")
+
+
 def apps_table(shipped_path, user_path, err):
     """The app table, a list of App, or [] when the shipped file cannot be
     read. The user's entries are merged over the shipped ones by pkg, field
-    by field. Each entry the rules refuse is named on err."""
+    by field, except one that takes a shipped repo entry off the repo
+    (source_change): that one is ignored, named on err and in the row's
+    error. Each entry the rules refuse is named on err."""
     user = user_apps_ok(user_path, err)
     try:
         shipped = jsonio.read(shipped_path)
@@ -388,8 +407,17 @@ def apps_table(shipped_path, user_path, err):
         return []
     by = {}
     user_feed = set()
+    shipped_by = {}
+    refused = {}
     for e, mine in [(e, False) for e in shipped] + [(e, True) for e in user or []]:
         if not isinstance(e, dict) or not isinstance(e.get("pkg"), str):
+            continue
+        why = source_change(shipped_by.get(e["pkg"]), e) if mine else ""
+        if not mine:
+            shipped_by[e["pkg"]] = {**shipped_by.get(e["pkg"], {}), **e}
+        elif why:
+            refused[e["pkg"]] = f"your apps.json entry is ignored: {why}"
+            err(f"ignoring your apps.json entry for {jsonio.compact(e['pkg'])}: {why}")
             continue
         by[e["pkg"]] = {**by.get(e["pkg"], {}), **e}
         if mine and "feed" in e:
@@ -403,5 +431,8 @@ def apps_table(shipped_path, user_path, err):
         elif _size(e) > APP_ENTRY_MAX:
             err(f"ignoring app {jsonio.compact(pkg)}: its entry is larger than {APP_ENTRY_MAX} bytes")
         else:
-            out.append(App.from_entry(e, pkg in user_feed))
+            app = App.from_entry(e, pkg in user_feed)
+            if pkg in refused:
+                app = dataclasses.replace(app, table_error=refused[pkg])
+            out.append(app)
     return out
