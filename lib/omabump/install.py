@@ -118,7 +118,8 @@ class Sudo:
     run: staging and pacman -U ask for your password once and leave it
     cached (a call that may do so sets cached first). forget drops it with
     sudo -k once the privileged steps are done, before anything else runs
-    (makepkg reading the recipe again, the panel's refresh with its feeds);
+    (makepkg reading the recipe again, the check after the install with its
+    feeds);
     as a with block around the run, it drops it on the way out too."""
 
     def __init__(self):
@@ -327,16 +328,16 @@ class Run:
             self.io.die(f"unknown source '{self.source}'")
         return install(self)
 
-    def refresh_panel(self):
-        """--wait: a check already running may have read the version from
+    def check_again(self):
+        """A full check, so the panel's row shows what is installed now.
+        --wait: a check already running may have read the version from
         before the install, so this one runs after it."""
         procs.fg([f"{self.env.plugin_dir}/bin/omabump-check", "--no-notify", "--wait"])
 
     def installed_new(self, version):
-        """The run installed version: the panel's refresh, and what to do
-        next."""
+        """The run installed version: a check again, and what to do next."""
         self.io.prepare_stop()
-        self.refresh_panel()
+        self.check_again()
         if self.source == "mise":
             return
         if self.installed:
@@ -346,14 +347,13 @@ class Run:
 
     def already_installed(self, have):
         """Something else installed have, the version the panel showed:
-        says so and refreshes the panel, so the row clears, and the run
-        succeeds."""
+        says so and checks again, so the row clears, and the run succeeds."""
         msg = f"{self.label} {have} is already installed; nothing to do."
         self.io.prepare_stop(f"Would say: {msg}",
                              f"Would run: {self.env.plugin_dir}/bin/omabump-check --no-notify --wait (the panel's "
                              "refresh)")
         self.io.out(msg)
-        self.refresh_panel()
+        self.check_again()
 
 
 def _signal_under(exc):
