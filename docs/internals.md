@@ -538,7 +538,7 @@ How your own `~/.config/omarchy/omabump/apps.json` is merged over the shipped on
 - `feed`: where the newest version comes from. Optional on a `repo` entry: without one the repo's version is the only newest one and the row is never ahead. `url` may be a string or an object keyed by `uname -m`, and must be HTTPS.
   - `apt-index` with `url` and `package`: a Debian `Packages` file.
   - `zcode-manifest` or `latest-yml` with `url`: YAML with `version:`.
-  - `github-release` with `repo`: the tag behind `/releases/latest`. When github.com does not answer that page or answers it with a 5xx, 403 or 429, the REST API's latest release names it instead, one unauthenticated call. A 404 or a redirect to the releases page means no release.
+  - `github-release` with `repo` (`owner/name`; anything else is the row's error, and nothing is fetched): the tag behind `/releases/latest`. When github.com does not answer that page or answers it with a 5xx, 403 or 429, the REST API's latest release names it instead, one unauthenticated call. A 404 or a redirect to the releases page means no release.
   - `json` with `url` and `path`: a jq path into a JSON document. The body must be exactly one JSON document and the path must give one value. The Python checker reads the path itself and knows only this much of jq's syntax: `.name`, `."name"`, `.["name"]`, `.[N]`, `.[]`, `?` and `|`, as in `.versions[0].name` or `.[] | .tag?`. A path with anything else (a function such as `select` or `map`, `..`, a slice) fails as "the feed path fails on this feed"; the bash checker, which ran the path through `jq`, accepted more.
   - `regex` with `url` and `pattern`: a Python regex with one capture group.
   - `aur-rpc` with `name`: the AUR's version, pkgrel stripped.

@@ -23,6 +23,13 @@ _LEFT = re.compile(r"[0-9]+ [0-9]+")
 _REPO = re.compile(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+")
 
 
+def repo_ok(repo):
+    """A GitHub repo named as owner/name, and nothing more: no path, no
+    query, no dot-dot, at most 200 characters."""
+    return (len(repo) <= 200 and _REPO.fullmatch(repo) is not None and ".." not in repo and not repo.startswith(".")
+            and "/." not in repo)
+
+
 class FeedError(Exception):
     """A feed that gave no version; the message says why (one or more
     lines)."""
@@ -261,7 +268,7 @@ def feed_version(app, net, tag_out=None, body_out=None):
         v = feedpath.text(vals[0]) if vals else ""
     elif ftype == "aur-rpc":
         want = feed.name or app.pkg
-        rc, body = net.get(f"https://aur.archlinux.org/rpc/v5/info?arg%5B%5D={want}")
+        rc, body = net.get(f"https://aur.archlinux.org/rpc/v5/info?arg%5B%5D={url_encode(want)}")
         if rc != 0:
             fail(f"could not reach the AUR (curl exit {rc})")
         v = _aur_version(body)
@@ -269,6 +276,8 @@ def feed_version(app, net, tag_out=None, body_out=None):
             fail(f"the AUR has no {want}")
         v = upstream_part(v)
     elif ftype == "github-release":
+        if not repo_ok(feed.repo):
+            fail(f"the feed's repo {jsonio.compact(feed.repo)} is not a GitHub owner/name")
         try:
             v = net.latest_tag(feed.repo).rstrip("\n")
         except FeedError as e:
@@ -326,8 +335,7 @@ def release_notes_url(app, version, tag="", prev=""):
     if feed is None or feed.error or feed.type != "github-release":
         return None
     given = feed.repo.split("\n", 1)[0]
-    if not (len(given) <= 200 and _REPO.fullmatch(given) and ".." not in given and not given.startswith(".")
-            and "/." not in given):
+    if not repo_ok(given):
         return None
     base = f"https://github.com/{given}/releases/tag/"
     if tag:
