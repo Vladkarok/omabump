@@ -123,12 +123,11 @@ class Catalog:
 
 
 def _date(at):
-    """A {date} argument as a note words it, "" for one that is no time."""
-    if isinstance(at, bool) or not isinstance(at, int):
-        return ""
+    """A {date} argument (epoch seconds) as a note words it, "" for one
+    that is no time."""
     try:
-        return time.strftime("%b %-d %H:%M", time.localtime(at))
-    except (OverflowError, OSError, ValueError):
+        return time.strftime("%b %-d %H:%M", time.localtime(int(at)))
+    except (TypeError, ValueError, OverflowError, OSError):
         return ""
 
 

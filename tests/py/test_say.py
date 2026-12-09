@@ -1,5 +1,6 @@
 """omabump.i18n: the notifications' language (say, say_parts, part,
-parts_cat), from Omarchy's language file and the plugin's catalogs."""
+parts_cat), from Omarchy's language file and the plugin's catalogs, and
+the English notes (english)."""
 
 import os
 import shutil
@@ -135,6 +136,23 @@ class Parts(Scratch):
 
     def test_say_parts_of_nothing(self):
         self.assertEqual(self.say_parts("en", []), "")
+
+    def test_say_parts_of_what_a_hand_written_status_json_may_hold(self):
+        odd = ["no part", {"key": "note.missing", "args": "sudo"}, {"key": "build.hold", "args": ["1", {"date": "x"}]}]
+        self.assertEqual(self.say_parts("en", odd), "Missing: %1; omarchy-pkgs holds new releases for 1 h, Build now from ")
+
+
+class English(unittest.TestCase):
+    """i18n.english: status.json's English notes and the terminal's, by
+    the plugin's own en.json, which must load whole: a key it lacks would
+    be written as the key itself."""
+
+    def test_the_shipped_catalog_loads_whole(self):
+        with open(os.path.join(REAL, "en.json"), "rb") as f:
+            size = len(f.read())
+        self.assertLess(size, i18n.I18N_MAX_BYTES)
+        self.assertEqual(i18n.I18N_DIR, os.path.realpath(REAL))
+        self.assertEqual(i18n.english(i18n.part("note.misePinned", "1", "2")), "Pinned to 1, 2 exists")
 
 
 if __name__ == "__main__":
