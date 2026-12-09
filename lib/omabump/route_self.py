@@ -130,7 +130,11 @@ def install(run):
     # waited.
     if _text(self_git(run, "rev-parse", "HEAD")) != before:
         run.io.die("the plugin clone moved while waiting; nothing changed, run Update again")
-    if _text(self_git(run, "status", "--porcelain", "--untracked-files=normal")):
+    r = self_git(run, "status", "--porcelain", "--untracked-files=normal")
+    if r.rc != 0:
+        # No answer is no clean clone: the rollback could discard an edit.
+        run.io.die(f"git status failed in {env.plugin_dir}; nothing changed")
+    if _text(r):
         run.io.die("the plugin clone has local changes now; nothing changed")
     merge(run, before, target, standalone)
     procs.run(["omarchy-shell", "shell", "rescanPlugins"], capture_err=False)
