@@ -301,33 +301,45 @@ class Recipes:
         self.error_parts, self.note_parts = [], []
         self._state = ""
 
-    def _ready(self):
+    def _fetched(self):
+        """The clone fetched, at the first recipe asked for; the caller
+        holds its lock."""
         if not self._state:
-            if not self.clone.take_lock():
-                self._state = "busy"
-                self.note_parts = part("note.pkgsBusy")
+            commit, errtext = self.clone.fetch()
+            self.commit = commit or ""
+            if commit is not None:
+                self._state = "ready"
+                self.clone.base = commit
             else:
-                commit, errtext = self.clone.fetch()
-                self.commit = commit or ""
-                if commit is not None:
-                    self._state = "ready"
-                    self.clone.base = commit
-                else:
-                    self._state = "failed"
-                    self.error_parts = part("build.pkgsFetchFailed", tail1(errtext))
-                    self.error = english(self.error_parts)
-                self.clone.drop_lock()
+                self._state = "failed"
+                self.error_parts = part("build.pkgsFetchFailed", tail1(errtext))
+                self.error = english(self.error_parts)
         return self._state == "ready"
 
     def why_not(self, pkg, version, now):
         """Why the recipe cannot build pkg's version at now (epoch seconds:
         a recipe blocker, a release-age hold, the clone or the recipe
         unreadable), as a note (parts); [] when it can or the clone is
-        busy."""
-        if not self._ready():
-            if self._state != "busy":
-                return self.error_parts
+        busy. The clone is read under its lock, taken for each recipe and
+        dropped after it, so Build now, which waits for the lock, never
+        fetches into it or makes it anew under a read; once another run
+        holds it, the clone is busy for the rest of the check."""
+        if self._state == "failed":
+            return self.error_parts
+        if self._state == "busy":
             return []
+        if not self.clone.take_lock():
+            self._state = "busy"
+            self.note_parts = part("note.pkgsBusy")
+            return []
+        try:
+            if not self._fetched():
+                return self.error_parts
+            return self._why_not(pkg, version, now)
+        finally:
+            self.clone.drop_lock()
+
+    def _why_not(self, pkg, version, now):
         base = self.clone.base
         blocker, why = self.clone.blocker(base, pkg)
         age = None
