@@ -1,5 +1,5 @@
 {
-  "about": "Build now whose package holds files owned by uid 1001: refused naming them and where the package stays, the staged copy checked then removed with its directory, pacman -U never runs",
+  "about": "Build now whose package holds files owned by uid 1001: refused before sudo, as on the other routes, naming them and where the package stays; nothing staged, pacman -U never runs",
   "run": {
     "cmd": "install",
     "args": [
@@ -62,10 +62,10 @@
     "exit": 1,
     "output": [
       {
-        "contains": "  1001:1001 .PKGINFO\n"
+        "contains": "omabump: ct-build 2.0.0-1 has files that pacman would install with an owner other than root:\n  1001:1001 .PKGINFO\n"
       },
       {
-        "contains": "the package stays in $CACHE/packages/ct-build-2.0.0-1-x86_64.pkg.tar"
+        "contains": "Not installing (omarchy-pkgs refuses such packages too); the package stays in $CACHE/packages/ct-build-2.0.0-1-x86_64.pkg.tar\n"
       }
     ],
     "calls": [
@@ -79,10 +79,7 @@
       },
       {
         "filter": "^sudo ",
-        "inOrder": [
-          "sudo install -o root -g root -m 0644 /dev/stdin $STAGING/run.<RUN>/ct-build-2.0.0-1-x86_64.pkg.tar",
-          "sudo rm -f -d -- $STAGING/run.<RUN>/ct-build-2.0.0-1-x86_64.pkg.tar $STAGING/run.<RUN>"
-        ]
+        "count": 0
       }
     ],
     "files": [
@@ -94,7 +91,7 @@
       },
       {
         "path": "$STAGING",
-        "entries": []
+        "exists": false
       },
       {
         "path": "$CACHE/packages/ct-build-2.0.0-1-x86_64.pkg.tar",

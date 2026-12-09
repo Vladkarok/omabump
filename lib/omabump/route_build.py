@@ -471,6 +471,9 @@ def build_and_install(run, recipe_dir, want, target, keyring):
                 left.done()
                 raise AlreadyInstalled(have)
             run.io.die(f"{msg}; not installing")
+        # Before sudo stages it, as on the other routes; the staged copy is
+        # checked again.
+        staging.require_root_owners(run, match, line, f"the package stays in {match}")
         switch.show(run, match)
         staging.stage_and_install(run, match, f"{want} {target}", "sha256", sha)
         # Before makepkg reads the recipe again.

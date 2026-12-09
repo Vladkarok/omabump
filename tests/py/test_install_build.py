@@ -170,6 +170,25 @@ class ForeignOwners(unittest.TestCase):
         self.assertEqual(staging.foreign_owners(self.tar("esc.tar", self.OK + [("x\x1b[31m", 1000, 0)])),
                          ["1000:0 x\\033[31m"])
 
+    def test_a_staged_copy_with_foreign_owners_goes_before_the_refusal(self):
+        # Every route checks the package before sudo, so only a file that
+        # changed after that check gets here: the copy goes first.
+        path = self.tar("staged.tar", self.OK + [("opt/x", 1001, 1001)])
+        said = []
+
+        def refuse(msg):
+            said.append(msg)
+            raise Stop(1)
+        io_ = types.SimpleNamespace(refuse=refuse)
+        copy = mock.Mock()
+        copy.remove.side_effect = lambda: said.append("removed")
+        with self.assertRaises(Stop):
+            staging.require_root_owners(types.SimpleNamespace(io=io_), path, "x 1-1", "the package stays in f", copy)
+        self.assertEqual(said[0], "removed")
+        self.assertIn("x 1-1 has files that pacman would install with an owner other than root:\n  1001:1001 opt/x\n",
+                      said[1])
+        self.assertTrue(said[1].endswith("; the package stays in f"))
+
     def test_junk(self):
         junk = os.path.join(self.dir, "junk.tar")
         with open(junk, "w") as f:
