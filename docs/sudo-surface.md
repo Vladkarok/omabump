@@ -14,13 +14,16 @@ Omabump runs a command as root only through `lib/omabump/privileged.py`, which h
 - No script in `bin/` names `sudo`, `doas`, `pkexec`, `run0`, `su` or `makepkg`.
 
 **What fails whatever the tables say**
-- A command run anywhere else, through `procs`, `subprocess`, `os.system`, `os.exec*`, `os.spawn*` or `pty.spawn`, whose first word is, or may be, `sudo`, `sudo-rs`, `sudoedit`, `doas`, `pkexec`, `run0`, `su` or `systemd-run`. This counts the word as a constant, as a path, through `shutil.which`, or through a variable or a parameter followed to what is assigned or passed to it in that file. For `os.exec*` and `os.spawn*`, and for `executable=`, the word is the file run, not `argv[0]`.
-- A `bash -c` or `sh -c` string that names one of them, or makepkg.
-- A wrapper (`timeout`, `env`, `nice`, `setsid` and the others in `WRAPPERS`) with any word after it that the reader cannot read to a constant, or one that names one of them or makepkg. A path known only by its file name (`os.path.join(dir, "name")`) counts as read only behind wrappers that run their words as an argv (`ARGV_WRAPPERS`, such as `timeout`) with no shell, interpreter or other wrapper among the words; anywhere else a word may be split by a shell, so it must be read whole, and a root word or makepkg anywhere in it counts.
-- `shell=True`, `**kwargs`, or more than one positional argument to a `subprocess` function.
-- makepkg with `-s`, `-i` or `-r`, including through a wrapper's `*args` whose callers pass one, or pass something other than a constant.
-- A command whose first word the reader cannot follow to a constant.
+
+Outside `privileged.py`, the reader denies by default: every command `lib/omabump` starts, through `procs`, `subprocess`, `os.system`, `os.exec*`, `os.spawn*`, `pty.spawn` or `asyncio`, must run a program on the reader's list of what Omabump runs as you (`ALLOWED` in `tests/sudo-surface.py`, each with why it is there), and pass that program's rule. Anything else fails:
+- A first word the reader cannot follow to a constant, as a constant, a path, a path whose file name is known (`os.path.join(dir, "name")`, an f-string ending in `/name`), through `shutil.which`, or through a variable or a parameter followed to what is assigned or passed to it, in the function where it is written. For `os.exec*` and `os.spawn*`, and for `executable=`, the word is the file run, not `argv[0]`. `shell=True`, `**kwargs`, more than one positional argument to a `subprocess` function, and `os.system` fail as commands it cannot follow.
+- `sudo`, `sudo-rs`, `sudoedit`, `doas`, `pkexec`, `run0`, `su` or `systemd-run`.
+- A shell or an interpreter, matched by name with any version (`bash`, `sh`, `zsh`, `python3.13`, `perl`, `node` and the others in `SHELL_OR_INTERPRETER`): it runs whatever code it is handed.
+- Any other program not in `ALLOWED`, wrappers included (`env`, `nohup`, `nice`...). `timeout` is the one wrapper read: its known options, then a duration the reader reads as a number, then the command it runs, judged by these same rules.
+- An allowed program with an argument the reader knows whole that names root (`git -c alias.x='!sudo ...'`), or that breaks its rule: `pacman` other than a query (`-Q...`), `makepkg` with `-s`, `-i` or `-r` or an argument it cannot know, `mise` with a subcommand outside `MISE_SUBCOMMANDS` (never `exec`, `x` or `run`), `omarchy` other than `plugin validate`. A wrapper function's `*args` is followed to what each of its callers passes, in every module, through callers that pass their own `*args` on.
 - `privileged` imported by name or under another name, or used other than by calling one of its functions.
+
+Two calls stand as exceptions, each with its reason in `EXCEPTIONS` in `tests/test_sudo_surface.py`: a `command` feed's `bash -c` (a command line you wrote in your own `apps.json`) and the `python3 -c` that asks Python its version. An exception the code no longer matches fails too. A new program, or a new exception, is a change to the reader or the test, reviewed as the inventory is.
 
 `lib/omabump/procs.py` runs every command for the others, so its own `subprocess.Popen(argv)` is not read: the argv is its caller's.
 

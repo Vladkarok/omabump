@@ -16,12 +16,8 @@ import re
 import sys
 
 ROOT_WORDS = {"sudo", "sudo-rs", "sudoedit", "doas", "pkexec", "run0", "su", "systemd-run"}
-SHELLS = {"bash", "sh"}
 MAKEPKG_PRIV = re.compile(r"^(-[A-Za-z]*[sir][A-Za-z]*|--syncdeps|--install|--rmdeps)$")
 ROOT_RE = re.compile(r"(?<![\w-])(" + "|".join(sorted(ROOT_WORDS)) + r")(?![\w-])")
-# makepkg in a string: with -s, -i or -r it runs PACMAN_AUTH itself, and a
-# string's flags are not read here, so any makepkg in one counts.
-MAKEPKG_RE = re.compile(r"(?<![\w-])makepkg(?![\w-])")
 
 
 # --- lib/omabump ----------------------------------------------------------------------
@@ -33,17 +29,15 @@ MAKEPKG_RE = re.compile(r"(?<![\w-])makepkg(?![\w-])")
 #     expression as {expr} (the row of the inventory that function needs);
 #   - anywhere else, each call into privileged (privileged.make_run_dir(run_dir),
 #     as written): every caller is listed, with the guard it keeps;
-#   - anywhere else, any other way to root, prefixed OUTSIDE: a command
-#     whose first word is (or may be) one of ROOT_WORDS, as a constant, a
-#     path, a variable or a parameter followed to its value (for os's exec
-#     and spawn functions, and with executable=, the file they run);
-#     shell=True or **kwargs to a spawner; a wrapper (WRAPPERS) with any
-#     word this reader cannot read, or one that names root or makepkg (see
-#     py_wrapped); a shell -c string that names one or makepkg; makepkg
-#     with -s, -i or -r (or a wrapper's arguments that could hold one);
-#     privileged imported by name or used other than by calling one of its
-#     functions; a command whose first word this reader cannot follow to a
-#     constant.
+#   - anywhere else, prefixed OUTSIDE, deny by default: any command but
+#     one of a program in ALLOWED that passes its rule (py_judge): a first
+#     word this reader cannot follow to a constant (a constant, a path, a
+#     variable or a parameter followed to its value, where it is written;
+#     for os's exec and spawn functions, and with executable=, the file they
+#     run); shell=True or **kwargs to a spawner; one of ROOT_WORDS; a shell
+#     or an interpreter (SHELL_OR_INTERPRETER); a wrapper but timeout, read
+#     strictly; an argument known whole that names root; and privileged
+#     imported by name or used other than by calling one of its functions.
 # An OUTSIDE line is a failure whatever the inventory says.
 
 PY_SPAWNERS = {
@@ -70,20 +64,49 @@ OS_FILE_ARGV = {
     "execl": (0, None), "execle": (0, None), "execlp": (0, None), "execlpe": (0, None),
     "spawnl": (1, None), "spawnle": (1, None), "spawnlp": (1, None), "spawnlpe": (1, None),
 }
-# Commands that run a command given in their own words. Where its words
-# start is theirs to parse, so the reader does not: every word after a
-# wrapper must be one it can read to a constant, and none may name root,
-# makepkg or a shell string that runs root.
-WRAPPERS = {"timeout", "env", "nice", "ionice", "chrt", "taskset", "nohup", "setsid", "stdbuf", "unbuffer",
-            "flock", "xargs", "time", "watch", "script", "runuser", "prlimit", "unshare", "nsenter", "chroot",
-            "bwrap", "firejail", "strace", "ltrace", "busybox", "exec", "command", "builtin", "systemd-inhibit",
-            "uwsm", "uwsm-app", "setpriv", "sg", "fakeroot", "dbus-run-session", "xdg-terminal-exec"}
-# Wrappers known to exec the words after their options as an argv, never
-# handing a string to a shell; behind these alone a path known only by its
-# file name (os.path.join(dir, "name")) passes (py_wrapped).
-ARGV_WRAPPERS = {"timeout", "nice", "ionice", "chrt", "taskset", "nohup", "setsid", "stdbuf", "prlimit", "time"}
-# Programs that run code given to them as a string.
-INTERPRETERS = {"python", "python3", "perl", "ruby", "node", "lua", "awk", "gawk", "php", "tclsh", "expect"}
+# Deny by default: outside privileged.py, a command runs only when its
+# program (the basename of its first word, after timeout) is one of these,
+# and passes the program's own rule (py_rules). Each is run as you; why it
+# is here is the comment beside it. A shell or an interpreter never is
+# (SHELL_OR_INTERPRETER): it runs whatever code it is handed.
+ALLOWED = {
+    "7z",                       # reads a self-updating AppImage's version (installed.py)
+    "bsdtar",                   # lists and reads package archives
+    "curl",                     # every download: feeds, the repo database, packages
+    "git",                      # the omarchy-pkgs clone and the plugin's own self-update
+    "gpg", "gpgconf",           # package and recipe signatures, in a keyring of their own
+    "makepkg",                  # reads a recipe (--packagelist, --printsrcinfo); never -s, -i or -r (rule)
+    "mise",                     # lists the CLI tools, installs one (MISE_SUBCOMMANDS, rule)
+    "notify-send",              # the desktop notification
+    "omabump-check",            # this plugin's own checker (bin/)
+    "omarchy",                  # only `omarchy plugin validate` (rule)
+    "omarchy-plugin-validate",  # Omarchy's plugin validator
+    "omarchy-shell",            # `omarchy-shell shell rescanPlugins` after a self-update
+    "pacman",                   # queries only, -Q... (rule): as you, pacman changes nothing anyway
+    "pacman-conf",              # pacman's own paths
+    "sync-upstream",            # omarchy-pkgs' bin/sync-upstream at the pinned commit, Build now
+}
+SHELL_OR_INTERPRETER = re.compile(
+    r"((ba|da|z|k|mk|c|tc|fi|y|a|o?k)?sh|busybox|toybox|(python|pypy|perl|ruby|irb|node|nodejs|deno|bun|php|"
+    r"lua|luajit|tclsh|wish|expect|awk|gawk|mawk|nawk|guile|racket|julia|R|Rscript|pwsh|osascript|"
+    r"java|jshell|scala|groovy|elixir|erl|escript|swift|dotnet|ghci|runghc|sbcl|clisp|gdb|vim?|nvim|emacs)"
+    r"[0-9.]*(-[0-9.]+)?)")
+assert not any(SHELL_OR_INTERPRETER.fullmatch(p) for p in ALLOWED)
+# timeout's options: those that take a value (as the next word), and those
+# that do not. Any other option word fails: where the command starts is
+# then this reader's guess.
+TIMEOUT_VALUE = {"-k": "duration", "--kill-after": "duration", "-s": "signal", "--signal": "signal"}
+TIMEOUT_FLAGS = {"--foreground", "--preserve-status", "-v", "--verbose"}
+DURATION = re.compile(r"[0-9]+(\.[0-9]+)?[smhd]?")
+SIGNAL = re.compile(r"[A-Z0-9]+")
+# mise's subcommands lib/omabump runs, as the first word after mise: the
+# reads, and the installer's install and up of a tool (as you, in your mise
+# directories); settings and config only as `settings ls` and `config ls`.
+# Never exec, x, run, tasks or any other that runs a command it is given.
+MISE_SUBCOMMANDS = {"ls", "outdated", "latest", "current", "where", "version", "--version", "settings", "config",
+                    "install", "up"}
+# Modules whose calls are commands (PY_SPAWNERS), never a wrapper's *args.
+SPAWN_MODULE_NAMES = {m for m, _ in PY_SPAWNERS}
 UNKNOWN = object()
 
 
@@ -124,6 +147,10 @@ class PyFile:
         callers in this file pass. UNKNOWN where this reader stops."""
         if depth > 6:
             return [UNKNOWN]
+        if expr in self.parents:
+            # Followed where it is written: a caller's list reached through
+            # a parameter names the caller's variables.
+            scope = self.enclosing(expr)
         if isinstance(expr, ast.Name):
             fn = scope
             found = []
@@ -282,69 +309,165 @@ def py_argvs(pf, call, scope):
             for elts in pf.words(args[argv_at], scope)]
 
 
-def py_wrapped(pf, firsts, words, scope):
-    """What a wrapper's words (WRAPPERS) may run that matters here:
-    ("unknown", why) for a word the reader cannot read, ("root", why) for
-    one that names root or makepkg; None for neither.
+def vararg_calls(project, fn):
+    """What each call of fn (a function or method with *args) passes as its
+    *args, in every file read: (its file, the function around the call, a
+    list of argument nodes), the list None for a call whose *args this
+    reader cannot place (a *rest before them). A method's calls are any
+    obj.name(...) but a module's of PY_SPAWNERS."""
+    method = bool(fn.args.args) and fn.args.args[0].arg in ("self", "cls")
+    fixed = len(fn.args.posonlyargs + fn.args.args) - method
+    out = []
+    for pf in project:
+        for node in ast.walk(pf.tree):
+            if not isinstance(node, ast.Call):
+                continue
+            f = node.func
+            if method:
+                if not (isinstance(f, ast.Attribute) and f.attr == fn.name) or (
+                        isinstance(f.value, ast.Name) and f.value.id in SPAWN_MODULE_NAMES):
+                    continue
+            elif not (isinstance(f, ast.Name) and f.id == fn.name
+                      or isinstance(f, ast.Attribute) and f.attr == fn.name
+                      and not (isinstance(f.value, ast.Name) and f.value.id in SPAWN_MODULE_NAMES)):
+                continue
+            passed = None if any(isinstance(a, ast.Starred) for a in node.args[:fixed]) else node.args[fixed:]
+            out.append((pf, pf.enclosing(node), passed))
+    return out
 
-    Behind ARGV_WRAPPERS alone, with no shell, interpreter or other
-    wrapper among the words, each word is an argv word: one names root or
-    makepkg by its file name, and a path known only by its file name passes.
-    Anywhere else a word may be split by a shell (sh -c, env -S, watch, sg,
-    python -c...): every word must be read whole, and one that names root
-    or makepkg anywhere in it counts."""
-    values = [[None] if isinstance(e, ast.Starred) else pf.word_values(e, scope) for e in words]
-    if any(None in vs for vs in values):
-        return "unknown", "a wrapped command this reader cannot follow"
-    texts = [w for vs in values for w in vs]
-    names = {w.rsplit("/", 1)[-1] for w in texts}
-    argv_only = set(firsts) <= ARGV_WRAPPERS and not names & (WRAPPERS | SHELLS | INTERPRETERS)
-    for w in texts:
-        if w.rsplit("/", 1)[-1] in ROOT_WORDS | {"makepkg"} \
-                or not argv_only and (ROOT_RE.search(w) or MAKEPKG_RE.search(w)):
-            return "root", f"{w} behind a wrapper"
-    if not argv_only and any(None in pf.word_values(e, scope, partial=False) for e in words):
-        return "unknown", "a wrapped string this reader cannot follow whole"
+
+def expand_varargs(pf, project, elts, scope, depth=0):
+    """elts with the *args of the function around it (scope), as written
+    in it (pf), replaced by what each of its calls passes, and so on up a
+    caller that passes its own *args on: one argv per call. Any other
+    *rest stays as it is, for the program's rule to judge."""
+    for i, e in enumerate(elts):
+        if isinstance(e, ast.Starred) and scope is not None and scope.args.vararg is not None \
+                and isinstance(e.value, ast.Name) and e.value.id == scope.args.vararg.arg \
+                and pf.enclosing(e.value) is scope:
+            out = []
+            for call_pf, call_scope, passed in vararg_calls(project, scope):
+                if passed is None or depth >= 5:
+                    out.append(elts[:i] + [e])
+                else:
+                    out += expand_varargs(call_pf, project, elts[:i] + passed + elts[i + 1:], call_scope, depth + 1)
+            return out or [elts[:i] + elts[i + 1:]]
+    return [elts]
+
+
+def _const(e):
+    return e.value if isinstance(e, ast.Constant) and isinstance(e.value, str) else None
+
+
+def rule_pacman(pf, argv):
+    if not ((_const(argv[1]) if len(argv) > 1 else None) or "").startswith("-Q"):
+        return "pacman other than a query (-Q...)"
     return None
 
 
-def py_makepkg_flags(pf, elts, scope, path_name):
-    """Why makepkg with these words may run sudo itself, or None."""
+def rule_makepkg(pf, argv):
     skip = False
-    for e in elts[1:]:
+    for e in argv[1:]:
         if skip:
             skip = False
             continue
-        if isinstance(e, ast.Constant) and isinstance(e.value, str):
-            if e.value in ("--config", "-p"):
-                skip = True
-            elif MAKEPKG_PRIV.match(e.value):
-                return f"makepkg {e.value}"
-            continue
-        if isinstance(e, ast.Starred):
-            # A wrapper's *args: every call of the wrapper in this file must
-            # pass constants that are not -s, -i or -r.
-            fn = scope
-            if fn is not None and fn.args.vararg is not None and isinstance(e.value, ast.Name) \
-                    and e.value.id == fn.args.vararg.arg:
-                fixed = len(fn.args.posonlyargs + fn.args.args)
-                for node in ast.walk(pf.tree):
-                    if isinstance(node, ast.Call) and getattr(node.func, "id", getattr(node.func, "attr", None)) \
-                            == fn.name:
-                        for a in node.args[fixed:]:
-                            if not (isinstance(a, ast.Constant) and isinstance(a.value, str)):
-                                return f"makepkg through {fn.name} with {ast.unparse(a)}"
-                            if MAKEPKG_PRIV.match(a.value):
-                                return f"makepkg {a.value} through {fn.name}"
-                continue
-            return f"makepkg with arguments this reader cannot know ({ast.unparse(e.value)})"
+        word = _const(e)
+        if word is None:
+            return "makepkg with an argument this reader cannot know"
+        if word in ("--config", "-p"):
+            skip = True
+        elif MAKEPKG_PRIV.match(word):
+            return f"makepkg {word}"
     return None
 
 
-def pycalls(path, src, name=None):
-    """The privileged calls of one Python file of lib/omabump (see above)."""
+def rule_mise(pf, argv):
+    words = [_const(e) for e in argv[1:3]]
+    if not words:
+        return None
+    if words[0] not in MISE_SUBCOMMANDS:
+        return "mise with a subcommand other than those it runs (MISE_SUBCOMMANDS)"
+    if words[0] in ("settings", "config") and (len(words) < 2 or words[1] != "ls"):
+        return f"mise {words[0]} other than ls"
+    return None
+
+
+def rule_omarchy(pf, argv):
+    if [_const(e) for e in argv[1:3]] != ["plugin", "validate"]:
+        return "omarchy other than plugin validate"
+    return None
+
+
+# The rules of the programs in ALLOWED that have one: why an argv of that
+# program is no command lib/omabump may run as you, or None.
+RULES = {"pacman": rule_pacman, "makepkg": rule_makepkg, "mise": rule_mise, "omarchy": rule_omarchy}
+
+
+def py_judge(pf, project, argv, scope, is_priv):
+    """What lib/omabump running argv (a list of word nodes) is: ("row", ...)
+    for privileged.py's own root command (sudo, makepkg -s), ("ok", ...)
+    for a program of ALLOWED that passes its rule, else ("outside", why).
+    A word this reader cannot follow is an outside one where it decides
+    what runs; elsewhere an argument it cannot read is the program's own."""
+    if not argv or isinstance(argv[0], ast.Starred):
+        return "outside", "a command this reader cannot follow"
+    firsts = pf.first_words(argv[0], scope)
+    if None in firsts:
+        return "outside", "a command word this reader cannot follow"
+    verdicts = [py_program(pf, project, w, argv, scope, is_priv) for w in firsts]
+    return next((v for v in verdicts if v[0] == "outside"), None) or next(
+        (v for v in verdicts if v[0] == "row"), verdicts[0])
+
+
+def py_program(pf, project, word, argv, scope, is_priv):
+    if word in ROOT_WORDS:
+        return ("row", "") if is_priv else ("outside", "")
+    if word == "timeout":
+        i = 1
+        while i < len(argv) and (_const(argv[i]) or "").startswith("-"):
+            opt = _const(argv[i])
+            if opt in TIMEOUT_FLAGS:
+                i += 1
+            elif opt in TIMEOUT_VALUE and i + 1 < len(argv) and py_all_match(
+                    pf, argv[i + 1], scope, DURATION if TIMEOUT_VALUE[opt] == "duration" else SIGNAL):
+                i += 2
+            else:
+                return "outside", "a timeout option this reader does not know"
+        if i >= len(argv) or not py_all_match(pf, argv[i], scope, DURATION):
+            return "outside", "timeout without a duration this reader can read"
+        return py_judge(pf, project, argv[i + 1:], scope, is_priv)
+    if SHELL_OR_INTERPRETER.fullmatch(word):
+        return "outside", f"{word} runs the code it is handed"
+    if word not in ALLOWED:
+        return "outside", f"{word} is no program lib/omabump runs (ALLOWED)"
+    # Any argument that names root, as a value this reader knows whole (git
+    # -c alias.x='!sudo ...').
+    for e in argv[1:]:
+        if not isinstance(e, ast.Starred) and any(
+                v is not None and ROOT_RE.search(v) for v in pf.word_values(e, scope, partial=False)):
+            return "outside", f"{word} with an argument that names root"
+    rule = RULES.get(word)
+    if rule is None:
+        return "ok", ""
+    for expanded in expand_varargs(pf, project, argv, scope):
+        why = rule(pf, expanded)
+        if why:
+            # privileged.py's makepkg -s is a row of its inventory.
+            return ("row", "") if is_priv and word == "makepkg" else ("outside", why)
+    return "ok", ""
+
+
+def py_all_match(pf, word, scope, pattern):
+    values = pf.word_values(word, scope, partial=False)
+    return all(v is not None and pattern.fullmatch(v) for v in values)
+
+
+def pycalls(path, src, name=None, project=None):
+    """The privileged calls of one Python file of lib/omabump (see above).
+    project: every file read, for the callers of a wrapper's *args."""
     base = (name or path).rsplit("/", 1)[-1]
     pf = PyFile(path, src)
+    project = [pf] + [p for p in (project or []) if p.path != path]
     found = []
     is_priv = base == "privileged.py"
     for node in ast.walk(pf.tree):
@@ -374,41 +497,17 @@ def pycalls(path, src, name=None):
                           node.lineno))
             continue
         for elts in argvs:
-            if elts is UNKNOWN or not elts or isinstance(elts[0], ast.Starred):
+            if elts is UNKNOWN:
                 found.append((path, where, "OUTSIDE: a command this reader cannot follow: " + ast.unparse(node),
                               node.lineno))
                 continue
-            firsts = pf.first_words(elts[0], scope)
+            kind, why = py_judge(pf, project, elts, scope, is_priv)
             shape = py_shape(elts)
-            if any(w is None for w in firsts):
-                found.append((path, where, "OUTSIDE: a command word this reader cannot follow: " + shape,
+            if kind == "row":
+                found.append((path, where, shape, node.lineno))
+            elif kind == "outside":
+                found.append((path, where, f"OUTSIDE: {why}: {shape}" if why else f"OUTSIDE: {shape}",
                               node.lineno))
-                continue
-            wrapped = py_wrapped(pf, firsts, elts[1:], scope) if any(w in WRAPPERS for w in firsts) else None
-            if wrapped is not None:
-                # privileged.py's own root behind a wrapper is a row of the inventory, as it is written.
-                kind, why = wrapped
-                found.append((path, where, shape if is_priv and kind == "root" else f"OUTSIDE: {why}: {shape}",
-                              node.lineno))
-                continue
-            if is_priv:
-                if any(w in ROOT_WORDS for w in firsts) or ("makepkg" in firsts
-                                                            and py_makepkg_flags(pf, elts, scope, path)):
-                    found.append((path, where, shape, node.lineno))
-                continue
-            if any(w in ROOT_WORDS for w in firsts):
-                found.append((path, where, "OUTSIDE: " + shape, node.lineno))
-            elif "makepkg" in firsts:
-                why = py_makepkg_flags(pf, elts, scope, path)
-                if why:
-                    found.append((path, where, f"OUTSIDE: {why}: {shape}", node.lineno))
-            elif any(w in SHELLS for w in firsts) and any(
-                    isinstance(e, ast.Constant) and e.value == "-c" for e in elts[1:]):
-                for e in elts[1:]:
-                    if isinstance(e, ast.Constant) and isinstance(e.value, str) and (
-                            ROOT_RE.search(e.value) or MAKEPKG_RE.search(e.value)):
-                        found.append((path, where, "OUTSIDE: a shell string that runs root: " + shape, node.lineno))
-                        break
     return sorted(set(found), key=lambda r: (r[3], r[2]))
 
 
@@ -429,10 +528,14 @@ def main():
     mode, args = sys.argv[1], sys.argv[2:]
     out = []
     if mode == "pycalls":
+        sources = {}
         for path in args:
             with open(path, encoding="utf-8") as f:
-                for p, fn, shape, line in pycalls(path, f.read()):
-                    out.append(f"{p}\t{fn}\t{shape}\t{line}")
+                sources[path] = f.read()
+        project = [PyFile(path, src) for path, src in sources.items()]
+        for path, src in sources.items():
+            for p, fn, shape, line in pycalls(path, src, project=project):
+                out.append(f"{p}\t{fn}\t{shape}\t{line}")
     elif mode == "inventory":
         with open(args[0], encoding="utf-8") as f:
             for row in inventory(f.read()):

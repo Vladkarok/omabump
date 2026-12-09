@@ -2,10 +2,12 @@
 as root, against the reviewed inventory in docs/sudo-surface.md.
 
 tests/sudo-surface.py reads lib/omabump with Python's parser
-(privileged.py's commands and every call of them; any other way to root
-fails outright): a call is its file, its enclosing function and its
-command as written (no line numbers), and a call the code makes that the
-inventory does not list fails, named, as does a row whose call is gone.
+(privileged.py's commands and every call of them; any other way to root,
+and any command whose program is not one lib/omabump may run, fails
+outright, but for EXCEPTIONS below): a call is its file, its enclosing
+function and its command as written (no line numbers), and a call the code
+makes that the inventory does not list fails, named, as does a row whose
+call is gone.
 Change a sudo call and its row together, guard included. bin/ holds only
 the launchers, which name no way to root.
 
@@ -26,9 +28,14 @@ from tap import ROOT, Checks, processes, run, scratch, stop_midway
 
 READER = os.path.join(ROOT, "tests", "sudo-surface.py")
 
-# A module that reaches root every way it can: each way but a call of one
-# of privileged's functions is OUTSIDE, which fails whatever the inventory
-# says.
+# A module that runs commands every way it can. Outside privileged.py a
+# command runs only when its program is one tests/sudo-surface.py allows
+# (ALLOWED) and passes that program's rule: each other one, and each way to
+# root but a call of one of privileged's functions, is OUTSIDE, which fails
+# whatever the inventory says. Among them: python3.13 -c behind timeout,
+# bash -lc, sh -ec, env -S, argvs held in variables and parameters (a
+# caller's list read in the caller), and a wrapper's *args through two
+# callers.
 FIXTURE = '''\
 import os
 import shutil
@@ -42,60 +49,34 @@ K = 10
 
 
 def a(x):
+    procs.run(["git", "-C", x, "status"])
+    procs.run(["pacman", "-Q", "--", x])
+    procs.run(["timeout", "-k", str(K), "60", os.path.join(x, "bin", "omabump-check"), "--wait"])
     procs.run(["sudo", "id"])
-    procs.fg(["/usr/bin/doas", "id"])
-    cmd = ["pkexec", "true"]
-    procs.run(cmd)
-    subprocess.run(["bash", "-c", "sudo id"])
-    os.system("sudo id")
-    procs.run(["makepkg", "-si"])
-    procs.run(["makepkg", "--printsrcinfo"])
-    procs.run(x)
-    privileged.unstage(x)
-    f = privileged.forget
+    procs.run(["/usr/bin/doas", "id"])
     procs.run([shutil.which("su"), "-c", "id"])
-    procs.run(["true"] + [x])
-    procs.run(["echo", "sudo rm -rf /"])
-    procs.run(["git", *x])
     procs.run(["sudo" if x else "true", "id"])
     procs.run([os.environ["X"], "id"])
-    os.execvp("sudo", ["true", "id"])
-    os.execvp("timeout", ["timeout", "9", *x])
-    os.execl("/bin/doas", "doas", "id")
-    os.spawnvp(os.P_WAIT, "true", x)
-    os.execv("/bin/bash", list(x))
-    procs.run(["timeout", "-k", "5", "60", "sudo", "id"])
-    procs.run(["env", "A=1", "nice", "-n", "5", "true"])
-    os.spawnle(os.P_WAIT, "/usr/bin/pkexec", "pkexec", "id", {})
-    n = "-5"
-    procs.run(["nice", n, "sudo", "id"])
+    procs.run(x)
+    procs.run(["timeout", "60", "python3.13", "-c", "import os; os.system('sudo id')"])
+    os.execvp("bash", ["bash", "-lc", "sudo id"])
+    procs.run(["sh", "-ec", "true"])
     procs.run(["env", "-S", "sudo id"])
-    w = "timeout" if x else "nice"
-    procs.run([w, "60", "doas", "id"])
-    os.execl("/usr/bin/makepkg", *x)
-    os.execvp("nohup", ["nohup", "makepkg", "-si"])
-    subprocess.run(["true", "id"], executable="su")
-    procs.run(["timeout", "-k", str(K), os.path.join(x, "bin", "omabump-check")])
-    procs.run(["env", "-S", f"{x} 2>/dev/null"])
-    procs.run(["sh", "-c", "makepkg -si"])
-    subprocess.run(["sudo id"], shell=True, executable="/bin/bash")
-    procs.run(["sudo-rs", "id"])
-    procs.run(["sg", "wheel", os.path.join(x, "x")])
-    procs.run(["timeout", "5", "watch", os.path.join(x, "x")])
-    procs.run(["timeout", "5", "cat", "/etc/makepkg.conf"])
+    procs.run(["timeout", "--weird", "60", "git"])
+    procs.run(["timeout", x, "git"])
+    procs.run(["nohup", "git", "status"])
+    procs.run(["pacman", "-U", "--", x])
+    procs.run(["mise", "exec", "--", "sudo", "id"])
+    procs.run(["omarchy", "pkg", "install", x])
+    procs.run(["git", "-c", "alias.x=!sudo id", "x"])
+    os.execvp("sudo", ["git", "id"])
+    subprocess.run(["git", "id"], executable="su")
+    subprocess.run(["git status"], shell=True)
     kw = {"shell": True}
-    subprocess.run(["sudo id"], **kw)
-    subprocess.Popen(["true"], 0, "/usr/bin/sudo")
-
-
-def g(cmd):
-    y = "true"
-    procs.run(["timeout", "5", cmd, y])
-
-
-def h():
-    y = "sudo"
-    g(str(y))
+    subprocess.run(["git"], **kw)
+    os.system("git status")
+    privileged.unstage(x)
+    f = privileged.forget
 
 
 def b():
@@ -112,7 +93,44 @@ def c(y):
     mk(y)
 
 
-class K:
+def g(cmd):
+    y = "git"
+    procs.run([y, cmd])
+
+
+def h():
+    y = "sudo"
+    g(y)
+
+
+def runner(cmd):
+    y = "git"
+    procs.run(cmd)
+
+
+def caller():
+    y = "sudo"
+    runner([y, "id"])
+
+
+class M:
+    def run(self, *args):
+        return procs.run(["mise"] + list(args))
+
+    def load(self):
+        self.run("ls", "--json")
+
+
+def via(m, *args):
+    m.run(*args)
+
+
+def installs(m):
+    via(m, "install", "--", "tool@1")
+    via(m, "x", "--", "sudo", "id")
+
+
+class K2:
     def m(self):
         privileged.make_run_dir("/x")
 '''
@@ -122,39 +140,43 @@ FOUND = '''\
 (top level)\tOUTSIDE: from . import privileged as p
 a\tOUTSIDE: sudo id
 a\tOUTSIDE: /usr/bin/doas id
-a\tOUTSIDE: pkexec true
-a\tOUTSIDE: a shell string that runs root: bash -c sudo id
-a\tOUTSIDE: a command this reader cannot follow: os.system('sudo id')
-a\tOUTSIDE: makepkg -si: makepkg -si
-a\tOUTSIDE: run0 id
-a\tprivileged.unstage(x)
-a\tOUTSIDE: privileged used as a value: privileged.forget
 a\tOUTSIDE: {shutil.which('su')} -c id
 a\tOUTSIDE: {'sudo' if x else 'true'} id
 a\tOUTSIDE: a command word this reader cannot follow: {os.environ['X']} id
+a\tOUTSIDE: run0 id
+a\tOUTSIDE: python3.13 runs the code it is handed: timeout 60 python3.13 -c import os; os.system('sudo id')
+a\tOUTSIDE: bash runs the code it is handed: bash -lc sudo id
+a\tOUTSIDE: sh runs the code it is handed: sh -ec true
+a\tOUTSIDE: env is no program lib/omabump runs (ALLOWED): env -S sudo id
+a\tOUTSIDE: a timeout option this reader does not know: timeout --weird 60 git
+a\tOUTSIDE: timeout without a duration this reader can read: timeout {x} git
+a\tOUTSIDE: nohup is no program lib/omabump runs (ALLOWED): nohup git status
+a\tOUTSIDE: pacman other than a query (-Q...): pacman -U -- {x}
+a\tOUTSIDE: mise with an argument that names root: mise exec -- sudo id
+a\tOUTSIDE: omarchy other than plugin validate: omarchy pkg install {x}
+a\tOUTSIDE: git with an argument that names root: git -c alias.x=!sudo id x
 a\tOUTSIDE: sudo id
-a\tOUTSIDE: a wrapped command this reader cannot follow: timeout 9 {*x}
-a\tOUTSIDE: /bin/doas id
-a\tOUTSIDE: a command this reader cannot follow: os.execv('/bin/bash', list(x))
-a\tOUTSIDE: sudo behind a wrapper: timeout -k 5 60 sudo id
-a\tOUTSIDE: /usr/bin/pkexec id
-a\tOUTSIDE: sudo behind a wrapper: nice {n} sudo id
-a\tOUTSIDE: sudo id behind a wrapper: env -S sudo id
-a\tOUTSIDE: doas behind a wrapper: {w} 60 doas id
-a\tOUTSIDE: a command this reader cannot follow: os.execl('/usr/bin/makepkg', *x)
-a\tOUTSIDE: makepkg behind a wrapper: nohup makepkg -si
 a\tOUTSIDE: su id
-a\tOUTSIDE: a wrapped string this reader cannot follow whole: env -S {f'{x} 2>/dev/null'}
-a\tOUTSIDE: a shell string that runs root: sh -c makepkg -si
-a\tOUTSIDE: a command this reader cannot follow: subprocess.run(['sudo id'], shell=True, executable='/bin/bash')
-a\tOUTSIDE: sudo-rs id
-a\tOUTSIDE: a wrapped string this reader cannot follow whole: sg wheel {os.path.join(x, 'x')}
-a\tOUTSIDE: a wrapped string this reader cannot follow whole: timeout 5 watch {os.path.join(x, 'x')}
-a\tOUTSIDE: a command this reader cannot follow: subprocess.run(['sudo id'], **kw)
-a\tOUTSIDE: a command this reader cannot follow: subprocess.Popen(['true'], 0, '/usr/bin/sudo')
-g\tOUTSIDE: sudo behind a wrapper: timeout 5 {cmd} {y}
-mk\tOUTSIDE: makepkg -s through mk: makepkg --config c {*args}
-K.m\tprivileged.make_run_dir('/x')'''
+a\tOUTSIDE: a command this reader cannot follow: subprocess.run(['git status'], shell=True)
+a\tOUTSIDE: a command this reader cannot follow: subprocess.run(['git'], **kw)
+a\tOUTSIDE: a command this reader cannot follow: os.system('git status')
+a\tprivileged.unstage(x)
+a\tOUTSIDE: privileged used as a value: privileged.forget
+mk\tOUTSIDE: makepkg -s: makepkg --config c {*args}
+g\tOUTSIDE: git with an argument that names root: {y} {cmd}
+runner\tOUTSIDE: {y} id
+M.run\tOUTSIDE: mise with a subcommand other than those it runs (MISE_SUBCOMMANDS): mise {*args}
+K2.m\tprivileged.make_run_dir('/x')'''
+
+# The OUTSIDE lines of lib/omabump that stand, each with why: the test fails
+# on any other, and on one of these the code no longer has.
+EXCEPTIONS = {
+    ("lib/omabump/feeds.py", "feed_version", "OUTSIDE: bash runs the code it is handed: bash -c {feed.command}"):
+        "a `command` feed is a command line you wrote in your own apps.json; it runs as you, as your shell would",
+    ("lib/omabump/tools.py", "_python_old",
+     "OUTSIDE: python3 runs the code it is handed: {found} -c import sys; sys.exit(sys.version_info < (3, 11))"):
+        "asks the python3 the launcher would use for its version, with a constant program that runs nothing else",
+}
 
 # codex and agy as the reviews see them. STUB_CODEX=refuse makes codex
 # answer as OpenAI's filter does, STUB_CODEX=hang has it write its pid to
@@ -237,8 +259,13 @@ class SudoSurface(Checks):
         self.check("sudo surface: every module in lib/omabump parses", r.rc == 0, r.err)
         found = [line.split("\t") for line in r.out.split("\n") if line]
         outside = [row for row in found if len(row) > 2 and row[2].startswith("OUTSIDE: ")]
-        self.check("sudo surface: lib/omabump runs nothing as root but through privileged.py", not outside,
-                   "\n".join("\t".join(row[:4]) for row in outside))
+        excepted = {key for key in EXCEPTIONS if EXCEPTIONS[key].strip()}
+        self.check("sudo surface: lib/omabump runs nothing as root but through privileged.py, and no program "
+                   "but those it may run (tests/sudo-surface.py ALLOWED)",
+                   not [row for row in outside if tuple(row[:3]) not in excepted],
+                   "\n".join("\t".join(row[:4]) for row in outside if tuple(row[:3]) not in excepted))
+        self.same("sudo surface: each exception still names a call lib/omabump makes", [],
+                  sorted(set(excepted) - {tuple(row[:3]) for row in outside}))
         calls = [row for row in found if not (len(row) > 2 and row[2].startswith("OUTSIDE: "))]
         self.check("sudo surface: lib/omabump has privileged commands and calls of them to check",
                    any(row[0] == "lib/omabump/privileged.py" for row in calls)
