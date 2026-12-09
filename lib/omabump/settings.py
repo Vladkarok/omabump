@@ -39,14 +39,14 @@ class Settings:
 
 
 def _entry(doc):
-    """The widget's entry in shell.json: on the bar's layout, or in the
-    plugins list; {} when it has none."""
+    """The widget's entry in shell.json: in any section of the bar's layout
+    (left, centerBegin, center, centerEnd, right, tray, or one a later
+    shell adds), or in the plugins list; {} when it has none."""
     found = []
     bar = doc.get("bar")
     layout = bar.get("layout") if isinstance(bar, dict) else None
     if isinstance(layout, dict):
-        for side in ("left", "center", "right"):
-            v = layout.get(side)
+        for v in layout.values():
             if isinstance(v, list):
                 found.extend(v)
     plugins = doc.get("plugins")

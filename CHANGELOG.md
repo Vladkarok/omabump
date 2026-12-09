@@ -13,6 +13,7 @@ Changed
 Fixed
 
 - When the panel opened while the timer's check was deciding whether one was due, and that check then failed, or left the run to another bar's check that had started before the panel opened, the panel did not reread the installed versions until the next check. It now does, once no check is running, as it already did when none was due.
+- A widget in the bar's centerBegin, centerEnd or tray section had its mute, skip, Notify, Show CLI tools and Build now settings ignored by the check and by Update: only left, center and right were read. Every section is now.
 
 ## 0.5.1 (2026-12-09)
 
