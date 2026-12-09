@@ -903,6 +903,7 @@ class PackageSignature(Scratch):
         # Bad anywhere wins.
         "bad, gpg exiting 1": (["[GNUPG:] BADSIG F0134EE680CAC571 Omarchy", FULLY], no(
             "gpg exited 1: it is not a good signature from a key in pacman's keyring"), {"rc": 1}),
+        "bad alone, gpg exiting 0": (["[GNUPG:] BADSIG F0134EE680CAC571 Omarchy", FULLY], BAD),
         **{f"a good one, then {word}": (TRUSTED + [NEW, f"[GNUPG:] {word}"], BAD) for word in (
             "BADSIG F0134EE680CAC571 x", "BADSIG 1234567812345678 Other",
             "ERRSIG F0134EE680CAC571 1 10 00 1788804152 9 -", "ERRSIG 1234567812345678 22 10 00 1788804152 9 -",

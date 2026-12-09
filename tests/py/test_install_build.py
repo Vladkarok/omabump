@@ -95,6 +95,9 @@ class SwitchDecisions(unittest.TestCase):
         "the recipe provides, for this arch, what the old one conflicts with": (
             *TP, recipe("provides_x86_64 = newapi=2"), qi("testpkg-bin", conflicts="newapi"), SWITCH),
         "the old one provides what the recipe conflicts with": ("testpkg", "x", recipe("conflicts = c"), QI_X, SWITCH),
+        # Every name of a field that lists several, first and middle too.
+        "the old one's first provide": ("testpkg", "x", recipe("conflicts = a"), QI_X, SWITCH),
+        "the old one's middle provide": ("testpkg", "x", recipe("conflicts = b"), QI_X, SWITCH),
         "a Replaces is no conflict": ("testpkg", "x", recipe("depends = x"), QI_X + "Replaces        : testpkg\n",
                                       BOTH),
         "makepkg --printsrcinfo failed": (*TP, None, BIN, UNREAD),
@@ -103,9 +106,15 @@ class SwitchDecisions(unittest.TestCase):
         # What pacman -Qip prints of a package file.
         "the package provides it, versions cut": ("new-app", "old-app", pkgfile(QI_NEW),
                                                   qi("old-app", conflicts="other"), SWITCH),
+        "the package's first provide": ("new-app", "old-app", pkgfile(QI_NEW),
+                                        qi("old-app", conflicts="libapp.so"), SWITCH),
+        "the package's middle provide": ("new-app", "old-app", pkgfile(QI_NEW), qi("old-app", conflicts="app-bin"),
+                                         SWITCH),
         "Conflicts With: None": ("new-app", "old-app", pkgfile(QI_NEW), qi("old-app"), BOTH),
         "the package conflicts, versions cut": ("new-app", "old-app-bin", pkgfile(
             "Conflicts With  : old-app  old-app-bin<1.0\n"), qi("old-app-bin"), SWITCH),
+        "the package's first conflict": ("new-app", "old-app", pkgfile(
+            "Conflicts With  : old-app  old-app-bin<1.0\n"), qi("old-app"), SWITCH),
         "no blank before the colon": ("new-app", "x", pkgfile(QI_ODD), qi("x"), SWITCH),
         "two blanks in the field name": ("new-app", "z", pkgfile(QI_ODD), qi("z"), BOTH),
         "an empty Provides": ("new-app", "old-app", pkgfile("Provides        :\n"), qi("old-app"), BOTH),
@@ -118,6 +127,7 @@ class SwitchDecisions(unittest.TestCase):
         "a line not indented": ("p", "not-indented", SRC_P, qi("not-indented"), BOTH),
         "the recipe provides it": ("p", "old", SRC_P, qi("old", conflicts="d"), SWITCH),
         "in the pkgname section": ("app", "sub-old", SRC_APP, qi("sub-old"), SWITCH),
+        "in the pkgbase section, beside the pkgname's": ("app", "old-app", SRC_APP, qi("old-app"), SWITCH),
         "this arch's, versions cut": ("app", "old-x86", SRC_APP, qi("old-x86"), SWITCH),
         "aarch64's on x86_64": ("app", "old-arm", SRC_APP, qi("old-arm"), BOTH),
         "aarch64's on an odd arch": ("app", "old-arm", SRC_APP, qi("old-arm"), SWITCH, ODD),
