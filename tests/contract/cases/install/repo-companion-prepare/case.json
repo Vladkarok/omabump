@@ -1,0 +1,33 @@
+{
+  "about": "--prepare on a repo row with an installed companion shows both downloads, checks, and the combined pacman -U and rm -f -d commands with no sudo",
+  "run": {"cmd": "install", "args": ["--prepare", "ct-desk"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-desk", "label": "CT Desk", "source": "repo", "companions": ["ct-cli"]}],
+    "installed": {"ct-desk": "1.0-1", "ct-cli": "1.0-1"},
+    "packages": {
+      "ct-desk-1.2": {"pkginfo": {"pkgname": "ct-desk", "pkgver": "1.2-1"}},
+      "ct-cli-1.2": {"pkginfo": {"pkgname": "ct-cli", "pkgver": "1.2-1"}}
+    },
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [
+        {"name": "ct-desk", "version": "1.2-1", "package": "ct-desk-1.2"},
+        {"name": "ct-cli", "version": "1.2-1", "package": "ct-cli-1.2"}
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {"contains": "Companion ct-cli: installed 1.0-1, Omarchy's repo has 1.2-1 (updating together)\n"},
+      {"contains": "Would run: sudo install -o root -g root -m 0644 -- /dev/stdin $STAGING/run.XXXXXXXXXX/ct-desk-1.2-1-x86_64.pkg.tar.zst <$CACHE/packages/ct-desk-1.2-1-x86_64.pkg.tar.zst\n"},
+      {"contains": "Would run: sudo install -o root -g root -m 0644 -- /dev/stdin $STAGING/run.XXXXXXXXXX/ct-cli-1.2-1-x86_64.pkg.tar.zst <$CACHE/packages/ct-cli-1.2-1-x86_64.pkg.tar.zst\n"},
+      {"contains": "Would run: sudo pacman -U -- $STAGING/run.XXXXXXXXXX/ct-desk-1.2-1-x86_64.pkg.tar.zst $STAGING/run.XXXXXXXXXX/ct-cli-1.2-1-x86_64.pkg.tar.zst (pacman asks before it installs)\n"},
+      {"contains": "Would run: sudo rm -f -d -- $STAGING/run.XXXXXXXXXX/ct-desk-1.2-1-x86_64.pkg.tar.zst $STAGING/run.XXXXXXXXXX/ct-cli-1.2-1-x86_64.pkg.tar.zst $STAGING/run.XXXXXXXXXX"},
+      {"lastLine": "Prepared: stopping before the download."}
+    ],
+    "calls": [{"filter": "^sudo ", "count": 0}],
+    "files": [{"path": "$ROOT/world/installed", "lines": ["ct-desk 1.0-1", "ct-cli 1.0-1"]}]
+  }
+}

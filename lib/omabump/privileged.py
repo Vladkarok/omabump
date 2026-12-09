@@ -36,25 +36,25 @@ def copy_to_stage(src_fd, staged):
 
 
 def pacman_install(staged):
-    """pacman -U on the staged copy. pacman asks before it installs."""
-    return procs.fg(["sudo", "pacman", "-U", "--", staged])
+    """pacman -U on the staged copies. pacman asks before it installs."""
+    return procs.fg(["sudo", "pacman", "-U", "--", *staged])
 
 
-def unstage(staged):
-    """The staged copy, then its run directory once it is empty."""
-    return procs.fg(["sudo", "rm", "-f", "-d", "--", staged, _parent(staged)])
+def unstage(staged, run_dir):
+    """The staged copies, then their run directory once it is empty."""
+    return procs.fg(["sudo", "rm", "-f", "-d", "--", *staged, run_dir])
 
 
-def unstage_unattended(staged):
+def unstage_unattended(staged, run_dir):
     """unstage, for a run that is ending: never asks for a password."""
-    return procs.fg(["sudo", "-n", "rm", "-f", "-d", "--", staged, _parent(staged)],
+    return procs.fg(["sudo", "-n", "rm", "-f", "-d", "--", *staged, run_dir],
                     stdin=procs.DEVNULL, stderr=procs.DEVNULL)
 
 
-def unstage_recorded(staged):
-    """unstage, for a copy a stopped run recorded: -k, so that this sudo
+def unstage_recorded(staged, run_dir):
+    """unstage, for copies a stopped run recorded: -k, so that this sudo
     neither uses a cached credential nor caches one of its own."""
-    return procs.fg(["sudo", "-k", "rm", "-f", "-d", "--", staged, _parent(staged)])
+    return procs.fg(["sudo", "-k", "rm", "-f", "-d", "--", *staged, run_dir])
 
 
 def remove_orphan_link(link):
@@ -74,7 +74,3 @@ def install_build_deps(deps):
     before it installs. -k: this sudo neither uses a cached credential nor
     caches one, so the recipe's code that runs next finds none of its."""
     return procs.fg(["sudo", "-k", "pacman", "-S", "--asdeps", "--needed", "--", *deps])
-
-
-def _parent(path):
-    return path.rsplit("/", 1)[0]

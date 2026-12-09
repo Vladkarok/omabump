@@ -1119,6 +1119,10 @@ class ShellQuote(unittest.TestCase):
         p = "/var/cache/omabump/run.AbCdE12345/app 1.pkg.tar.zst"
         self.assertEqual(staging.unstage_cmd(p), "sudo rm -f -d -- /var/cache/omabump/run.AbCdE12345/app\\ 1.pkg.tar.zst "
                                                  "/var/cache/omabump/run.AbCdE12345")
+        p2 = "/var/cache/omabump/run.AbCdE12345/app2.pkg.tar.zst"
+        self.assertEqual(staging.unstage_cmd((p, p2), "/var/cache/omabump/run.AbCdE12345"),
+                         "sudo rm -f -d -- /var/cache/omabump/run.AbCdE12345/app\\ 1.pkg.tar.zst "
+                         "/var/cache/omabump/run.AbCdE12345/app2.pkg.tar.zst /var/cache/omabump/run.AbCdE12345")
 
 
 class Names(unittest.TestCase):

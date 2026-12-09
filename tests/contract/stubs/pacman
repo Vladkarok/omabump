@@ -103,11 +103,18 @@ case $1 in
     [[ $answer == yes ]] || exit 1
     printf '%s\n' "${lines[@]}" >>"$W/installed" ;;
   -U)
-    info=$(pkginfo "$last") || { echo "error: could not load package '$last'" >&2; exit 1; }
-    name=$(field pkgname "$info") version=$(field pkgver "$info")
-    echo "Packages (1) $name-$version"
+    orig=("$@")
+    shift
+    [[ ${1-} != -- ]] || shift
+    names=() versions=() shown=() infos=()
+    for file; do
+      info=$(pkginfo "$file") || { echo "error: could not load package '$file'" >&2; exit 1; }
+      n=$(field pkgname "$info") v=$(field pkgver "$info")
+      names+=("$n") versions+=("$v") shown+=("$n-$v") infos+=("$info")
+    done
+    echo "Packages (${#names[@]}) ${shown[*]}"
     printf ':: Proceed with installation? [Y/n] '
-    stop_point before pacman "$@"
+    stop_point before pacman "${orig[@]}"
     answer=""
     [[ ! -f $W/pacman-u ]] || answer=$(<"$W/pacman-u")
     if [[ -z $answer ]]; then
@@ -119,9 +126,15 @@ case $1 in
     fi
     echo "$answer"
     [[ $answer == yes || $answer == hookfail ]] || exit 1
-    { echo "$name"; [[ -f $W/pacman-keep ]] || field conflict "$info" | sed 's/[<>=].*//'; } >"$W/drop"
+    : >"$W/drop"
+    for i in "${!names[@]}"; do
+      echo "${names[i]}" >>"$W/drop"
+      [[ -f $W/pacman-keep ]] || field conflict "${infos[i]}" | sed 's/[<>=].*//' >>"$W/drop"
+    done
     awk 'NR == FNR { d[$1]; next } !($1 in d)' "$W/drop" "$W/installed" >"$W/installed.new" 2>/dev/null || true
-    echo "$name $version" >>"$W/installed.new"
+    for i in "${!names[@]}"; do
+      echo "${names[i]} ${versions[i]}" >>"$W/installed.new"
+    done
     mv -f -- "$W/installed.new" "$W/installed"
     if [[ $answer == hookfail ]]; then
       echo "error: command failed to execute correctly" >&2

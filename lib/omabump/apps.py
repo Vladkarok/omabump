@@ -20,9 +20,9 @@ APP_ENTRY_MAX = 65536
 
 FILE_SOURCES = ("repo", "vendor-pkg", "indicator", "mise")
 
-DROP_WHY = ("a pkg, installed or tool name with characters Omabump does not accept, an appImage or npmPackage "
-            "that is not a ~/ path Omabump accepts, an updateBlocked or selfUpdate too long, a source other than "
-            "repo, vendor-pkg, mise or indicator, a build that is not true or false, a section other than desktop "
+DROP_WHY = ("a pkg, installed, companions or tool name with characters Omabump does not accept, an appImage or "
+            "npmPackage that is not a ~/ path Omabump accepts, an updateBlocked or selfUpdate too long, a source other "
+            "than repo, vendor-pkg, mise or indicator, a build that is not true or false, a section other than desktop "
             "or cli, or a releaseNotes that is not an https link Omabump accepts")
 
 
@@ -257,6 +257,7 @@ class App:
     section_given: str | None = None
     build: bool = False
     installed: tuple | None = None
+    companions: tuple = ()
     tools: tuple = ()
     feed: Feed | None = None
     user_feed: bool = False
@@ -279,6 +280,7 @@ class App:
         """The App of an apps.json entry that entry_ok takes."""
         label = e.get("label")
         installed = e.get("installed")
+        companions = e.get("companions")
         tool = e.get("tool")
         notes = e.get("releaseNotes")
         vendor = e.get("vendorPkg")
@@ -287,6 +289,7 @@ class App:
             pkg=pkg, source=e.get("source", ""), label=label if isinstance(label, str) else pkg,
             section_given=e.get("section") if e.get("section") in ("desktop", "cli") else None,
             build=e.get("build") is True, installed=tuple(installed) if isinstance(installed, list) else None,
+            companions=tuple(companions) if isinstance(companions, list) else (),
             tools=tuple(_flatten([tool])) if _given(tool) else (), feed=Feed.from_json(e.get("feed")),
             user_feed=user_feed, vendor_pkg=vendor if isinstance(vendor, (str, dict)) else "",
             checksum=Checksum.from_json(e.get("checksum")), update_blocked=_text(e, "updateBlocked").rstrip("\n"),
@@ -344,6 +347,10 @@ def entry_ok(e):
     installed = e.get("installed") if _given(e.get("installed")) else []
     if not isinstance(installed, list) or not all(pkg_name_ok(x) for x in installed):
         return False
+    companions = e.get("companions") if _given(e.get("companions")) else []
+    if (not isinstance(companions, list) or not all(pkg_name_ok(x) and x != pkg for x in companions)
+            or (companions and src != "repo")):
+        return False
     tool = e.get("tool")
     if not all(tool_name_ok(t) for t in (_flatten([tool]) if _given(tool) else [])):
         return False
@@ -393,8 +400,8 @@ def source_change(shipped, mine):
 
 
 def repo_names(shipped):
-    """The package names shipped repo entries name: each one's pkg and
-    installed names."""
+    """The package names shipped repo entries name: each one's pkg,
+    installed and companion names."""
     out = set()
     for e in shipped:
         if not isinstance(e, dict) or e.get("source") != "repo":
@@ -404,6 +411,9 @@ def repo_names(shipped):
         inst = e.get("installed")
         if isinstance(inst, list):
             out.update(x for x in inst if isinstance(x, str))
+        comp = e.get("companions")
+        if isinstance(comp, list):
+            out.update(x for x in comp if isinstance(x, str))
     return out
 
 

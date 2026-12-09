@@ -1,0 +1,57 @@
+{
+  "about": "Update on a repo row with an installed companion (split package pair): both packages are downloaded, checked, staged into one run directory, installed in one pacman -U transaction, and cleaned up together",
+  "run": {"cmd": "install", "args": ["ct-desk"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {"pkg": "ct-desk", "label": "CT Desk", "source": "repo", "companions": ["ct-cli"]},
+      {"pkg": "ct-cli", "label": "CT CLI", "source": "repo", "section": "cli", "companions": ["ct-desk"]}
+    ],
+    "installed": {"ct-desk": "1.0-1", "ct-cli": "1.0-1"},
+    "packages": {
+      "ct-desk-1.2": {"pkginfo": {"pkgname": "ct-desk", "pkgver": "1.2-1"}},
+      "ct-cli-1.2": {"pkginfo": {"pkgname": "ct-cli", "pkgver": "1.2-1"}}
+    },
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [
+        {"name": "ct-desk", "version": "1.2-1", "package": "ct-desk-1.2"},
+        {"name": "ct-cli", "version": "1.2-1", "package": "ct-cli-1.2"}
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {"contains": "Companion ct-cli: installed 1.0-1, Omarchy's repo has 1.2-1 (updating together)\n"},
+      {"contains": "Staged copy checked: $STAGING/run.<RUN>/ct-desk-1.2-1-x86_64.pkg.tar.zst\n"},
+      {"contains": "Staged copy checked: $STAGING/run.<RUN>/ct-cli-1.2-1-x86_64.pkg.tar.zst\n"},
+      {"contains": "Installed ct-desk 1.2-1.\n"},
+      {"contains": "Installed ct-cli 1.2-1.\n"},
+      {"lastLine": "Restart CT Desk to use 1.2-1."}
+    ],
+    "calls": [
+      {
+        "filter": "^sudo ",
+        "equals": [
+          "sudo install -d -o root -g root -m 0755 -- $STAGING",
+          "sudo mkdir -m 0755 -- $STAGING/run.<RUN>",
+          "sudo install -o root -g root -m 0644 -- /dev/stdin $STAGING/run.<RUN>/ct-desk-1.2-1-x86_64.pkg.tar.zst",
+          "sudo install -o root -g root -m 0644 -- /dev/stdin $STAGING/run.<RUN>/ct-cli-1.2-1-x86_64.pkg.tar.zst",
+          "sudo pacman -U -- $STAGING/run.<RUN>/ct-desk-1.2-1-x86_64.pkg.tar.zst $STAGING/run.<RUN>/ct-cli-1.2-1-x86_64.pkg.tar.zst",
+          "sudo rm -f -d -- $STAGING/run.<RUN>/ct-desk-1.2-1-x86_64.pkg.tar.zst $STAGING/run.<RUN>/ct-cli-1.2-1-x86_64.pkg.tar.zst $STAGING/run.<RUN>",
+          "sudo -k"
+        ]
+      }
+    ],
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-desk 1.2-1", "ct-cli 1.2-1"]},
+      {"path": "$STAGING", "entries": []},
+      {"path": "$CACHE/packages/ct-desk-1.2-1-x86_64.pkg.tar.zst", "exists": false},
+      {"path": "$CACHE/packages/ct-desk-1.2-1-x86_64.pkg.tar.zst.sig", "exists": false},
+      {"path": "$CACHE/packages/ct-cli-1.2-1-x86_64.pkg.tar.zst", "exists": false},
+      {"path": "$CACHE/packages/ct-cli-1.2-1-x86_64.pkg.tar.zst.sig", "exists": false}
+    ],
+    "status": [{"row": "ct-desk", "fields": {"installed": "1.2-1", "updateAvailable": false}}]
+  }
+}

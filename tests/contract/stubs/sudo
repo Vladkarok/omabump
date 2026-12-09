@@ -18,7 +18,7 @@
 #                                            in what pacman has installed,
 #                                            in place of the same names', as
 #                                            another pacman would)
-#   pacman -U -- F                           the pacman stub
+#   pacman -U -- F...                        the pacman stub
 #   -k pacman -S --asdeps --needed -- D...   the pacman stub
 #   rm -f [-d] -- P...                       rm
 # Anything else, or a path outside the scratch directory, is refused with
@@ -55,9 +55,11 @@ case "$*" in
       cat -- "$W/sudo-meanwhile" >>"$W/installed.new" && mv -f -- "$W/installed.new" "$W/installed" || exit
     fi
     stop_point after sudo "$@" ;;
-  "pacman -U -- $dest")
-    under_root "$dest" || refuse "$@"
-    exec pacman -U -- "$dest" ;;
+  "pacman -U -- "*)
+    shift 3
+    (( $# >= 1 )) || refuse pacman -U --
+    for p; do under_root "$p" || refuse pacman -U -- "$@"; done
+    exec pacman -U -- "$@" ;;
   "pacman -S --asdeps --needed -- "*)
     exec pacman "${@:2}" ;;
   "rm -f -d -- "*|"rm -f -- "*)

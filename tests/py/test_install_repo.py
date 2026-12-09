@@ -5,9 +5,14 @@ gpg's status lines are read through package_signature, in
 test_install_helpers.PackageSignature."""
 
 import contextlib
+import fcntl
 import io
+import os
+import tempfile
+import types
 import unittest
 
+from omabump import apps, install, staging
 from omabump.installed_now import InstalledNow
 from omabump.output import AlreadyInstalled, Output, Stop
 from omabump.row import Stored
@@ -66,6 +71,52 @@ class Guard(unittest.TestCase):
         now = FakeNow({"rpapp-bin": "2.0.0-2"}, installed_name="rpapp-bin", installed="2.0.0-2", switch=True)
         self.assertEqual(now.why_not("2.0.0-1"), "2.0.0-1 is older than the installed rpapp-bin 2.0.0-2")
         self.assertIsNone(now.why_not("2.0.0-2"))
+
+    def test_companion_guard_refuses_when_removed_changed_or_not_newer(self):
+        class Run:
+            def __init__(self, have):
+                self.now = FakeNow(have)
+                self.io = self.now.io
+
+        pkg = staging.Package("/tmp/comp.pkg.tar.zst", "comp", "2.0-1", installed="1.0-1")
+        cleaned = []
+        self.assertEqual(ends(staging._guard_companion, Run({"comp": "1.0-1"}), pkg, "2.0-1", "not installing"),
+                         (None, "", ""))
+        end, _, err = ends(staging._guard_companion, Run({}), pkg, "2.0-1", "not installing",
+                           lambda: cleaned.append("removed"))
+        self.assertEqual(end, ("exit", 1))
+        self.assertEqual(cleaned, ["removed"])
+        self.assertIn("companion comp 1.0-1 changed to nothing", err)
+        end, _, err = ends(staging._guard_companion, Run({"comp": "2.0-1"}), pkg, "2.0-1", "not installing")
+        self.assertEqual(end, ("exit", 1))
+        self.assertIn("companion comp 1.0-1 changed to comp 2.0-1", err)
+        same = staging.Package("/tmp/comp.pkg.tar.zst", "comp", "1.0-1", installed="1.0-1")
+        end, _, err = ends(staging._guard_companion, Run({"comp": "1.0-1"}), same, "1.0-1", "not installing")
+        self.assertEqual(end, ("exit", 1))
+        self.assertIn("is not newer than the installed comp 1.0-1", err)
+        uninstalled = staging.Package("/tmp/comp.pkg.tar.zst", "comp", "2.0-1", installed="")
+        end, _, err = ends(staging._guard_companion, Run({}), uninstalled, "2.0-1", "not installing")
+        self.assertEqual(end, ("exit", 1))
+        self.assertIn("has no installed version to upgrade from", err)
+
+    def test_take_lock_blocks_when_a_companion_update_holds_its_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            locks = os.path.join(tmp, "locks")
+            os.makedirs(locks)
+            held = os.open(os.path.join(locks, "comp.lock"), os.O_WRONLY | os.O_CREAT, 0o666)
+            try:
+                fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                pins = types.SimpleNamespace(base="", ref="", user=False, source="")
+                run = install.Run(types.SimpleNamespace(cache_dir=tmp), pins)
+                run.app = apps.App(pkg="main-pkg", label="Main", source="repo", companions=("comp",))
+                run.pkg = "main-pkg"
+                run.label = "Main"
+                end, _, err = ends(run.take_lock)
+                self.assertEqual(end, ("exit", 1))
+                self.assertIn("companion comp is already running", err)
+                self.assertEqual(run.lock_fds, [])
+            finally:
+                os.close(held)
 
 
 if __name__ == "__main__":

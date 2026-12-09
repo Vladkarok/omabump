@@ -152,6 +152,9 @@
     "pkg": "opencode-desktop",
     "label": "OpenCode Desktop",
     "source": "repo",
+    "companions": [
+      "opencode"
+    ],
     "feed": {
       "type": "json",
       "url": "https://registry.npmjs.org/@opencode/cli/latest",
@@ -278,6 +281,9 @@
     "label": "OpenCode",
     "source": "repo",
     "section": "cli",
+    "companions": [
+      "opencode-desktop"
+    ],
     "feed": {
       "type": "json",
       "url": "https://registry.npmjs.org/@opencode/cli/latest",
