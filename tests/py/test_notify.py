@@ -5,14 +5,14 @@ import json
 import os
 import types
 
-from omabump import notify, rules
+from omabump import notify, row, rules
 from unit_helpers import ROOT, Scratch, make_app, read
 
 
 def repo_row(installed="1.0-1", repo="1.1-1", vendor="1.1", **facts):
-    r = rules.Row("ct", "repo", make_app({"pkg": "ct", "label": "CT"}), "CT")
+    r = row.Row("ct", "repo", make_app({"pkg": "ct", "label": "CT"}), "CT")
     r.installed_name, r.installed, r.repo_version, r.vendor_version = "ct", installed, repo, vendor
-    r.installable = True
+    r.route_ok = True
     rules.repo_derive(r, "")
     for k, v in facts.items():
         setattr(r, k, v)

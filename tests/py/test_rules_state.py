@@ -5,16 +5,16 @@ import os
 import tempfile
 import unittest
 
-from omabump import rules, state
+from omabump import row, rules, state
 from unit_helpers import make_app, tz
 from omabump.settings import Settings
 
 
-def repo_row(installed, repo_version, vendor_version, repo_failed=False, installable=True):
-    r = rules.Row("ct", "repo", make_app({"pkg": "ct"}), "CT")
+def repo_row(installed, repo_version, vendor_version, repo_failed=False, route_ok=True):
+    r = row.Row("ct", "repo", make_app({"pkg": "ct"}), "CT")
     r.installed_name, r.installed = "ct", installed
     r.repo_version, r.vendor_version, r.repo_failed = repo_version, vendor_version, repo_failed
-    r.installable = installable
+    r.route_ok = route_ok
     rules.repo_derive(r, "the repo failed")
     return r
 
@@ -42,7 +42,7 @@ class Skips(unittest.TestCase):
     def test_skipped_and_over(self):
         s = Settings()
         s.skipped = {"ct": "1.2"}
-        r = rules.Row("ct", "repo", make_app({}), "")
+        r = row.Row("ct", "repo", make_app({}), "")
         rules.row_quiet(r, s, True, "1.2", "1.0-1")
         self.assertEqual((r.skipped, r.skip_ended, r.quiet), (True, "", True))
         rules.row_quiet(r, s, True, "1.3", "1.0-1")

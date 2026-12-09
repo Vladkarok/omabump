@@ -36,7 +36,7 @@ class Rows(unittest.TestCase):
 
     def test_update(self):
         r = self.mise(outdated={"x": {"latest": "1.1"}}).row("x", "1.0")
-        self.assertEqual((r["state"], r["latest"], r["installable"]), ("update", "1.1", True))
+        self.assertEqual((r["state"], r["latest"], r["route_ok"]), ("update", "1.1", True))
 
     def test_pinned(self):
         r = self.mise(bump={"x": {"latest": "2.0", "requested": "1"}}).row("x", "1.0")

@@ -205,18 +205,33 @@ class Sources(TableCase):
 
 
 class Route(unittest.TestCase):
+    FACTS = ("name", "versions", "newest", "installed", "switch", "section", "build")
+
+    def facts(self, r):
+        return tuple(getattr(r, f) for f in self.FACTS)
+
     def test_the_facts_of_each_route(self):
-        got = {name: dataclasses.astuple(r) for name, r in apps.ROUTES.items()}
-        self.assertEqual(got, {"repo": ("vercmp", "repo", "pacman", True, "desktop", True),
-                               "vendor-pkg": ("vercmp", "feed", "pacman", True, "desktop", False),
-                               "indicator": ("vercmp", "feed", "pacman", False, "desktop", False),
-                               "mise": ("exact", "mise", "mise", False, "cli", False),
-                               "self": ("exact", "feed", "manifest", False, "plugin", False)})
+        got = {name: self.facts(r) for name, r in apps.ROUTES.items()}
+        self.assertEqual(got, {"repo": ("repo", "vercmp", "repo", "pacman", True, "desktop", True),
+                               "vendor-pkg": ("vendor-pkg", "vercmp", "feed", "pacman", True, "desktop", False),
+                               "indicator": ("indicator", "vercmp", "feed", "pacman", False, "desktop", False),
+                               "mise": ("mise", "exact", "mise", "mise", False, "cli", False),
+                               "self": ("self", "exact", "feed", "manifest", False, "plugin", False)})
+
+    def test_what_each_route_answers(self):
+        got = {name: (r.update_tip, r.plain_tip, r.no_update != "", r.restart, r.own, r.packaged)
+               for name, r in apps.ROUTES.items()}
+        self.assertEqual(got, {"repo": (("tip.updateRepo", "repo"), "tip.repo", False, True, False, True),
+                               "vendor-pkg": (("tip.updateVendorPkg", "latest"), "tip.vendorPkg", False, True, False,
+                                              True),
+                               "indicator": (("tip.update", "latest"), "", True, True, False, True),
+                               "mise": (("tip.updateMise", None), "tip.mise", False, False, False, False),
+                               "self": (("tip.updatePlugin", None), "", False, True, True, False)})
 
     def test_a_source_no_route_names_has_no_fact(self):
         for source in ("shell", "", None, 1):
             self.assertIs(apps.route(source), apps.NO_ROUTE, source)
-        self.assertEqual(dataclasses.astuple(apps.NO_ROUTE), ("", "", "", False, "", False))
+        self.assertEqual(self.facts(apps.NO_ROUTE), ("", "", "", "", False, "", False))
 
     def test_string_versions_on_the_exact_routes(self):
         self.assertEqual([r for r in apps.ROUTES if apps.string_versions(r)], ["mise", "self"])

@@ -13,17 +13,16 @@ import time
 import traceback
 
 from . import due, local, procs, state
-from .apps import SELF_APP, apps_table, per_arch, route
+from .apps import SELF_APP, apps_table, route
 from .env import Env
-from .feeds import FeedError, Net, feed_version, release_notes_url
-from .i18n import part, parts_cat
+from .feeds import FeedError, Net, feed_version
 from .installed import Installed
 from .mise import Mise
 from .notify import Notifications
 from .pkgs import Recipes
-from .tools import missing_tools, repo_missing
-from .repo import Repo
-from .rules import Row, apply_blocked, build_why, row_derive, row_json, update_blocked, vendor_ahead
+from .repo import Repo, repo_has_no
+from .row import Here, Stored, derive, kept_stale
+from .rules import vendor_ahead
 from .settings import load_pins, load_quiet
 from .text import clean_text
 
@@ -293,29 +292,23 @@ class Checker:
         # TERM, INT and HUP end the run by procs.Signalled (main).
         procs.stop_on_signals()
         self.previous_at = previous.checked_at
-        self.missing_line, self.missing_parts = missing_tools()
-        self.repo_missing = None
-        self.net = Net()
-        self.repo = Repo()
-        self.have_7z = lambda: shutil.which("7z") is not None
+        net = Net()
 
         table = apps_table(env.shipped_apps, env.user_apps, err)
         self.order = [a.pkg for a in table]
         self.write_status(state.RUNNING)
-        self.mise = Mise(env, self.net)
+        mise = Mise(env, net)
         if self.with_cli:
-            self.mise.load(True, table)
-        if self.with_cli and self.mise.inventory_error:
-            self.mise_note = clean_text(self.mise.inventory_error[:200])
+            mise.load(True, table)
+        if self.with_cli and mise.inventory_error:
+            # mise could not list the tools: the last check's mise rows,
+            # as they were.
+            self.mise_note = clean_text(mise.inventory_error[:200])
             for r in previous.apps:
-                if r.get("source") == "mise":
-                    r = {k: v for k, v in r.items() if k != "checking"}
-                    r["stale"] = True
-                    r["installable"] = False
-                    r["error"] = self.mise_note
-                    self.rows.append(r)
-        self.now = int(time.time())
-        self.installed = Installed(env, self.mise.ls)
+                if route(Stored.read(r).source).installed == "mise":
+                    self.rows.append(kept_stale(r, self.mise_note))
+        self.readings = Fresh(Here(env, net.arch), net, mise, self.recipes, self.build_ahead, int(time.time()))
+        self.installed = Installed(env, mise.ls)
         for app in table + [SELF_APP]:
             if not self.with_cli and app.section == "cli":
                 continue
@@ -342,145 +335,83 @@ class Checker:
 
     # --- a row ----------------------------------------------------------------
 
-    def prev_fields(self, pkg):
-        """What the last check found for pkg, its texts on one line."""
-        p = self.previous.row(pkg)
-        return {
-            "latest": state.row_text(p, "latest"), "from": state.row_text(p, "versionFrom"),
-            "installed": state.row_text(p, "installed"), "update": p.get("updateAvailable") is True,
-            "vendor": state.row_vendor(p), "notes": state.row_text(p, "releaseNotes"),
-            "notes_version": state.row_text(p, "releaseNotesVersion"),
-        }
-
     def check_row(self, app):
-        env = self.env
-        pkg, source = app.pkg, app.source
-        if not self.with_cli and source == "mise":
-            return
         got = self.installed.of(app)
+        stored = self.previous.row(app.pkg)
         if got is None:
-            if env.pacman_busy() and route(source).installed == "pacman":
-                prev = self.previous.row(pkg)
-                if prev != {}:
-                    prev = {k: v for k, v in prev.items() if k != "checking"}
-                    prev["stale"] = True
-                    prev["installable"] = False
-                    prev["error"] = "pacman was in the middle of a transaction, so the installed version was not read"
-                    self.rows.append(prev)
+            # Not installed, or not read while pacman changed it: then the
+            # last check's row, as it was.
+            if self.env.pacman_busy() and route(app.source).installed == "pacman" and stored != {}:
+                self.rows.append(kept_stale(
+                    stored, "pacman was in the middle of a transaction, so the installed version was not read"))
             return
-        row = Row(pkg, source, app, app.label)
-        row.installed_name, row.installed = got
-        p = self.prev_fields(pkg)
-        feed_read = False
-        tag_out = []
-        if row.installed_name.startswith("~/"):
-            row.self_updating = True
-            kind = "self-updating"
-        else:
-            kind = source
-        if kind == "mise":
-            m = self.mise.row(row.installed_name, row.installed)
-            row.latest, row.from_, row.note, row.note_parts = m["latest"], m["from"], m["note"], m["note_parts"]
-            row.installable, row.mise_update = m["installable"], m["mise_update"]
-            row.feed_error, row.unchecked = m["feed_error"], m["unchecked"]
-        elif kind == "vendor-pkg":
-            if shutil.which("sudo") is None or shutil.which("curl") is None:
-                row.note = "Missing: sudo or curl; sudo pacman -S --needed base-devel curl"
-                row.note_parts = parts_cat(part("note.missingSudoCurl"), part("note.installWith", "base-devel curl"))
-            elif not per_arch(app.vendor_pkg, self.net.arch).startswith("https://"):
-                row.note = f"No https vendor package for {self.net.arch}"
-                row.note_parts = part("note.noVendorPkg", self.net.arch)
-            elif not (app.checksum and app.checksum.declared):
-                row.note, row.note_parts = "No published checksum for the vendor package", part("note.noChecksum")
-            else:
-                row.installable = True
-        elif kind == "repo":
-            self.repo_route_base(row)
-        elif kind == "self":
-            if self.env.self_git_managed():
-                row.installable = True
-            else:
-                row.note, row.note_parts = "Local checkout, update it with git", part("note.localCheckout")
-        elif kind == "indicator":
-            row.note, row.note_parts = "No supported install path", part("note.noInstallPath")
-            if procs.run(["pacman", "-Qqn", "--", row.installed_name], capture_err=False).rc == 0:
-                row.omarchy_update = True
-                row.note, row.note_parts = "Updates with omarchy update", part("note.omarchyUpdate")
-            elif app.has_feed and app.feed.type == "aur-rpc":
-                if procs.run(["pacman", "-Qqm", "--", row.installed_name], capture_err=False).rc == 0:
-                    row.omarchy_update = True
-                    row.note, row.note_parts = "Updates with omarchy update (AUR)", part("note.omarchyUpdateAur")
-                else:
-                    row.note += ", version from AUR"
-                    row.note_parts = part("note.noInstallPathAur")
-        elif kind != "self-updating":
-            row.route_error = f"unknown source '{source}'"
-        row.blocked = update_blocked(app, row.self_updating)
-        apply_blocked(row)
-
-        if route(source).newest == "feed" or (route(source).newest == "repo" and app.has_feed):
-            try:
-                row.latest = feed_version(app, self.net, tag_out)
-                row.from_ = "feed"
-                feed_read = True
-            except FeedError as e:
-                row.latest = ""
-                row.feed_error = str(e)
-        if row.feed_error:
-            row.latest, row.from_, row.stale = p["latest"], p["from"], True
-            if route(source).newest == "mise" and p["installed"] == row.installed:
-                row.mise_update = p["update"]
-
-        if not row.self_updating and route(source).newest == "repo":
-            row.vendor_version = row.latest if not row.feed_error else p["vendor"]
-            if not self.repo.state:
-                self.repo.load(self.net, self.net.arch)
-            found = self.repo.lookup(pkg)
-            row.repo_version = found[0] if found else ""
-            row.repo_why, row.repo_why_parts, row.repo_failed = "", [], False
-            if self.repo.state == "none":
-                row.repo_why, row.repo_why_parts = self.repo.error, self.repo.error_parts
-            elif self.repo.state == "ready":
-                if not row.repo_version:
-                    row.repo_why, row.repo_why_parts = f"Omarchy's repo has no {pkg}", part("note.repoHasNo", pkg)
-            else:
-                row.repo_failed = True
-            may_build = app.build_allowed
-            recipe_why, recipe_parts = "", []
-            if (self.build_ahead and may_build and not row.blocked and not self.missing_line
-                    and vendor_ahead(row.installed, row.repo_version, row.vendor_version, row.repo_failed)):
-                recipe_why, recipe_parts = self.recipes.why_not(pkg, row.vendor_version, self.now)
-            build_why(row, may_build, row.blocked, self.missing_line, recipe_why, self.missing_parts, recipe_parts)
-
-        row_derive(row, self.settings, self.have_7z, self.repo.error)
-
-        if row.update and row.from_ == "feed" and row.latest:
-            tag = prev = ""
-            if feed_read and tag_out:
-                # At most 256 bytes of it, as the panel's link takes it.
-                tag = tag_out[0].encode("utf-8", "surrogateescape")[:256].decode("utf-8", "surrogateescape")
-            if not feed_read and p["notes_version"] == row.latest:
-                prev = p["notes"]
-            found = release_notes_url(app, row.latest, tag, prev)
-            if found:
-                row.release_notes, row.release_notes_version = found[1], row.latest
-                row.release_notes_changelog = found[0] == "changelog"
-
-        lines = [x for x in (row.route_error + "\n" + row.feed_error).split("\n") if x]
-        row.error = clean_text(";".join(lines).replace(";", "; "))[:240]
-
-        if self.notifications is not None and not self.notifications.row(row):
+        r = derive(app, got, Stored.read(stored), self.readings, self.settings)
+        if self.notifications is not None and not self.notifications.row(r):
             raise Exit(1)
-
-        self.rows.append(row_json(row))
+        self.rows.append(r.to_json())
         self.write_status(state.RUNNING)
 
-    def repo_route_base(self, row):
-        if self.repo_missing is None:
-            self.repo_missing = repo_missing()
-        row.note, row.note_parts = self.repo_missing
-        row.installable = not row.note
 
+class Fresh:
+    """The readings a check makes (row.derive's Readings): the feeds,
+    mise outdated, Omarchy's repo database (fetched at the first repo row)
+    and, while Build now's setting is on, the recipes of the rows it could
+    build. A reading that fails leaves the version the last check read,
+    stale."""
+
+    def __init__(self, here, net, mise, recipes, build_ahead, now):
+        self.here, self.net, self.mise_, self.recipes = here, net, mise, recipes
+        self.build_ahead, self.now = build_ahead, now
+        self.repo_db = Repo()
+
+    @property
+    def repo_error(self):
+        return self.repo_db.error
+
+    @staticmethod
+    def _last_known(row, stored):
+        row.latest, row.from_, row.stale = stored.latest, stored.version_from, True
+
+    def mise(self, row, stored):
+        m = self.mise_.row(row.installed_name, row.installed)
+        row.latest, row.from_, row.note, row.note_parts = m["latest"], m["from"], m["note"], m["note_parts"]
+        row.route_ok, row.mise_update = m["route_ok"], m["mise_update"]
+        row.feed_error, row.unchecked = m["feed_error"], m["unchecked"]
+        if row.feed_error:
+            self._last_known(row, stored)
+            if stored.installed == row.installed:
+                row.mise_update = stored.update
+
+    def newest(self, row, stored):
+        tag = []
+        try:
+            row.latest, row.from_, row.feed_read = feed_version(row.app, self.net, tag), "feed", True
+            row.feed_tag = tag[0] if tag else ""
+        except FeedError as e:
+            row.feed_error = str(e)
+            self._last_known(row, stored)
+
+    def repo(self, row, stored):
+        row.vendor_version = row.latest if not row.feed_error else stored.vendor
+        db = self.repo_db
+        if not db.state:
+            db.load(self.net, self.net.arch)
+        found = db.lookup(row.pkg)
+        row.repo_version = found[0] if found else ""
+        row.repo_why, row.repo_why_parts, row.repo_failed = "", [], False
+        if db.state == "none":
+            row.repo_why, row.repo_why_parts = db.error, db.error_parts
+        elif db.state == "ready":
+            if not row.repo_version:
+                row.repo_why, row.repo_why_parts = repo_has_no(row.pkg)
+        else:
+            row.repo_failed = True
+
+    def recipe(self, row, stored):
+        if (self.build_ahead and row.app.build_allowed and not row.blocked and not self.here.build_tools()[0]
+                and vendor_ahead(row.installed, row.repo_version, row.vendor_version, row.repo_failed)):
+            return self.recipes.why_not(row.pkg, row.vendor_version, self.now)
+        return "", []
 
 
 def main(argv):

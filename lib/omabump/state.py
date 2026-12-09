@@ -84,21 +84,6 @@ def _text(v):
     return v if isinstance(v, str) else ""
 
 
-def row_text(row, key):
-    """A text field of a row, its first line; "" when it is not text."""
-    return _text(row.get(key)).split("\n", 1)[0]
-
-
-def row_vendor(row):
-    """The vendor's version a row holds: its vendorVersion, or in a row
-    from before that field (0.2.0) its latest when that came from the
-    feed."""
-    v = row.get("vendorVersion")
-    if v is None or v is False:
-        v = row.get("latest") if row.get("versionFrom") == "feed" else ""
-    return v.split("\n", 1)[0] if isinstance(v, str) else ""
-
-
 @dataclasses.dataclass
 class OmarchyPkgs:
     """status.json's omarchyPkgs: the omarchy-pkgs pin the check used."""

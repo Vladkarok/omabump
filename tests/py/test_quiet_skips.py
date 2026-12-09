@@ -5,7 +5,7 @@ import os
 import re
 import unittest
 
-from omabump import rules, settings
+from omabump import row, rules, settings
 from omabump.settings import Settings
 from unit_helpers import ROOT, Scratch, make_app
 
@@ -137,16 +137,20 @@ class Skips(unittest.TestCase):
     def test_skip_ended_the_skips_version_once_it_is_over(self):
         s = Settings()
         s.skipped = {"grok-bot": "0.66.0"}
-        row = {"pkg": "grok-bot", "source": "repo", "updateAvailable": True, "installed": "0.65-1"}
-        self.assertEqual(rules.skip_ended(s, {**row, "latest": "0.67"}), "0.66.0")
-        self.assertEqual(rules.skip_ended(s, {**row, "latest": "0.66"}), "")
-        self.assertEqual(rules.skip_ended(Settings(), {**row, "latest": "0.67"}), "")
+
+        def ended(settings, latest):
+            r = row.Row("grok-bot", "repo", make_app({}), "")
+            rules.row_quiet(r, settings, True, latest, "0.65-1")
+            return r.skip_ended
+        self.assertEqual(ended(s, "0.67"), "0.66.0")
+        self.assertEqual(ended(s, "0.66"), "")
+        self.assertEqual(ended(Settings(), "0.67"), "")
 
     def test_row_quiet(self):
         def quiet_of(muted, skipped):
             s = Settings()
             s.muted, s.skipped = muted, skipped
-            r = rules.Row("r-app", "repo", make_app({}), "")
+            r = row.Row("r-app", "repo", make_app({}), "")
             rules.row_quiet(r, s, True, "1.2", "1.0-1")
             return r.muted, r.skipped, r.skip_ended, r.quiet
         self.assertEqual(quiet_of(["r-app"], {"r-app": "1.2"}), (True, True, "", True))

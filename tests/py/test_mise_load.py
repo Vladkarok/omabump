@@ -102,7 +102,7 @@ class Load(Scratch):
 
     def row(self, m, key, have):
         r = m.row(key, have)
-        return "|".join([r["latest"], str(r["installable"]).lower(), str(r["mise_update"]).lower(), r["note"],
+        return "|".join([r["latest"], str(r["route_ok"]).lower(), str(r["mise_update"]).lower(), r["note"],
                          r["feed_error"]])
 
     def test_outdated_and_bump_name_only_the_selected_keys_on_safe_backends(self):

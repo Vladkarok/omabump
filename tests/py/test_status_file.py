@@ -10,6 +10,7 @@ import unittest
 
 from omabump import state
 from omabump.installed_now import InstalledNow
+from omabump.row import Stored
 from unit_helpers import Scratch, make_app
 
 ST_OK = {"schemaVersion": 2, "apps": [{"pkg": "a", "latest": "1"}, {"pkg": "b"}]}
@@ -52,7 +53,7 @@ class Load(Scratch):
         status = state.Status.from_json(ST_OK)
         self.assertEqual(status.row("a"), {"pkg": "a", "latest": "1"})
         self.assertEqual(status.row("c"), {})
-        self.assertEqual(state.row_text(status.row("b"), "latest"), "")
+        self.assertEqual(Stored.read(status.row("b")).latest, "")
 
     def test_the_fields_read_back_as_written(self):
         doc = {"schemaVersion": 2, "checkedAt": "c", "checking": False, "startedAt": "s", "inventoryAt": "i",
