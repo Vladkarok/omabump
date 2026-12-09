@@ -1,7 +1,7 @@
 """omabump.state: status.json written, read and checked in one place
 (status_load, Status, the two writers), and the field the
-installer reads of it (InstalledNow.panel_row); tests/py/test_rules_state.py holds row_order,
-check_failed and run_recent."""
+installer reads of it (InstalledNow.panel_row); tests/py/test_rules_state.py holds row_order and
+check_failed."""
 
 import json
 import os

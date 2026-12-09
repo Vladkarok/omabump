@@ -8,7 +8,7 @@ import json
 import os
 import unittest
 
-from omabump import settings, state, text
+from omabump import due, settings, state, text
 from unit_helpers import ROOT, Scratch
 
 ID = "io.github.vladkarok.omabump"
@@ -39,7 +39,7 @@ class SharedRules(Scratch):
     def test_run_recent(self):
         for case in CASES["recent"]:
             with self.subTest(last=case["lastSec"]):
-                self.assertIs(state.run_recent(case["nowSec"], case["lastSec"], case["intervalSec"]),
+                self.assertIs(due.run_recent(case["nowSec"], case["lastSec"], case["intervalSec"]),
                               case["recent"])
 
 

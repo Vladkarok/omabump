@@ -6,7 +6,6 @@ import tempfile
 import unittest
 
 from omabump import rules, state
-from omabump.checkcore import now_iso
 from unit_helpers import make_app, tz
 from omabump.settings import Settings
 
@@ -70,18 +69,12 @@ class Status(unittest.TestCase):
         self.assertFalse(state.check_failed(doc, ["m"], True))
         self.assertFalse(state.check_failed(doc, [], False))
 
-    def test_run_recent(self):
-        self.assertTrue(state.run_recent(1000, 990, 60))
-        self.assertFalse(state.run_recent(1000, 960, 60))
-        self.assertFalse(state.run_recent(1000, 1001, 60))
-        self.assertFalse(state.run_recent(1000, None, 60))
-
     def test_date_epoch_reads_the_times_the_checker_writes(self):
         self.assertEqual([state.date_epoch(t) for t in (
             "2026-01-01T00:00:00+00:00", "2026-01-01T02:00:00+02:00", "2026-01-01T00:00:00Z",
             "2025-12-31T19:00:00-05:00", "2026-01-01T00:00:00.500+00:00")], [1767225600] * 5)
         with tz("Europe/Kyiv"):
-            self.assertEqual(state.date_epoch(now_iso(1767225600)), 1767225600)
+            self.assertEqual(state.date_epoch(state.now_iso(1767225600)), 1767225600)
 
     def test_date_epoch_of_anything_else_is_unknown(self):
         self.assertEqual([state.date_epoch(t) for t in (
@@ -115,8 +108,8 @@ class Failures(unittest.TestCase):
         from omabump import check
         me = SimpleNamespace(
             env=SimpleNamespace(status_file="/nonexistent/status.json"), tmp="/nonexistent", rows=[],
-            o=SimpleNamespace(retry=False), pkgs_commit="", pkgs_error="", pkgs_note="", mise_note="",
-            previous=state.Status(), order=[], pkgs_note_parts=[], pins=SimpleNamespace(follow=False),
+            o=SimpleNamespace(retry=False), mise_note="", previous=state.Status(), order=[],
+            recipes=SimpleNamespace(commit="", error="", note="", note_parts=[]), pins=SimpleNamespace(follow=False),
             previous_at="", started="")
         with mock.patch.object(state, "write_check", return_value=False):
             with self.assertRaises(check.Exit) as e:

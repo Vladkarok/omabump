@@ -1,6 +1,7 @@
 """The tools a route needs, the omarchy-pkgs clone (its lock, its fetch and
-the recipes read from it with git show), and the release-age hold
-(seen_since, build_hold_*)."""
+the recipes read from it with git show), the release-age hold
+(seen_since, build_hold), and what a check reads of the recipes
+(Recipes)."""
 
 import fcntl
 import os
@@ -340,3 +341,61 @@ def recipe_blocker_parts(key, pkg):
     if key in ("build.noWatchSync", "build.noWatch"):
         return part(key)
     return []
+
+
+# --- what a check reads of the recipes -----------------------------------------------
+
+PKGS_BUSY_NOTE = "The omarchy-pkgs clone is busy with an update; Build now reads its recipe when asked"
+
+
+class Recipes:
+    """The recipes a check reads, for the rows Build now could build: the
+    clone fetched once, at the first recipe asked for, under its lock.
+    commit is the commit it read (the last check's until then), error and
+    note (with their parts) what status.json's omarchyPkgs says of it."""
+
+    def __init__(self, env, pins, commit, run_tmp):
+        self.env, self.run_tmp = env, run_tmp
+        self.clone = Clone(env, pins)
+        self.commit = commit
+        self.error = self.note = ""
+        self.error_parts, self.note_parts = [], []
+        self._state = ""
+
+    def _ready(self):
+        if not self._state:
+            if not self.clone.take_lock():
+                self._state = "busy"
+                self.note, self.note_parts = PKGS_BUSY_NOTE, part("note.pkgsBusy")
+            else:
+                commit, errtext = self.clone.fetch()
+                self.commit = commit or ""
+                if commit is not None:
+                    self._state = "ready"
+                    self.clone.base = commit
+                else:
+                    self._state = "failed"
+                    last = tail1(errtext)
+                    self.error = f"Could not fetch omarchy-pkgs: {last}"
+                    self.error_parts = part("build.pkgsFetchFailed", last)
+                self.clone.drop_lock()
+        return self._state == "ready"
+
+    def why_not(self, pkg, version, now):
+        """(clause, parts): why the recipe cannot build pkg's version at now
+        (epoch seconds: a recipe blocker, a release-age hold, the clone or the recipe
+        unreadable), ("", []) when it can or the clone is busy."""
+        if not self._ready():
+            if self._state != "busy":
+                return self.error, self.error_parts
+            return "", []
+        base = self.clone.base
+        blocker, why = self.clone.blocker(base, pkg)
+        age = None
+        if blocker == "":
+            age, why = self.clone.release_age(base, pkg)
+        if blocker is None or (blocker == "" and age is None):
+            return f"Could not read Omarchy's {pkg} recipe: {why}", part("build.recipeUnreadable", pkg, why)
+        if blocker:
+            return recipe_blocker_text(blocker, pkg), recipe_blocker_parts(blocker, pkg)
+        return build_hold(self.env, pkg, version, age, now, self.run_tmp)

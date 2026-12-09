@@ -1,12 +1,11 @@
 """omabump-check --local: read the installed versions again and nothing
-else, without the network (local_refresh and local_row in
-bin/omabump-check)."""
+else, without the network, and derive each row again from what the last
+check stored."""
 
 import shutil
 
 from . import procs, state
 from .apps import SELF_APP, apps_table, route
-from .checkcore import Exit, err, now_iso
 from .i18n import NOT_CHECKED
 from .installed import Installed
 from .mise import Mise
@@ -15,67 +14,74 @@ from .rules import (Row, apply_blocked, build_why, repo_derive, row_json, row_pa
                     row_switchable, self_updating_row, skip_ended, update_blocked)
 from .text import clean_text
 
+# Its exits: a check is needed to read what changed; no status.json of a
+# finished check of this release to start from; pacman is running.
+FULL_CHECK_EXIT, NO_STATUS_EXIT, PACMAN_BUSY_EXIT = 80, 81, 82
+
 
 def _parts(v):
     return v if isinstance(v, list) else []
 
 
-def local_refresh(c):
-    env = c.env
-
+def refresh(env, settings, with_cli, err):
+    """The local refresh, under the check's and the local refresh's locks:
+    its exit code. Each line it has to say goes to err."""
     def busy():
         err(f"omabump-check: pacman is running ({env.pacman_lock}); nothing changed, a later try reads the "
             "installed versions")
-        raise Exit(82)
+        return PACMAN_BUSY_EXIT
     if env.pacman_busy():
-        busy()
+        return busy()
     previous = state.status_load(env.status_file, finished=True, current=True)
     if previous is None:
         err("omabump-check: no status.json of a finished check to start from; a full check is needed")
-        raise Exit(81)
-    c.mkrun()
-    procs.stop_on_signals()
-    at = now_iso()
-    table = apps_table(env.shipped_apps, env.user_apps, err)
-    mise = Mise(env, None)
-    if c.with_cli:
-        mise.timeout, mise.offline = 30, True
-        mise.load(False, table)
-        if mise.inventory_error:
-            err(f"omabump-check: {mise.inventory_error}; the mise rows stay as they were")
-    if env.pacman_busy():
-        busy()
-    installed = Installed(env, mise.ls)
-    lr = LocalRows(c)
-    changes = {}
-    need_full = False
-    for app in table + [SELF_APP]:
-        if not c.with_cli and app.section == "cli":
-            continue
-        pkg, source = app.pkg, app.source
-        if source == "mise" and not (c.with_cli and not mise.inventory_error):
-            continue
-        got = installed.of(app)
-        if got is None:
-            changes[pkg] = None
-            continue
-        name, inst = clean_text(got[0]), clean_text(got[1])
-        row, why = lr.row(app, pkg, source, previous.row(pkg), name, inst)
-        if row is not None:
-            changes[pkg] = {**row, "skipEnded": skip_ended(c.settings, row)}
-        if why:
-            err(f"omabump-check: {why}; a full check is needed")
-            need_full = True
-    if env.pacman_busy():
-        busy()
-    if not state.write_local(env.status_file, c.tmp, previous, table, changes, at):
-        raise Exit(1)
-    raise Exit(80 if need_full else 0)
+        return NO_STATUS_EXIT
+    tmp = state.mkdtemp(env.state_dir, ".run.")
+    try:
+        procs.stop_on_signals()
+        at = state.now_iso()
+        table = apps_table(env.shipped_apps, env.user_apps, err)
+        mise = Mise(env, None)
+        if with_cli:
+            mise.timeout, mise.offline = 30, True
+            mise.load(False, table)
+            if mise.inventory_error:
+                err(f"omabump-check: {mise.inventory_error}; the mise rows stay as they were")
+        if env.pacman_busy():
+            return busy()
+        installed = Installed(env, mise.ls)
+        lr = LocalRows(settings)
+        changes = {}
+        need_full = False
+        for app in table + [SELF_APP]:
+            if not with_cli and app.section == "cli":
+                continue
+            pkg, source = app.pkg, app.source
+            if source == "mise" and not (with_cli and not mise.inventory_error):
+                continue
+            got = installed.of(app)
+            if got is None:
+                changes[pkg] = None
+                continue
+            name, inst = clean_text(got[0]), clean_text(got[1])
+            row, why = lr.row(app, pkg, source, previous.row(pkg), name, inst)
+            if row is not None:
+                changes[pkg] = {**row, "skipEnded": skip_ended(settings, row)}
+            if why:
+                err(f"omabump-check: {why}; a full check is needed")
+                need_full = True
+        if env.pacman_busy():
+            return busy()
+        if not state.write_local(env.status_file, tmp, previous, table, changes, at):
+            return 1
+        return FULL_CHECK_EXIT if need_full else 0
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 class LocalRows:
-    def __init__(self, c):
-        self.c = c
+    def __init__(self, settings):
+        self.settings = settings
         self._missing = None
         self._repo_missing = None
 
@@ -87,7 +93,7 @@ class LocalRows:
     def row(self, app, pkg, source, prev, name, installed):
         """(row or None, why)."""
         have_7z = (lambda: shutil.which("7z") is not None)
-        settings = self.c.settings
+        settings = self.settings
         self_ = name.startswith("~/")
         label = app.label
         if prev == {}:
