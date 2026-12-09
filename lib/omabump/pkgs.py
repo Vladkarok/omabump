@@ -141,12 +141,14 @@ class Clone:
             pairs = []
             for scope in ("--system", "--global"):
                 # NUL-separated records, "key\nvalue": a value may hold a
-                # newline, which must not start a key of its own.
+                # newline, which must not start a key of its own. A key
+                # written with no value ("sslVerify" alone) has no newline
+                # and means true; handed on empty it would read as false.
                 r = procs.run(["git", "config", scope, "--null", "--get-regexp", r"^http\."], capture_err=False)
                 for rec in r.text.split("\0"):
-                    key, _, value = rec.partition("\n")
+                    key, nl, value = rec.partition("\n")
                     if HTTP_KEY.fullmatch(key):
-                        pairs.append((key, value))
+                        pairs.append((key, value if nl else "true"))
             self._http = pairs
         return self._http
 

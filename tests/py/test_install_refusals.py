@@ -4,6 +4,8 @@ and the staging run directory's name (what bash's mktemp guard checks). A
 run reaching these is covered by tests/contract (install/refuse-*,
 install/selfupdate-*, install/blocked-prepare)."""
 
+import contextlib
+import io
 import json
 import os
 import tempfile
@@ -13,6 +15,7 @@ from unittest import mock
 
 from omabump import install, privileged, procs, staging
 from omabump.env import Env
+from omabump.output import Stop
 from omabump.rules import update_blocked
 from omabump.settings import load_pins
 
@@ -119,6 +122,28 @@ class Refusals(unittest.TestCase):
         self.put(".local/share/selfapp/Self.AppImage", "#!/bin/sh\n: >\"$HOME/ran\"\n")
         os.chmod(os.path.join(self.home, ".local/share/selfapp/Self.AppImage"), 0o755)
         self.put(".npmapp/lib/node_modules/npmapp/package.json", '{"name": "npmapp", "version": "2.0.0"}')
+
+    def found(self, name):
+        """The pkg of the entry find_app finds for name, or its refusal."""
+        env = Env(plugin_dir=self.plugin)
+        run = install.Run(env, load_pins(env.shipped_pins, env.user_pins, lambda line: None))
+        run.req = install.parse_args([name], run.io)
+        try:
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                run.find_app()
+        except Stop:
+            return err.getvalue().strip()
+        return run.pkg
+
+    def test_found_by_a_tool_name_only_on_a_mise_entry(self):
+        # A tool name is how mise names a tool; an entry under a source
+        # that runs sudo is never found by one (it could be a name a
+        # shipped repo entry installs).
+        apps = APPS + [{**APPS[0], "pkg": "vend", "installed": ["vend"], "tool": "vtool"}]
+        self.put(".config/omarchy/omabump/apps.json", json.dumps(apps))
+        self.assertEqual(self.found("testtool"), "mise:testtool")
+        self.assertEqual(self.found("testapp-bin"), "testapp")
+        self.assertEqual(self.found("vtool"), "omabump: vtool is not in the app table")
 
     def test_update_blocked(self):
         self.installed = {"blockedapp": "1.0-1"}

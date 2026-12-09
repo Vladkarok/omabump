@@ -174,7 +174,9 @@ class Run:
 
     def find_app(self):
         """The app's entry: Omabump's own row, or the table's, found by its
-        pkg, or an installed or tool name (z-code-bin finds ZCode)."""
+        pkg, an installed name (z-code-bin finds ZCode), or a mise entry's
+        tool name. Only mise entries are found by a tool: they run no sudo,
+        and a tool may be a name a shipped repo entry installs."""
         pkg = self.req.pkg
         if pkg == SELF_PKG:
             app = SELF_APP
@@ -182,7 +184,8 @@ class Run:
             table = apps_table(self.env.shipped_apps, self.env.user_apps, self.io.err)
             app = next((a for a in table if a.pkg == pkg), None)
             if app is None:
-                app = next((a for a in table if pkg in (a.installed or ()) + a.tools), None)
+                app = next((a for a in table
+                            if pkg in (a.installed or ()) + (a.tools if route(a.source) is MISE else ())), None)
             if app is None:
                 self.io.die(f"{pkg} is not in the app table")
         self.app = app

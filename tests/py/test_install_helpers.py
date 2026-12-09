@@ -523,6 +523,14 @@ class CloneGitConfig(Scratch):
         self.assertEqual([k for k, _ in self.clone.http_settings()], ["http.proxy", "http.useragent"])
         self.assertEqual(self.clone.git("remote", "get-url", "origin").text.strip(), pkgs.PKGS_URL)
 
+    def test_a_key_with_no_value_stays_true(self):
+        # "sslVerify" alone means true; an empty value would read as false.
+        with open(self.path("config", "git", "config"), "a") as f:
+            f.write("\tsslVerify\n")
+        self.clone._http = None
+        self.assertIn(("http.sslverify", "true"), self.clone.http_settings())
+        self.assertEqual(self.clone.git("config", "--type=bool", "--get", "http.sslVerify").text.strip(), "true")
+
     def test_replace_ref_is_ignored(self):
         tgit("-C", self.pkgs_dir, "commit", "-q", "--allow-empty", "-m", "one")
         one = tgit("-C", self.pkgs_dir, "rev-parse", "HEAD")
