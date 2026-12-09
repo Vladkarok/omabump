@@ -141,16 +141,25 @@ def ancestors_why_not(path, owner):
     names, or None when none does: each one there, from / down, must be a
     directory, not a link to one (lstat), owned by root or owner, and
     writable by no one else unless it is sticky. One that is not there yet
-    stops the walk: root makes it (install -d), under one that passed."""
-    parts = path.strip("/").split("/")[:-1]
+    (path itself among them) is made by root (install -d), but only under
+    directories no other account can write: below a sticky one (/tmp's
+    1777), another account could make it first, so the run refuses."""
+    parts = path.strip("/").split("/")
+    open_above = None
     for i in range(len(parts) + 1):
         d = "/" + "/".join(parts[:i])
         try:
             st = os.lstat(d)
         except FileNotFoundError:
+            if open_above is not None:
+                return (f"is under {open_above[0]}, which accounts other than root can write (mode "
+                        f"{open_above[1]:o}), and {d} is not there yet: another account could make it first")
             return None
         except OSError as e:
             return f"is under {d}, which cannot be read (stat: {e.strerror})"
+        if i == len(parts):
+            # path itself, there: root_dir_why_not's to judge.
+            return None
         if not stat.S_ISDIR(st.st_mode):
             kind = _TYPES.get(stat.S_IFMT(st.st_mode), "weird file")
             return f"is under {d}, which is a {kind}, not a directory"
@@ -162,6 +171,9 @@ def ancestors_why_not(path, owner):
         mode = stat.S_IMODE(st.st_mode)
         if mode & 0o022 and not mode & stat.S_ISVTX:
             return f"is under {d}, which accounts other than root can write (mode {mode:o})"
+        # A directory no other account can write ends what one above it
+        # allowed: nobody else can add a name below it.
+        open_above = (d, mode) if mode & 0o022 else None
     return None
 
 
@@ -322,9 +334,11 @@ def staging_parent(run):
     --prepare it says what it would run or refuse."""
     env = run.env
     d = env.staging_dir
+    # The directories above it first: before root makes it there, and
+    # before one that is there is judged (and a command to remove it is
+    # offered).
+    _ancestors_ok(run, d)
     if not _exists(d):
-        # The directories above it before root makes it there.
-        _ancestors_ok(run, d)
         if run.req.prepare:
             run.io.out(f"Would run: sudo install -d -o root -g root -m 0755 -- {d}")
             return

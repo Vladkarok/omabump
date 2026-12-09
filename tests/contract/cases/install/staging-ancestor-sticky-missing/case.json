@@ -1,0 +1,86 @@
+{
+  "about": "a sticky directory above the staging directory (mode 1777, as /tmp) with no staging directory in it yet: another account could make it there before sudo does, so the run refuses before sudo; nothing staged",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "ct-vendor"
+    ],
+    "stdin": "y\n"
+  },
+  "world": {
+    "settings": {
+      "showCli": false
+    },
+    "apps": [
+      {
+        "pkg": "ct-vendor",
+        "label": "CT Vendor",
+        "source": "vendor-pkg",
+        "feed": {
+          "type": "latest-yml",
+          "url": "https://vendor.example/ct-vendor/latest.yml"
+        },
+        "vendorPkg": "https://vendor.example/ct-vendor/ct-vendor-{version}-1-x86_64.pkg.tar",
+        "checksum": "feed"
+      }
+    ],
+    "installed": {
+      "ct-vendor": "1.0.0-1"
+    },
+    "packages": {
+      "ct-vendor-2": {
+        "pkginfo": {
+          "pkgname": "ct-vendor",
+          "pkgver": "2.0.0-1"
+        },
+        "install": "post_install() { echo hello; }\n"
+      },
+      "ct-vendor-other": {
+        "pkginfo": {
+          "pkgname": "ct-vendor",
+          "pkgver": "2.0.0-1"
+        },
+        "files": {
+          "x": "other\n"
+        }
+      }
+    },
+    "http": {
+      "https://vendor.example/ct-vendor/latest.yml": {
+        "latestYml": {
+          "package": "ct-vendor-2",
+          "version": "2.0.0",
+          "url": "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar"
+        }
+      },
+      "https://vendor.example/ct-vendor/ct-vendor-2.0.0-1-x86_64.pkg.tar": {
+        "package": "ct-vendor-2"
+      }
+    },
+    "files": {
+      "$SYS/opt/ct-vendor/ct-vendor": {
+        "text": "#!/bin/sh\n",
+        "mode": "0755"
+      },
+      "$BIN/ct-vendor": {
+        "symlink": "$SYS/opt/ct-vendor/ct-vendor"
+      },
+      "$ROOT/open": {
+        "dir": true,
+        "mode": "1777"
+      }
+    },
+    "owners": {
+      "$SYS/opt/ct-vendor/ct-vendor": "ct-vendor"
+    },
+    "paths": {
+      "stagingDir": "$ROOT/open/staging"
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [{"contains": "omabump: $ROOT/open/staging, where packages are staged for pacman, is under $ROOT/open, which accounts other than root can write (mode 1777), and $ROOT/open/staging is not there yet: another account could make it first; nothing was staged"}],
+    "calls": [{"filter": "^sudo ", "count": 0}],
+    "files": [{"path": "$ROOT/open", "entries": []}]
+  }
+}

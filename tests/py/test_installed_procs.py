@@ -47,12 +47,43 @@ class HomeFile(unittest.TestCase):
             os.unlink(f.name)
 
 
+def proc_state(pid):
+    """The one-letter state /proc/<pid>/stat gives (S, T, Z...)."""
+    with open(f"/proc/{pid}/stat", "rb") as f:
+        stat = f.read()
+    return stat[stat.rfind(b")") + 2:].split()[0].decode()
+
+
+def fake_proc(root, pid, children=None, task=True):
+    """A /proc of one process under root: task/<pid>/children holding
+    children, a children that cannot be read as a file (None), or no task
+    directory."""
+    os.makedirs(f"{root}/{pid}", exist_ok=True)
+    if task:
+        os.makedirs(f"{root}/{pid}/task/{pid}", exist_ok=True)
+        path = f"{root}/{pid}/task/{pid}/children"
+        if children is None:
+            os.mkdir(path)
+        else:
+            with open(path, "w") as f:
+                f.write("".join(f"{c} " for c in children))
+
+
 class Procs(unittest.TestCase):
+    def kill_tree(self, proc):
+        for pid in procs._children(proc.pid) or []:
+            try:
+                os.kill(pid, 9)
+            except ProcessLookupError:
+                pass
+        proc.kill()
+        proc.wait()
+
     def test_a_sudo_still_asking_is_stopped_one_running_its_command_is_not(self):
         # A run that a TERM ends while sudo is in the foreground: a sudo
         # with no child has not run its command (it asks for the password),
         # and once answered would cache a credential after the run's last
-        # sudo -k; one whose command runs is left to it.
+        # sudo -k; one whose command runs is left to it, running.
         asking = subprocess.Popen(["sleep", "30"])
         procs._end_asking_sudo(asking)
         self.assertEqual(asking.wait(5), -15)
@@ -64,11 +95,67 @@ class Procs(unittest.TestCase):
                 time.sleep(0.02)
             procs._end_asking_sudo(running)
             self.assertIsNone(running.poll())
+            self.assertNotEqual(proc_state(running.pid), "T")
         finally:
-            for pid in procs._children(running.pid) or []:
-                os.kill(pid, 9)
-            running.kill()
-            running.wait()
+            self.kill_tree(running)
+
+    def test_children_are_read_from_the_tasks_of_the_process(self):
+        with tempfile.TemporaryDirectory() as root:
+            fake_proc(root, 42, [43, 44])
+            self.assertEqual(procs._children(42, root), [43, 44])
+            fake_proc(root, 50, [])
+            self.assertEqual(procs._children(50, root), [])
+
+    def test_children_that_cannot_be_read_are_unknown(self):
+        # hidepid=1 or 2 hides root's processes, sudo among them; a kernel
+        # without CONFIG_PROC_CHILDREN has no children file.
+        with tempfile.TemporaryDirectory() as root:
+            self.assertIsNone(procs._children(42, root))
+            fake_proc(root, 43, task=False)
+            self.assertIsNone(procs._children(43, root))
+            fake_proc(root, 44, children=None)
+            self.assertIsNone(procs._children(44, root))
+
+    def test_a_sudo_whose_children_cannot_be_read_is_left_running(self):
+        # With /proc hidepid, a sudo running pacman looks like one with no
+        # child: never ended when that cannot be told, and not left
+        # stopped either.
+        with tempfile.TemporaryDirectory() as root:
+            for children in ("hidden", "unreadable"):
+                with self.subTest(children=children):
+                    asking = subprocess.Popen(["sleep", "30"])
+                    try:
+                        if children == "unreadable":
+                            fake_proc(root, asking.pid, children=None)
+                        procs._end_asking_sudo(asking, root)
+                        time.sleep(0.1)
+                        self.assertIsNone(asking.poll())
+                        self.assertNotEqual(proc_state(asking.pid), "T")
+                    finally:
+                        self.kill_tree(asking)
+
+    def test_a_sudo_that_starts_its_command_while_it_is_looked_at_is_not_ended(self):
+        # sudo is stopped before its children are read: a command it
+        # started just before shows, and it cannot start one after.
+        calls = []
+        real = procs._children
+
+        def children(pid, proc_dir="/proc"):
+            calls.append(proc_state(pid))
+            return real(pid, proc_dir)
+        running = subprocess.Popen(["sh", "-c", "sleep 30 & wait"])
+        try:
+            for _ in range(100):
+                if real(running.pid):
+                    break
+                time.sleep(0.02)
+            with mock.patch.object(procs, "_children", children):
+                procs._end_asking_sudo(running)
+            self.assertEqual(calls, ["T"])
+            self.assertIsNone(running.poll())
+            self.assertNotEqual(proc_state(running.pid), "T")
+        finally:
+            self.kill_tree(running)
 
     def test_output_and_status(self):
         r = procs.run(["sh", "-c", "echo out; echo err >&2; exit 3"])
@@ -294,3 +381,126 @@ class Collect(unittest.TestCase):
             "print('group-gone' if group_gone(started[1].proc.pid) else 'group-alive')\n")
         self.assertEqual(out, ["signalled", str(int(signal.SIGTERM)), "[-15,", "-15,", "-15]", "0", "True",
                                "group-gone"], err)
+
+
+def child_py(body, path_dir=None, timeout=60):
+    """body run in a python of its own, as the installer's main runs it
+    (SIGPIPE at its default), with path_dir first on PATH; (rc, stdout
+    split, stderr)."""
+    lib = os.path.dirname(os.path.dirname(os.path.abspath(procs.__file__)))
+    code = ("import os, signal, subprocess, sys, time\n"
+            f"sys.path.insert(0, {lib!r})\n"
+            "signal.signal(signal.SIGPIPE, signal.SIG_DFL)\n"
+            "from omabump import procs\n" + body)
+    env = dict(os.environ)
+    if path_dir:
+        env["PATH"] = path_dir + ":" + env["PATH"]
+    p = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, timeout=timeout,
+                       stdin=subprocess.DEVNULL, env=env)
+    return p.returncode, p.stdout.decode().split(), p.stderr.decode()
+
+
+class ForegroundSignals(unittest.TestCase):
+    """procs.fg once the installer's signals are armed: a TERM that comes
+    while the command starts is handled with the command known, the command
+    starts with none of them blocked, and a sudo -k is never ended."""
+
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._dir.cleanup)
+        self.bin = self._dir.name
+        # A sudo that asks: no child, waits for an answer.
+        with open(os.path.join(self.bin, "sudo"), "w") as f:
+            f.write(f"#!/bin/sh\necho $$ >{self.bin}/sudo.pid\nexec sleep 30\n")
+        os.chmod(os.path.join(self.bin, "sudo"), 0o755)
+
+    def sudo_after(self):
+        """The fake sudo's pid, and whether it is still running, once the
+        child python has ended."""
+        with open(os.path.join(self.bin, "sudo.pid")) as f:
+            pid = int(f.read())
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return pid, False
+        os.kill(pid, signal.SIGKILL)
+        return pid, True
+
+    def test_a_term_while_sudo_starts_ends_the_asking_sudo(self):
+        # The TERM comes as Popen returns, before fg is waiting on the
+        # command: blocked until then, it ends the run with the asking sudo
+        # known and ended, not left to cache a credential after the run.
+        rc, out, err = child_py(
+            "real = subprocess.Popen\n"
+            "def popen(*a, **k):\n"
+            "    p = real(*a, **k)\n"
+            "    for _ in range(200):\n"
+            f"        if os.path.exists({self.bin + '/sudo.pid'!r}):\n"
+            "            break\n"
+            "        time.sleep(0.01)\n"
+            "    os.kill(os.getpid(), signal.SIGTERM)\n"
+            "    return p\n"
+            "procs.subprocess.Popen = popen\n"
+            "procs.stop_on_signals()\n"
+            "try:\n"
+            "    procs.fg(['sudo', 'mkdir', '-m', '0755', '--', '/nowhere'])\n"
+            "    print('no-signal')\n"
+            "except procs.Signalled as e:\n"
+            "    print('signalled', e.signum)\n", self.bin)
+        self.assertEqual(out, ["signalled", str(int(signal.SIGTERM))], err)
+        self.assertFalse(self.sudo_after()[1])
+
+    def test_a_signal_before_the_command_starts_ends_the_run_with_none_started(self):
+        # The TERM comes once fg has blocked the signals, before the fork:
+        # nothing is started, as before fg blocked anything.
+        rc, out, err = child_py(
+            "real = signal.pthread_sigmask\n"
+            "def mask(how, sigs):\n"
+            "    old = real(how, sigs)\n"
+            "    if how == signal.SIG_BLOCK and signal.SIGTERM in sigs:\n"
+            "        os.kill(os.getpid(), signal.SIGTERM)\n"
+            "    return old\n"
+            "signal.pthread_sigmask = mask\n"
+            "procs.stop_on_signals()\n"
+            "try:\n"
+            "    procs.fg(['sudo', 'mkdir', '-m', '0755', '--', '/nowhere'])\n"
+            "    print('no-signal')\n"
+            "except procs.Signalled as e:\n"
+            "    print('signalled', e.signum)\n", self.bin)
+        self.assertEqual(out, ["signalled", str(int(signal.SIGTERM))], err)
+        self.assertFalse(os.path.exists(os.path.join(self.bin, "sudo.pid")))
+
+    def test_sudo_k_is_never_ended(self):
+        # sudo -k drops the credential: a TERM meanwhile leaves it to do so.
+        with open(os.path.join(self.bin, "sudo"), "w") as f:
+            f.write(f"#!/bin/sh\necho $$ >{self.bin}/sudo.pid\nkill -TERM $PPID\nexec sleep 10\n")
+        rc, out, err = child_py(
+            "procs.stop_on_signals()\n"
+            "try:\n"
+            "    procs.fg(['sudo', '-k'], stdin=procs.DEVNULL)\n"
+            "except procs.Signalled as e:\n"
+            "    print('signalled', e.signum)\n", self.bin)
+        self.assertEqual(out, ["signalled", str(int(signal.SIGTERM))], err)
+        self.assertTrue(self.sudo_after()[1])
+
+    def test_the_command_starts_with_no_signal_blocked_and_handled_at_default(self):
+        rc, out, err = child_py(
+            "procs.stop_on_signals()\n"
+            "signal.signal(signal.SIGQUIT, signal.SIG_IGN)\n"
+            "procs.fg(['grep', '-E', '^Sig(Blk|Cgt)', '/proc/self/status'])\n"
+            "print(signal.pthread_sigmask(signal.SIG_BLOCK, []) == set())\n")
+        self.assertEqual((out[0], out[1], out[2], out[4]), ("SigBlk:", "0" * 16, "SigCgt:", "True"), err)
+        caught = int(out[3], 16)
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            self.assertFalse(caught & (1 << (sig - 1)), (sig, out))
+
+    def test_an_ignored_signal_stays_ignored_in_the_command(self):
+        # The run's end ignores them (ending): a cleanup's command keeps
+        # them ignored, as exec leaves them.
+        rc, out, err = child_py(
+            "procs.stop_on_signals()\n"
+            "procs.ending()\n"
+            "procs.fg(['grep', '-E', '^SigIgn', '/proc/self/status'])\n")
+        ign = int(out[1], 16)
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            self.assertTrue(ign & (1 << (sig - 1)), (sig, out))

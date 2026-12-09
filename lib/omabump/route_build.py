@@ -25,7 +25,8 @@ from .i18n import english
 from .pkgs import recipe_blocker_parts
 from .rules import row_newer, vendor_ahead
 from .settings import load_quiet
-from .signature import KeyError_, KeyringNotMade, keyring_drop, recipe_fingerprints, recipe_keyring
+from .signature import (KeyError_, KeyringNotMade, keyring_drop, recipe_fingerprints, recipe_keyring,
+                        srcinfo_fingerprints)
 from .state import temp_name
 from .text import pkg_name_ok, term_safe, term_safe_bytes, upstream_part, version_ok
 from .tools import missing_tools, require_tools
@@ -64,7 +65,13 @@ DLAGENTS=('https::/usr/bin/curl -qgb "" --proto =https --proto-redir =https --co
 _SOURCE_NAME = re.compile(r"[A-Za-z0-9@%+,_~][A-Za-z0-9@%+,._~-]*")
 # A dependency as pacman -T and -S take it: a package name, then maybe a
 # version constraint.
-_DEP = re.compile(r"([a-z0-9@_+][a-z0-9@._+-]*)((<|<=|=|>=|>)[A-Za-z0-9._+:~-]+)?")
+# Upper case too, as in sonames (libX11.so, libFLAC.so=12-64); never a
+# leading -, which pacman would read as an option.
+_DEP = re.compile(r"([A-Za-z0-9@_+][A-Za-z0-9@._+-]*)((<|<=|=|>=|>)[A-Za-z0-9._+:~-]+)?")
+# A function named check in the recipe: makepkg runs it, and wants its
+# checkdepends, only when there is one.
+_CHECK_FUNC = re.compile(r"^[ \t]*(?:function[ \t]+check\b|check[ \t]*\([ \t]*\))", re.M)
+_BUILDENV_START = re.compile(r"[ \t]*BUILDENV[ \t]*(\+?)=[ \t]*\(")
 # What makepkg reads from your environment that would choose its pacman,
 # the way to root, its configuration or the recipe file: none of it
 # reaches a makepkg of Build now.
@@ -180,13 +187,102 @@ def makepkg_build(run, recipe_dir, keyring):
                     cwd=recipe_dir)
 
 
-def srcinfo_deps(srcinfo, arch):
+def makepkg_conf_files():
+    """The makepkg configuration files MAKEPKG_CONF sources, in its order:
+    the system's, its makepkg.conf.d, then yours."""
+    files = ["/etc/makepkg.conf"]
+    try:
+        files += sorted(f"/etc/makepkg.conf.d/{n}" for n in os.listdir("/etc/makepkg.conf.d") if n.endswith(".conf"))
+    except OSError:
+        pass
+    home = os.environ.get("HOME", "")
+    mine = f"{os.environ.get('XDG_CONFIG_HOME') or home + '/.config'}/pacman/makepkg.conf"
+    if os.access(mine, os.R_OK):
+        files.append(mine)
+    elif os.access(f"{home}/.makepkg.conf", os.R_OK):
+        files.append(f"{home}/.makepkg.conf")
+    return files
+
+
+def buildenv(texts):
+    """BUILDENV as those makepkg configuration texts leave it, read as
+    plain assignments (= starts it again, += adds); None when one sets it
+    in a form this does not read (an expansion, an element, a command)."""
+    value = []
+    for text in texts:
+        on = False
+        for line in text.split("\n"):
+            if not on:
+                if line.lstrip().startswith("#") or "BUILDENV" not in line:
+                    continue
+                m = _BUILDENV_START.match(line)
+                if not m:
+                    return None
+                on = True
+                if not m.group(1):
+                    value = []
+                line = line[m.end():]
+            line = line.split("#", 1)[0]
+            if ")" in line:
+                line, rest = line.split(")", 1)
+                if rest.strip():
+                    return None
+                on = False
+            for word in line.split():
+                word = word.replace('"', "").replace("'", "")
+                if not re.fullmatch(r"!?[a-z]+", word):
+                    return None
+                value.append(word)
+        if on:
+            return None
+    return value
+
+
+def runs_check(recipe_text, conf_texts):
+    """Whether makepkg -fC runs the recipe's check(), and so wants its
+    checkdepends, as makepkg decides it: a check function there, and
+    BUILDENV's last word of check and !check not !check. A configuration
+    this cannot read, or a recipe that names BUILDENV itself, counts as
+    checks on, makepkg's default."""
+    if not _CHECK_FUNC.search(recipe_text):
+        return False
+    # makepkg decides after sourcing the recipe, which may set BUILDENV.
+    if "BUILDENV" in recipe_text:
+        return True
+    env = buildenv(conf_texts)
+    if env is None:
+        return True
+    last = next((w for w in reversed(env) if w in ("check", "!check")), "check")
+    return last == "check"
+
+
+def _runs_check(run, recipe_dir):
+    """runs_check on the synced recipe and the makepkg configuration files
+    makepkg will read."""
+    texts = []
+    for path in makepkg_conf_files():
+        try:
+            with open(path, "rb") as f:
+                texts.append(f.read().decode("utf-8", "surrogateescape"))
+        except OSError:
+            continue
+    try:
+        with open(f"{recipe_dir}/PKGBUILD", "rb") as f:
+            recipe = f.read().decode("utf-8", "surrogateescape")
+    except OSError:
+        return True
+    return runs_check(recipe, texts)
+
+
+def srcinfo_deps(srcinfo, arch, checks=True):
     """The dependencies makepkg -s would install for the build, as
     --printsrcinfo lists them in the pkgbase section: depends, makedepends
-    and checkdepends, each also of this architecture, constraints kept;
-    a package section's own depends are the package's, not the build's."""
+    and, when the build runs the recipe's checks, checkdepends, each also
+    of this architecture, constraints kept; a package section's own
+    depends are the package's, not the build's."""
     arch_re = re.escape(arch) if re.fullmatch(r"[a-z0-9_]+", arch) else "[a-z0-9_]*"
-    key = re.compile(rf"\t(depends|makedepends|checkdepends)(_{arch_re})? = (.*)")
+    kinds = "depends|makedepends|checkdepends" if checks else "depends|makedepends"
+    key = re.compile(rf"\t({kinds})(_{arch_re})? = (.*)")
     out, base = [], False
     for line in srcinfo.split("\n"):
         if line.startswith("pkgbase = "):
@@ -200,14 +296,15 @@ def srcinfo_deps(srcinfo, arch):
     return out
 
 
-def build_deps(run, srcinfo):
+def build_deps(run, srcinfo, checks=True):
     """The build dependencies missing from this system (pacman -T, as
     you), each one a name, or a name and a version constraint, that _DEP
     takes; the run refuses a recipe that names another, or when pacman
-    cannot say."""
+    cannot say. checkdepends only when the build runs the checks (checks,
+    runs_check), as makepkg -s would."""
     if srcinfo is None:
         run.io.refuse(f"makepkg --printsrcinfo failed on the {run.pkg} recipe; not building")
-    deps = srcinfo_deps(srcinfo, run.net.arch)
+    deps = srcinfo_deps(srcinfo, run.net.arch, checks)
     odd = [d for d in deps if not _DEP.fullmatch(d)]
     if odd:
         run.io.refuse(f"the {run.pkg} recipe names a build dependency Omabump does not hand pacman: "
@@ -403,29 +500,38 @@ def _sync(run, keyring, fprs):
                   inherit=True)
     if r.rc != 0:
         run.io.die(f"bin/sync-upstream {pkg} failed")
-    _keys_kept(run, fprs)
+    _keys_kept(run, fprs, f"{env.pkgs_dir}/pkgbuilds/{pkg}", keyring)
     run.io.out("", f"Build now: building {run.label} on this machine from Omarchy's recipe. The package is not "
                "signed by Omarchy.", f"Changes to Omarchy's {pkg} recipe against omarchy-pkgs {clone.base[:12]}:")
-    _show(clone.git("add", "-A", "--", f"pkgbuilds/{pkg}"))
-    if _show(clone.git("diff", "--cached", "--quiet", "HEAD", "--", f"pkgbuilds/{pkg}")) == 0:
+    # The diff is the review of what the sync changed: a git that cannot
+    # show it (the clone's .git refused, git failing) ends the run.
+    if _show(clone.git("add", "-A", "--", f"pkgbuilds/{pkg}")) != 0:
+        run.io.die(f"could not show the changes to the {pkg} recipe (git add failed); not building")
+    rc = _show(clone.git("diff", "--cached", "--quiet", "HEAD", "--", f"pkgbuilds/{pkg}"))
+    if rc == 0:
         run.io.out("(none, the recipe already holds the newest release)")
-    else:
+    elif rc == 1:
         d = clone.git("--no-pager", "diff", "--cached", "--no-color", "HEAD", "--", f"pkgbuilds/{pkg}")
         run.io.write_raw(term_safe_bytes(d.out))
         _show_err(d)
+        if d.rc != 0:
+            run.io.die(f"could not show the changes to the {pkg} recipe (git diff exit {d.rc}); not building")
+    else:
+        run.io.die(f"could not show the changes to the {pkg} recipe (git diff exit {rc}); not building")
     run.io.out("")
 
 
-def _keys_kept(run, fprs):
+def _keys_kept(run, fprs, recipe_dir, keyring):
     """Refuses a synced recipe whose validpgpkeys lost a key the pinned
-    commit's lists, or that cannot be read."""
+    commit's lists, or that cannot be read. The synced keys are the ones
+    makepkg --printsrcinfo lists: bash's own reading of the recipe, as the
+    build will have it, not a parse of its text."""
     pkg = run.pkg
+    srcinfo = mkpkg_read(run, recipe_dir, keyring, "--printsrcinfo", quiet=True)
+    if srcinfo is None:
+        run.io.refuse(f"makepkg --printsrcinfo failed on the {pkg} recipe after bin/sync-upstream; not building")
     try:
-        with open(f"{run.env.pkgs_dir}/pkgbuilds/{pkg}/PKGBUILD", "rb") as f:
-            text = f.read().decode("utf-8", "surrogateescape")
-        now = recipe_fingerprints(text)
-    except OSError:
-        run.io.die("cannot read the recipe after bin/sync-upstream")
+        now = srcinfo_fingerprints(srcinfo)
     except KeyError_ as e:
         run.io.refuse(f"the {pkg} recipe after bin/sync-upstream: {e}; not building")
     lost = [f for f in fprs if f not in now]
@@ -547,7 +653,7 @@ def build_and_install(run, recipe_dir, want, target, keyring):
     # build that can take many minutes.
     staging.pkg_file_ok(run, match.rsplit("/", 1)[-1])
     srcinfo = mkpkg_read(run, recipe_dir, keyring, "--printsrcinfo", quiet=True)
-    missing = build_deps(run, srcinfo)
+    missing = build_deps(run, srcinfo, _runs_check(run, recipe_dir))
     if run.req.prepare:
         if run.now.replaces_other:
             script = srcinfo_install(srcinfo or "", want)
@@ -607,8 +713,15 @@ def build_and_install(run, recipe_dir, want, target, keyring):
         # Before makepkg reads the recipe again.
         run.sudo.forget()
         pkgcache.clean_after_install(run.io, *files)
-        clean_build_tree(run, recipe_dir, keyring)
-        clean_sources(run, recipe_dir, keyring)
+        if run.sudo.cached:
+            # sudo -k failed: makepkg would read the recipe with the
+            # credential still cached.
+            run.io.err(f"omabump: sudo -k did not drop the cached credential, so makepkg does not read the recipe "
+                       f"again: the build tree stays in {os.environ['BUILDDIR']} and the sources in "
+                       f"{os.environ['SRCDEST']}")
+        else:
+            clean_build_tree(run, recipe_dir, keyring)
+            clean_sources(run, recipe_dir, keyring)
         left.done()
 
 

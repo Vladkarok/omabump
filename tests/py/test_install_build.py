@@ -344,11 +344,22 @@ class BuildDeps(unittest.TestCase):
         self.assertEqual(self.run_with("pkgbase = app\n\npkgname = app\n")[:2], ([], []))
 
     def test_option_like_or_odd_dependency_refused_pacman_not_run(self):
-        for odd in ("--config=/tmp/x", "-Syu", "Foo", "a b", "x>=", "x;id"):
+        for odd in ("--config=/tmp/x", "-Syu", "-libX11.so", "a b", "x>=", "x;id", ".x", "x/y"):
             got, calls, said = self.run_with(f"pkgbase = app\n\tmakedepends = {odd}\n")
             self.assertIsNone(got, odd)
             self.assertEqual(calls, [], odd)
             self.assertIn("build dependency Omabump does not hand pacman", said[0], odd)
+
+    def test_upper_case_sonames_are_dependencies(self):
+        srcinfo = ("pkgbase = app\n\tdepends = libX11.so\n\tdepends = libQt6Core.so=6-64\n"
+                   "\tdepends = libFLAC.so=12-64\n\tmakedepends = Foo\n")
+        got, calls, said = self.run_with(srcinfo, 127, "libFLAC.so=12-64\n")
+        self.assertEqual((got, said), (["libFLAC.so=12-64"], []))
+        self.assertEqual(calls[0][0][3:], ["libX11.so", "libQt6Core.so=6-64", "libFLAC.so=12-64", "Foo"])
+
+    def test_checkdepends_only_when_the_checks_run(self):
+        self.assertEqual(route_build.srcinfo_deps(self.SRCINFO, "x86_64", checks=False),
+                         ["glibc", "libfoo.so=1-64", "nodejs>=20", "nasm"])
 
     def test_pacman_answer_it_was_not_asked_is_a_failure(self):
         got, _, said = self.run_with(self.SRCINFO, 127, "something-else\n")
@@ -418,48 +429,127 @@ if __name__ == "__main__":
 
 
 class KeysKept(unittest.TestCase):
-    """After bin/sync-upstream: the synced recipe's validpgpkeys must still
-    hold every key the pinned commit's lists, or the build refuses (a sync
-    that drops a key would make makepkg take sources no key it trusts
-    signed)."""
+    """After bin/sync-upstream: the synced recipe's validpgpkeys, as
+    makepkg --printsrcinfo lists them, must still hold every key the pinned
+    commit's lists, or the build refuses (a sync that drops a key would
+    make makepkg take sources no key it trusts signed)."""
+
+    A, B = "A" * 40, "B" * 40
+
+    def keys_kept(self, srcinfo):
+        said = []
+        io_ = types.SimpleNamespace(refuse=lambda m: (said.append(m), (_ for _ in ()).throw(Stop(1))),
+                                    die=lambda m: (said.append(m), (_ for _ in ()).throw(Stop(1))))
+        run = types.SimpleNamespace(pkg="app", io=io_)
+        asked = []
+
+        def read(run_, recipe_dir, keyring, *args, quiet=False):
+            asked.append((recipe_dir, keyring, args, quiet))
+            return srcinfo
+        try:
+            with mock.patch.object(route_build, "mkpkg_read", read):
+                route_build._keys_kept(run, [self.A, self.B], "/recipe", "/keyring")
+        except Stop:
+            pass
+        self.assertEqual(asked, [("/recipe", "/keyring", ("--printsrcinfo",), True)])
+        return said
+
+    def srcinfo(self, *keys):
+        return ("pkgbase = app\n\tpkgver = 1\n" + "".join(f"\tvalidpgpkeys = {k}\n" for k in keys)
+                + "\npkgname = app\n")
+
+    def test_kept_and_added_pass(self):
+        self.assertEqual(self.keys_kept(self.srcinfo(self.B.lower(), self.A, "C" * 40)), [])
+
+    def test_a_key_taken_out_refuses(self):
+        self.assertEqual(self.keys_kept(self.srcinfo(self.A)),
+                         [f"bin/sync-upstream took {self.B} out of the app recipe's validpgpkeys, which the pinned "
+                          "commit lists; not building"])
+
+    def test_all_taken_out_refuses(self):
+        self.assertEqual(len(self.keys_kept(self.srcinfo())), 1)
+
+    def test_an_entry_not_a_fingerprint_refuses(self):
+        self.assertEqual(self.keys_kept(self.srcinfo(self.A, self.B, "F0134EE680CAC571")),
+                         ["the app recipe after bin/sync-upstream: validpgpkeys lists 'F0134EE680CAC571', not a "
+                          "40-hex fingerprint; not building"])
+
+    def test_srcinfo_failing_refuses(self):
+        self.assertEqual(self.keys_kept(None), ["makepkg --printsrcinfo failed on the app recipe after "
+                                                "bin/sync-upstream; not building"])
+
+
+@unittest.skipUnless(os.path.isfile("/usr/bin/makepkg") and os.path.isfile("/etc/makepkg.conf"),
+                     "makepkg is not installed")
+class KeysKeptAsBashReadsThem(unittest.TestCase):
+    """The synced recipe read by the system's own makepkg --printsrcinfo:
+    a recipe whose text still names the keys, but which bash leaves without
+    them, refuses, as a line parser would not have."""
 
     A, B = "A" * 40, "B" * 40
 
     def keys_kept(self, pkgbuild):
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d)
-        if pkgbuild is not None:
-            os.makedirs(os.path.join(d, "pkgbuilds", "app"))
-            with open(os.path.join(d, "pkgbuilds", "app", "PKGBUILD"), "w", encoding="utf-8") as f:
-                f.write(pkgbuild)
+        recipe = os.path.join(d, "recipe")
+        os.makedirs(recipe)
+        with open(os.path.join(recipe, "PKGBUILD"), "w", encoding="utf-8") as f:
+            f.write("pkgname=app\npkgver=1.0\npkgrel=1\narch=(any)\n" + pkgbuild)
         said = []
         io_ = types.SimpleNamespace(refuse=lambda m: (said.append(m), (_ for _ in ()).throw(Stop(1))),
                                     die=lambda m: (said.append(m), (_ for _ in ()).throw(Stop(1))))
-        run = types.SimpleNamespace(env=types.SimpleNamespace(pkgs_dir=d), pkg="app", io=io_)
+        run = types.SimpleNamespace(pkg="app", io=io_, env=types.SimpleNamespace(cache_dir=os.path.join(d, "cache")))
+        home = os.path.join(d, "home")
+        # Your own makepkg configuration stays out of it.
+        env = {"HOME": home, "XDG_CONFIG_HOME": os.path.join(home, ".config")}
         try:
-            route_build._keys_kept(run, [self.A, self.B])
+            with mock.patch.dict(os.environ, env):
+                route_build._keys_kept(run, [self.A, self.B], recipe, os.path.join(d, "gnupg"))
         except Stop:
             pass
         return said
 
-    def test_kept_and_added_pass(self):
-        self.assertEqual(self.keys_kept(f"validpgpkeys=('{self.B.lower()}' '{self.A}' '{'C' * 40}')\n"), [])
+    def test_keys_bash_keeps_pass(self):
+        self.assertEqual(self.keys_kept(f"validpgpkeys=('{self.A}')\nvalidpgpkeys+=('{self.B}')\n"), [])
 
-    def test_a_key_taken_out_refuses(self):
-        self.assertEqual(self.keys_kept(f"validpgpkeys=('{self.A}')\n"),
-                         [f"bin/sync-upstream took {self.B} out of the app recipe's validpgpkeys, which the pinned "
-                          "commit lists; not building"])
+    def test_reset_by_a_later_assignment_refuses(self):
+        self.assertEqual(len(self.keys_kept(f"validpgpkeys=('{self.A}' '{self.B}')\nvalidpgpkeys=()\n")), 1)
 
-    def test_all_taken_out_refuses(self):
-        self.assertEqual(len(self.keys_kept("pkgname=app\n")), 1)
+    def test_unset_after_the_array_refuses(self):
+        self.assertEqual(len(self.keys_kept(f"validpgpkeys=('{self.A}' '{self.B}'); unset validpgpkeys\n")), 1)
 
-    def test_a_form_not_read_refuses(self):
-        self.assertEqual(self.keys_kept('declare -a validpgpkeys=("$(cat keys)")\n'),
-                         ["the app recipe after bin/sync-upstream: validpgpkeys is set in a form Omabump does not "
-                          "read; not building"])
-        self.assertEqual(self.keys_kept('validpgpkeys=("$(cat keys)")\n'),
-                         ["the app recipe after bin/sync-upstream: validpgpkeys lists '$(cat', not a 40-hex "
-                          "fingerprint; not building"])
 
-    def test_recipe_gone_dies(self):
-        self.assertEqual(self.keys_kept(None), ["cannot read the recipe after bin/sync-upstream"])
+class RunsCheck(unittest.TestCase):
+    """Whether makepkg -fC runs the recipe's check(), so that Build now
+    installs its checkdepends only then, as makepkg -s would: a check
+    function in the recipe, and BUILDENV not ending on !check."""
+
+    SYSTEM = "#-- BUILDENV=(!distcc !color !ccache check !sign)\nBUILDENV=(!distcc color !ccache check !sign)\n"
+    WITH = "pkgname=app\nbuild() { make; }\ncheck() {\n  make test\n}\n"
+
+    def test_a_recipe_with_check_and_checks_on(self):
+        self.assertTrue(route_build.runs_check(self.WITH, [self.SYSTEM]))
+        for form in ("check () {", "function check {", "  function check() {", "check(){"):
+            self.assertTrue(route_build.runs_check(f"pkgname=app\n{form} :; }}\n", [self.SYSTEM]), form)
+
+    def test_no_check_function(self):
+        for text in ("pkgname=app\nbuild() { make check; }\n", "pkgname=app\nprecheck() { :; }\n",
+                     "pkgname=app\n# check() { :; }\n"):
+            self.assertFalse(route_build.runs_check(text, [self.SYSTEM]), text)
+
+    def test_checks_off_in_your_configuration(self):
+        for mine in ("BUILDENV=(!distcc color !ccache !check !sign)\n", "BUILDENV+=('!check')\n",
+                     "BUILDENV=(\n  !distcc\n  !check # no tests\n)\n"):
+            self.assertFalse(route_build.runs_check(self.WITH, [self.SYSTEM, mine]), mine)
+        self.assertTrue(route_build.runs_check(self.WITH, [self.SYSTEM, "BUILDENV+=(!check check)\n"]))
+
+    def test_a_recipe_that_sets_buildenv_counts_as_checks_on(self):
+        # makepkg decides after sourcing the recipe.
+        self.assertTrue(route_build.runs_check(self.WITH + "BUILDENV+=(check)\n",
+                                               [self.SYSTEM, "BUILDENV+=(!check)\n"]))
+
+    def test_a_form_it_does_not_read_counts_as_checks_on(self):
+        for mine in ('BUILDENV=("${BUILDENV[@]/check/!check}")\n', "BUILDENV[3]=!check\n",
+                     "BUILDENV=(!check); BUILDENV+=(check)\n", "BUILDENV=(!check\n"):
+            self.assertIsNone(route_build.buildenv([self.SYSTEM, mine]), mine)
+            self.assertTrue(route_build.runs_check(self.WITH, [self.SYSTEM, mine]), mine)

@@ -64,7 +64,7 @@
     "commands": {
       "git": [
         {
-          "glob": "* fetch *",
+          "glob": "* fetch -q --filter=blob:none *",
           "stderr": "fatal: unable to access 'https://github.com/omacom/omarchy-pkgs.git/': Could not resolve host: github.com\n",
           "exit": 128
         }

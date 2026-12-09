@@ -1,0 +1,94 @@
+{
+  "about": "Build now from a commit your pins.json names that the clone's tracking ref (a file of yours) holds, though origin's master does not: the ref is fetched from origin again before the check, so the build is refused before the recipe runs, no sudo",
+  "run": {
+    "cmd": "install",
+    "args": [
+      "--build",
+      "ct-build"
+    ],
+    "stdin": "y\n"
+  },
+  "world": {
+    "settings": {
+      "showCli": false,
+      "buildAhead": true
+    },
+    "apps": [
+      {
+        "pkg": "ct-build",
+        "label": "CT Build",
+        "source": "repo",
+        "build": true,
+        "feed": {
+          "type": "github-release",
+          "repo": "ct-org/ct-build"
+        }
+      }
+    ],
+    "installed": {
+      "ct-build": "1.0.0-1"
+    },
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [
+        {
+          "name": "ct-build",
+          "version": "1.0.0-1"
+        }
+      ]
+    },
+    "http": {
+      "https://github.com/ct-org/ct-build/releases/latest": {
+        "status": 302,
+        "redirect": "https://github.com/ct-org/ct-build/releases/tag/v2.0.0"
+      }
+    },
+    "realGit": true,
+    "gitRepos": {
+      "$CACHE/omarchy-pkgs": {
+        "origin": "https://github.com/omacom/omarchy-pkgs.git",
+        "pin": true,
+        "files": {
+          "bin/sync-upstream": {
+            "text": "#!/bin/bash\n# Moves the recipe to the release 2.0.0.\nsed -i \"s/^pkgver=.*/pkgver=2.0.0/\" \"pkgbuilds/$1/PKGBUILD\"\n",
+            "mode": "0755"
+          },
+          "pkgbuilds/ct-build/.omarchy/package.json": "{\"upstream\": {\"type\": \"github\"}}\n",
+          "pkgbuilds/ct-build/PKGBUILD": "pkgname=ct-build\npkgver=1.0.0\npkgrel=1\narch=(x86_64)\ninstall=$pkgname.install\n",
+          "pkgbuilds/ct-build/ct-build.install": "post_install() { echo \"ct-build recipe hook\"; }\n"
+        },
+        "onOrigin": false,
+        "trackedLocally": true
+      }
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {
+        "regex": "^omabump: the omarchy-pkgs commit [0-9a-f]{12} your pins.json names is not on omarchy-pkgs' refs/heads/master as fetched from origin; not building$"
+      }
+    ],
+    "calls": [
+      {
+        "filter": "^sudo ",
+        "count": 0
+      },
+      {
+        "hasNot": "makepkg *"
+      },
+      {
+        "filter": "^git ",
+        "has": "* fetch -q --no-tags --filter=blob:none origin -- +refs/heads/master:refs/remotes/origin/master"
+      }
+    ],
+    "files": [
+      {
+        "path": "$ROOT/world/installed",
+        "lines": [
+          "ct-build 1.0.0-1"
+        ]
+      }
+    ]
+  }
+}

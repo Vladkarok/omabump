@@ -1,5 +1,5 @@
 {
-  "about": "--prepare, a staging directory that is not owned by root: says it would refuse",
+  "about": "--prepare, a stagingOwner that owns neither the staging directory nor the directories above it: says it would refuse, naming the first directory above that is neither root's nor stagingOwner's",
   "run": {"cmd": "install", "args": ["--prepare", "ct-vendor"]},
   "world": {
     "settings": {"showCli": false},
@@ -39,7 +39,7 @@
     "exit": 0,
     "output": [
       {
-        "regex": "^Would refuse: \\$STAGING, where packages are staged for pacman, is owned by uid [0-9]+, not by root; nothing was staged\\. Remove it with: sudo rm -rf -- \\$STAGING \\(Update makes it again, root's\\)$"
+        "regex": "^Would refuse: \\$STAGING, where packages are staged for pacman, is under /[^,]*, which is owned by uid [0-9]+, not by root; nothing was staged$"
       }
     ],
     "calls": [{"filter": "^sudo ", "count": 0}],

@@ -48,7 +48,7 @@
     "commands": {
       "git": [
         {
-          "glob": "* fetch *",
+          "glob": "* fetch -q --filter=blob:none *",
           "exit": 128,
           "stderr": "fatal: no network in a contract case\n"
         }

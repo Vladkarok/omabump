@@ -89,16 +89,18 @@ def require_conflict(run, src, srcinfo=None):
 def show(run, script, recipe_dir=None, srcinfo=None):
     """Before pacman replaces a differently named package: what the new
     package's install script and the old one's remove script will run,
-    and where the app keeps its data. script is the package file or,
-    before a build, the recipe's install file ("" for none), with the
-    recipe directory and its srcinfo."""
+    and where the app keeps its data. script is the package file (with
+    no recipe_dir) or, before a build, the recipe's install file ("" for
+    none), with the recipe directory and its srcinfo."""
     if not run.now.replaces_other:
         return
     io, pkg, old_name = run.io, run.pkg, run.installed_name
     io.out("")
     require_conflict(run, recipe_dir or script, srcinfo)
     io.out(f"pacman will ask to remove {old_name} for {pkg} (declared conflict); answer y to switch.")
-    if script.endswith(".pkg.tar") or ".pkg.tar." in script:
+    # A package file (no recipe directory), whatever its name: a vendor's
+    # may not end in .pkg.tar, and its bytes are never shown raw.
+    if recipe_dir is None:
         listed = procs.run([f"{run.env.tool_dir}/bsdtar", "-tf", script, ".INSTALL"], capture_err=False,
                            env=procs.tool_env())
         if listed.rc == 0:

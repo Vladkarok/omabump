@@ -59,8 +59,9 @@ HOME = os.path.expanduser("~")
 STAGING_MKDIR = re.compile(r"mkdir -m 0755 -- /var/cache/omabump/run\.[A-Za-z0-9]{10}")
 # The boundary: every sudo call is recorded and refused, but the mkdir of
 # the run's own staging directory, which succeeds without making anything
-# (the run reads nothing in it before the copy). makepkg -s calls sudo only
-# for a missing dependency, so the first two calls of a good run are
+# (the run reads nothing in it before the copy). A missing build dependency
+# would come first, as sudo -k pacman -S --asdeps (refused here: the runner
+# must have them), so the first two calls of a good run are
 # stage_and_install's: that mkdir, then the copy of the package it built
 # into the directory.
 SUDO_STUB = r"""#!/bin/bash

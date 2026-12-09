@@ -17,6 +17,9 @@ from .text import term_safe
 PKGS_URL = "https://github.com/omacom/omarchy-pkgs.git"
 GIT_SAFE = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "protocol.allow=never",
             "-c", "protocol.https.allow=always", "-c", "gc.auto=0", "-c", "maintenance.auto=false"]
+GIT_ENV_DROP = ("GIT_CONFIG_PARAMETERS", "GIT_GRAFT_FILE", "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR",
+                "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_INDEX_FILE", "GIT_NAMESPACE",
+                "GIT_REPLACE_REF_BASE")
 _AGE = re.compile(r"([0-9]{1,9})([smhd]?)")
 # The clone's own .git/config holds what git init, remote add and a
 # blobless fetch write, and nothing else: a key outside these (a filter or
@@ -39,8 +42,10 @@ def clone_config_why_not(git_dir):
     None when it holds only CLONE_CONFIG's keys (or there is no clone):
     a .git that is a plain directory, with no commondir (a configuration
     elsewhere), a config read strictly (a line this cannot read, an
-    include, a key outside the list), and no info/attributes (attributes
-    git reads for every path, filters and diff drivers among them)."""
+    include, a key outside the list), no info/attributes (attributes
+    git reads for every path, filters and diff drivers among them), and
+    no info/grafts or refs/replace (another parent for a commit, so
+    another answer to which commit is on origin's history)."""
     try:
         st = os.lstat(git_dir)
     except FileNotFoundError:
@@ -55,6 +60,12 @@ def clone_config_why_not(git_dir):
         return "git directory has a commondir"
     if os.path.lexists(os.path.join(git_dir, "info", "attributes")):
         return "git configuration has info/attributes"
+    # What could make git report another history: grafts, and replace refs
+    # (which GIT_NO_REPLACE_OBJECTS turns off as well).
+    if os.path.lexists(os.path.join(git_dir, "info", "grafts")):
+        return "git directory has info/grafts"
+    if os.path.lexists(os.path.join(git_dir, "refs", "replace")) or _packed_replace(git_dir):
+        return "git directory has refs/replace"
     try:
         with open(os.path.join(git_dir, "config"), "rb") as f:
             text = f.read(65537).decode("utf-8")
@@ -84,6 +95,20 @@ def clone_config_why_not(git_dir):
         if m.group(1).lower() not in CLONE_CONFIG[section]:
             return f"git configuration sets {term_safe(section[0])}.{term_safe(m.group(1))}, which Omabump does not set"
     return None
+
+
+def _packed_replace(git_dir):
+    """packed-refs names a ref under refs/replace/ (or cannot be read)."""
+    try:
+        with open(os.path.join(git_dir, "packed-refs"), "rb") as f:
+            for line in f:
+                if b" refs/replace/" in line:
+                    return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return False
 
 
 # --- the clone -------------------------------------------------------------------
@@ -127,7 +152,9 @@ class Clone:
         for i, (k, v) in enumerate(pairs):
             env[f"GIT_CONFIG_KEY_{i}"] = k
             env[f"GIT_CONFIG_VALUE_{i}"] = v
-        env = procs.base_env(env, drop=("GIT_CONFIG_PARAMETERS",))
+        # Nothing of yours names another repository, object store, index
+        # or graft file for git to use instead of the clone's.
+        env = procs.base_env(env, drop=GIT_ENV_DROP)
         if cwd_clone:
             # The clone's own configuration is held to CLONE_CONFIG before
             # every call: code that ran in it (the sync tool, the recipe's
@@ -232,11 +259,14 @@ class Clone:
 
     def pin_on_origin(self):
         """None when the pinned commit (base) is on origin's history: an
-        ancestor of the pin's ref as fetched from origin, the local
-        tracking ref first and, when it is not there, that ref fetched
-        again; else why not. A commit fetched by its id alone may be one
-        that only a fork has (GitHub serves those from the parent too), or
-        one this clone only has locally."""
+        ancestor of the pin's ref as fetched from origin just now, into
+        the clone's tracking ref (a branch's refs/remotes/origin/<name>, a
+        tag's own ref), with the clone's grafts and replace refs refused
+        and turned off (git); else why not. The tracking ref is a file of
+        yours, so it is fetched again each time, not trusted for what it
+        held. A commit fetched by its id alone may be one that only a fork
+        has (GitHub serves those from the parent too), or one this clone
+        only has locally."""
         ref = self.pins.ref
         # A branch or a tag: GitHub serves refs/pull/* (a fork's pull
         # request) from the parent repository too.
@@ -244,13 +274,16 @@ class Clone:
             return (f"your pins.json names omarchy-pkgs' {term_safe(ref)}, not a branch or a tag, so the commit "
                     f"{self.base[:12]} it names may be a fork's")
         track = "refs/remotes/origin/" + ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else ref
-        if self.git("merge-base", "--is-ancestor", self.base, track).rc == 0:
+        r = self.git("fetch", "-q", "--no-tags", "--filter=blob:none", "origin", "--", f"+{ref}:{track}")
+        if r.rc != 0:
+            why = (r.text + r.etext).rstrip("\n")
+            tail = f" ({tail1(why)})" if why else ""
+            return (f"omarchy-pkgs' {ref} could not be fetched from origin{tail}, so Omabump cannot tell whether the "
+                    f"commit {self.base[:12]} your pins.json names is on it")
+        r = self.git("merge-base", "--is-ancestor", self.base, track)
+        if r.rc == 0:
             return None
-        r = self.git("fetch", "-q", "--filter=blob:none", "origin", "--", f"+{ref}:{track}")
-        if r.rc == 0 and self.git("merge-base", "--is-ancestor", self.base, track).rc == 0:
-            return None
-        why = (r.text + r.etext).rstrip("\n") if r.rc != 0 else ""
-        tail = f" ({tail1(why)})" if why else ""
+        tail = f" ({tail1(r.eline)})" if r.rc != 1 and r.eline else ""
         return (f"the omarchy-pkgs commit {self.base[:12]} your pins.json names is not on omarchy-pkgs' {ref} as "
                 f"fetched from origin{tail}")
 

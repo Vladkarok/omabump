@@ -1,5 +1,5 @@
 {
-  "about": "Build now from a commit your pins.json names that is not on origin's ref (as GitHub serves a fork's commit by its id), fetched again and still not there: refused before the recipe runs, no sudo",
+  "about": "Build now from a commit your pins.json names that is not on origin's ref (as GitHub serves a fork's commit by its id), master fetched from origin into the clone's tracking ref: refused before the recipe runs, no sudo",
   "run": {
     "cmd": "install",
     "args": [
@@ -59,22 +59,13 @@
         },
         "onOrigin": false
       }
-    },
-    "commands": {
-      "git": [
-        {
-          "glob": "* fetch *",
-          "stderr": "fatal: couldn't find remote ref refs/heads/master\n",
-          "exit": 128
-        }
-      ]
     }
   },
   "expect": {
     "exit": 1,
     "stderr": [
       {
-        "regex": "^omabump: the omarchy-pkgs commit [0-9a-f]{12} your pins.json names is not on omarchy-pkgs' refs/heads/master as fetched from origin \\(fatal: couldn't find remote ref refs/heads/master\\); not building$"
+        "regex": "^omabump: the omarchy-pkgs commit [0-9a-f]{12} your pins.json names is not on omarchy-pkgs' refs/heads/master as fetched from origin; not building$"
       }
     ],
     "calls": [
@@ -87,7 +78,7 @@
       },
       {
         "filter": "^git ",
-        "has": "* fetch -q --filter=blob:none origin -- +refs/heads/master:refs/remotes/origin/master"
+        "has": "* fetch -q --no-tags --filter=blob:none origin -- +refs/heads/master:refs/remotes/origin/master"
       }
     ],
     "files": [

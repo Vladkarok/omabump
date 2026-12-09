@@ -392,12 +392,50 @@ def source_change(shipped, mine):
             "Omabump keeps its own entry (add yours under a pkg Omabump does not ship)")
 
 
+def repo_names(shipped):
+    """The package names shipped repo entries name: each one's pkg and
+    installed names."""
+    out = set()
+    for e in shipped:
+        if not isinstance(e, dict) or e.get("source") != "repo":
+            continue
+        if isinstance(e.get("pkg"), str):
+            out.add(e["pkg"])
+        inst = e.get("installed")
+        if isinstance(inst, list):
+            out.update(x for x in inst if isinstance(x, str))
+    return out
+
+
+def repo_name_taken(names, merged):
+    """Why the user's entry, merged as merged, may not stand, or "": under
+    a source other than "repo" it names, as its pkg or among its installed
+    names, a package a shipped repo entry names (names, repo_names). It
+    would otherwise reach that package (Update or --switch of it, found by
+    that name) from a route whose package nothing signs, with the shipped
+    entry disabled or not."""
+    if merged.get("source") == "repo":
+        return ""
+    inst = merged.get("installed")
+    named = [merged.get("pkg")] + (inst if isinstance(inst, list) else [])
+    hit = next((n for n in named if isinstance(n, str) and n in names), None)
+    if hit is None:
+        return ""
+    src = jsonio.compact(merged.get("source", ""))[:40]
+    return (f"it names {jsonio.compact(hit)}, a package Omabump ships from Omarchy's repo with its signed package, "
+            f"under the source {src}; name it only under \"source\": \"repo\"")
+
+
 def apps_table(shipped_path, user_path, err):
     """The app table, a list of App, or [] when the shipped file cannot be
     read. The user's entries are merged over the shipped ones by pkg, field
     by field, except one that takes a shipped repo entry off the repo
-    (source_change): that one is ignored, named on err and in the row's
-    error. Each entry the rules refuse is named on err."""
+    (source_change), or that names a shipped repo package under another
+    source (repo_name_taken): that one is ignored, named on err and in the
+    row's error. Each entry the rules refuse is named on err. Your
+    apps.json is configuration you trust (its command feeds run as you):
+    this keeps a slip in it from moving a signed package to an unsigned
+    route, it is no boundary against it."""
     user = user_apps_ok(user_path, err)
     try:
         shipped = jsonio.read(shipped_path)
@@ -409,10 +447,14 @@ def apps_table(shipped_path, user_path, err):
     user_feed = set()
     shipped_by = {}
     refused = {}
+    names = repo_names(shipped)
     for e, mine in [(e, False) for e in shipped] + [(e, True) for e in user or []]:
         if not isinstance(e, dict) or not isinstance(e.get("pkg"), str):
             continue
-        why = source_change(shipped_by.get(e["pkg"]), e) if mine else ""
+        why = ""
+        if mine:
+            why = (source_change(shipped_by.get(e["pkg"]), e)
+                   or repo_name_taken(names, {**by.get(e["pkg"], {}), **e}))
         if not mine:
             shipped_by[e["pkg"]] = {**shipped_by.get(e["pkg"], {}), **e}
         elif why:

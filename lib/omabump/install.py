@@ -126,10 +126,13 @@ class Sudo:
         self.cached = False
 
     def forget(self):
+        """sudo -k when a credential may be cached; cached stays set until
+        it succeeded, so a sudo -k a signal cut short, or one that failed,
+        is run again on the way out."""
         if not self.cached:
             return
-        self.cached = False
-        privileged.forget()
+        if privileged.forget() == 0:
+            self.cached = False
 
     def __enter__(self):
         return self
@@ -159,7 +162,7 @@ class Run:
         self.pkg = self.label = self.staged_left = ""
         self.settings = None
         self.net = Net()
-        self.repo = Repo()
+        self.repo = Repo(env)
         self.clone = Clone(env, pins)
         self.mise = None
         self.source = self.installed_name = self.installed = ""

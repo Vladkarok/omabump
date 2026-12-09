@@ -470,29 +470,53 @@ def fg(argv, *, stdin=None, stdout=None, stderr=None, env=None, cwd=None):
     descriptor or DEVNULL), and returns its exit status as a
     shell has it: 128 + n for a command a signal ended, 127 for one that
     is not there. A Ctrl-C meanwhile ends the run only when the command
-    itself died of it (stop_on_signals)."""
+    itself died of it (stop_on_signals).
+
+    Once the run's signals are armed, TERM, INT and HUP are blocked from
+    before the command starts until it is the one in the foreground: one
+    that comes meanwhile is handled then, with the command known (a sudo
+    still asking is ended, _end_asking_sudo), never between the two. The
+    command itself starts with them unblocked and at their default (an
+    ignored one stays ignored, as exec leaves it)."""
     global spawned, _foreground, _int_pending
     flush()
+    old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, _SIGNALS) if _armed else None
+    if old_mask is not None and set(_SIGNALS) & signal.sigpending():
+        # One that came before the command: it ends the run now, before
+        # the command starts, as it did before fg was called.
+        mask, old_mask = old_mask, None
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
     try:
-        proc = subprocess.Popen(argv, stdin=stdin, stdout=stdout, stderr=stderr,
-                                env=env if env is not None else base_env(), cwd=cwd, close_fds=True)
-    except FileNotFoundError:
-        _say(f"omabump: {argv[0]}: command not found")
-        return 127
-    except PermissionError:
-        _say(f"omabump: {argv[0]}: Permission denied")
-        return 126
-    try:
+        try:
+            proc = subprocess.Popen(argv, stdin=stdin, stdout=stdout, stderr=stderr,
+                                    env=env if env is not None else base_env(), cwd=cwd, close_fds=True,
+                                    preexec_fn=None if old_mask is None else _child_signals(old_mask))
+        except FileNotFoundError:
+            _say(f"omabump: {argv[0]}: command not found")
+            return 127
+        except PermissionError:
+            _say(f"omabump: {argv[0]}: Permission denied")
+            return 126
         spawned += 1
-        _foreground = proc
-        _int_pending = False
-        rc = proc.wait()
-    except Signalled:
-        if argv[0] == "sudo":
-            _end_asking_sudo(proc)
-        raise
+        try:
+            # A Ctrl-C that came before the command was there to get it
+            # too ends the run, as it did before the command started.
+            _foreground = None if old_mask is not None and signal.SIGINT in signal.sigpending() else proc
+            _int_pending = False
+            if old_mask is not None:
+                mask, old_mask = old_mask, None
+                signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+            _foreground = proc
+            rc = proc.wait()
+        except Signalled:
+            if argv[0] == "sudo" and list(argv[1:]) != ["-k"]:
+                _end_asking_sudo(proc)
+            raise
+        finally:
+            _foreground = None
     finally:
-        _foreground = None
+        if old_mask is not None:
+            signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
     if _int_pending:
         _int_pending = False
         if rc == -signal.SIGINT:
@@ -500,47 +524,101 @@ def fg(argv, *, stdin=None, stdout=None, stderr=None, env=None, cwd=None):
     return 128 - rc if rc < 0 else rc
 
 
-def _children(pid):
-    """The pids whose parent is pid, from /proc; None when /proc cannot be
-    read."""
+def _child_signals(mask):
+    """What fg's command does between fork and exec: TERM, INT and HUP at
+    their default where this process handles them (an ignored one stays
+    ignored), then the signal mask fg found."""
+    def reset():
+        for sig in _SIGNALS:
+            if callable(signal.getsignal(sig)):
+                signal.signal(sig, signal.SIG_DFL)
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+    return reset
+
+
+def _children(pid, proc_dir="/proc"):
+    """The pids whose parent is pid, from each of its threads'
+    task/<tid>/children; None when any of that cannot be read (/proc
+    mounted hidepid=1 or 2 hides a root process, a kernel without
+    CONFIG_PROC_CHILDREN has no such file): then nobody can say."""
+    task = f"{proc_dir}/{pid}/task"
     try:
-        names = os.listdir("/proc")
+        tids = [t for t in os.listdir(task) if t.isdigit()]
     except OSError:
         return None
+    if not tids:
+        return None
     out = []
-    for name in names:
-        if not name.isdigit():
-            continue
+    for tid in tids:
         try:
-            with open(f"/proc/{name}/stat", "rb") as f:
-                stat = f.read()
+            with open(f"{task}/{tid}/children", "rb") as f:
+                words = f.read().split()
         except OSError:
-            continue
-        fields = stat[stat.rfind(b")") + 2:].split()
-        if len(fields) > 1 and fields[1] == str(pid).encode():
-            out.append(int(name))
+            return None
+        try:
+            out += [int(w) for w in words]
+        except ValueError:
+            return None
     return out
 
 
-def _end_asking_sudo(proc):
+def _end_asking_sudo(proc, proc_dir="/proc"):
     """A TERM or HUP that ends the run while sudo runs in the foreground:
     a sudo with no child of its own has not run its command yet, so it is
     still asking for the password (or about to), and once answered it
-    would cache a credential after the run's last sudo -k. It is stopped
-    (TERM, which sudo's prompt dies of) and given a second to end. A sudo
-    whose command runs (pacman at its prompt or installing) is left alone:
-    sudo would hand the TERM on to it, and the credential it cached goes
-    with the run's last sudo -k."""
+    would cache a credential after the run's last sudo -k. It is ended
+    only when that is certain: sudo is stopped first (SIGSTOP, which it
+    cannot catch, and waited for), so that it cannot start its command
+    while its children are read; with none it gets TERM (which sudo's
+    prompt dies of) and goes on to die of it. A sudo whose command runs
+    (pacman at its prompt or installing) is left alone, and so is one
+    whose children cannot be read (hidepid) or that does not stop within a
+    second: a sudo killed under a running pacman could leave a transaction
+    half done, while a sudo left asking can only cache a credential, in
+    your own terminal, for sudo's timeout."""
     if proc.poll() is not None:
         return
-    kids = _children(proc.pid)
-    if kids is None or kids:
-        return
     try:
-        proc.send_signal(signal.SIGTERM)
-        proc.wait(1)
-    except (OSError, subprocess.TimeoutExpired):
-        pass
+        proc.send_signal(signal.SIGSTOP)
+    except OSError:
+        return
+    end = False
+    try:
+        if _stopped(proc, 1.0):
+            end = _children(proc.pid, proc_dir) == []
+        if end:
+            proc.send_signal(signal.SIGTERM)
+    except OSError:
+        end = False
+    finally:
+        try:
+            proc.send_signal(signal.SIGCONT)
+        except OSError:
+            pass
+    if end:
+        try:
+            proc.wait(1)
+        except subprocess.TimeoutExpired:
+            pass
+
+
+def _stopped(proc, wait):
+    """True once proc is stopped, waited for up to wait seconds (its stop
+    report left for nobody: fg's wait never asks for one); False when it
+    has exited instead or is not stopped by then."""
+    deadline = time.monotonic() + wait
+    delay = 0.001
+    while True:
+        try:
+            info = os.waitid(os.P_PID, proc.pid, os.WSTOPPED | os.WEXITED | os.WNOHANG | os.WNOWAIT)
+        except ChildProcessError:
+            return False
+        if info is not None:
+            return info.si_code == os.CLD_STOPPED
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(delay)
+        delay = min(delay * 2, 0.05)
 
 
 def become(argv, *, env):

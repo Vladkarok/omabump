@@ -1,5 +1,5 @@
 {
-  "about": "a sticky directory above the staging directory (mode 1777, as /tmp): others cannot rename what is not theirs there, so the copy is staged and installed",
+  "about": "a sticky directory above the staging directory (mode 1777, as /tmp), with the staging directory there already, root's: others cannot rename what is not theirs there, so the copy is staged and installed",
   "run": {
     "cmd": "install",
     "args": [
@@ -68,7 +68,8 @@
       "$ROOT/open": {
         "dir": true,
         "mode": "1777"
-      }
+      },
+      "$ROOT/open/staging": {"dir": true, "mode": "0755"}
     },
     "owners": {
       "$SYS/opt/ct-vendor/ct-vendor": "ct-vendor"

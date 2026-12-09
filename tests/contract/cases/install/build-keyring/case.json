@@ -1,5 +1,5 @@
 {
-  "about": "Build now ahead of the repo: every makepkg call has the recipe's own keyring for its GnuPG home, not yours, none is left; sudo -k after pacman, before makepkg reads the recipe again and the panel's refresh; the repo's older package is not downloaded",
+  "about": "Build now ahead of the repo: every makepkg call (the --printsrcinfo that reads the synced recipe's keys among them) has the recipe's own keyring for its GnuPG home, not yours, none is left; sudo -k after pacman, before makepkg reads the recipe again and the panel's refresh; the repo's older package is not downloaded",
   "run": {
     "cmd": "install",
     "args": [
@@ -49,7 +49,7 @@
     "commands": {
       "git": [
         {
-          "glob": "* fetch *",
+          "glob": "* fetch -q --filter=blob:none *",
           "exit": 128,
           "stderr": "fatal: no network in a contract case\n"
         }
@@ -116,7 +116,7 @@
       },
       {
         "filter": "^makepkg ",
-        "count": 5
+        "count": 6
       }
     ],
     "files": [

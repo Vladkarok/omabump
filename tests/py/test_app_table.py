@@ -329,3 +329,40 @@ class SignedSource(TableCase):
     def test_a_source_change_elsewhere_is_yours(self):
         self.table([{"pkg": "i", "source": "mise", "section": "cli", "tool": "i"}])
         self.assertFalse([line for line in self.lines if "ignoring your apps.json entry" in line])
+
+
+class SignedSourceByName(TableCase):
+    """Nor can a user's entry of its own reach a shipped repo app's package
+    by naming it among its installed names under another source, the
+    shipped entry disabled or not: ignored and said."""
+    SHIPPED = [{"pkg": "r", "label": "R", "source": "repo", "installed": ["r", "r-old"]},
+               {"pkg": "i", "label": "I", "source": "indicator", "installed": ["i", "i-bin"]}]
+    MINE = {"pkg": "mine", "label": "Mine", "source": "vendor-pkg", "installed": ["r"],
+            "vendorPkg": "https://x.example/r-{version}-1-x86_64.pkg.tar", "checksum": "feed",
+            "feed": {"type": "latest-yml", "url": "https://x.example/latest.yml"}}
+
+    def setUp(self):
+        super().setUp()
+        self.shipped = self.put("shipped.json", self.SHIPPED)
+
+    def why(self, name):
+        return (f"it names \"{name}\", a package Omabump ships from Omarchy's repo with its signed package, under "
+                "the source \"vendor-pkg\"; name it only under \"source\": \"repo\"")
+
+    def test_the_shipped_entry_disabled_and_its_package_named_elsewhere(self):
+        for name in ("r", "r-old"):
+            with self.subTest(name=name):
+                t = self.table([{"pkg": "r", "disabled": True}, {**self.MINE, "installed": ["mine", name]}])
+                self.assertEqual([a.pkg for a in t], ["i"])
+                self.assertEqual(self.lines, [f'ignoring your apps.json entry for "mine": {self.why(name)}'])
+
+    def test_an_override_of_another_entry_that_names_it(self):
+        t = self.table([{"pkg": "i", "source": "vendor-pkg", "installed": ["i", "r"]}])
+        i = self.entry(t, "i")
+        self.assertEqual((i.source, i.installed), ("indicator", ("i", "i-bin")))
+        self.assertEqual(i.table_error, f"your apps.json entry is ignored: {self.why('r')}")
+
+    def test_under_the_repo_source_or_another_name_it_is_yours(self):
+        t = self.table([{**self.MINE, "source": "repo"}, {**self.MINE, "pkg": "other", "installed": ["other"]}])
+        self.assertEqual([a.pkg for a in t], ["r", "i", "mine", "other"])
+        self.assertEqual(self.lines, [])

@@ -71,7 +71,8 @@
           "sudo -k"
         ]
       },
-      {"filter": "^git ", "hasNot": "* fetch *"}
+      {"filter": "^git ", "hasNot": "* fetch -q --filter=blob:none *"},
+      {"filter": "^git ", "has": "* fetch -q --no-tags --filter=blob:none origin -- +refs/heads/master:refs/remotes/origin/master"}
     ],
     "files": [
       {"path": "$ROOT/world/installed", "lines": ["ct-build 2.0.0-1"]},

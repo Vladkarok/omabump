@@ -148,6 +148,7 @@ class World:
         self.case = case
         self.plugin_src = plugin_src
         self.root = scratch
+        self.pin_rules = []
         self.home = os.path.join(scratch, "home")
         self.config = os.path.join(self.home, ".config")
         self.plugin = os.path.join(self.config, "omarchy", "plugins", PLUGIN_ID)
@@ -235,6 +236,11 @@ class World:
         self.write_config(w)
         self.write_files(w.get("files", {}))
         self.make_git_repos(w.get("gitRepos", {}))
+        if self.pin_rules:
+            # The pinned clones' fetch rules, known only now.
+            shutil.rmtree(os.path.join(self.world, "rules", "git"), ignore_errors=True)
+            self.write_rules({"git": self.expand(w.get("commands", {})).get("git", [])},
+                             real_git=bool(w.get("realGit")), names=("git",))
 
     def copy_plugin(self):
         ignore = shutil.ignore_patterns(".git", ".tests", ".claude", "tests", "docs", "paths.json", "__pycache__")
@@ -387,10 +393,31 @@ class World:
             if spec.get("pin"):
                 head = subprocess.run(git + ["rev-parse", "HEAD"], env=env, check=True, capture_output=True,
                                       text=True, stdin=subprocess.DEVNULL).stdout.strip()
-                # As a fetch from origin leaves it: the pin on origin's
-                # master, unless the case says it is not ("onOrigin": false).
+                # Origin, a bare repository in the scratch directory: its
+                # master is the pin, unless the case says it is not
+                # ("onOrigin": false; then a commit of its own). A fetch of
+                # master into the clone's tracking ref fetches from it.
+                origin = os.path.join(self.root, f"origin.{len(self.pin_rules)}.git")
+                subprocess.run([self.host_git(), "init", "-q", "--bare", origin], env=env, check=True,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
                 if spec.get("onOrigin", True):
+                    g("push", "-q", origin, "HEAD:refs/heads/master")
+                else:
+                    og = [self.host_git(), "-c", "user.name=t", "-c", "user.email=t@example.com", "-C", origin]
+                    tree = subprocess.run(og + ["hash-object", "-t", "tree", "-w", "--stdin"], env=env, check=True,
+                                          capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout.strip()
+                    other = subprocess.run(og + ["commit-tree", "-m", "elsewhere", tree], env=env, check=True,
+                                           capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout.strip()
+                    subprocess.run(og + ["update-ref", "refs/heads/master", other], env=env, check=True,
+                                   stdin=subprocess.DEVNULL)
+                # The clone's tracking ref as a last fetch left it: the
+                # pin when it is on origin, unless the case says otherwise
+                # ("trackedLocally", a ref code running as you could move).
+                if spec.get("trackedLocally", spec.get("onOrigin", True)):
                     g("update-ref", "refs/remotes/origin/master", head)
+                track = "+refs/heads/master:refs/remotes/origin/master"
+                self.pin_rules.append({"glob": f"-C {path} fetch * origin -- {track}",
+                                       "realArgs": ["-C", path, "fetch", "-q", "--no-tags", origin, "--", track]})
                 self.put(os.path.join(self.config, "omarchy", "omabump", "pins.json"),
                          json.dumps({"omarchyPkgs": {"commit": head}}))
 
@@ -525,9 +552,13 @@ class World:
             if key in spec:
                 self.wfile(os.path.join(d, key), str(spec[key]))
 
-    def write_rules(self, commands, real_git=False):
-        for name in RULE_STUBS:
+    def write_rules(self, commands, real_git=False, names=RULE_STUBS):
+        for name in names:
             rules = list(commands.get(name, []))
+            if name == "git":
+                # After the case's own: a fetch of a pinned clone's master
+                # from its origin in the scratch directory.
+                rules += self.pin_rules
             if name == "git" and real_git and not rules:
                 continue  # the host's git answers every call
             base = os.path.join("rules", name)

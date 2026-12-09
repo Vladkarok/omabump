@@ -22,7 +22,7 @@ from unittest import mock
 
 from omabump import env as envmod
 from unit_helpers import make_app
-from omabump import output, pkgs, route_build, route_vendor, settings, signature, staging, switch, tools
+from omabump import output, pkgs, procs, route_build, route_vendor, settings, signature, staging, switch, tools
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DEFAULT_PATHS = ("/var/cache/omabump", "0", "/var/lib/pacman/db.lck", "/usr/bin", "/var/lib/pacman/local",
@@ -521,7 +521,12 @@ class CloneGitConfig(Scratch):
         tgit("-C", self.pkgs_dir, "commit", "-q", "--allow-empty", "-m", "two")
         tgit("-C", self.pkgs_dir, "replace", one, "HEAD")
         self.assertEqual(tgit("-C", self.pkgs_dir, "log", "-1", "--format=%s", one), "two")
-        self.assertEqual(self.clone.git("log", "-1", "--format=%s", one).text.strip(), "one")
+        # Refused outright, and ignored by the git Omabump runs all the same.
+        r = self.clone.git("log", "-1", "--format=%s", one)
+        self.assertEqual(r.rc, 128)
+        self.assertIn("the omarchy-pkgs clone's git directory has refs/replace", r.etext)
+        with mock.patch.object(pkgs, "clone_config_why_not", return_value=None):
+            self.assertEqual(self.clone.git("log", "-1", "--format=%s", one).text.strip(), "one")
 
     def test_what_git_init_and_remote_add_write_is_read(self):
         self.assertIsNone(pkgs.clone_config_why_not(os.path.join(self.pkgs_dir, ".git")))
@@ -561,6 +566,24 @@ class CloneGitConfig(Scratch):
         os.remove(os.path.join(git_dir, "config"))
         self.assertIsNone(pkgs.clone_config_why_not(git_dir))
         self.assertIsNone(pkgs.clone_config_why_not(self.path("no-clone", ".git")))
+
+    def test_grafts_and_replace_refs_are_refused(self):
+        # Another parent for a commit is another answer to whether a pin is
+        # on origin's history.
+        git_dir = os.path.join(self.pkgs_dir, ".git")
+        tgit("-C", self.pkgs_dir, "commit", "-q", "--allow-empty", "-m", "one")
+        one = tgit("-C", self.pkgs_dir, "rev-parse", "HEAD")
+        write(os.path.join(git_dir, "info", "grafts"), one + "\n")
+        self.assertEqual(pkgs.clone_config_why_not(git_dir), "git directory has info/grafts")
+        os.remove(os.path.join(git_dir, "info", "grafts"))
+        tgit("-C", self.pkgs_dir, "commit", "-q", "--allow-empty", "-m", "two")
+        tgit("-C", self.pkgs_dir, "replace", one, "HEAD")
+        self.assertEqual(pkgs.clone_config_why_not(git_dir), "git directory has refs/replace")
+        tgit("-C", self.pkgs_dir, "pack-refs", "--all")
+        self.assertFalse(os.path.exists(os.path.join(git_dir, "refs", "replace", one)))
+        if not os.listdir(os.path.join(git_dir, "refs", "replace")):
+            os.rmdir(os.path.join(git_dir, "refs", "replace"))
+        self.assertEqual(pkgs.clone_config_why_not(git_dir), "git directory has refs/replace")
 
     def test_a_pin_on_a_ref_other_than_a_branch_or_tag_is_refused(self):
         # GitHub serves refs/pull/* (a fork's pull request) from the parent.
@@ -612,6 +635,24 @@ class RecipeFingerprints(unittest.TestCase):
     def test_every_assignment_plus_equals_too(self):
         self.assertEqual(signature.recipe_fingerprints(
             f"validpgpkeys=('{A40.lower()}')\nvalidpgpkeys+=(\n '{B40}' # b\n)\n"), [A40, B40])
+
+    def test_an_assignment_starts_the_array_again(self):
+        # As bash: = replaces what was there, += adds to it.
+        self.assertEqual(signature.recipe_fingerprints(f"validpgpkeys=('{A40}' '{B40}')\nvalidpgpkeys=()\n"), [])
+        self.assertEqual(signature.recipe_fingerprints(
+            f"validpgpkeys=('{A40}')\nvalidpgpkeys=(\n '{B40}'\n)\nvalidpgpkeys+=('{A40}')\n"), [B40, A40])
+
+    def test_code_after_the_array_refused(self):
+        for text in (f"validpgpkeys=('{A40}'); unset validpgpkeys\n",
+                     f"validpgpkeys=('{A40}') && validpgpkeys=()\n",
+                     f"validpgpkeys=(\n '{A40}'\n) ; unset validpgpkeys\n"):
+            with self.assertRaisesRegex(signature.KeyError_, "validpgpkeys is set in a form Omabump does not read"):
+                signature.recipe_fingerprints(text)
+        self.assertEqual(signature.recipe_fingerprints(f"validpgpkeys=('{A40}')  # a comment\n"), [A40])
+
+    def test_an_array_never_closed_refused(self):
+        with self.assertRaisesRegex(signature.KeyError_, "validpgpkeys is set in a form Omabump does not read"):
+            signature.recipe_fingerprints(f"validpgpkeys=(\n  '{A40}'\n")
 
     def test_form_it_does_not_read(self):
         for text in ("validpgpkeys=@keys", "export validpgpkeys=(x)", "pkgname=x validpgpkeys=(x)"):
@@ -720,11 +761,30 @@ class RecipeKeyring(unittest.TestCase):
         why, _, _ = self.keyring_of("BOTH.asc", [self.good])
         self.assertIn("not exactly", why)
 
+    def test_gpg_by_its_path_with_nothing_of_yours(self):
+        # As pacman, pacman-conf and bsdtar in the installer: env.tool_dir's
+        # gpg, never PATH's, in procs.tool_env (no GNUPGHOME, no LD_PRELOAD).
+        seen = []
+        real = procs.run
+
+        def spy(argv, **kw):
+            if argv[0].endswith("gpg"):
+                seen.append((argv[0], kw.get("env")))
+            return real(argv, **kw)
+        self.clone.env.tool_dir = os.path.dirname(shutil.which("gpg"))
+        with mock.patch.object(procs, "run", spy), \
+                mock.patch.dict(os.environ, {"GNUPGHOME": "/nonexistent", "LD_PRELOAD": ""}):
+            why, got, _ = self.keyring_of(f"{self.good}.asc", [self.good])
+        self.assertEqual((why, got), ("", [self.good]))
+        self.assertTrue(seen)
+        for argv0, env in seen:
+            self.assertEqual((argv0, env), (os.path.join(self.clone.env.tool_dir, "gpg"), procs.tool_env()))
+
     def test_keyring_with_another_key_than_listed(self):
         real = signature._primaries
 
-        def lying(home, args):
-            return [self.good] if "show-only" in args else real(home, args)
+        def lying(tool_dir, home, args):
+            return [self.good] if "show-only" in args else real(tool_dir, home, args)
 
         with mock.patch.object(signature, "_primaries", lying):
             why, _, _ = self.keyring_of("WRONG.asc", [self.good])
@@ -1071,21 +1131,53 @@ class AncestorsWhyNot(Scratch):
     def check(self, path, owner=None):
         return staging.ancestors_why_not(path, str(os.getuid() if owner is None else owner))
 
+    def open_above(self, path):
+        """The directory from / down to path that others can write (sticky
+        ones too) with none after it that they cannot, with its mode, or
+        None."""
+        parts = path.strip("/").split("/")
+        found = None
+        for i in range(len(parts) + 1):
+            d = "/" + "/".join(parts[:i])
+            mode = stat.S_IMODE(os.lstat(d).st_mode)
+            found = (d, mode) if mode & 0o022 else None
+        return found
+
     def test_cases(self):
         top = self.path("top")
-        os.makedirs(os.path.join(top, "mid"))
+        staging_dir = os.path.join(top, "mid", "staging")
+        os.makedirs(staging_dir)
         for d in (self.dir, top, os.path.join(top, "mid")):
             os.chmod(d, 0o755)
-        staging_dir = os.path.join(top, "mid", "staging")
         if self.check(self.dir) is not None:
             self.skipTest(f"a directory above {self.dir} is not root's or yours")
         self.assertIsNone(self.check(staging_dir))
-        self.assertIsNone(self.check(os.path.join(top, "missing", "deeper", "staging")))
+        # A missing directory: root makes it, unless a directory above it
+        # that others can write (the scratch's /tmp, sticky) lets another
+        # account make it first.
+        missing = os.path.join(top, "missing", "deeper", "staging")
+        above = self.open_above(top)
+        self.assertEqual(self.check(missing), None if above is None else (
+            f"is under {above[0]}, which accounts other than root can write (mode {above[1]:o}), and "
+            f"{top}/missing is not there yet: another account could make it first"))
         os.chmod(top, 0o777)
         self.assertEqual(self.check(staging_dir), f"is under {top}, which accounts other than root can write (mode 777)")
         os.chmod(top, 0o1777)
         self.assertIsNone(self.check(staging_dir))
+        # Below a sticky one, root makes nothing: another account could
+        # make the missing directory first.
+        above = self.open_above(top)
+        for path, first in ((os.path.join(top, "missing", "staging"), f"{top}/missing"),
+                            (os.path.join(top, "staging"), f"{top}/staging")):
+            self.assertEqual(self.check(path),
+                             f"is under {above[0]}, which accounts other than root can write (mode {above[1]:o}), "
+                             f"and {first} is not there yet: another account could make it first")
+        # Below mid, which only you can write, root makes what is missing.
+        self.assertIsNone(self.check(os.path.join(staging_dir, "deeper")))
         os.chmod(top, 0o755)
+        # Below a directory no other account can write, under a sticky one
+        # (the scratch in /tmp): root makes the missing ones.
+        self.assertIsNone(self.check(os.path.join(top, "missing", "staging")))
         # Another stagingOwner: the first directory, from / down, owned by
         # neither root nor it is named (yours, somewhere above the scratch).
         other = os.getuid() + 1

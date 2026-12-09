@@ -209,3 +209,37 @@ class RunDirName(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SudoForget(unittest.TestCase):
+    """install.Sudo: the credential counts as dropped only once sudo -k
+    succeeded, so a sudo -k a signal cut short, or one that failed, runs
+    again as the run leaves."""
+
+    def test_cached_until_sudo_k_succeeds(self):
+        sudo = install.Sudo()
+        sudo.cached = True
+        with mock.patch.object(privileged, "forget", side_effect=[1, 0]) as forget:
+            sudo.forget()
+            self.assertTrue(sudo.cached)
+            sudo.forget()
+            self.assertFalse(sudo.cached)
+            sudo.forget()
+        self.assertEqual(forget.call_count, 2)
+
+    def test_a_signal_during_sudo_k_leaves_it_to_the_way_out(self):
+        sudo = install.Sudo()
+        sudo.cached = True
+        calls = []
+
+        def forget():
+            calls.append("sudo -k")
+            if len(calls) == 1:
+                raise procs.Signalled(15)
+            return 0
+        with mock.patch.object(privileged, "forget", forget), mock.patch.object(procs, "ending"):
+            with self.assertRaises(procs.Signalled):
+                with sudo:
+                    sudo.forget()
+        self.assertEqual(calls, ["sudo -k", "sudo -k"])
+        self.assertFalse(sudo.cached)
