@@ -61,10 +61,12 @@ PARTS = {
     "py": Part(python("tests/py/run"), "py unit"),
     # Omabump's own Update from the last bash release to this tree.
     "self-switch": Part(python("tests/contract/self-switch"), "self-switch"),
-    # Model.js under node: the panel's own part, on views as the checker writes them.
+    # Model.js and Scheduler.js under node: the panel's own part, on views as the checker writes them, and when it checks.
     "model": Part(bash("model")),
     # The QML: qmltestrunner, qmllint, the checker run as Main.qml runs it.
     "qml": Part(bash("qml")),
+    # Main.qml in a headless quickshell, against a stub checker; skipped without quickshell.
+    "panel": Part(bash("panel"), timeout=180),
     # Every privileged call against docs/sudo-surface.md; tests/verify-review.
     "sudo-surface": Part(unittests("tests/test_sudo_surface.py")),
     # The workflows' scripts, .github/scripts.

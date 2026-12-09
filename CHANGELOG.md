@@ -5,7 +5,12 @@
 Changed
 
 - The checker decides what the panel shows of each row and writes it into `status.json` as the row's `view`, with the check's `failures`: the panel no longer works it out again from the row's facts. The panel looks and behaves the same. `status.json` is now `schemaVersion` 2. A file from 0.5.1 or before counts as no check: the first panel to read it after the update starts one, which starts from that file's facts and writes it anew. A panel of 0.5.1 still loaded until the shell restarts reads the new file as before.
+- When the panel runs a check or a local refresh is decided in one place, `Scheduler.js`, a state machine that the panel hands its events to, tested by scripts of events instead of by reading `Main.qml`. The panel checks when it did before.
 - The checker reads the machine's architecture from the kernel instead of running `uname -m`, and the times in `status.json` in process instead of with `date -d`. A time without its UTC offset, which no checker writes, now reads as no time.
+
+Fixed
+
+- When the panel opened while the timer's check was deciding whether one was due, and that check then failed, or left the run to another bar's check that had started before the panel opened, the panel did not reread the installed versions until the next check. It now does, once no check is running, as it already did when none was due.
 
 ## 0.5.1 (2026-12-09)
 

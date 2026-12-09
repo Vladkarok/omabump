@@ -10,7 +10,8 @@
 // is left here is the panel's own: the words, in the user's language;
 // what the user's settings change between checks (mute, skip, Show CLI
 // tools, Build now's setting), which no check has read yet; the layout,
-// the keys and the cursor; and this shell's checks.
+// the keys and the cursor; and why this shell's checks failed. When this
+// shell runs a check is Scheduler.js's.
 //
 // The bar hands lists over as a QVariantList, and a list kept in a QML
 // property reads back as a QML sequence, which Array.isArray does not
@@ -426,7 +427,7 @@ function barIconLevel(s) {
 
 // The status.json schema this panel reads (STATUS_SCHEMA in
 // lib/omabump/state.py). A file of an older one, from a checker before
-// the rows' views, is no check to this panel: Main.qml starts one, which
+// the rows' views, is no check to this panel: Scheduler.js starts one, which
 // writes the file anew.
 var schemaVersion = 2
 
@@ -515,138 +516,17 @@ function parseStatus(text, showCli) {
   }
 }
 
-// How often each bar asks whether a check is due (Main.qml's runDue).
-var pollSec = 60
-
 // --- this shell's checks ------------------------------------------------------------
-
-// How long after this shell's last check ended an IPC refresh starts none.
-var ipcThrottleMs = 60000
-
-// What an IPC refresh does (Panel.qml's ipcRefresh). Anything on the
-// session bus can call it, so it may not keep this shell checking back to
-// back. "pending": a check that starts after the call is already on its
-// way (queued, or waiting for another check to end), and that one answers
-// it. "throttled": this shell's own check for a Refresh runs (running), or
-// its last check ended (lastEndMs) less than ipcThrottleMs ago with none
-// running now; it starts nothing. Else "refresh", as Refresh does: queued
-// behind the timer's check or one for a Show CLI tools change, and after
-// another's (a terminal's, another monitor's) when one runs. pending,
-// running and checking are Main.qml's refreshPending, refreshRunning and
-// checking.
-function ipcRefreshAction(pending, running, checking, nowMs, lastEndMs) {
-  if (pending) return "pending"
-  if (running || !checking && nowMs - lastEndMs < ipcThrottleMs) return "throttled"
-  return "refresh"
-}
-
-// What a run that never took the lock exits with: Main.qml's waitScript
-// when the lock stayed held past its wait, and bin/omabump-check when it
-// found the lock taken (or, with --wait, held past its own wait).
-var lockBusyExit = 75
-
-// What bin/omabump-check --if-due exits with when no check is due
-// (NOT_DUE_EXIT in lib/omabump/check.py): it ran nothing and wrote nothing.
-var notDueExit = 76
-
-// The words a check's run says on stdout (Main.qml's checkProcess):
-// waitScript's that its wait is over and the check starts, and
-// bin/omabump-check --if-due's that a check is due and runs.
-var startedWord = "started"
-var dueWord = "due"
-
-// A check's overall deadline: checkDeadlineSec, then TERM, then KILL
-// killAfterSec later (timeout -k). Other waiters count on a check ending by
-// then: the installer's refresh (bin/omabump-check --wait) and another
-// bar's waitScript wait lockWaitSec for it, which is longer. Every wait for
-// the lock comes before the deadline (waitScript), so it bounds the check
-// alone, and a wait that gives up says so (lockBusyExit) instead of ending
-// in the deadline's kill.
-var checkDeadlineSec = 600
-var killAfterSec = 10
-// How long a run waits for a check holding the lock (waitScript): as long
-// as the checker's own --wait (its flock wait in lib/omabump/check.py).
-var lockWaitSec = 660
-
-// What a run that waits for the lock runs before the checker's deadline
-// (checkCommand): $1 the checker's lock, $2 how long to wait for it, then
-// the command. It takes the lock and lets go at once, says startedWord on
-// stdout and runs the command. A lock still held after the wait is left
-// be, and the script exits lockBusyExit having run nothing; a lock file
-// that cannot be opened (no check has made its directory yet) has no check
-// behind it. With today's values:
-//   flock -E 75 -w "$2" "$1" true 2>/dev/null; (( $? == 75 )) && exit 75; echo started; shift 2; exec "$@"
-var waitScript = "flock -E " + lockBusyExit + ' -w "$2" "$1" true 2>/dev/null; (( $? == ' + lockBusyExit
-  + " )) && exit " + lockBusyExit + "; echo " + startedWord + '; shift 2; exec "$@"'
-
-// The command line of this shell's check (Main.qml's runCheck), under the
-// deadline. o.wait: wait for a check that holds lockPath first
-// (waitScript), instead of leaving at once on it; the checker itself never
-// gets --wait. o.ifDue: run only when a check is due, by o.intervalSec
-// (--if-due). o.notify and o.showCli false pass --no-notify and --no-cli.
-function checkCommand(checkScript, lockPath, o) {
-  var command = ["timeout", "-k", String(killAfterSec), String(checkDeadlineSec), checkScript]
-  if (!o.notify) command.push("--no-notify")
-  if (!o.showCli) command.push("--no-cli")
-  if (o.ifDue) command.push("--if-due", "--interval", String(o.intervalSec))
-  if (o.wait) command = ["bash", "-c", waitScript, "omabump-wait", lockPath, String(lockWaitSec)].concat(command)
-  return command
-}
-
-// What a check's exit means for this shell (Main.qml's onExited). Both
-// "notRun" and "left" ran nothing. "notRun": waitScript gave up on the
-// lock (waited: it had not said "started"), held past its wait by checks
-// from before the request. "left": the checker found the lock taken and
-// left the check to the one holding it. The timer's run does not wait; a
-// run that waited lost it, after waitScript's wait, to a check that
-// therefore started after the request, and so did a queued run that did
-// not wait (queuedRunWaits): either way that check answers it. "notDue":
-// the timer's or the panel's run found no check due. "ok" or "failed"
-// otherwise.
-function checkOutcome(exitCode, waited) {
-  if (exitCode === lockBusyExit) return waited ? "notRun" : "left"
-  if (exitCode === notDueExit) return "notDue"
-  return exitCode === 0 ? "ok" : "failed"
-}
-
-// Whether the run queued behind this shell's own check (Main.qml's
-// runQueued) waits for the lock, by how that check ended. Not after one
-// that completed: its checker took the lock with none held (it never
-// waits) and kept it until it ended, which was after the Refresh or Show
-// mise tools change that queued the run, so a check holding the lock now
-// took it later and answers that. The queued run then leaves on it
-// instead of running a second check after it. After any other end, a
-// check from before the request may hold the lock: one that failed may
-// have failed before it took it.
-function queuedRunWaits(outcome) {
-  return outcome !== "ok"
-}
 
 // checkError for a run that took the lock, or for "notRun": "" once a check
 // of this shell's ran. A run that left keeps the error it had.
-// outcome is checkOutcome's answer for this shell's last check that set
-// it, "" for none (Main.qml keeps the outcome and the exit, and words them
-// here, so a change of language words them again).
+// outcome is Scheduler.checkOutcome's answer for this shell's last check
+// that set it, "" for none (Scheduler.js keeps the outcome and the exit,
+// and Main.qml words them here, so a change of language words them again).
 function checkErrorText(tr, outcome, exitCode, lockWaitSec) {
   if (outcome === "" || outcome === "ok") return ""
   if (outcome === "notRun") return sayCount(tr, "error.notRun", Math.round(lockWaitSec / 60))
   return say(tr, "error.checkFailed", [String(exitCode)])
-}
-
-// Whether status.json (parseStatus's answer) holds the answer this shell's
-// check could not give: a run that started after afterMs and completed.
-// startedAt has whole seconds, so a run in that same second does not count.
-function answersError(status, afterMs) {
-  return !!status && !status.checking && status.runError === "" && status.startedMs > afterMs
-}
-
-// What a change of Show CLI tools starts (Main.qml's onShowCliChanged):
-// "" before the timer's first tick, which reads the setting as it is then;
-// "queue" behind this shell's own check; else "wait", a run that waits for
-// any check holding the lock and starts after it.
-function showCliRun(settingsReady, timerTicked, running) {
-  if (!settingsReady || !timerTicked) return ""
-  return running ? "queue" : "wait"
 }
 
 // Whether a failure of the check (parseStatus's failures, as the checker
@@ -674,68 +554,6 @@ function failureText(checkError, failures, apps, muted) {
   for (var i = 0; i < failures.length; i++)
     if (failureCounts(failures[i], apps, muted)) return String(failures[i].text)
   return ""
-}
-
-// --- local refreshes ----------------------------------------------------------------
-
-// How often each bar reads the installed versions again
-// (bin/omabump-check --local, Main.qml's localTimer).
-var localIntervalSec = 300
-
-// What bin/omabump-check --local exits with besides 0 and lockBusyExit
-// (full_check_exit, no_status_exit and pacman_busy_exit there).
-var localFullExit = 80
-var localNoStatusExit = 81
-var localRetryExit = 82
-
-// A local refresh's deadline, then KILL killAfterSec later: a check that
-// finds one holding the lock waits for it as long as that (its flock wait
-// in lib/omabump/check.py).
-var localDeadlineSec = 120
-
-// The command line of a local refresh (Main.qml's localRefresh).
-function localCommand(checkScript, showCli) {
-  var command = ["timeout", "-k", String(killAfterSec), String(localDeadlineSec), checkScript, "--local"]
-  if (!showCli) command.push("--no-cli")
-  return command
-}
-
-// What a local refresh's exit means (Main.qml's localProcess): "done";
-// "full", a row changed in a way only a check reads, or there is no
-// status.json of a check to start from; "retry", pacman was in the middle
-// of a transaction, so nothing changed and the next tick reads it all again
-// (never a check meanwhile, which would read pacman half way); "left", a
-// check or another local refresh held the lock; else "failed", which is
-// only logged.
-function localOutcome(exitCode) {
-  if (exitCode === 0) return "done"
-  if (exitCode === localFullExit || exitCode === localNoStatusExit) return "full"
-  if (exitCode === localRetryExit) return "retry"
-  return exitCode === lockBusyExit ? "left" : "failed"
-}
-
-// Whether a check follows a local refresh: the one it asked for, unless
-// this shell's own check runs. That one takes the lock after the refresh
-// let go of it (a check that finds a local refresh holding the lock waits
-// for it), so it reads what the refresh found. Never one per bar: the
-// other bars' refreshes left on the lock, or ran after this one and found
-// the rows as it left them, with nothing more to ask.
-function localWantsCheck(outcome, checkRunning) {
-  return outcome === "full" && !checkRunning
-}
-
-// The slack every bar allows a run that started at about the same time
-// (DUE_SLACK_SEC and run_recent in lib/omabump/state.py, which decide when a
-// check is due).
-var dueSlackSec = 30
-
-// Whether the timer's local refresh is due. Every monitor's bar runs one,
-// so installed versions read less than an interval (less dueSlackSec)
-// ago, by another bar's refresh or by a check (inventoryAt), are recent
-// enough. A time ahead of the clock proves nothing.
-function localDue(nowMs, inventoryMs, intervalSec) {
-  var age = nowMs - inventoryMs
-  return !(inventoryMs > 0 && age >= 0 && age < (intervalSec - dueSlackSec) * 1000)
 }
 
 // --- rows ------------------------------------------------------------------------

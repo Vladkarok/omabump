@@ -1,7 +1,8 @@
 # shellcheck shell=bash disable=SC2154 # root and the helpers come from tests/part.sh
-# Sourced by tests/part.sh for tests/run's model part: Model.js under node
-# (tests/model.test.mjs, which prints TAP), each of its tests one of this
-# part's. What a row shows is the checker's, tested in Python
+# Sourced by tests/part.sh for tests/run's model part: Model.js and
+# Scheduler.js under node (tests/model.test.mjs and
+# tests/scheduler.test.mjs, which print TAP), each of their tests one of
+# this part's. What a row shows is the checker's, tested in Python
 # (tests/py/test_view.py); where the panel and the checker share a protocol
 # (status.json, the exits, the lock), tests/qml.sh runs one against the other.
 
@@ -10,31 +11,38 @@ if ! command -v node >/dev/null 2>&1; then
   if [[ ${GITHUB_ACTIONS:-} == true ]]; then
     fail "Model.js tests run on CI" "node is not installed"
   else
-    echo "SKIP - Model.js tests: node is not installed"
+    echo "SKIP - Model.js and Scheduler.js tests: node is not installed"
   fi
 else
-  model_out=$(timeout 300 node "$root/tests/model.test.mjs" </dev/null 2>&1)
-  model_rc=$? model_line="" model_why="" model_seen=0
-  # A result line, with the "#   " lines after it as its why.
-  model_flush() {
-    [[ -n $model_line ]] || return 0
-    if [[ $model_line == ok* ]]; then pass "Model.js: ${model_line#ok * - }"
-    else fail "Model.js: ${model_line#not ok * - }" "$model_why"; fi
-    model_line="" model_why=""
+  # node_tests <label> <file>: the file's TAP, each test one of this
+  # part's, named after the label.
+  node_tests() {
+    local label=$1 file=$2 out rc line="" why="" seen=0 plan l
+    out=$(timeout 300 node "$root/tests/$file" </dev/null 2>&1)
+    rc=$?
+    # A result line, with the "#   " lines after it as its why.
+    flush() {
+      [[ -n $line ]] || return 0
+      if [[ $line == ok* ]]; then pass "$label: ${line#ok * - }"
+      else fail "$label: ${line#not ok * - }" "$why"; fi
+      line="" why=""
+    }
+    while IFS= read -r l; do
+      case $l in
+        "ok "*|"not ok "*) flush; line=$l seen=$((seen + 1)) ;;
+        "#   "*) why+=${why:+$'\n'}${l#\#   } ;;
+      esac
+    done <<<"$out"
+    flush
+    plan=$(sed -n 's/^1\.\.\([0-9]*\)$/\1/p' <<<"$out" | head -n1)
+    if (( seen == 0 )); then
+      fail "$label: tests/$file ran tests" "exit $rc: $(tail -n 5 <<<"$out")"
+    elif [[ $plan != "$seen" ]]; then
+      fail "$label: tests/$file reported every test" "$seen of ${plan:-?}: $(tail -n 5 <<<"$out")"
+    elif (( rc != 0 )) && ! grep -q '^not ok ' <<<"$out"; then
+      fail "$label: tests/$file ended well" "exit $rc: $(tail -n 5 <<<"$out")"
+    fi
   }
-  while IFS= read -r l; do
-    case $l in
-      "ok "*|"not ok "*) model_flush; model_line=$l model_seen=$((model_seen + 1)) ;;
-      "#   "*) model_why+=${model_why:+$'\n'}${l#\#   } ;;
-    esac
-  done <<<"$model_out"
-  model_flush
-  model_plan=$(sed -n 's/^1\.\.\([0-9]*\)$/\1/p' <<<"$model_out" | head -n1)
-  if (( model_seen == 0 )); then
-    fail "Model.js: tests/model.test.mjs ran tests" "exit $model_rc: $(tail -n 5 <<<"$model_out")"
-  elif [[ $model_plan != "$model_seen" ]]; then
-    fail "Model.js: tests/model.test.mjs reported every test" "$model_seen of ${model_plan:-?}: $(tail -n 5 <<<"$model_out")"
-  elif (( model_rc != 0 )) && ! grep -q '^not ok ' <<<"$model_out"; then
-    fail "Model.js: tests/model.test.mjs ended well" "exit $model_rc: $(tail -n 5 <<<"$model_out")"
-  fi
+  node_tests Model.js model.test.mjs
+  node_tests Scheduler.js scheduler.test.mjs
 fi

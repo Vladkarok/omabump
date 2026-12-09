@@ -102,15 +102,9 @@ Panel {
 
   function refreshNow() { checker.refresh() }
 
-  // IPC refresh, throttled (Model.ipcRefreshAction): "ok" when a check that
-  // starts after the call is on its way or starts now, else "throttled".
-  function ipcRefresh() {
-    var action = Model.ipcRefreshAction(checker.refreshPending, checker.refreshRunning, checker.checking,
-      Date.now(), checker.lastCheckEndMs)
-    if (action === "throttled") return "throttled"
-    if (action === "refresh") checker.refresh()
-    return "ok"
-  }
+  // IPC refresh, throttled (Scheduler.js): "ok" when a check that starts
+  // after the call is on its way or starts now, else "throttled".
+  function ipcRefresh() { return checker.ipcRefresh() }
 
   // Every monitor's bar builds its own copy of this widget, each with the
   // same IPC target, and a call reaches whichever copy holds the target,
