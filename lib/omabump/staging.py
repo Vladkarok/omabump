@@ -609,6 +609,10 @@ def stage_and_install(run, pkg, files=(), hint="", then=None):
             _stage_and_install(run, pkg, expect, hint)
         if then is not None:
             then()
+        # Inside the try: a sudo -k a signal cuts short runs again below,
+        # with the signals ignored, before any block around this one.
+        if not run.req.prepare:
+            run.sudo.forget()
     except BaseException as e:
         # However the run ends from here (pacman refused or failed, a
         # check, a stop), the credential sudo cached goes now: before the
@@ -621,7 +625,6 @@ def stage_and_install(run, pkg, files=(), hint="", then=None):
             pkgcache.rm_f(*files)
         raise
     if not run.req.prepare:
-        run.sudo.forget()
         pkgcache.clean_after_install(run.io, *files)
     return expect.split(" ", 1)[1]
 

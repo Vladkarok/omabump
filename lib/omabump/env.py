@@ -141,17 +141,22 @@ class Env:
         paths.json's pacmanGpgDir when it names one (as pacmanLock and
         pacmanLocalDir win over DBPath), else the GPGDir pacman-conf names,
         held to the rule of a paths.json path, else, when it names none,
-        the default /etc/pacman.d/gnupg. An answer that breaks the rule is
-        (None, the answer): no keyring but pacman's is the one to trust.
-        Asked on each call: it is what pacman reads now."""
+        the default /etc/pacman.d/gnupg. An answer that breaks the rule, or
+        a pacman-conf that fails, is (None, why): no keyring but pacman's
+        is the one to trust. Asked on each call: it is what pacman reads
+        now."""
         if self.paths_gpg_given:
             return self.pacman_gpg_dir, ""
         r = procs.run([f"{self.tool_dir}/pacman-conf", "GPGDir"], timeout=10, kill_after=None, capture_err=False,
                       env=procs.tool_env())
+        if r.rc != 0:
+            return None, f"pacman-conf GPGDir exited {r.rc}"
         first = r.text.split("\n", 1)[0]
         if not first:
             return self.pacman_gpg_dir, ""
-        return (first if root_path_ok(first) else None), first
+        if not root_path_ok(first):
+            return None, f"pacman-conf names GPGDir '{term_safe(first)}', not a plain absolute path"
+        return first, first
 
     def self_git_managed(self):
         """Omabump's plugin directory is a git clone of its own, as

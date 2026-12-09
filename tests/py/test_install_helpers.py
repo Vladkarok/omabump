@@ -514,6 +514,30 @@ class CloneGitConfig(Scratch):
                          ["GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.proxy",
                           "GIT_CONFIG_VALUE_0=http://proxy.example:3128"])
 
+    def test_a_value_with_a_newline_names_no_key_of_its_own(self):
+        # A value may hold a newline ("\\n" in the file): what follows it
+        # is the value's, never a key git is handed (an insteadOf here).
+        with open(self.path("config", "git", "config"), "a") as f:
+            f.write('\tuserAgent = "ua\\nurl.https://attacker.example/.insteadOf https://github.com/"\n')
+        self.clone._http = None
+        self.assertEqual([k for k, _ in self.clone.http_settings()], ["http.proxy", "http.useragent"])
+        self.assertEqual(self.clone.git("remote", "get-url", "origin").text.strip(), pkgs.PKGS_URL)
+
+    def test_an_included_file_and_a_subsection_with_a_space(self):
+        write(self.path("config", "git", "more"), '[http "https://a host/"]\n\tproxy = http://p.example:1\n')
+        with open(self.path("config", "git", "config"), "a") as f:
+            f.write(f"[include]\n\tpath = {self.path('config', 'git', 'more')}\n")
+        self.clone._http = None
+        self.assertIn(("http.https://a host/.proxy", "http://p.example:1"), self.clone.http_settings())
+
+    def test_a_key_with_no_value_stays_true(self):
+        # "sslVerify" alone means true; an empty value would read as false.
+        with open(self.path("config", "git", "config"), "a") as f:
+            f.write("\tsslVerify\n")
+        self.clone._http = None
+        self.assertIn(("http.sslverify", "true"), self.clone.http_settings())
+        self.assertEqual(self.clone.git("config", "--type=bool", "--get", "http.sslVerify").text.strip(), "true")
+
     def test_replace_ref_is_ignored(self):
         tgit("-C", self.pkgs_dir, "commit", "-q", "--allow-empty", "-m", "one")
         one = tgit("-C", self.pkgs_dir, "rev-parse", "HEAD")
@@ -925,13 +949,15 @@ class PackageSignature(Scratch):
         # The keyring, and what never reaches gpg.
         "no GPGDir: pacman's default keyring": (TRUSTED, OK, {"gpgdir": ""}),
         "paths.json's keyring wins, pacman-conf not asked": (TRUSTED, OK, {"paths_gpg": "/p/gnupg"}),
+        "pacman-conf failing: no default keyring taken": (TRUSTED, no("pacman-conf GPGDir exited 1"),
+                                                         {"conf_rc": 1}),
         **{f"GPGDir {d!r}": (TRUSTED, no(f"pacman-conf names GPGDir '{d}', not a plain absolute path"), {"gpgdir": d})
            for d in ("k/", "/k/../etc/", "/k//x/", "/k/\tx/")},
         "an armored signature": (TRUSTED, no("the signature is armored; pacman takes only a binary one"),
                                  {"armored": True}),
     }
 
-    def verify(self, status, rc=0, gpgdir="/k/", paths_gpg=None, armored=False):
+    def verify(self, status, rc=0, gpgdir="/k/", paths_gpg=None, armored=False, conf_rc=0):
         """(ok, signer, error), gpg's arguments ("" when it did not run) and
         whether pacman-conf was asked."""
         q = shlex.quote
@@ -945,7 +971,7 @@ class PackageSignature(Scratch):
         write(os.path.join(bindir, "gpg"), f'#!/bin/sh\necho "$*" >{q(args_file)}\nprintf \'%s\\n\' '
               f'{q(status)}\necho "gpg: its own words" >&2\nexit {rc}\n', 0o755)
         write(os.path.join(bindir, "pacman-conf"), f'#!/bin/sh\necho "$*" >>{q(conf_log)}\n'
-              f'[ "$*" = GPGDir ] || exit 2\nprintf \'%s\\n\' {q(gpgdir)}\n', 0o755)
+              f'[ "$*" = GPGDir ] || exit 2\n[ {conf_rc} = 0 ] || exit {conf_rc}\nprintf \'%s\\n\' {q(gpgdir)}\n', 0o755)
         e = envmod.Env(plugin_dir=self.dir)
         e.tool_dir = bindir
         if paths_gpg is not None:
@@ -962,7 +988,7 @@ class PackageSignature(Scratch):
                 got, args, asked = self.verify("\n".join(lines), **opts)
                 # gpg never runs on a keyring or a signature refused first.
                 home = opts.get("paths_gpg") or opts.get("gpgdir", "/k/") or "/etc/pacman.d/gnupg"
-                ran = not want[2].startswith(("pacman-conf names", "the signature is armored"))
+                ran = not want[2].startswith(("pacman-conf", "the signature is armored"))
                 gpg_args = (f"--homedir {home} --batch --no-tty --no-permission-warning --status-fd 1 --verify -- "
                             f"{self.path('sig.sig')} {self.path('sig.pkg')}") if ran else ""
                 self.assertEqual((got, args, asked and "paths_gpg" in opts), (want, gpg_args, False))

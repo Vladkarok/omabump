@@ -119,7 +119,7 @@ def package_signature(sig, file, env):
     failure gpg's own words go to stderr, terminal-safe."""
     home, said = env.gpg_home()
     if home is None:
-        return Verdict(False, error=f"pacman-conf names GPGDir '{term_safe(said)}', not a plain absolute path")
+        return Verdict(False, error=said)
     if _armored(sig):
         return Verdict(False, error="the signature is armored; pacman takes only a binary one")
     r = procs.run([f"{env.tool_dir}/gpg", "--homedir", home, "--batch", "--no-tty", "--no-permission-warning",
