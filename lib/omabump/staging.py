@@ -597,7 +597,8 @@ def stage_and_install(run, pkg, files=(), hint="", then=None):
     more, pacman -U and what pacman has after it; then (the vendor's
     orphan link, with the credential still cached), sudo -k on every way
     out, and files (the package and what came with it) removed once
-    installed or installed by something else first (--prepare too). hint: a line for when
+    installed or installed by something else first (never under
+    --prepare, which only says so). hint: a line for when
     pacman fails. With --prepare it checks the file and says the rest.
     The full version."""
     try:
@@ -616,7 +617,7 @@ def stage_and_install(run, pkg, files=(), hint="", then=None):
         if run.sudo.cached:
             procs.ending()
             run.sudo.forget()
-        if isinstance(e, AlreadyInstalled):
+        if isinstance(e, AlreadyInstalled) and not run.req.prepare:
             pkgcache.rm_f(*files)
         raise
     if not run.req.prepare:
