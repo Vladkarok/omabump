@@ -1,7 +1,8 @@
 // Tests for Model.js, the panel's own part: the words, in English,
 // Ukrainian and Russian; what the settings change between checks (mute,
 // skip, Show CLI tools, Build now); status.json as the panel reads it; the
-// layout, the keys and this shell's checks. What a row shows and offers
+// layout, the keys and why this shell's check failed (when it runs one is
+// tests/scheduler.test.mjs's). What a row shows and offers
 // is the checker's (lib/omabump/view.py, tests/py/test_view.py): the rows
 // here are views as it writes them. Prints TAP, which tests/model.sh hands
 // to tests/run; exits non-zero when any test fails.
@@ -9,6 +10,7 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 import path from "node:path"
 import { loadModel, root } from "./model.mjs"
+import { test, same, done } from "./tap.mjs"
 import { translator, shipped, catalog, category, categories, loadPlural } from "./strings.mjs"
 
 const m = loadModel()
@@ -18,24 +20,6 @@ const tr = translator(m, "en")
 // And Ukrainian and Russian, as Commons.Translations words them.
 const uk = translator(m, "uk")
 const ru = translator(m, "ru")
-
-let total = 0, failed = 0
-function test(name, fn) {
-  total++
-  try {
-    fn()
-    console.log(`ok ${total} - ${name}`)
-  } catch (e) {
-    failed++
-    console.log(`not ok ${total} - ${name}`)
-    for (const line of String(e && e.message || e).split("\n").slice(0, 20)) console.log(`#   ${line}`)
-  }
-}
-// Objects made inside the model's context have its prototypes, which
-// deepStrictEqual tells apart from this file's: compare them as JSON.
-function same(actual, expected) {
-  assert.deepStrictEqual(actual === undefined ? undefined : JSON.parse(JSON.stringify(actual)), expected)
-}
 
 // A row's card (Model.rowCard and the buttons' cards) as lines of text:
 // the title with its tag, each version as "label value (tone)" and its
@@ -426,122 +410,11 @@ test("failureText: this shell's own failure first, then the first of the check's
 
 // --- this shell's checks ------------------------------------------------------------
 
-test("checkOutcome: a lock wait that gave up ran nothing, a checker that found the lock taken left, none was due; else the exit code says", () => {
-  const busy = m.lockBusyExit
-  same([busy, m.notDueExit], [75, 76])
-  same([m.checkOutcome(busy, true), m.checkOutcome(busy, false), m.checkOutcome(76, false), m.checkOutcome(0, true),
-    m.checkOutcome(0, false), m.checkOutcome(1, false), m.checkOutcome(124, false), m.checkOutcome(124, true)],
-    ["notRun", "left", "notDue", "ok", "ok", "failed", "failed", "failed"])
-})
-
-test("the checker's protocol: its words, and a deadline that ends a check before anyone stops waiting for it", () => {
-  same([m.startedWord, m.dueWord, m.checkDeadlineSec, m.killAfterSec, m.lockWaitSec, m.localDeadlineSec],
-    ["started", "due", 600, 10, 660, 120])
-  assert.ok(m.checkDeadlineSec + m.killAfterSec <= m.lockWaitSec)
-})
-
-test("waitScript: built from lockBusyExit and startedWord, as it was written out", () => {
-  same(m.waitScript,
-    'flock -E 75 -w "$2" "$1" true 2>/dev/null; (( $? == 75 )) && exit 75; echo started; shift 2; exec "$@"')
-})
-
-test("checkCommand: the checker under the deadline, its flags by the settings", () => {
-  const o = { wait: false, ifDue: false, intervalSec: 3600, notify: true, showCli: true }
-  same(m.checkCommand("/c", "/l", o), ["timeout", "-k", "10", "600", "/c"])
-  same(m.checkCommand("/c", "/l", Object.assign({}, o, { notify: false, showCli: false })),
-    ["timeout", "-k", "10", "600", "/c", "--no-notify", "--no-cli"])
-  same(m.checkCommand("/c", "/l", Object.assign({}, o, { ifDue: true, intervalSec: 900 })),
-    ["timeout", "-k", "10", "600", "/c", "--if-due", "--interval", "900"])
-})
-
-test("checkCommand: a wait for the lock comes before the deadline, and the checker never gets --wait", () => {
-  const o = { wait: true, ifDue: false, intervalSec: 3600, notify: true, showCli: false }
-  same(m.checkCommand("/c", "/l", o),
-    ["bash", "-c", m.waitScript, "omabump-wait", "/l", "660", "timeout", "-k", "10", "600", "/c", "--no-cli"])
-  for (const wait of [false, true]) for (const ifDue of [false, true]) for (const flag of [false, true]) {
-    const command = m.checkCommand("/c", "/l", { wait, ifDue, intervalSec: 60, notify: flag, showCli: flag })
-    assert.ok(!command.includes("--wait"), JSON.stringify(command))
-  }
-})
-
-test("localCommand: the local refresh under its own deadline", () => {
-  same([m.localCommand("/c", true), m.localCommand("/c", false)],
-    [["timeout", "-k", "10", "120", "/c", "--local"], ["timeout", "-k", "10", "120", "/c", "--local", "--no-cli"]])
-})
-
-test("queuedRunWaits: not behind a check that completed, behind any other end", () => {
-  same(["ok", "failed", "left", "notRun"].map(outcome => m.queuedRunWaits(outcome)), [false, true, true, true])
-})
-
 test("checkErrorText: none for a check that ran, else why", () => {
   same([m.checkErrorText(tr, "ok", 0, 660), m.checkErrorText(tr, "failed", 3, 660), m.checkErrorText(tr, "notRun", 75, 660)],
     ["", "Check failed (exit 3), see the shell log", "Check not run: another check held the lock for over 11 min"])
 })
 
-test("answersError: a completed run that started after the failure, not one that held the lock before", () => {
-  const after = Date.parse("2026-10-07T12:00:05.300Z")
-  const status = startedAt => m.parseStatus(statusFile([], { startedAt: startedAt, checking: false, runError: "" }), true)
-  same([m.answersError(status("2026-10-07T12:00:06Z"), after), m.answersError(status("2026-10-07T12:00:05Z"), after),
-    m.answersError(status("2026-10-07T11:50:00Z"), after),
-    m.answersError(Object.assign(status("2026-10-07T12:00:06Z"), { checking: true }), after),
-    m.answersError(Object.assign(status("2026-10-07T12:00:06Z"), { runError: "killed" }), after),
-    m.answersError(null, after)], [true, false, false, false, false, false])
-})
-
-test("ipcRefreshAction: a check on its way answers, whatever else holds", () => {
-  same([m.ipcRefreshAction(true, false, false, 1000, 1000), m.ipcRefreshAction(true, true, true, 1000, 1000)],
-    ["pending", "pending"])
-})
-
-test("ipcRefreshAction: throttled while this shell's Refresh check runs", () => {
-  same([m.ipcRefreshAction(false, true, true, 10 * 60000, 0), m.ipcRefreshAction(false, true, false, 10 * 60000, 0)],
-    ["throttled", "throttled"])
-})
-
-test("ipcRefreshAction: throttled for ipcThrottleMs after the last check ended, with none running", () => {
-  const end = 5000000
-  same(m.ipcThrottleMs, 60000)
-  same([m.ipcRefreshAction(false, false, false, end, end),
-    m.ipcRefreshAction(false, false, false, end + m.ipcThrottleMs - 1, end),
-    m.ipcRefreshAction(false, false, false, end + m.ipcThrottleMs, end),
-    m.ipcRefreshAction(false, false, false, end + m.ipcThrottleMs + 1, end),
-    // A clock set back reads as just now.
-    m.ipcRefreshAction(false, false, false, end - 1000, end),
-    // Never a check yet.
-    m.ipcRefreshAction(false, false, false, end, 0)],
-    ["throttled", "throttled", "refresh", "refresh", "throttled", "refresh"])
-})
-
-test("ipcRefreshAction: during another check it refreshes, inside the window too", () => {
-  same(m.ipcRefreshAction(false, false, true, 1000, 1000), "refresh")
-})
-
-test("showCliRun: nothing before the first tick, queued behind this shell's check, else a waiting run", () => {
-  same([m.showCliRun(false, false, false), m.showCliRun(true, false, false), m.showCliRun(false, true, true),
-    m.showCliRun(true, true, true), m.showCliRun(true, true, false)], ["", "", "", "queue", "wait"])
-})
-
-
-// --- local refreshes ----------------------------------------------------------------
-
-test("localOutcome: done, a check wanted (a change, or no status to start from), retry, left, else failed", () => {
-  same([m.localFullExit, m.localNoStatusExit, m.localRetryExit, m.localIntervalSec], [80, 81, 82, 300])
-  same([0, 80, 81, 82, 75, 1, 2, 124, 143].map(code => m.localOutcome(code)),
-    ["done", "full", "full", "retry", "left", "failed", "failed", "failed", "failed"])
-})
-
-test("localWantsCheck: a check for a refresh that asked, unless this shell's own check runs", () => {
-  same([m.localWantsCheck("full", false), m.localWantsCheck("full", true), m.localWantsCheck("done", false),
-    m.localWantsCheck("retry", false), m.localWantsCheck("left", false), m.localWantsCheck("failed", false)],
-    [true, false, false, false, false, false])
-})
-
-test("localDue: due with no inventory, not within the interval less 30 s, and a future time proves nothing", () => {
-  const now = Date.parse("2026-10-07T12:00:00Z")
-  same([m.localDue(now, 0, 300), m.localDue(now, Date.parse("2026-10-07T11:57:00Z"), 300),
-    m.localDue(now, Date.parse("2026-10-07T11:55:20Z"), 300), m.localDue(now, Date.parse("2026-10-07T11:55:40Z"), 300),
-    m.localDue(now, Date.parse("2026-10-07T12:01:00Z"), 300)], [true, false, true, false, true])
-})
 // --- rows -----------------------------------------------------------------------------------
 
 test("offers, updatable, switchable, hasAction and primaryAction: the row's actions; Enter only updates", () => {
@@ -681,18 +554,6 @@ test("button cards: one short line each, its key first", () => {
 })
 
 // --- release notes ------------------------------------------------------------------
-
-test("notesUrlOk: https links of plain URL characters only, as notes_url_ok has them", () => {
-  same(["https://github.com/o/r/releases/tag/v1.2%2B3", "https://lmstudio.ai/changelog/lmstudio/lmstudio-v0.4.30",
-    "https://ex.com", "https://ex.com:8443/a?b=1&c=2#d", "https://github.com/o/r/releases/tag/@scope/pkg@1.0", "https://ex.com/%2e",
-    "https://a-b.ex.co/~x/(y)!*,;=:@", "https://ex.com:1/", "https://ex.com:65535"].map(u => m.notesUrlOk(u)), Array(9).fill(true))
-  same(["http://ex.com/", "https://localhost/", "https://1.2.3.4/", "https://ex.0x7f/", "https://u@ex.com/", "https://ex.com/a b",
-    "https://ex.com/\"x", "https://ex.com/'x", "https://ex.com/<x>", "https://ex.com/\\x", "https://ex.com/\n", "https://ex.com/%",
-    "https://ex.com/%zz", "https://ex.com/%25", "https://ex.com/%0a", "https://ex.com/%5c", "https://ex.com/é", "javascript:alert(1)",
-    "file:///etc/passwd", "https://ex.com/" + "a".repeat(500), "", null, 5,
-    "https://ex.com:0/", "https://ex.com:00", "https://ex.com:65536/", "https://ex.com:99999"].map(u => m.notesUrlOk(u)),
-    Array(27).fill(false))
-})
 
 test("notesUrl: the checker's link, checked again before the browser gets it", () => {
   same([m.notesUrl(noted), m.notesUrl(Object.assign({}, noted, { notes: "http://x.com/" })),
@@ -1093,6 +954,10 @@ test("mutedApps and skippedVersions: what load_quiet keeps of the widget's entry
       { name: c.name, muted: c.muted, skipped: c.skipped })
 })
 
+test("notesUrlOk: the links the panel opens, as notes_url_ok has them", () => {
+  same(shared.notesUrl.map(([u]) => [u, m.notesUrlOk(u)]), shared.notesUrl)
+})
+
 test("failureText: a failure of the check counts as failure_counts has it", () => {
   for (const c of shared.failures) {
     const apps = c.shown.map(pkg => view({ pkg: pkg, section: pkg.startsWith("mise:") ? "cli" : "desktop" }))
@@ -1102,10 +967,4 @@ test("failureText: a failure of the check counts as failure_counts has it", () =
   }
 })
 
-test("localDue: due unless run_recent has the last inventory recent", () => {
-  same(shared.recent.map(c => m.localDue(c.nowSec * 1000, c.lastSec !== null ? c.lastSec * 1000 : 0, c.intervalSec)),
-    shared.recent.map(c => !c.recent))
-})
-
-console.log(`1..${total}`)
-process.exitCode = failed > 0 ? 1 : 0
+done()

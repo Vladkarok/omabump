@@ -175,6 +175,10 @@ _Avoid_: ignore version, snooze
 **Quiet**:
 Muted or skipped. Owner: `rules.py` (`row_quiet`), `Model.js` (`isQuiet`).
 
+**Scheduler**:
+When this shell runs a check or a local refresh, and with what command line: one state machine that `Main.qml` hands every event to (the timers, Refresh, the panel opening, status.json read, a run's words and exit) and that answers with the process to start. Owner: `Scheduler.js` (`schedule`).
+_Avoid_: timer, when you mean the whole of it
+
 **Show CLI tools**:
 The setting (`showCli`) that lists or hides the `cli` section and its failures.
 
@@ -215,7 +219,7 @@ A black-box test in `tests/contract/cases`: a `case.json` with the `world` (stub
 A file in the plugin directory that moves root's paths (the staging directory, pacman's database, `/usr/bin`) for the contract tests. The shipped plugin has none. Owner: `env.py`.
 
 **Shared rules**:
-`tests/shared-rules.json`: the cases both the checker and `Model.js` must answer alike, for the rules each still applies (skip versions, settings, failures).
+`tests/shared-rules.json`: the cases both the checker and `Model.js` must answer alike, for the rules each still applies (skip versions, settings, failures, whether a run is recent, release notes links).
 
 **Lab**:
 The disposable lab VM where `tests/e2e/lab` runs the unmodified plugin against a fake Omarchy repo, feed and omarchy-pkgs, and drives the real panel.
@@ -239,7 +243,7 @@ A weekly CI workflow that runs Omabump's code against the real mise, every feed 
 - **"blocked" / "blocker"**: `blocked` is Update off (`updateBlocked`); a recipe blocker (`Clone.blocker`, `buildNoteFrom: recipe`) is a recipe that cannot follow its vendor.
 - **"pin"**: the omarchy-pkgs commit in `pins.json`, and a mise tool "Pinned to 0.96" by the user's own mise request (`note.misePinned`).
 - **"skip"**: Skip a version (`skippedVersions`), and "Update check skipped" (`note.checkSkipped*`), a mise tool on a backend Omabump does not ask about, which leaves the row unchecked.
-- **"stale"**: a row whose version is the last known one (`stale`), and a `checking` mark in status.json older than 10 minutes, which the panel stops believing (`Main.qml`'s `staleMs`).
+- **"stale"**: a row whose version is the last known one (`stale`), and a `checking` mark in status.json older than 10 minutes, which the panel stops believing (`Scheduler.js`'s `staleMs`).
 - **"switch"**: the Switch action, and `self-switch`, the test of Omabump's own Update from the last bash release.
 - **"app"**: in Python, `App` is a table entry; in `Model.js` and the QML, `apps` holds the rows' views; in the UI, "Desktop apps" is a section that excludes CLI tools.
 - **"vendor"**: the `vendor-pkg` source, which the docs call the vendor route, and on a repo row the vendor's version from the feed. A repo row's "vendor" never installs anything.

@@ -1,8 +1,9 @@
 # shellcheck shell=bash disable=SC2154 # root and the helpers come from tests/part.sh
-# Sourced by tests/part.sh for tests/run's qml part: where Main.qml and
-# Model.js meet the checker (lib/omabump), the protocol between them: the
-# command lines Model.js builds, run against the checker; the exits and
-# words it reads; the fields of status.json it reads. The QML itself needs
+# Sourced by tests/part.sh for tests/run's qml part: where Main.qml,
+# Model.js and Scheduler.js meet the checker (lib/omabump), the protocol
+# between them: the command lines Scheduler.js builds, run against the
+# checker; the exits and words it reads; the fields of status.json the
+# panel reads; how Main.qml hands the scheduler its events. The QML itself needs
 # a shell to run, so the rest reads it, lints it and runs its parts under
 # qmltestrunner.
 
@@ -12,30 +13,32 @@ qml_files=("$root"/*.qml)
 
 # --- the checker's protocol, run ------------------------------------------------
 
-# Main.qml runs bin/omabump-check by the command lines Model.checkCommand
-# and Model.localCommand build, and reads its exits and its words on stdout
-# by the names Model.js gives them. These run those command lines, and the
+# Main.qml runs bin/omabump-check by the command lines Scheduler.checkCommand
+# and Scheduler.localCommand build, and the scheduler reads its exits and
+# its words on stdout by the names Scheduler.js gives them. These run those command lines, and the
 # checker directly where the widget never does, against fake tools (no
 # network, nothing installed but what $proto/pkgs lists), and set what the
-# checker does against what Model.js expects.
+# checker does against what Scheduler.js expects.
 if ! command -v node >/dev/null 2>&1; then
   # A skip there would pass unseen: CI must install node.
   if [[ ${GITHUB_ACTIONS:-} == true ]]; then
     fail "the checker's protocol tests run on CI" "node is not installed"
   else
-    echo "SKIP - the checker's protocol against Model.js: node is not installed"
+    echo "SKIP - the checker's protocol against Scheduler.js: node is not installed"
   fi
 else
-  # model_value <name>: a Model.js value, as JSON. model_call <function>:
-  # its answer to each line of stdin, a JSON array of arguments.
+  # model_value <name>: a Model.js value, as JSON; sched_value, a
+  # Scheduler.js one. sched_call <function>: its answer to each line of
+  # stdin, a JSON array of arguments.
   model_value() { node "$root/tests/model.mjs" "$1" </dev/null; }
-  model_call() { node "$root/tests/model.mjs" "$1"; }
-  busy_exit=$(model_value lockBusyExit) not_due_exit=$(model_value notDueExit)
-  local_codes=$(for v in localFullExit localNoStatusExit localRetryExit; do model_value "$v"; done | paste -sd' ')
-  lock_wait=$(model_value lockWaitSec) kill_after=$(model_value killAfterSec)
-  check_deadline=$(model_value checkDeadlineSec) local_deadline=$(model_value localDeadlineSec)
-  started_word=$(model_value startedWord | jq -r .) due_word=$(model_value dueWord | jq -r .)
-  wait_script=$(model_value waitScript | jq -r .)
+  sched_value() { node "$root/tests/model.mjs" Scheduler.js "$1" </dev/null; }
+  sched_call() { node "$root/tests/model.mjs" Scheduler.js "$1"; }
+  busy_exit=$(sched_value lockBusyExit) not_due_exit=$(sched_value notDueExit)
+  local_codes=$(for v in localFullExit localNoStatusExit localRetryExit; do sched_value "$v"; done | paste -sd' ')
+  lock_wait=$(sched_value lockWaitSec) kill_after=$(sched_value killAfterSec)
+  check_deadline=$(sched_value checkDeadlineSec) local_deadline=$(sched_value localDeadlineSec)
+  started_word=$(sched_value startedWord | jq -r .) due_word=$(sched_value dueWord | jq -r .)
+  wait_script=$(sched_value waitScript | jq -r .)
 
   # The fake tools. pacman knows only $proto/pkgs, and its lock is
   # $proto/pacman-db/db.lck. flock, first on PATH only for proto_flock's
@@ -82,18 +85,18 @@ PACMAN
     env "${proto_env[@]}" PATH="$proto/flock:$proto/bin:$PATH" timeout -k 5 120 "$@" </dev/null >"$proto/out" 2>"$proto/err"
     echo $?
   }
-  # widget_command <function> <arguments as JSON>: the command line Model.js
-  # builds, into the array cmd. check_args <options as JSON> and local_args:
-  # Main.qml's arguments to checkCommand and to localCommand (Show mise
-  # tools off).
-  widget_command() { mapfile -d '' cmd < <(model_call "$1" <<<"$2" | jq -j '.[] | ., "\u0000"'); }
+  # widget_command <function> <arguments as JSON>: the command line
+  # Scheduler.js builds, into the array cmd. check_args <options as JSON>
+  # and local_args: the scheduler's arguments to checkCommand and to
+  # localCommand (Show CLI tools off), with Main.qml's paths.
+  widget_command() { mapfile -d '' cmd < <(sched_call "$1" <<<"$2" | jq -j '.[] | ., "\u0000"'); }
   check_args() { jq -nc --arg c "$check_script" --arg l "$qml_lock" --argjson o "$1" '[$c, $l, $o]'; }
   local_args=$(jq -nc --arg c "$check_script" '[$c, false]')
   # The checker locks in process: py_waits <local|check> reads the waits
   # it takes on .local.lock or .check.lock from lib/omabump/check.py.
   py_waits() { sed -n "s/.*flock(self\.$1_fd, \([0-9]*\)).*/\1/p" "$root/lib/omabump/check.py" | sort -u | paste -sd' '; }
-  # outcome <function> <exit> [waited]: what Model.js makes of the exit.
-  outcome() { model_call "$1" <<<"[$2${3:+, $3}]" | jq -r .; }
+  # outcome <function> <exit> [waited]: what Scheduler.js makes of the exit.
+  outcome() { sched_call "$1" <<<"[$2${3:+, $3}]" | jq -r .; }
   timer_opts='{"wait": false, "ifDue": true, "intervalSec": 3600, "notify": false, "showCli": false}'
 
   # Waits up to 5 s for a file to appear.
@@ -111,41 +114,41 @@ PACMAN
   }
   let_go() { : >"$proto/go"; wait "$holder"; }
 
-  # --- a local refresh (Model.localCommand), and the timer's check
+  # --- a local refresh (Scheduler.localCommand), and the poll's check
 
   # No check has written status.json yet.
   widget_command localCommand "$local_args"
   rc=$(proto_run "${cmd[@]}")
-  same "--local without a check's status.json exits Model.localNoStatusExit, which Model.localOutcome reads as a check wanted" \
+  same "--local without a check's status.json exits Scheduler.localNoStatusExit, which Scheduler.localOutcome reads as a check wanted" \
     "$(cut -d' ' -f2 <<<"$local_codes")|full" "$rc|$(outcome localOutcome "$rc")"
   : >"$proto/pacman-db/db.lck"
   rc=$(proto_run "${cmd[@]}")
   rm -f "$proto/pacman-db/db.lck"
-  same "--local with pacman mid-transaction exits Model.localRetryExit, read as a retry" \
+  same "--local with pacman mid-transaction exits Scheduler.localRetryExit, read as a retry" \
     "$(cut -d' ' -f3 <<<"$local_codes")|retry" "$rc|$(outcome localOutcome "$rc")"
 
-  # The timer's run (runDue) with no check yet: one is due, and the
+  # The poll's run (Scheduler.js's tick) with no check yet: one is due, and the
   # checker says so before it checks. It writes the file Main.qml watches.
   widget_command checkCommand "$(check_args "$timer_opts")"
   rc=$(proto_flock "${cmd[@]}")
-  same "--if-due, a check due: the checker's first word on stdout is Model.dueWord, then the check runs" \
+  same "--if-due, a check due: the checker's first word on stdout is Scheduler.dueWord, then the check runs" \
     "$due_word|ok" "$(head -1 "$proto/out")|$(outcome checkOutcome "$rc" false)"
   check "the check writes status.json where Main.qml reads it" test -f "$qml_status" -a -s "$qml_status"
   # A check that finds a local refresh holding the lock waits for it as
-  # long as Main.qml lets one run: its deadline, then the KILL after it.
+  # long as the scheduler lets one run: its deadline, then the KILL after it.
   # So does an --if-due run, which takes .local.lock (fd 6) while it decides.
-  same "--if-due waits for a local refresh as long as Model.localCommand lets one run" \
+  same "--if-due waits for a local refresh as long as Scheduler.localCommand lets one run" \
     "$(( local_deadline + kill_after ))" "$(py_waits local)"
   widget_command checkCommand "$(check_args "$timer_opts")"
   rc=$(proto_run "${cmd[@]}")
-  same "--if-due right after it: exits Model.notDueExit, says nothing, read as none due" \
+  same "--if-due right after it: exits Scheduler.notDueExit, says nothing, read as none due" \
     "$not_due_exit||notDue" "$rc|$(cat "$proto/out")|$(outcome checkOutcome "$rc" false)"
 
   # A file of an older schema: 0.5.1's checker, still running when this
   # release came in, wrote it after the panel's own check (checkOutdated)
   # left on the lock, and its attempt was a retry, which alone would put
-  # the next check an interval off. The poll's run (runDue, every
-  # Model.pollSec) finds it due at once, and writes the file anew.
+  # the next check an interval off. The poll's run (its tick, every
+  # Scheduler.pollSec) finds it due at once, and writes the file anew.
   jq '.schemaVersion = 1' "$qml_status" >"$proto/old-status.json" && mv "$proto/old-status.json" "$qml_status"
   echo "$(date +%s) 1" >"$(dirname "$qml_status")/check-attempt"
   widget_command checkCommand "$(check_args "$timer_opts")"
@@ -153,13 +156,12 @@ PACMAN
   same "--if-due over a file of an older schema, a retry just attempted: due at once, and the file written anew" \
     "$due_word|ok|$(model_value schemaVersion)" \
     "$(head -1 "$proto/out")|$(outcome checkOutcome "$rc" false)|$(jq .schemaVersion "$qml_status")"
-  check "Main.qml's poll runs the --if-due check" grep -q 'if (!checkProcess.running) runDue()' "$root/Main.qml"
 
   # An app installed since that check: only a check can read it.
   echo 'claude-desktop 1.0-1' >"$proto/pkgs"
   widget_command localCommand "$local_args"
   rc=$(proto_run "${cmd[@]}")
-  same "--local finding a change only a check reads exits Model.localFullExit, read as a check wanted" \
+  same "--local finding a change only a check reads exits Scheduler.localFullExit, read as a check wanted" \
     "$(cut -d' ' -f1 <<<"$local_codes")|full" "$rc|$(outcome localOutcome "$rc")"
   rc=$(proto_run "${cmd[@]}")
   same "--local with nothing new: exit 0, done" "0|done" "$rc|$(outcome localOutcome "$rc")"
@@ -167,50 +169,50 @@ PACMAN
   # --- the lock Main.qml names, held
 
   # Another check holds the lock (another bar, a terminal): the timer's run
-  # leaves on it, as does a local refresh, by the exit Model.js reads as
+  # leaves on it, as does a local refresh, by the exit Scheduler.js reads as
   # leaving. The checker tries the lock again behind .local.lock, which it
   # waits for as long as a local refresh may run.
   hold_lock "$qml_lock"
   widget_command checkCommand "$(check_args "$(jq -c '.ifDue = false' <<<"$timer_opts")")"
   rc=$(proto_flock "${cmd[@]}")
-  same "a check, Main.qml's lock held: exits Model.lockBusyExit, read as one that left on it" \
+  same "a check, Main.qml's lock held: exits Scheduler.lockBusyExit, read as one that left on it" \
     "$busy_exit|left" "$rc|$(outcome checkOutcome "$rc" false)"
   widget_command checkCommand "$(check_args "$timer_opts")"
   rc=$(proto_run "${cmd[@]}")
-  same "--if-due, Main.qml's lock held: exits Model.lockBusyExit, says nothing" "$busy_exit|" "$rc|$(cat "$proto/out")"
+  same "--if-due, Main.qml's lock held: exits Scheduler.lockBusyExit, says nothing" "$busy_exit|" "$rc|$(cat "$proto/out")"
   widget_command localCommand "$local_args"
   rc=$(proto_run "${cmd[@]}")
-  same "--local, Main.qml's lock held: exits Model.lockBusyExit, read as one that left" \
+  same "--local, Main.qml's lock held: exits Scheduler.lockBusyExit, read as one that left" \
     "$busy_exit|left" "$rc|$(outcome localOutcome "$rc")"
   # The installer's refresh passes --wait (the widget never does: see
   # tests/model.test.mjs's checkCommand). The widget's own wait
-  # (Model.lockWaitSec) lasts as long as the checker's, and both outlast a
+  # (Scheduler.lockWaitSec) lasts as long as the checker's, and both outlast a
   # check: its deadline and the KILL after it.
-  same "Model.lockWaitSec is as long as the checker's --wait" "$lock_wait" "$(py_waits check)"
-  same "Model.dueSlackSec is the checker's DUE_SLACK_SEC: a local refresh is due when a check would be" \
-    "$(sed -n 's/^DUE_SLACK_SEC = \([0-9]*\)$/\1/p' "$root/lib/omabump/state.py")" "$(model_value dueSlackSec)"
-  check "and a check under Model.checkCommand's deadline ends before that wait gives up" \
+  same "Scheduler.lockWaitSec is as long as the checker's --wait" "$lock_wait" "$(py_waits check)"
+  same "Scheduler.dueSlackSec is the checker's DUE_SLACK_SEC: a local refresh is due when a check would be" \
+    "$(sed -n 's/^DUE_SLACK_SEC = \([0-9]*\)$/\1/p' "$root/lib/omabump/state.py")" "$(sched_value dueSlackSec)"
+  check "and a check under Scheduler.checkCommand's deadline ends before that wait gives up" \
     test "$(( check_deadline + kill_after ))" -le "$(py_waits check)"
   let_go
 
-  # --- waitScript (Model.waitScript), as Model.checkCommand runs it
+  # --- waitScript (Scheduler.waitScript), as Scheduler.checkCommand runs it
 
   # Lock, seconds, then the command.
   wait_lock=$proto/wait/.check.lock
   mkdir -p "$proto/wait"
   run_wait() { bash -c "$wait_script" omabump-wait "$@" | paste -sd'|'; }
-  same "waitScript: a free lock says Model.startedWord and runs the command at once" "$started_word|a b" \
+  same "waitScript: a free lock says Scheduler.startedWord and runs the command at once" "$started_word|a b" \
     "$(run_wait "$wait_lock" 5 echo a b)"
   hold_lock "$wait_lock"
   (sleep 0.3; : >"$proto/go") &
   same "waitScript: a held lock is waited for, then the command runs" "$started_word|released" \
     "$(run_wait "$wait_lock" 5 cat "$proto/released")"
   let_go
-  # Its exit for a lock held past the wait is the one Model.js reads as a
+  # Its exit for a lock held past the wait is the one Scheduler.js reads as a
   # check that never ran: the -E, the test and the exit in it all count.
   hold_lock "$wait_lock"
   out=$(bash -c "$wait_script" omabump-wait "$wait_lock" 0.2 echo ran); rc=$?
-  same "waitScript: a lock held past the wait runs nothing and exits Model.lockBusyExit, read as not run" \
+  same "waitScript: a lock held past the wait runs nothing and exits Scheduler.lockBusyExit, read as not run" \
     "|$busy_exit|notRun" "$out|$rc|$(outcome checkOutcome "$rc" true)"
   let_go
   same "waitScript: no lock directory yet, nothing to wait for" "$started_word|ran" \
@@ -220,26 +222,46 @@ PACMAN
   # A Refresh's run: the wait, then the check under its deadline.
   widget_command checkCommand "$(check_args "$(jq -c '.wait = true | .ifDue = false' <<<"$timer_opts")")"
   rc=$(proto_run "${cmd[@]}")
-  same "a Refresh's run, the lock free: Model.startedWord, then a check that completes" "$started_word|ok" \
+  same "a Refresh's run, the lock free: Scheduler.startedWord, then a check that completes" "$started_word|ok" \
     "$(head -1 "$proto/out")|$(outcome checkOutcome "$rc" true)"
 fi
 
-# --- Main.qml and the checker ------------------------------------------------
+# --- Main.qml and the scheduler ---------------------------------------------
 
-# Main.qml itself needs a shell to run, so where it hands the settings to
-# the command lines above, and reads the words they say, these read it.
+# Main.qml itself needs a shell to run, and decides nothing about when a
+# check runs: it forwards each event to Scheduler.schedule and starts the
+# process the answer names (tests/scheduler.test.mjs plays the events).
+# These read its wiring.
 # shellcheck disable=SC2016 # the literal text of the QML
-same "Main.qml runs its checks by Model.checkCommand, with the wait, the due run and the settings as they are" \
-  'checkProcess.command = Model.checkCommand(checkScript, lockPath, { wait: wait, ifDue: !!ifDue, intervalSec: refreshIntervalSec, notify: notify, showCli: showCli })' \
-  "$(grep -A1 '^    checkProcess.command = ' "$root/Main.qml" | sed 's/^ *//' | paste -sd' ')"
-check "Main.qml runs its local refresh by Model.localCommand" \
-  grep -qx '    localProcess.command = Model.localCommand(checkScript, showCli)' "$root/Main.qml"
-check "Main.qml ends a run's wait on Model.startedWord" \
-  grep -qx '        if (line === Model.startedWord) root.runWaiting = false' "$root/Main.qml"
-# Until the checker says a check is due, that run shows as none.
-check "Main.qml counts the run as a check once the checker says Model.dueWord" \
-  grep -qx '        else if (line === Model.dueWord) root.runIfDue = false' "$root/Main.qml"
-check "and shows none before" grep -qx '  readonly property bool checking: checkProcess.running && !runIfDue || fileChecking' "$root/Main.qml"
+sched_events=$(sed -n 's/^  case "\([A-Za-z]*\)":.*/\1/p' "$root/Scheduler.js" | sort -u | paste -sd' ')
+same "Main.qml sends every event Scheduler.schedule handles, and no other" "$sched_events" \
+  "$(grep -o '\bsend("[A-Za-z]*"' "$root/Main.qml" | sed 's/^send("//; s/"$//' | sort -u | paste -sd' ')"
+check "and the scheduler handles some" test "$(wc -w <<<"$sched_events")" -ge 10
+same "Main.qml keeps the scheduler's state only from send()" "1" "$(grep -c '\bsched = ' "$root/Main.qml")"
+# A process starts only by the scheduler's answer, with the command line
+# the scheduler built.
+same "Main.qml starts a check or a local refresh only with a command it is handed" \
+  "checkProcess.command = command|checkProcess.running = true|localProcess.command = command|localProcess.running = true" \
+  "$(grep -oE '(check|local)Process\.(command|running) = .*' "$root/Main.qml" | paste -sd'|')"
+same "and only send() hands one over, as the scheduler's start says" "" \
+  "$(grep -nE '\bstart(Check|Local)\b' "$root/Main.qml" | grep -vE 'function start(Check|Local)\(command\)|if \(result\.start\b.*\) start(Check|Local)\(result\.start\.command\)$')"
+# The settings event carries what the scheduler reads of it, sent on each
+# change of one of them.
+sched_settings=$(sed -n '/^function onSettings(/,/^}/p' "$root/Scheduler.js" | grep -o '\be\.[A-Za-z]*' \
+  | sed 's/^e\.//' | sort -u | paste -sd' ')
+main_settings=$(grep -o 'send("settings", {[^}]*}' "$root/Main.qml")
+same "Main.qml's settings event has every field the scheduler reads of it" "$sched_settings" \
+  "$(grep -oE '[A-Za-z]+:' <<<"$main_settings" | tr -d : | sort -u | paste -sd' ')"
+unsent=""
+while read -r prop; do
+  grep -A3 "^  on${prop^}Changed:" "$root/Main.qml" | grep -q 'sendSettings()' || unsent+=" $prop"
+done < <(grep -oE ': [A-Za-z]+' <<<"$main_settings" | sed 's/^: //')
+same "and sends it again when any of them changes" "" "${unsent# }"
+check "and once at the start" grep -q '^  Component.onCompleted: sendSettings()$' "$root/Main.qml"
+check "Main.qml shows a check as the scheduler has it" grep -q 'checking: Scheduler.checking(sched, nowMs)$' "$root/Main.qml"
+same "Panel.qml forwards Refresh, IPC refresh and the panel opening" \
+  "checker.ipcRefresh checker.panelOpened checker.refresh" \
+  "$(grep -oE 'checker\.(refresh|ipcRefresh|panelOpened)\(' "$root/Panel.qml" | tr -d '(' | sort -u | paste -sd' ')"
 
 # The panel reads of each row only the view the checker writes
 # (lib/omabump/view.py): every field Model.js or the QML reads off a row
@@ -290,14 +312,18 @@ refuse "the widget recognises no state by the checker's wording" \
   grep -qE 'Update check skipped|\(Update switches\|switch\)|(Update switches|switch) to "\)' \
   "${qml_files[@]}" "$root/Model.js"
 
-# Every Model.x the QML reads is a function or value Model.js defines: a
-# typo would show only as a binding error in the shell's log.
-model_missing=$(comm -23 \
-  <(grep -ho 'Model\.[A-Za-z]*' "${qml_files[@]}" | grep -vx 'Model\.js' \
-    | sed 's/^Model\.//' | sort -u) \
-  <(sed -n 's/^function \([A-Za-z]*\)(.*/\1/p; s/^var \([A-Za-z]*\) = .*/\1/p' "$root/Model.js" | sort -u) | paste -sd' ')
-same "the QML reads only what Model.js defines" "" "$model_missing"
+# Every Model.x (Scheduler.x) the QML reads is a function or value Model.js
+# (Scheduler.js) defines: a typo would show only as a binding error in the
+# shell's log.
+for js in Model Scheduler; do
+  js_missing=$(comm -23 \
+    <(grep -ho "\\b$js\\.[A-Za-z]*" "${qml_files[@]}" | grep -vx "$js\\.js" \
+      | sed "s/^$js\\.//" | sort -u) \
+    <(sed -n 's/^function \([A-Za-z]*\)(.*/\1/p; s/^var \([A-Za-z]*\) = .*/\1/p' "$root/$js.js" | sort -u) | paste -sd' ')
+  same "the QML reads only what $js.js defines" "" "$js_missing"
+done
 check "and they read some" grep -q 'Model\.tooltipText(' "$root/Panel.qml"
+check "of both" grep -q 'Scheduler\.schedule(' "$root/Main.qml"
 
 # Panel.qml hands its parts (PanelHeader, AppList, AppRow, SettingsView,
 # ...) what they read as properties and hears back by their signals: no
