@@ -1,401 +1,539 @@
-#!/bin/bash
-# shellcheck disable=SC2016 # the report is Markdown: backticks in it are text, not commands
-# Compares the omarchy-pkgs commit pins.json pins with master and prints, as
-# Markdown, what Build now would run differently after a pin bump:
-#
-#   - the code Build now runs from that repo: bin/sync-upstream and the files
-#     under bin/ and helpers/ that it or a shipped app's hook names
-#     (update_code); the rest of helpers/ is omarchy-pkgs' own build and
-#     publish tooling, so its changes are listed but are not news;
-#   - the recipes of the apps in apps.json Build now may build ("build":
-#     true), less pkgver, pkgrel and checksum arrays, which sync-upstream
-#     rewrites itself on every build, less what the recipe's own hook
-#     rewrites (hook_writes), and less the variables its upstream watch
-#     rewrites (watch_names), so a routine "sync upstream releases" commit
-#     is not news.
-#
-# Prints nothing and exits 0 when none of that changed. Exits 3 with the
-# report on stdout when something did. Anything else is an error. Runs the
-# same from a terminal; .github/workflows/pin-watch.yml runs it on demand,
-# and .github/workflows/live-canary.yml for the body of the pull request
-# that moves a pin which stopped building.
-#
-#   .github/scripts/pin-watch [--repo URL] [--plugin-dir DIR] [--age DAYS] [--to COMMIT]
-#   .github/scripts/pin-watch [--repo URL] [--plugin-dir DIR] [--age DAYS] --candidate
-#
-# --to compares the pin with COMMIT, a commit on the pin's branch past the
-# pin, instead of the branch's tip, and leaves out the advice on bumping.
-# --candidate prints only the commit to bump to, "<40-hex> <date>" with the
-# committer date in UTC as pins.json holds it: the newest commit of the
-# branch's first-parent line at least --age days old, when it is past the
-# pin. Nothing when there is none.
-set -euo pipefail
-shopt -s inherit_errexit
+#!/usr/bin/env -S python3 -I
+"""Compares the omarchy-pkgs commit pins.json pins with master and prints, as
+Markdown, what Build now would run differently after a pin bump:
 
-repo=https://github.com/omacom/omarchy-pkgs.git
-plugin_dir=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
-age=3 to="" pick=0
-usage="usage: pin-watch [--repo URL] [--plugin-dir DIR] [--age DAYS] [--to COMMIT | --candidate]"
-while (( $# )); do
-  case $1 in
-    --repo) repo=${2:?$usage}; shift ;;
-    --plugin-dir) plugin_dir=${2:?$usage}; shift ;;
-    --age) age=${2:?$usage}; shift ;;
-    --to) to=${2:?$usage}; shift ;;
-    --candidate) pick=1 ;;
-    *) echo "$usage" >&2; exit 2 ;;
-  esac
-  shift
-done
-[[ $age =~ ^[0-9]{1,3}$ ]] || { echo "pin-watch: --age takes whole days" >&2; exit 2; }
-[[ -z $to || $to =~ ^[0-9a-f]{40}$ ]] || { echo "pin-watch: --to takes a 40-hex commit" >&2; exit 2; }
-[[ -z $to || $pick == 0 ]] || { echo "$usage" >&2; exit 2; }
+  - the code Build now runs from that repo: bin/sync-upstream and the files
+    under bin/ and helpers/ that it or a shipped app's hook names
+    (update_code); the rest of helpers/ is omarchy-pkgs' own build and
+    publish tooling, so its changes are listed but are not news;
+  - the recipes of the apps in apps.json Build now may build ("build":
+    true), less pkgver, pkgrel and checksum arrays, which sync-upstream
+    rewrites itself on every build, less what the recipe's own hook
+    rewrites (HOOK_WRITES), and less the variables its upstream watch
+    rewrites (watch_names), so a routine "sync upstream releases" commit
+    is not news.
 
-pin=$(jq -r '.omarchyPkgs.commit // ""' "$plugin_dir/pins.json")
-[[ $pin =~ ^[0-9a-f]{40}$ ]] || { echo "pin-watch: pins.json pins no 40-hex commit" >&2; exit 1; }
-ref=$(jq -r '.omarchyPkgs.ref // "refs/heads/master"' "$plugin_dir/pins.json")
-[[ $ref =~ ^refs/heads/[A-Za-z0-9._/-]+$ && $ref != *..* ]] || { echo "pin-watch: bad ref '$ref' in pins.json" >&2; exit 1; }
-branch=${ref#refs/heads/}
-mapfile -t apps < <(jq -r '.[] | select(.build == true) | .pkg' "$plugin_dir/apps.json")
+Prints nothing and exits 0 when none of that changed. Exits 3 with the
+report on stdout when something did. Anything else is an error. Runs the
+same from a terminal; .github/workflows/pin-watch.yml runs it on demand,
+and .github/workflows/live-canary.yml for the body of the pull request
+that moves a pin which stopped building.
 
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-g() { git -C "$work/pkgs" "$@"; }
-# Blob-less: file contents arrive only for the paths read below.
-git clone -q --filter=blob:none --no-checkout --single-branch --branch "$branch" -- "$repo" "$work/pkgs" </dev/null
-tip=$(g rev-parse --verify -q "refs/remotes/origin/$branch^{commit}")
-g cat-file -e "$pin^{commit}" 2>/dev/null || g fetch -q origin -- "$pin" </dev/null 2>/dev/null \
-  || { echo "pin-watch: cannot fetch the pinned commit ${pin:0:12}" >&2; exit 1; }
-g merge-base --is-ancestor "$pin" "$tip" \
-  || { echo "pin-watch: the pinned commit ${pin:0:12} is not on $branch" >&2; exit 1; }
+  .github/scripts/pin-watch [--repo URL] [--plugin-dir DIR] [--age DAYS] [--to COMMIT]
+  .github/scripts/pin-watch [--repo URL] [--plugin-dir DIR] [--age DAYS] --candidate
 
-# The commit to bump to: the newest of the branch's first-parent line at
-# least $age days old (a bad commit usually gets reverted within that
-# time), when it is past the pin. Nothing when there is none.
-candidate() {
-  local c
-  c=$(g rev-list -1 --first-parent --before="$age days ago" "$tip")
-  [[ -n $c && $c != "$pin" ]] && g merge-base --is-ancestor "$pin" "$c" || return 0
-  echo "$c"
-}
-if (( pick )); then
-  c=$(candidate)
-  [[ -z $c ]] || printf '%s %s\n' "$c" "$(TZ=UTC g show -s --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd "$c")"
-  exit 0
-fi
-if [[ -n $to ]]; then
-  g cat-file -e "$to^{commit}" 2>/dev/null || g fetch -q origin -- "$to" </dev/null 2>/dev/null \
-    || { echo "pin-watch: cannot fetch ${to:0:12}" >&2; exit 1; }
-  g merge-base --is-ancestor "$to" "$tip" || { echo "pin-watch: ${to:0:12} is not on $branch" >&2; exit 1; }
-  g merge-base --is-ancestor "$pin" "$to" || { echo "pin-watch: ${to:0:12} is not past the pin" >&2; exit 1; }
-  tip=$to
-fi
-[[ $tip != "$pin" ]] || exit 0
+--to compares the pin with COMMIT, a commit on the pin's branch past the
+pin, instead of the branch's tip, and leaves out the advice on bumping.
+--candidate prints only the commit to bump to, "<40-hex> <date>" with the
+committer date in UTC as pins.json holds it: the newest commit of the
+branch's first-parent line at least --age days old, when it is past the
+pin. Nothing when there is none.
+"""
+
+import datetime
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+REPO = "https://github.com/omacom/omarchy-pkgs.git"
+WEB = "https://github.com/omacom/omarchy-pkgs"
+PLUGIN_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+USAGE = "usage: pin-watch [--repo URL] [--plugin-dir DIR] [--age DAYS] [--to COMMIT | --candidate]"
+HEX40 = re.compile(r"[0-9a-f]{40}")
+NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 # Assignments a recipe's own hook rewrites on every Update, as sync-upstream
-# rewrites pkgver: "<app> <name>...". grok-bot's hook points _commit, which
+# rewrites pkgver: {app: (name, ...)}. grok-bot's hook points _commit, which
 # its source URLs depend on, at the build Cursor's feed names. A name counts
 # only while the pinned hook still assigns it in code, "<name>=" not part of
 # a longer name (current_commit=) and not on a comment line, so the changes
 # of a hook that stops writing it show again. A hook that starts writing
 # another one shows up in the report (the hook's own diff, and the
 # assignment changing with each sync); add it here once it has been read.
-hook_writes=("grok-bot _commit")
+HOOK_WRITES = {"grok-bot": ("_commit",)}
 
-# The file $2 at commit $1 on stdout: nothing when the tree has no such
-# file, an error when it has one that cannot be read (a blob the blob-less
-# clone could not fetch), never the one taken for the other. Trees are all
-# in the clone; ls-tree fetches nothing.
-blob_at() {
-  [[ -n $(g ls-tree --name-only "$1" -- "$2") ]] || return 0
-  g show "$1:$2" || { echo "pin-watch: cannot read $2 at ${1:0:12}" >&2; exit 1; }
-}
+# A recipe line sync-upstream rewrites on every build: pkgver, pkgrel, and
+# a checksum array, however many lines it spans.
+ROUTINE = re.compile(r"\s*(pkgver|pkgrel)=")
+SUMS = re.compile(r"\s*(ck|md5|sha1|sha224|sha256|sha384|sha512|b2)sums(_[A-Za-z0-9_]+)?=\(")
+# A file that finds a helper by a name computed in code: a path into
+# helpers/ or beside the file whose last part holds a $ or a *, or a Python
+# file finding files from __file__, importlib, __import__, runpy or a
+# relative import.
+COMPUTED = re.compile(r"""(helpers|%/\*\}|\))/[^/\s"']*[$*]""")
+PY_COMPUTED = re.compile(r"__file__|importlib|__import__|runpy|^\s*from\s+\.")
 
-# Whether the file $2 matches the extended regular expression $1. grep
-# failing (not merely finding nothing) is an error.
-file_has() {
-  local rc=0
-  grep -qE -e "$1" -- "$2" || rc=$?
-  (( rc < 2 )) || { echo "pin-watch: grep failed on $2" >&2; exit 1; }
-  return "$rc"
-}
 
-# $1 without its comment lines, into $2.
-code_only() {
-  local rc=0
-  grep -v '^[[:space:]]*#' -- "$1" >"$2" || rc=$?
-  (( rc < 2 )) || { echo "pin-watch: grep failed on $1" >&2; exit 1; }
-}
+class Error(Exception):
+    """A failure the script names: "pin-watch: <text>", exit 1."""
 
-# The names of $1's hook_writes entry that its hook at the pin still writes,
-# on one line.
-hook_names() {
-  local entry name hook=pkgbuilds/$1/.omarchy/upstream.sh out=()
-  for entry in "${hook_writes[@]}"; do
-    [[ ${entry%% *} == "$1" ]] || continue
-    blob_at "$pin" "$hook" >"$work/hook" || exit 1
-    code_only "$work/hook" "$work/hook.code"
-    for name in ${entry#* }; do
-      [[ $name =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || { echo "pin-watch: bad hook_writes name '$name'" >&2; exit 1; }
-      file_has "(^|[^A-Za-z0-9_])$name=" "$work/hook.code" && out+=("$name")
-    done
-  done
-  echo "${out[*]}"
-}
 
-# The PKGBUILD variables $1's upstream watch rewrites on every sync, on one
-# line: the names under .upstream.watch.variables in its
-# .omarchy/package.json at the pin (openrouter-ori's _build and _hash,
-# amp-cli's, deepseek-dsh's _npmver), which bin/sync-upstream fills from
-# the vendor's answer as it fills pkgver. The pin's, not master's: a watch
-# that starts rewriting another variable on master shows in the report.
-watch_names() {
-  local meta out
-  meta=$(blob_at "$pin" "pkgbuilds/$1/.omarchy/package.json") || exit 1
-  [[ -n $meta ]] || return 0
-  out=$(jq -r '.upstream?.watch?.variables? | objects | keys[]' <<<"$meta" 2>/dev/null) \
-    || { echo "pin-watch: cannot read the upstream watch of $1 at ${pin:0:12}" >&2; exit 1; }
-  local name names=()
-  while IFS= read -r name; do
-    [[ -n $name ]] || continue
-    [[ $name =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || { echo "pin-watch: $1's watch names an odd variable '$name'" >&2; exit 1; }
-    names+=("$name")
-  done <<<"$out"
-  echo "${names[*]}"
-}
+class Exit(Exception):
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
 
-# Every assignment of $1's PKGBUILD a sync rewrites besides pkgver, pkgrel
-# and checksums, on one line: its hook's (hook_names) and its watch's
-# (watch_names).
-sync_names() {
-  local hook watch
-  hook=$(hook_names "$1") || exit 1
-  watch=$(watch_names "$1") || exit 1
-  echo "$hook${hook:+${watch:+ }}$watch"
-}
 
-# A recipe file as sync-upstream would leave it alone: no pkgver or pkgrel
-# line, no checksum array, however many lines the array spans, and none of
-# the assignments named in $@ (hook_names, watch_names).
-routine_free() {
-  local extra
-  extra=$(printf '%s|' "$@")
-  awk -v extra="${extra%|}" '
-    /^[[:space:]]*(pkgver|pkgrel)=/ { next }
-    /^[[:space:]]*(ck|md5|sha1|sha224|sha256|sha384|sha512|b2)sums(_[A-Za-z0-9_]+)?=\(/ { skip = ($0 !~ /\)/); next }
-    extra != "" && $0 ~ ("^[[:space:]]*(" extra ")=") { skip = ($0 ~ /=\(/ && $0 !~ /\)/); next }
-    skip { if ($0 ~ /\)/) skip = 0; next }
-    { print }'
-}
+def die_usage(text=USAGE):
+    print(text, file=sys.stderr)
+    raise Exit(2)
 
-# Files of $1's recipe that changed beyond what a sync rewrites.
-recipe_changes() {
-  local app=$1 file before after list names
-  list=$(sync_names "$app") || exit 1
-  read -ra names <<<"$list"
-  while IFS= read -r file; do
-    if [[ ${file##*/} == PKGBUILD ]]; then
-      before=$(blob_at "$pin" "$file" | routine_free "${names[@]}") || exit 1
-      after=$(blob_at "$tip" "$file" | routine_free "${names[@]}") || exit 1
-      [[ $before == "$after" ]] && continue
-    fi
-    printf '%s\n' "$file"
-  done < <(g diff --no-renames --name-only "$pin" "$tip" -- "pkgbuilds/$app")
-}
 
-# Standard input in a fenced diff block, cut at $1 lines. The fence is one
-# backtick longer than the longest run of them in the text, and never
-# shorter than three: a recipe's own line of three, as a context line of the
-# diff (" ```"), would close a three-backtick block, and the rest of the
-# diff would be the issue's Markdown, its @mentions included.
-fenced() {
-  local max=$1 out lines len fence
-  out=$(cat)
-  lines=$(wc -l <<<"$out")
-  len=$(awk '{ s = $0; while (match(s, /`+/)) { if (RLENGTH > n) n = RLENGTH; s = substr(s, RSTART + RLENGTH) } }
-    END { print (n < 3 ? 3 : n + 1) }' <<<"$out")
-  fence=$(printf '%*s' "$len" '' | tr ' ' '`')
-  printf '%sdiff\n' "$fence"
-  head -n "$max" <<<"$out"
-  printf '%s\n' "$fence"
-  (( lines <= max )) || printf '\n(%d more lines; see the compare link.)\n' "$(( lines - max ))"
-}
+class Git:
+    """git in the clone: output as text, a failure the script's exit with
+    git's status, as set -e had it, unless check is off."""
 
-# The changes of a recipe's files. A PKGBUILD is compared without the lines
-# sync-upstream or the recipe's hook rewrites, so only the change that
-# matters shows; git diff --no-index needs no diffutils.
-recipe_diff() {
-  local file app list names
-  for file; do
-    if [[ ${file##*/} == PKGBUILD ]]; then
-      app=${file#pkgbuilds/} app=${app%%/*}
-      list=$(sync_names "$app") || exit 1
-      read -ra names <<<"$list"
-      mkdir -p "$work/old/${file%/*}" "$work/new/${file%/*}"
-      blob_at "$pin" "$file" | routine_free "${names[@]}" >"$work/old/$file" || exit 1
-      blob_at "$tip" "$file" | routine_free "${names[@]}" >"$work/new/$file" || exit 1
-      (cd "$work" && git diff --no-index --no-color "old/$file" "new/$file") || true
-    else
-      g diff --no-renames --no-color "$pin" "$tip" -- "$file"
-    fi
-  done
-}
+    def __init__(self, path):
+        self.path = path
 
-# An extended regular expression that matches $1 as it is.
-# shellcheck disable=SC2001 # one bracket expression for every metacharacter
-ere_quote() { sed 's/[][\.*^$()+?{}|]/\\&/g' <<<"$1"; }
+    def run(self, *args, check=True, quiet=False, cwd=None):
+        argv = ["git", *args] if cwd else ["git", "-C", self.path, *args]
+        r = subprocess.run(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL if quiet else None)
+        out = r.stdout.decode(errors="surrogateescape")
+        if check and r.returncode != 0:
+            raise Exit(r.returncode)
+        return out if check else (r.returncode, out)
 
-# The files under bin/ and helpers/ a Build now runs, one per line:
-# bin/sync-upstream and what it or a shipped app's hook names, followed
-# through the files named, at the pin and at $tip. Only code names a file;
-# comment lines are left out, as they name other tools to describe them
-# (package-metadata.sh: "bin/sync-rebuilds writes rebuilt_against"). A
-# helper is named as a path ("$BUILD_ROOT/helpers/paths.sh",
-# "${BASH_SOURCE[0]%/*}/upstream-watch.py") or, by a Python file, imported
-# (a module helpers/<name>.py, or every file of a package helpers/<name>/);
-# another bin/ file as "/bin/<name>", or by a file beside it as "}/<name>"
-# or ")/<name>". What nothing names that way is code Update never runs
-# (helpers/artifact-helpers.sh, which omarchy-pkgs' publish workflow
-# sources). A name this cannot see, one computed in code, makes every file
-# in helpers/ count: a path into helpers/ or beside the file whose last part
-# holds a $ or a *, or a Python file finding files from __file__, importlib,
-# __import__, runpy or a relative import. The files that did are written to
-# $work/computed. Not seen: a computed name under a directory held in a
-# variable ("$dir/$name"), which sync-upstream also uses for recipes. A file
-# that cannot be read is an error, not a file nobody names.
-update_code() {
-  local rev f h base sub queue helpers bins subs
-  local -A seen=() code=()
-  : >"$work/computed"
-  for rev in "$pin" "$tip"; do
-    mapfile -t helpers < <(g ls-tree -r --name-only "$rev" -- helpers)
-    mapfile -t bins < <(g ls-tree -r --name-only "$rev" -- bin)
-    mapfile -t subs < <(printf '%s\n' "${helpers[@]}" | sed -n 's|^helpers/\([^/]*\)/.*|\1|p' | sort -u)
-    queue=(bin/sync-upstream)
-    for app in "${apps[@]}"; do queue+=("pkgbuilds/$app/.omarchy/upstream.sh"); done
-    while (( ${#queue[@]} )); do
-      f=${queue[0]}
-      queue=("${queue[@]:1}")
-      [[ -z ${seen["$rev $f"]:-} ]] || continue
-      seen["$rev $f"]=1
-      [[ -n $(g ls-tree --name-only "$rev" -- "$f") ]] || continue
-      blob_at "$rev" "$f" >"$work/file" || exit 1
-      code_only "$work/file" "$work/code"
-      [[ $f == pkgbuilds/* ]] || code[$f]=1
-      if file_has '(helpers|%/[*][}]|[)])/[^/[:space:]"'"'"']*[$*]' "$work/code" \
-        || { [[ $f == *.py ]] && file_has '__file__|importlib|__import__|runpy|^[[:space:]]*from[[:space:]]+\.' "$work/code"; }; then
-        printf '%s\n' "$f" >>"$work/computed"
-        queue+=("${helpers[@]}")
-        continue
-      fi
-      for h in "${helpers[@]}"; do
-        base=$(ere_quote "${h##*/}")
-        if file_has "/$base([^A-Za-z0-9_.-]|\$)" "$work/code" \
-          || { [[ $f == *.py && $h == *.py && $h != helpers/*/* ]] \
-            && file_has "^[[:space:]]*(from|import)[[:space:]]+${base%\\.py}([^A-Za-z0-9_]|\$)" "$work/code"; }; then
-          queue+=("$h")
-        fi
-      done
-      if [[ $f == *.py ]]; then
-        for sub in "${subs[@]}"; do
-          file_has "^[[:space:]]*(from|import)[[:space:]]+$(ere_quote "$sub")([^A-Za-z0-9_]|\$)" "$work/code" || continue
-          for h in "${helpers[@]}"; do [[ $h != "helpers/$sub/"* ]] || queue+=("$h"); done
-        done
-      fi
-      for h in "${bins[@]}"; do
-        base=$(ere_quote "${h#bin/}")
-        if file_has "/bin/$base([^A-Za-z0-9_.-]|\$)" "$work/code" \
-          || { [[ $f == bin/* ]] && file_has "[})]/$base([^A-Za-z0-9_.-]|\$)" "$work/code"; }; then
-          queue+=("$h")
-        fi
-      done
-    done
-  done
-  (( ${#code[@]} )) || { echo "pin-watch: no bin/sync-upstream at the pin or on $branch" >&2; exit 1; }
-  printf '%s\n' "${!code[@]}" | LC_ALL=C sort
-}
+    def ok(self, *args, quiet=False):
+        return self.run(*args, check=False, quiet=quiet)[0] == 0
 
-code_list=$(update_code)
-mapfile -t code <<<"$code_list"
-runner=$(g diff --no-renames --name-only "$pin" "$tip" -- "${code[@]}")
-helpers_changed=$(g diff --no-renames --name-only "$pin" "$tip" -- helpers)
-unrun=$(grep -vxF -f <(printf '%s\n' "${code[@]}") <<<"$helpers_changed" || true)
-changed=() changed_files=()
-for app in "${apps[@]}"; do
-  list=$(recipe_changes "$app")
-  [[ -n $list ]] || continue
-  mapfile -t files <<<"$list"
-  changed+=("$app")
-  changed_files+=("${files[@]}")
-done
-[[ -n $runner || ${#changed[@]} -gt 0 ]] || exit 0
+    def lines(self, *args):
+        return [line for line in self.run(*args).split("\n") if line]
 
-web=https://github.com/omacom/omarchy-pkgs
-[[ $repo == "$web.git" || $repo == "$web" ]] || web=""
-link() { if [[ -n $web ]]; then printf '[`%s`](%s/commit/%s)' "${1:0:7}" "$web" "$1"; else printf '`%s`' "${1:0:7}"; fi; }
-day() { g show -s --format=%cs "$1"; }
+    def has(self, rev, path):
+        """Whether the tree at rev has path. Trees are all in the clone;
+        ls-tree fetches nothing."""
+        return bool(self.run("ls-tree", "--name-only", rev, "--", path, check=False)[1])
 
-printf '<!-- pin-watch -->\n'
-if [[ -n $to ]]; then
-  printf 'pins.json pins omarchy-pkgs %s (%s). %s (%s), on %s, is %d commits ahead' \
-    "$(link "$pin")" "$(day "$pin")" "$(link "$tip")" "$(day "$tip")" "$branch" "$(g rev-list --count "$pin..$tip")"
-else
-  printf 'pins.json pins omarchy-pkgs %s (%s). %s is %s (%s), %d commits ahead' \
-    "$(link "$pin")" "$(day "$pin")" "$branch" "$(link "$tip")" "$(day "$tip")" "$(g rev-list --count "$pin..$tip")"
-fi
-if [[ -n $web ]]; then printf ': [compare](%s/compare/%s...%s).\n\n' "$web" "$pin" "$tip"; else printf '.\n\n'; fi
-hooked=()
-for app in "${apps[@]}"; do
-  list=$(sync_names "$app") || exit 1
-  read -ra names <<<"$list"
-  (( ${#names[@]} )) && hooked+=("$(printf '`%s` ' "${names[@]}")of $app")
-done
-printf 'Routine syncs are left out: a recipe'"'"'s pkgver, pkgrel and checksums, which sync-upstream rewrites on every build anyway'
-if (( ${#hooked[@]} )); then printf ', and what the recipe'"'"'s own hook or upstream watch rewrites (%s)' "$(printf '%s, ' "${hooked[@]}" | sed 's/ *, $//')"; fi
-printf '.\n'
-if [[ -n $unrun ]]; then
-  # shellcheck disable=SC2086 # one path per line, none with blanks
-  printf '\nSo are changes to files in `helpers/` that nothing Build now runs names, omarchy-pkgs'"'"' own build and publish tooling: %s.\n' \
-    "$(printf '`%s`, ' $unrun | sed 's/, $//')"
-fi
+    def blob_at(self, rev, path):
+        """The file at rev: "" when the tree has no such file, an error when
+        it has one that cannot be read (a blob the blob-less clone could not
+        fetch), never the one taken for the other."""
+        if not self.has(rev, path):
+            return ""
+        rc, out = self.run("show", f"{rev}:{path}", check=False)
+        if rc != 0:
+            raise Error(f"cannot read {path} at {rev[:12]}")
+        return out
 
-if [[ -n $runner ]]; then
-  printf '\n### Code Build now runs\n\n'
-  named=()
-  for f in "${code[@]}"; do [[ $f == bin/sync-upstream ]] || named+=("$f"); done
-  printf 'Build now runs `bin/sync-upstream` from the pinned commit'
-  if (( ${#named[@]} )); then
-    if [[ -n $to ]]; then where="at \`${tip:0:7}\`"; else where="on $branch"; fi
-    printf ', with what it and the shipped apps'"'"' hooks name there or %s: %s' "$where" "$(printf '`%s`, ' "${named[@]}" | sed 's/, $//')"
-  fi
-  printf '.'
-  if [[ -s $work/computed ]]; then
-    printf ' Every file in `helpers/` counts, as %s finds files by a name computed in code.' \
-      "$(LC_ALL=C sort -u "$work/computed" | sed 's/.*/`&`/' | paste -sd, - | sed 's/,/, /g')"
-  fi
-  printf ' Changed since the pin:\n\n'
-  # shellcheck disable=SC2086 # one path per line, none with blanks
-  g diff --no-renames --no-color "$pin" "$tip" -- $runner | fenced 200
-fi
+    def day(self, rev):
+        return self.run("show", "-s", "--format=%cs", rev).strip("\n")
 
-if (( ${#changed[@]} )); then
-  printf '\n### Recipes of the shipped apps\n\n'
-  printf 'Changed beyond a routine sync: %s. PKGBUILDs are shown without the lines a sync rewrites.\n\n' \
-    "$(printf '`%s`, ' "${changed[@]}" | sed 's/, $//')"
-  recipe_diff "${changed_files[@]}" | fenced 300
-fi
+    def utc_date(self, rev):
+        """The committer date in UTC, as pins.json holds it."""
+        ct = int(self.run("show", "-s", "--format=%ct", rev))
+        return datetime.datetime.fromtimestamp(ct, datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-[[ -z $to ]] || exit 3
-c=$(candidate)
-printf '\n### Bumping the pin\n\n'
-if [[ -n $c ]]; then
-  printf 'The newest %s commit at least %d days old is %s (%s): a bad commit usually gets reverted within that time. Read the changes above, then:\n\n' \
-    "$branch" "$age" "$(link "$c")" "$(day "$c")"
-  printf '1. pins.json: `"commit": "%s"`, `"date": "%s"`.\n' "$c" "$(TZ=UTC g show -s --date=format-local:%Y-%m-%dT%H:%M:%SZ --format=%cd "$c")"
-else
-  printf 'No %s commit past the pin is %d days old yet; wait for one before bumping. Then:\n\n' "$branch" "$age"
-  printf '1. pins.json: the new commit and its date.\n'
-fi
-printf '2. CHANGELOG: one line saying the pin moved and why.\n'
-printf '3. Release, as any change to the code Build now runs is a plugin release.\n'
-exit 3
+
+def lines_of(text):
+    """The lines of text, as awk and grep read them."""
+    lines = text.split("\n")
+    if lines[-1] == "":
+        lines.pop()
+    return lines
+
+
+def has_line(rx, lines):
+    """Whether a line matches rx, as grep -E would find it."""
+    return any(rx.search(line) for line in lines)
+
+
+def code_only(text):
+    """The lines of text that are not comments."""
+    return [line for line in lines_of(text) if not re.match(r"\s*#", line)]
+
+
+def routine_free(text, names):
+    """A recipe file as sync-upstream would leave it alone: no pkgver or
+    pkgrel line, no checksum array, however many lines the array spans, and
+    none of the assignments named (hook_names, watch_names)."""
+    extra = re.compile(rf"\s*({'|'.join(names)})=") if names else None
+    out, skip = [], False
+    for line in lines_of(text):
+        if ROUTINE.match(line):
+            continue
+        if SUMS.match(line):
+            skip = ")" not in line
+            continue
+        if extra and extra.match(line):
+            skip = "=(" in line and ")" not in line
+            continue
+        if skip:
+            if ")" in line:
+                skip = False
+            continue
+        out.append(line + "\n")
+    return "".join(out)
+
+
+def fenced(text, most):
+    """text in a fenced diff block, cut at most lines. The fence is one
+    backtick longer than the longest run of them in the text, and never
+    shorter than three: a recipe's own line of three, as a context line of
+    the diff (" ```"), would close a three-backtick block, and the rest of
+    the diff would be the issue's Markdown, its @mentions included."""
+    text = text.rstrip("\n")
+    lines = text.split("\n")
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    fence = "`" * (3 if longest < 3 else longest + 1)
+    out = f"{fence}diff\n" + "".join(line + "\n" for line in lines[:most]) + f"{fence}\n"
+    if len(lines) > most:
+        out += f"\n({len(lines) - most} more lines; see the compare link.)\n"
+    return out
+
+
+def ticked(items):
+    return ", ".join(f"`{x}`" for x in items)
+
+
+class Watch:
+    def __init__(self, git, work, repo, branch, pin, tip, to, age, apps):
+        self.g, self.work, self.branch = git, work, branch
+        self.pin, self.tip, self.to, self.age, self.apps = pin, tip, to, age, apps
+        self.web = WEB if repo in (WEB + ".git", WEB) else ""
+        self.computed = set()
+
+    def candidate(self):
+        """The commit to bump to: the newest of the branch's first-parent
+        line at least age days old (a bad commit usually gets reverted
+        within that time), when it is past the pin. None when there is
+        none."""
+        c = self.g.run("rev-list", "-1", "--first-parent", f"--before={self.age} days ago", self.tip).strip("\n")
+        if c and c != self.pin and self.g.ok("merge-base", "--is-ancestor", self.pin, c):
+            return c
+        return None
+
+    # --- what a sync rewrites ------------------------------------------------
+
+    def hook_names(self, app):
+        """The names of app's HOOK_WRITES entry that its hook at the pin
+        still writes."""
+        if app not in HOOK_WRITES:
+            return []
+        hook = code_only(self.g.blob_at(self.pin, f"pkgbuilds/{app}/.omarchy/upstream.sh"))
+        out = []
+        for name in HOOK_WRITES[app]:
+            if not NAME.fullmatch(name):
+                raise Error(f"bad hook_writes name '{name}'")
+            if has_line(re.compile(rf"(^|[^A-Za-z0-9_]){name}="), hook):
+                out.append(name)
+        return out
+
+    def watch_names(self, app):
+        """The PKGBUILD variables app's upstream watch rewrites on every
+        sync: the names under .upstream.watch.variables in its
+        .omarchy/package.json at the pin (openrouter-ori's _build and
+        _hash, amp-cli's, deepseek-dsh's _npmver), which bin/sync-upstream
+        fills from the vendor's answer as it fills pkgver. The pin's, not
+        master's: a watch that starts rewriting another variable on master
+        shows in the report."""
+        meta = self.g.blob_at(self.pin, f"pkgbuilds/{app}/.omarchy/package.json")
+        if not meta:
+            return []
+        try:
+            v = json.loads(meta)
+        except ValueError:
+            raise Error(f"cannot read the upstream watch of {app} at {self.pin[:12]}") from None
+        for key in ("upstream", "watch", "variables"):
+            v = v.get(key) if isinstance(v, dict) else None
+        names = []
+        for name in sorted(v) if isinstance(v, dict) else []:
+            if not name:
+                continue
+            if not NAME.fullmatch(name):
+                raise Error(f"{app}'s watch names an odd variable '{name}'")
+            names.append(name)
+        return names
+
+    def sync_names(self, app):
+        """Every assignment of app's PKGBUILD a sync rewrites besides
+        pkgver, pkgrel and checksums: its hook's and its watch's."""
+        return self.hook_names(app) + self.watch_names(app)
+
+    # --- the recipes ---------------------------------------------------------
+
+    def recipe_changes(self, app):
+        """Files of app's recipe that changed beyond what a sync rewrites."""
+        names = self.sync_names(app)
+        out = []
+        for path in self.g.lines("diff", "--no-renames", "--name-only", self.pin, self.tip, "--", f"pkgbuilds/{app}"):
+            if os.path.basename(path) == "PKGBUILD":
+                before = routine_free(self.g.blob_at(self.pin, path), names)
+                after = routine_free(self.g.blob_at(self.tip, path), names)
+                if before.rstrip("\n") == after.rstrip("\n"):
+                    continue
+            out.append(path)
+        return out
+
+    def recipe_diff(self, paths):
+        """The changes of a recipe's files. A PKGBUILD is compared without
+        the lines sync-upstream or the recipe's hook rewrites, so only the
+        change that matters shows; git diff --no-index needs no
+        diffutils."""
+        out = []
+        for path in paths:
+            if os.path.basename(path) != "PKGBUILD":
+                out.append(self.g.run("diff", "--no-renames", "--no-color", self.pin, self.tip, "--", path))
+                continue
+            names = self.sync_names(path.split("/")[1])
+            for side, rev in (("old", self.pin), ("new", self.tip)):
+                os.makedirs(os.path.join(self.work, side, os.path.dirname(path)), exist_ok=True)
+                with open(os.path.join(self.work, side, path), "w", errors="surrogateescape") as f:
+                    f.write(routine_free(self.g.blob_at(rev, path), names))
+            out.append(self.g.run("diff", "--no-index", "--no-color", f"old/{path}", f"new/{path}",
+                                  check=False, cwd=self.work)[1])
+        return "".join(out)
+
+    # --- the code Build now runs ---------------------------------------------
+
+    def update_code(self):
+        """The files under bin/ and helpers/ a Build now runs:
+        bin/sync-upstream and what it or a shipped app's hook names,
+        followed through the files named, at the pin and at the tip. Only
+        code names a file; comment lines are left out, as they name other
+        tools to describe them (package-metadata.sh: "bin/sync-rebuilds
+        writes rebuilt_against"). A helper is named as a path
+        ("$BUILD_ROOT/helpers/paths.sh", "${BASH_SOURCE[0]%/*}/upstream-watch.py")
+        or, by a Python file, imported (a module helpers/<name>.py, or every
+        file of a package helpers/<name>/); another bin/ file as
+        "/bin/<name>", or by a file beside it as "}/<name>" or ")/<name>".
+        What nothing names that way is code Update never runs
+        (helpers/artifact-helpers.sh, which omarchy-pkgs' publish workflow
+        sources). A name this cannot see, one computed in code, makes every
+        file in helpers/ count (COMPUTED); the files that did are in
+        self.computed. Not seen: a computed name under a directory held in a
+        variable ("$dir/$name"), which sync-upstream also uses for recipes.
+        A file that cannot be read is an error, not a file nobody names."""
+        seen, code = set(), set()
+        for rev in (self.pin, self.tip):
+            helpers = self.g.lines("ls-tree", "-r", "--name-only", rev, "--", "helpers")
+            bins = self.g.lines("ls-tree", "-r", "--name-only", rev, "--", "bin")
+            subs = sorted({m.group(1) for m in (re.match(r"helpers/([^/]*)/", h) for h in helpers) if m})
+            queue = ["bin/sync-upstream"] + [f"pkgbuilds/{app}/.omarchy/upstream.sh" for app in self.apps]
+            while queue:
+                f = queue.pop(0)
+                if (rev, f) in seen:
+                    continue
+                seen.add((rev, f))
+                if not self.g.has(rev, f):
+                    continue
+                text = code_only(self.g.blob_at(rev, f))
+                py = f.endswith(".py")
+                if not f.startswith("pkgbuilds/"):
+                    code.add(f)
+                if has_line(COMPUTED, text) or (py and has_line(PY_COMPUTED, text)):
+                    self.computed.add(f)
+                    queue += helpers
+                    continue
+                for h in helpers:
+                    base = os.path.basename(h)
+                    if has_line(re.compile(rf"/{re.escape(base)}([^A-Za-z0-9_.-]|$)"), text) or (
+                            py and h.endswith(".py") and "/" not in h.removeprefix("helpers/")
+                            and has_line(re.compile(rf"^\s*(from|import)\s+{re.escape(base[:-3])}([^A-Za-z0-9_]|$)"), text)):
+                        queue.append(h)
+                if py:
+                    for sub in subs:
+                        if has_line(re.compile(rf"^\s*(from|import)\s+{re.escape(sub)}([^A-Za-z0-9_]|$)"), text):
+                            queue += [h for h in helpers if h.startswith(f"helpers/{sub}/")]
+                for h in bins:
+                    base = re.escape(h.removeprefix("bin/"))
+                    if has_line(re.compile(rf"/bin/{base}([^A-Za-z0-9_.-]|$)"), text) or (
+                            f.startswith("bin/") and has_line(re.compile(rf"[}})]/{base}([^A-Za-z0-9_.-]|$)"), text)):
+                        queue.append(h)
+        if not code:
+            raise Error(f"no bin/sync-upstream at the pin or on {self.branch}")
+        return sorted(code)
+
+    # --- the report ------------------------------------------------------------
+
+    def link(self, rev):
+        return f"[`{rev[:7]}`]({self.web}/commit/{rev})" if self.web else f"`{rev[:7]}`"
+
+    def report(self):
+        """The report, or "" when nothing worth a look changed."""
+        g, pin, tip = self.g, self.pin, self.tip
+        code = self.update_code()
+        runner = g.lines("diff", "--no-renames", "--name-only", pin, tip, "--", *code)
+        unrun = [f for f in g.lines("diff", "--no-renames", "--name-only", pin, tip, "--", "helpers") if f not in code]
+        changed, changed_files = [], []
+        for app in self.apps:
+            files = self.recipe_changes(app)
+            if files:
+                changed.append(app)
+                changed_files += files
+        if not runner and not changed:
+            return ""
+
+        count = int(g.run("rev-list", "--count", f"{pin}..{tip}"))
+        out = ["<!-- pin-watch -->\n"]
+        if self.to:
+            out.append(f"pins.json pins omarchy-pkgs {self.link(pin)} ({g.day(pin)}). {self.link(tip)} ({g.day(tip)}), "
+                       f"on {self.branch}, is {count} commits ahead")
+        else:
+            out.append(f"pins.json pins omarchy-pkgs {self.link(pin)} ({g.day(pin)}). {self.branch} is {self.link(tip)} "
+                       f"({g.day(tip)}), {count} commits ahead")
+        out.append(f": [compare]({self.web}/compare/{pin}...{tip}).\n\n" if self.web else ".\n\n")
+        hooked = []
+        for app in self.apps:
+            names = self.sync_names(app)
+            if names:
+                hooked.append(" ".join(f"`{n}`" for n in names) + f" of {app}")
+        out.append("Routine syncs are left out: a recipe's pkgver, pkgrel and checksums, which sync-upstream rewrites "
+                   "on every build anyway")
+        if hooked:
+            out.append(f", and what the recipe's own hook or upstream watch rewrites ({', '.join(hooked)})")
+        out.append(".\n")
+        if unrun:
+            out.append("\nSo are changes to files in `helpers/` that nothing Build now runs names, omarchy-pkgs' own "
+                       f"build and publish tooling: {ticked(unrun)}.\n")
+
+        if runner:
+            out.append("\n### Code Build now runs\n\n")
+            named = [f for f in code if f != "bin/sync-upstream"]
+            out.append("Build now runs `bin/sync-upstream` from the pinned commit")
+            if named:
+                where = f"at `{tip[:7]}`" if self.to else f"on {self.branch}"
+                out.append(f", with what it and the shipped apps' hooks name there or {where}: {ticked(named)}")
+            out.append(".")
+            if self.computed:
+                out.append(f" Every file in `helpers/` counts, as {ticked(sorted(self.computed))} finds files by a "
+                           "name computed in code.")
+            out.append(" Changed since the pin:\n\n")
+            out.append(fenced(g.run("diff", "--no-renames", "--no-color", pin, tip, "--", *runner), 200))
+
+        if changed:
+            out.append("\n### Recipes of the shipped apps\n\n")
+            out.append(f"Changed beyond a routine sync: {ticked(changed)}. PKGBUILDs are shown without the lines a "
+                       "sync rewrites.\n\n")
+            out.append(fenced(self.recipe_diff(changed_files), 300))
+
+        if self.to:
+            return "".join(out)
+        c = self.candidate()
+        out.append("\n### Bumping the pin\n\n")
+        if c:
+            out.append(f"The newest {self.branch} commit at least {int(self.age)} days old is {self.link(c)} "
+                       f"({g.day(c)}): a bad commit usually gets reverted within that time. Read the changes above, "
+                       "then:\n\n")
+            out.append(f'1. pins.json: `"commit": "{c}"`, `"date": "{g.utc_date(c)}"`.\n')
+        else:
+            out.append(f"No {self.branch} commit past the pin is {int(self.age)} days old yet; wait for one before "
+                       "bumping. Then:\n\n")
+            out.append("1. pins.json: the new commit and its date.\n")
+        out.append("2. CHANGELOG: one line saying the pin moved and why.\n")
+        out.append("3. Release, as any change to the code Build now runs is a plugin release.\n")
+        return "".join(out)
+
+
+def jq_raw(v):
+    """A JSON value as jq -r prints it."""
+    return v if isinstance(v, str) else json.dumps(v)
+
+
+def read_pins(plugin_dir):
+    try:
+        with open(os.path.join(plugin_dir, "pins.json"), "rb") as f:
+            pins = json.loads(f.read())
+    except (OSError, ValueError):
+        raise Error("cannot read pins.json") from None
+    entry = pins.get("omarchyPkgs") if isinstance(pins, dict) else None
+    entry = entry if isinstance(entry, dict) else {}
+    pin = entry.get("commit") or ""
+    if not isinstance(pin, str) or not HEX40.fullmatch(pin):
+        raise Error("pins.json pins no 40-hex commit")
+    ref = entry.get("ref")
+    ref = "refs/heads/master" if ref is None or ref is False else jq_raw(ref)
+    if not re.fullmatch(r"refs/heads/[A-Za-z0-9._/-]+", ref) or ".." in ref:
+        raise Error(f"bad ref '{ref}' in pins.json")
+    return pin, ref.removeprefix("refs/heads/")
+
+
+def shipped(plugin_dir):
+    """The pkgs of the apps.json entries Build now may build."""
+    try:
+        with open(os.path.join(plugin_dir, "apps.json"), "rb") as f:
+            apps = json.loads(f.read())
+    except (OSError, ValueError):
+        raise Error("cannot read apps.json") from None
+    return [jq_raw(a.get("pkg")) for a in apps if isinstance(a, dict) and a.get("build") is True]
+
+
+def parse(args):
+    opts = {"repo": REPO, "plugin_dir": PLUGIN_DIR, "age": "3", "to": "", "pick": False}
+    flags = {"--repo": "repo", "--plugin-dir": "plugin_dir", "--age": "age", "--to": "to"}
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in flags:
+            if i + 1 >= len(args) or not args[i + 1]:
+                die_usage()
+            opts[flags[a]] = args[i + 1]
+            i += 1
+        elif a == "--candidate":
+            opts["pick"] = True
+        else:
+            die_usage()
+        i += 1
+    if not re.fullmatch(r"[0-9]{1,3}", opts["age"]):
+        die_usage("pin-watch: --age takes whole days")
+    if opts["to"] and not HEX40.fullmatch(opts["to"]):
+        die_usage("pin-watch: --to takes a 40-hex commit")
+    if opts["to"] and opts["pick"]:
+        die_usage()
+    return opts
+
+
+def watch(args):
+    o = parse(args)
+    pin, branch = read_pins(o["plugin_dir"])
+    apps = shipped(o["plugin_dir"])
+    to = o["to"]
+    with tempfile.TemporaryDirectory() as work:
+        g = Git(os.path.join(work, "pkgs"))
+        # Blob-less: file contents arrive only for the paths read.
+        g.run("clone", "-q", "--filter=blob:none", "--no-checkout", "--single-branch", "--branch", branch, "--",
+              o["repo"], g.path, cwd=work)
+        tip = g.run("rev-parse", "--verify", "-q", f"refs/remotes/origin/{branch}^{{commit}}").strip("\n")
+        if not g.ok("cat-file", "-e", f"{pin}^{{commit}}", quiet=True) \
+                and not g.ok("fetch", "-q", "origin", "--", pin, quiet=True):
+            raise Error(f"cannot fetch the pinned commit {pin[:12]}")
+        if not g.ok("merge-base", "--is-ancestor", pin, tip):
+            raise Error(f"the pinned commit {pin[:12]} is not on {branch}")
+        w = Watch(g, work, o["repo"], branch, pin, tip, to, o["age"], apps)
+        if o["pick"]:
+            c = w.candidate()
+            return f"{c} {g.utc_date(c)}\n" if c else "", 0
+        if to:
+            if not g.ok("cat-file", "-e", f"{to}^{{commit}}", quiet=True) \
+                    and not g.ok("fetch", "-q", "origin", "--", to, quiet=True):
+                raise Error(f"cannot fetch {to[:12]}")
+            if not g.ok("merge-base", "--is-ancestor", to, tip):
+                raise Error(f"{to[:12]} is not on {branch}")
+            if not g.ok("merge-base", "--is-ancestor", pin, to):
+                raise Error(f"{to[:12]} is not past the pin")
+            w.tip = to
+        if w.tip == pin:
+            return "", 0
+        text = w.report()
+        return text, 3 if text else 0
+
+
+def main():
+    sys.stdout.reconfigure(errors="surrogateescape")
+    try:
+        text, code = watch(sys.argv[1:])
+    except Error as e:
+        print(f"pin-watch: {e}", file=sys.stderr)
+        return 1
+    except Exit as e:
+        return e.code
+    sys.stdout.write(text)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
