@@ -173,25 +173,6 @@ def notes_ok(v):
     return isinstance(v, str) and notes_url_ok(v.replace("{version}", "0"))
 
 
-def read_fields(line, n):
-    """`read -r v1 .. vn <<<line` with the default IFS: the first line,
-    the first n-1 words, then the rest of it."""
-    line = line.split("\n", 1)[0]
-    s = line.lstrip(" \t")
-    out = []
-    for _ in range(n - 1):
-        if not s:
-            out.append("")
-            continue
-        i = 0
-        while i < len(s) and s[i] not in " \t":
-            i += 1
-        out.append(s[:i])
-        s = s[i:].lstrip(" \t")
-    out.append(s.rstrip(" \t"))
-    return out
-
-
 def upper_first(s):
     """${s^}: the first character upper case, when that is one character."""
     if not s:

@@ -44,10 +44,6 @@ class Text(unittest.TestCase):
     def test_clean_text(self):
         self.assertEqual(text.clean_text("a\x1b[31m<b>&\x7f\n"), "a[31m‹b›＆")
 
-    def test_bash_read(self):
-        self.assertEqual(text.read_fields("  mise  ct-tool 1.0 extra \nnext", 3), ["mise", "ct-tool", "1.0 extra"])
-        self.assertEqual(text.read_fields("one", 3), ["one", "", ""])
-
     def test_upper_first(self):
         self.assertEqual(text.upper_first("pinned to 1"), "Pinned to 1")
         self.assertEqual(text.upper_first(""), "")

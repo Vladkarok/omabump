@@ -37,9 +37,6 @@ class Settings:
     show_cli: bool | None = None
     build_ahead: bool | None = None
 
-    def is_muted(self, pkg):
-        return pkg in self.muted
-
 
 def _entry(doc):
     """The widget's entry in shell.json: on the bar's layout, or in the

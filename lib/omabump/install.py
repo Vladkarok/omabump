@@ -39,9 +39,9 @@ repo route it reads the repo's database and stops before the download; on
 the vendor route it downloads and checks the package and stops before sudo;
 with --build it fetches, syncs and prepares the recipe (the sync tool, the
 recipe's hook and makepkg reading the PKGBUILD run) and stops before makepkg
-builds; on the self row it fetches the release tag and stops before asking.
-sudo is never called: the commands are printed instead, and where a run
-would end without installing, what it would decide.
+builds; on Omabump's own row it fetches the release tag and stops before
+asking. sudo is never called: the commands are printed instead, and where a
+run would end without installing, what it would decide.
 
 A run is a Run: the request (Request), the app's entry and label, what is
 installed, and what the routes share: io (output.Output: what the run says

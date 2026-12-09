@@ -993,12 +993,6 @@ function summary(tr, s) {
   return { kind: "allCurrent", text: say(tr, "summary.allCurrent") }
 }
 
-// The summary as one line, with what quiet rows hold back.
-function summaryText(tr, s) {
-  var sum = summary(tr, s)
-  return sum.kind !== "" ? withQuiet(tr, sum.text, quietNote(tr, s, true)) : ""
-}
-
 function followingText(tr, s) { return s.pkgsFollowing ? say(tr, "bar.following") : "" }
 
 function tooltipText(tr, s) {
