@@ -481,6 +481,7 @@ class KeysKept(unittest.TestCase):
 
 @unittest.skipUnless(os.path.isfile("/usr/bin/makepkg") and os.path.isfile("/etc/makepkg.conf"),
                      "makepkg is not installed")
+@unittest.skipIf(os.geteuid() == 0, "makepkg refuses to run as root")
 class KeysKeptAsBashReadsThem(unittest.TestCase):
     """The synced recipe read by the system's own makepkg --printsrcinfo:
     a recipe whose text still names the keys, but which bash leaves without

@@ -25,14 +25,12 @@ log() {
   fi
 }
 
-# under_root <path>: the path lies in the case's scratch directory or its
-# machine's root (sys, a directory of its own under /tmp), with no ..
-# component: the only places a stub that writes may touch.
+# under_root <path>: the path lies in the case's scratch directory, with no
+# .. component: the only place a stub that writes may touch.
 under_root() {
-  local root sys
+  local root
   root=$(<"$W/root")
-  sys=$(<"$W/sys")
-  [[ ($1 == "$root"/* || $1 == "$sys"/*) && /$1/ != */../* ]]
+  [[ $1 == "$root"/* && /$1/ != */../* ]]
 }
 
 # rules <name> <args...>: answers from world/rules/<name>/, whose rule
