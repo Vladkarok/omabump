@@ -29,7 +29,8 @@ from .text import clean_text
 USAGE = """usage: omabump-check [--no-notify] [--no-cli] [--wait] [--retry]
        omabump-check --follow [--no-notify] [--no-cli]
        omabump-check --if-due --interval SEC [--no-notify] [--no-cli]
-       omabump-check --local [--no-cli]"""
+       omabump-check --local [--no-cli]
+       omabump-check --help"""
 HELP = USAGE + """
 
 Compares each installed app with the newest version it could be updated
@@ -513,7 +514,7 @@ class Fresh:
 def main(argv):
     signal.signal(signal.SIGINT, signal.SIG_DFL)
     signal.signal(signal.SIGPIPE, signal.SIG_DFL)
-    if argv in (["--help"], ["-h"]):
+    if "--help" in argv or "-h" in argv:
         print(HELP)
         return 0
     env = Env()

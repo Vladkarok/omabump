@@ -2,7 +2,7 @@
 
 Up to 0.4.0 the checker and the installer were bash, tested by `tests/check.sh`, `tests/install.sh` and a unit part of `tests/run.sh` that called their functions. Those went with the bash. This file maps each of their test groups (`# --- ...`) to the contract cases that cover the same behaviour from outside, and to the Python unit tests that took the rest over. It also says what is left. "Covered" means the cases pin the user-visible result: exit code, the lines that matter, `status.json`, the sudo calls in order, and the files left behind. It does not mean every assertion of the bash group has a counterpart. Some of what is left needs a seam the black box does not have: a terminal, a signal sent mid-run, a hung child, or a bash function called directly. Some of it is just not written yet.
 
-State as of the first stage: 27 check cases, 37 install cases. Now: 90 check cases, 216 install cases, each run once, against `bin/omabump-check` or `bin/omabump-install`. While both implementations shipped, every case also ran against the bash one, and a diff tool compared what the two left on every case; [docs/internals.md](../../docs/internals.md#differences-from-the-bash-era) keeps what that found.
+State as of the first stage: 27 check cases, 37 install cases. Now: 98 check cases, 218 install cases, each run once, against `bin/omabump-check` or `bin/omabump-install`. While both implementations shipped, every case also ran against the bash one, and a diff tool compared what the two left on every case; [docs/internals.md](../../docs/internals.md#differences-from-the-bash-era) keeps what that found.
 
 ## tests/check.sh
 

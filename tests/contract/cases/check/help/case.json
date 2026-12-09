@@ -1,6 +1,6 @@
 {
-  "about": "--help: the usage and what each mode does on stdout, exit 0, nothing written",
-  "run": {"cmd": "check", "args": ["--help"]},
+  "about": "--help, with other options too: the usage and what each mode does on stdout, exit 0, nothing run or written",
+  "run": {"cmd": "check", "args": ["--follow", "--help"]},
   "world": {},
   "expect": {
     "exit": 0,
