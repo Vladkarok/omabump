@@ -36,9 +36,11 @@ class Die(Exception):
     pass
 
 
-def git(*args, cwd=ROOT):
-    """git in cwd, quiet and with nothing on stdin: its exit status and stdout."""
-    r = subprocess.run(["git", "-C", cwd, *args], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+def git(*args, cwd=ROOT, quiet=True):
+    """git in cwd with nothing on stdin, its stderr dropped when quiet: its
+    exit status and stdout."""
+    r = subprocess.run(["git", "-C", cwd, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                       stderr=subprocess.DEVNULL if quiet else None, text=True)
     return r.returncode, r.stdout
 
 
@@ -54,7 +56,7 @@ def export(sha, tree):
     for args in (("-c", "init.defaultBranch=main", "init", "-q"), ("add", "-A"),
                  ("-c", "user.name=verify-review", "-c", "user.email=verify-review@localhost", "-c",
                   "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", f"Omabump at {sha}")):
-        if git(*args, cwd=tree)[0] != 0:
+        if git(*args, cwd=tree, quiet=False)[0] != 0:
             raise Die(f"could not make a repository of {sha[:12]}'s tree")
 
 
@@ -75,7 +77,7 @@ def review_bash_era(sha, reviewer):
             with open(os.path.join(old, f), "w") as out:
                 out.write(text)
         os.chmod(os.path.join(old, "tests", "verify-review"), 0o755)
-        git("init", "-q", cwd=old)
+        git("init", "-q", cwd=old, quiet=False)
         common = git("rev-parse", "--path-format=absolute", "--git-common-dir")[1].strip()
         with open(os.path.join(old, ".git", "objects", "info", "alternates"), "w") as f:
             f.write(f"{common}/objects\n")
