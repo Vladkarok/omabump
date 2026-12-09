@@ -1,0 +1,127 @@
+"""unittest as TAP, for the Python parts of tests/run.
+
+    python3 -I tests/tap.py <test file>...
+
+Runs the TestCases of each file and prints one TAP line per test, or per
+subtest for a test that has them, then the plan, last. A failure's reason
+follows its line as "#   " lines. Exits 1 when any test failed.
+
+Checks is the TestCase the parts write their tests with: same, check and
+refuse are named assertions that never stop the test, so a scenario runs
+to its end and every check of it is one line, as in a bash part.
+"""
+
+import importlib.util
+import os
+import sys
+import traceback
+import unittest
+
+# The checkout, for every part.
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def scratch():
+    """The part's scratch directory, which tests/run makes and removes."""
+    path = os.environ.get("OMABUMP_TEST_SCRATCH")
+    if not path or not os.path.isdir(path):
+        raise RuntimeError("OMABUMP_TEST_SCRATCH names no directory: run the part through tests/run")
+    return path
+
+
+class Checks(unittest.TestCase):
+    """Named checks, each a subtest: a failing one is a line of its own and
+    the test goes on."""
+
+    maxDiff = None
+
+    def same(self, name, want, got):
+        with self.subTest(name):
+            if got != want:
+                self.fail(f"expected {want!r}, got {got!r}")
+
+    def check(self, name, ok, why=""):
+        with self.subTest(name):
+            if not ok:
+                self.fail(why or "not so")
+
+    def refuse(self, name, bad, why=""):
+        """The opposite of check: bad must be false."""
+        self.check(name, not bad, why or "expected not")
+
+
+class Tap(unittest.TestResult):
+    def __init__(self):
+        super().__init__()
+        self.n = 0
+        self.with_subtests = set()
+
+    def line(self, name, ok, why=""):
+        self.n += 1
+        print(f"{'ok' if ok else 'not ok'} {self.n} - {name}")
+        for text in why.rstrip("\n").split("\n") if why else []:
+            print(f"#   {text}")
+        sys.stdout.flush()
+
+    @staticmethod
+    def why(err):
+        kind, value, tb = err
+        if issubclass(kind, AssertionError):
+            return str(value)
+        return "".join(traceback.format_exception(kind, value, tb))[-2000:]
+
+    @staticmethod
+    def name(test):
+        return test.id().removeprefix("__main__.")
+
+    def addSubTest(self, test, subtest, err):
+        super().addSubTest(test, subtest, err)
+        self.with_subtests.add(test.id())
+        msg = subtest._message
+        self.line(msg if isinstance(msg, str) else self.name(subtest), err is None, self.why(err) if err else "")
+
+    def addSuccess(self, test):
+        super().addSuccess(test)
+        if test.id() not in self.with_subtests:
+            self.line(self.name(test), True)
+
+    def addFailure(self, test, err):
+        super().addFailure(test, err)
+        self.line(self.name(test), False, self.why(err))
+
+    def addError(self, test, err):
+        super().addError(test, err)
+        self.line(self.name(test), False, self.why(err))
+
+    def addSkip(self, test, reason):
+        super().addSkip(test, reason)
+        self.n += 1
+        print(f"ok {self.n} - {self.name(test)} # SKIP {reason}", flush=True)
+
+
+def load(path):
+    """The module of a test file, its directory importable."""
+    here = os.path.dirname(os.path.abspath(path))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    name = os.path.splitext(os.path.basename(path))[0]
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def main(paths):
+    if not paths:
+        print("usage: tap.py <test file>...", file=sys.stderr)
+        return 2
+    suite = unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromModule(load(p)) for p in paths)
+    result = Tap()
+    suite.run(result)
+    print(f"1..{result.n}")
+    return 0 if result.wasSuccessful() else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
