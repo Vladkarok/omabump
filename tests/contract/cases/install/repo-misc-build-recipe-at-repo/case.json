@@ -84,7 +84,7 @@
     ],
     "calls": [
       {
-        "filter": "^makepkg .*-sfC",
+        "filter": "^makepkg .*-fC",
         "count": 0
       },
       {

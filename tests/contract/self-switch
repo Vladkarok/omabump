@@ -82,6 +82,9 @@ def world_spec(commands=None, stop=None):
         "gitRepos": {"$PLUGIN": {"origin": ORIGIN}},
         "http": {f"{ORIGIN}/releases/latest": {"status": 302, "redirect": f"{ORIGIN}/releases/tag/{NEW_TAG}"}},
         "commands": dict({"git": [FETCH_RULE]}, **(commands or {})),
+        # LAST_BASH's installer refuses a paths.json key it does not know;
+        # the self route runs none of the tools toolDir names.
+        "paths": {"toolDir": None},
     }
     if stop:
         w["stop"] = stop

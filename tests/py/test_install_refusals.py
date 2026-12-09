@@ -68,7 +68,7 @@ class Refusals(unittest.TestCase):
         patches = [mock.patch.object(procs, "run", self.fake_run), mock.patch.object(install, "Mise", FakeMise)]
         # Nothing here may run as root: every privileged call fails the test.
         for name in ("make_staging_dir", "make_run_dir", "copy_to_stage", "pacman_install", "unstage",
-                     "unstage_unattended", "unstage_recorded", "remove_orphan_link", "forget", "makepkg_build"):
+                     "unstage_unattended", "unstage_recorded", "remove_orphan_link", "forget", "install_build_deps"):
             patches.append(mock.patch.object(privileged, name, side_effect=AssertionError(f"privileged.{name}")))
         for p in patches:
             p.start()
@@ -81,7 +81,7 @@ class Refusals(unittest.TestCase):
         self.calls.append(argv)
         if argv[0] == "7z":
             return procs.Result(2, b"", b"")
-        if argv[:3] != ["pacman", "-Q", "--"]:
+        if [argv[0].rsplit("/", 1)[-1]] + argv[1:3] != ["pacman", "-Q", "--"]:
             raise AssertionError(f"ran {argv}")
         v = self.installed.get(argv[3])
         if v is None:
@@ -192,7 +192,8 @@ class Refusals(unittest.TestCase):
         self.installed = {"testapp": "1.0.0-1"}
         for argv in (("selfapp",), ("--switch", "testapp"), ("--build", "testapp"), ("indapp",)):
             self.ask(*argv)
-        self.assertTrue(all(c[:3] == ["pacman", "-Q", "--"] or c[0] == "7z" for c in self.calls), self.calls)
+        self.assertTrue(all(c[:3] in (["pacman", "-Q", "--"], ["/usr/bin/pacman", "-Q", "--"]) or c[0] == "7z"
+                            for c in self.calls), self.calls)
 
 
 class RunDirName(unittest.TestCase):
@@ -208,3 +209,37 @@ class RunDirName(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SudoForget(unittest.TestCase):
+    """install.Sudo: the credential counts as dropped only once sudo -k
+    succeeded, so a sudo -k a signal cut short, or one that failed, runs
+    again as the run leaves."""
+
+    def test_cached_until_sudo_k_succeeds(self):
+        sudo = install.Sudo()
+        sudo.cached = True
+        with mock.patch.object(privileged, "forget", side_effect=[1, 0]) as forget:
+            sudo.forget()
+            self.assertTrue(sudo.cached)
+            sudo.forget()
+            self.assertFalse(sudo.cached)
+            sudo.forget()
+        self.assertEqual(forget.call_count, 2)
+
+    def test_a_signal_during_sudo_k_leaves_it_to_the_way_out(self):
+        sudo = install.Sudo()
+        sudo.cached = True
+        calls = []
+
+        def forget():
+            calls.append("sudo -k")
+            if len(calls) == 1:
+                raise procs.Signalled(15)
+            return 0
+        with mock.patch.object(privileged, "forget", forget), mock.patch.object(procs, "ending"):
+            with self.assertRaises(procs.Signalled):
+                with sudo:
+                    sudo.forget()
+        self.assertEqual(calls, ["sudo -k", "sudo -k"])
+        self.assertFalse(sudo.cached)

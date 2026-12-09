@@ -30,13 +30,6 @@ class Verdict:
         self.ok, self.signer, self.error = ok, signer, error
 
 
-def gpg_dir(default):
-    """pacman's keyring: the GPGDir pacman-conf names, else default."""
-    r = procs.run(["pacman-conf", "GPGDir"], timeout=10, kill_after=None, capture_err=False)
-    first = r.text.split("\n", 1)[0]
-    return first or default
-
-
 def _armored(path):
     try:
         with open(path, "rb") as f:
@@ -111,7 +104,7 @@ def status_verdict(text):
     return "noclass"
 
 
-def package_signature(sig, file, default_gpg_dir):
+def package_signature(sig, file, env):
     """Whether file carries a good signature, the detached binary one sig,
     by a key pacman's keyring trusts fully or ultimately, as pacman trusts
     a package. pacman-key --verify cannot say so: pacman 7.1.0 tests the
@@ -122,14 +115,15 @@ def package_signature(sig, file, default_gpg_dir):
     one signature a GOODSIG, a VALIDSIG of class 00 (01 is over canonical
     text, 02 a standalone one that does not cover the file) and full or
     ultimate trust. An armored signature is refused, as pacman-key refuses
-    one. On a failure gpg's own words go to stderr, terminal-safe."""
-    home = gpg_dir(default_gpg_dir)
-    if not home.startswith("/"):
-        return Verdict(False, error=f"pacman-conf names GPGDir '{term_safe(home)}', not an absolute path")
+    one. pacman's keyring is env.gpg_home's, gpg env.tool_dir's. On a
+    failure gpg's own words go to stderr, terminal-safe."""
+    home, said = env.gpg_home()
+    if home is None:
+        return Verdict(False, error=f"pacman-conf names GPGDir '{term_safe(said)}', not a plain absolute path")
     if _armored(sig):
         return Verdict(False, error="the signature is armored; pacman takes only a binary one")
-    r = procs.run(["gpg", "--homedir", home, "--batch", "--no-tty", "--no-permission-warning", "--status-fd", "1",
-                   "--verify", "--", sig, file], timeout=60, kill_after=5)
+    r = procs.run([f"{env.tool_dir}/gpg", "--homedir", home, "--batch", "--no-tty", "--no-permission-warning",
+                   "--status-fd", "1", "--verify", "--", sig, file], timeout=60, kill_after=5, env=procs.tool_env())
     verdict = status_verdict(r.text)
     error = ""
     if r.rc:
@@ -176,10 +170,13 @@ class KeyringNotMade(KeyError_):
 
 
 def recipe_fingerprints(text):
-    """The fingerprints PKGBUILD text lists in validpgpkeys, upper case,
-    from every assignment (= and +=): parsed, never sourced. A mention of
-    validpgpkeys in any other form outside a comment, or an entry that is
-    not a 40-hex fingerprint, raises KeyError_."""
+    """The fingerprints PKGBUILD text lists in validpgpkeys, upper case, as
+    bash would leave the array: each = assignment starts it again, each +=
+    adds to it. Parsed, never sourced, and read strictly, so that whatever
+    it accepts bash reads the same: a mention of validpgpkeys outside a
+    comment in any other form, code after an array's closing parenthesis
+    (`) ; unset validpgpkeys`), an array that is never closed, or an entry
+    that is not a 40-hex fingerprint raises KeyError_."""
     for line in text.split("\n"):
         if _COMMENT.match(line) or "validpgpkeys" not in line:
             continue
@@ -193,10 +190,14 @@ def recipe_fingerprints(text):
             if not m:
                 continue
             on = True
-            line = line[line.index("(") + 1:]
+            if "+=" not in m.group(0):
+                out = []
+            line = line[m.end():]
         line = line.split("#", 1)[0]
         if ")" in line:
-            line = line.split(")", 1)[0]
+            line, rest = line.split(")", 1)
+            if rest.strip():
+                raise KeyError_("validpgpkeys is set in a form Omabump does not read")
             on = False
         for word in line.split():
             word = word.replace('"', "").replace("'", "")
@@ -205,12 +206,28 @@ def recipe_fingerprints(text):
             if not _FPR_ANY.fullmatch(word):
                 raise KeyError_(f"validpgpkeys lists '{term_safe(word)}', not a 40-hex fingerprint")
             out.append(word.upper())
+    if on:
+        raise KeyError_("validpgpkeys is set in a form Omabump does not read")
     return out
 
 
-def _primaries(home, args):
-    r = procs.run(["gpg", "--homedir", home, "--batch", "--no-tty", "--with-colons"] + args,
-                  timeout=30, kill_after=5, capture_err=False)
+def srcinfo_fingerprints(srcinfo):
+    """The fingerprints makepkg --printsrcinfo lists in validpgpkeys, upper
+    case: the array as bash left it once the recipe ran. An entry that is
+    not a 40-hex fingerprint raises KeyError_."""
+    out = []
+    for line in srcinfo.split("\n"):
+        if line.startswith("\tvalidpgpkeys = "):
+            word = line[len("\tvalidpgpkeys = "):]
+            if not _FPR_ANY.fullmatch(word):
+                raise KeyError_(f"validpgpkeys lists '{term_safe(word)}', not a 40-hex fingerprint")
+            out.append(word.upper())
+    return out
+
+
+def _primaries(tool_dir, home, args):
+    r = procs.run([f"{tool_dir}/gpg", "--homedir", home, "--batch", "--no-tty", "--with-colons"] + args,
+                  timeout=30, kill_after=5, capture_err=False, env=procs.tool_env())
     out = []
     want = False
     for line in r.text.split("\n"):
@@ -230,7 +247,10 @@ def recipe_keyring(clone, rev, recipe, home, fprs):
     sync or a hook may have touched), whose one primary key must be that
     fingerprint exactly; and the keyring must end up holding those keys
     and no other. With none it is empty. Raises KeyError_ with why; the
-    caller removes home (keyring_drop), unless it is KeyringNotMade."""
+    caller removes home (keyring_drop), unless it is KeyringNotMade. gpg
+    is the installer's, by its path (clone.env.tool_dir), with nothing of
+    your environment (procs.tool_env)."""
+    tool_dir = clone.env.tool_dir if fprs else ""
     try:
         os.mkdir(home, 0o700)
     except OSError:
@@ -249,18 +269,18 @@ def recipe_keyring(clone, rev, recipe, home, fprs):
         path = os.path.join(home, f"{fpr}.asc")
         with open(path, "wb") as f:
             f.write(data)
-        got = _primaries(home, ["--import-options", "show-only", "--import", "--", path])
+        got = _primaries(tool_dir, home, ["--import-options", "show-only", "--import", "--", path])
         if got != [fpr]:
             raise KeyError_(f"keys/pgp/{fpr}.asc of the {recipe} recipe holds the primary key(s) "
                             f"{' '.join(got) or 'none'}, not exactly {fpr}; not building")
-        r = procs.run(["gpg", "--homedir", home, "--batch", "--no-tty", "--quiet", "--import", "--", path],
-                      timeout=30, kill_after=5, capture_err=False)
+        r = procs.run([f"{tool_dir}/gpg", "--homedir", home, "--batch", "--no-tty", "--quiet", "--import", "--",
+                       path], timeout=30, kill_after=5, capture_err=False, env=procs.tool_env())
         if r.rc:
             raise KeyError_(f"gpg could not import keys/pgp/{fpr}.asc of the {recipe} recipe; not building")
         os.unlink(path)
     if not fprs:
         return
-    got = sorted(set(_primaries(home, ["--list-keys"])))
+    got = sorted(set(_primaries(tool_dir, home, ["--list-keys"])))
     if got != sorted(set(fprs)):
         raise KeyError_(f"the keyring made for the {recipe} recipe holds {' '.join(got)}, not exactly the keys "
                         "validpgpkeys lists; not building")

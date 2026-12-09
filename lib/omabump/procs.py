@@ -78,6 +78,14 @@ def base_env(extra=None, drop=()):
     return env
 
 
+def tool_env():
+    """The environment of pacman, pacman-conf, gpg and bsdtar while a sudo
+    credential may be cached: the locale, and PATH /usr/bin for what they
+    run in turn, nothing else of yours (no LD_PRELOAD, GNUPGHOME or
+    PACMAN). Their own path is written at each call (env.tool_dir)."""
+    return {"PATH": "/usr/bin", "LC_ALL": LC_ALL}
+
+
 class Result:
     __slots__ = ("rc", "out", "err", "timed_out")
 
@@ -462,30 +470,72 @@ def fg(argv, *, stdin=None, stdout=None, stderr=None, env=None, cwd=None):
     descriptor or DEVNULL), and returns its exit status as a
     shell has it: 128 + n for a command a signal ended, 127 for one that
     is not there. A Ctrl-C meanwhile ends the run only when the command
-    itself died of it (stop_on_signals)."""
+    itself died of it (stop_on_signals).
+
+    Once the run's signals are armed, TERM, INT and HUP are blocked from
+    before the command starts until it is the one in the foreground: one
+    that comes meanwhile is handled then, with the command known, never
+    between the two. The command itself starts with them unblocked and at
+    their default (an ignored one stays ignored, as exec leaves it).
+
+    A sudo in the foreground is never signalled by the run: whether it
+    still asks for the password or already runs its command (pacman
+    installing) cannot be told for certain from outside (sudo blocks
+    signals while it forks its command), and a sudo ended under a running
+    pacman could leave a transaction half done. A sudo left asking can
+    only cache a credential in your own terminal, for sudo's timeout."""
     global spawned, _foreground, _int_pending
     flush()
+    old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, _SIGNALS) if _armed else None
+    if old_mask is not None and set(_SIGNALS) & signal.sigpending():
+        # One that came before the command: it ends the run now, before
+        # the command starts, as it did before fg was called.
+        mask, old_mask = old_mask, None
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
     try:
-        proc = subprocess.Popen(argv, stdin=stdin, stdout=stdout, stderr=stderr,
-                                env=env if env is not None else base_env(), cwd=cwd, close_fds=True)
-    except FileNotFoundError:
-        _say(f"omabump: {argv[0]}: command not found")
-        return 127
-    except PermissionError:
-        _say(f"omabump: {argv[0]}: Permission denied")
-        return 126
-    spawned += 1
-    _foreground = proc
-    _int_pending = False
-    try:
-        rc = proc.wait()
+        try:
+            proc = subprocess.Popen(argv, stdin=stdin, stdout=stdout, stderr=stderr,
+                                    env=env if env is not None else base_env(), cwd=cwd, close_fds=True,
+                                    preexec_fn=None if old_mask is None else _child_signals(old_mask))
+        except FileNotFoundError:
+            _say(f"omabump: {argv[0]}: command not found")
+            return 127
+        except PermissionError:
+            _say(f"omabump: {argv[0]}: Permission denied")
+            return 126
+        spawned += 1
+        try:
+            # A Ctrl-C that came before the command was there to get it
+            # too ends the run, as it did before the command started.
+            _foreground = None if old_mask is not None and signal.SIGINT in signal.sigpending() else proc
+            _int_pending = False
+            if old_mask is not None:
+                mask, old_mask = old_mask, None
+                signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+            _foreground = proc
+            rc = proc.wait()
+        finally:
+            _foreground = None
     finally:
-        _foreground = None
+        if old_mask is not None:
+            signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
     if _int_pending:
         _int_pending = False
         if rc == -signal.SIGINT:
             _stop(signal.SIGINT)
     return 128 - rc if rc < 0 else rc
+
+
+def _child_signals(mask):
+    """What fg's command does between fork and exec: TERM, INT and HUP at
+    their default where this process handles them (an ignored one stays
+    ignored), then the signal mask fg found."""
+    def reset():
+        for sig in _SIGNALS:
+            if callable(signal.getsignal(sig)):
+                signal.signal(sig, signal.SIG_DFL)
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+    return reset
 
 
 def become(argv, *, env):

@@ -1,5 +1,5 @@
 {
-  "about": "a staging directory not owned by stagingOwner: refused before anything is staged",
+  "about": "a stagingOwner that owns neither the staging directory nor the directories above it: refused, naming the first directory above that is neither root's nor stagingOwner's (checked before the staging directory itself), before anything is staged",
   "run": {"cmd": "install", "args": ["ct-repo"], "stdin": "y\n"},
   "world": {
     "settings": {"showCli": false},
@@ -17,7 +17,7 @@
     "exit": 1,
     "stderr": [
       {
-        "regex": "^omabump: \\$STAGING, where packages are staged for pacman, is owned by uid [0-9]+, not by root; nothing was staged\\."
+        "regex": "^omabump: \\$STAGING, where packages are staged for pacman, is under /[^,]*, which is owned by uid [0-9]+, not by root; nothing was staged$"
       }
     ],
     "calls": [{"filter": "^sudo ", "count": 0}],

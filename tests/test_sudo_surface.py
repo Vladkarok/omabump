@@ -67,6 +67,7 @@ def a(x):
     procs.run(["git", "-C", x, "status"])
     procs.run([GIT, "status"])
     procs.run(["pacman", "-Q", "--", x])
+    procs.run(["pacman", "-T", "--", x])
     procs.run(["timeout", "-k", str(K), "60", os.path.join(x, "bin", "omabump-check"), "--wait"])
     procs.fg([f"{x}/bin/omabump-check", "--wait"])
     procs.run(["sudo", "id"])
@@ -205,6 +206,9 @@ def receivers(x, run):
 def makepkg(x):
     procs.run(["makepkg", "--config", *x, "-s"])
     procs.run(["makepkg", "-p", *x])
+    procs.run(["makepkg", "--config", x, "-fC"])
+    procs.run(["makepkg", "-p", x.y])
+    procs.run(["makepkg", "--config", f"{x}/makepkg.conf", "-fC"])
 '''
 CLOSED_FOUND = '''\
 rebound	OUTSIDE: a program that is neither a literal nor a module-level constant: {TOOL} status
@@ -217,7 +221,9 @@ receivers	OUTSIDE: mise with a subcommand other than those it runs (MISE_SUBCOMM
 receivers	OUTSIDE: makepkg -s: rb.mkpkg_read(x, x, x, '-s')
 receivers	OUTSIDE: git with a subcommand other than those it runs (GIT_SUBCOMMANDS): pkgs.git('submodule', 'update')
 makepkg	OUTSIDE: makepkg with a --config or -p this reader cannot know: makepkg --config {*...} -s
-makepkg	OUTSIDE: makepkg with a --config or -p this reader cannot know: makepkg -p {*...}'''
+makepkg	OUTSIDE: makepkg with a --config or -p this reader cannot know: makepkg -p {*...}
+makepkg	OUTSIDE: makepkg with a --config or -p this reader cannot know: makepkg --config {x} -fC
+makepkg	OUTSIDE: makepkg with a --config or -p this reader cannot know: makepkg -p {x.y}'''
 PKGS = '''\
 from . import procs
 
@@ -251,7 +257,7 @@ a	OUTSIDE: python3.13 runs the code it is handed: timeout 60 python3.13 -c {x}
 a	OUTSIDE: env is no program lib/omabump runs (ALLOWED): env -S {x}
 a	OUTSIDE: a timeout option this reader does not know: timeout --weird 60 git
 a	OUTSIDE: timeout without a duration this reader can read: timeout {x} git
-a	OUTSIDE: pacman other than a query (-Q...): pacman -U -- {x}
+a	OUTSIDE: pacman other than a query (-Q... or -T): pacman -U -- {x}
 a	OUTSIDE: mise with a subcommand other than those it runs (MISE_SUBCOMMANDS): mise exec -- {x}
 a	OUTSIDE: mise settings other than ls: mise settings set {x}
 a	OUTSIDE: omarchy other than plugin validate: omarchy pkg install {x}

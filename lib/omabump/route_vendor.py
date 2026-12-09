@@ -158,7 +158,7 @@ def _download_and_install(run, files, url, file, latest, algo, want):
         files.done()
         run.io.die(f"{algo} of the download is {got}, the vendor publishes {want}; removed the file, not installing")
     run.io.out(f"{algo} matches.")
-    line = pkgcache.package_line(file)
+    line = pkgcache.package_line(run.env, file)
     if line is None:
         run.io.die(f"cannot read {file}")
     got_name, _, ver = line.partition(" ")
@@ -177,19 +177,29 @@ def _download_and_install(run, files, url, file, latest, algo, want):
     # Before sudo, and under --prepare too; the staged copy is checked again.
     staging.require_root_owners(run, file, line, f"the download stays in {file}")
     run.io.out(f"Package file: {file} ({line})")
-    switch.show(run, file)
-    staging.stage_and_install(run, file, line, algo, want)
     if run.req.prepare:
+        switch.show(run, file)
+        staging.stage_and_install(run, file, line, algo, want)
         drop_orphan_link(run)
         return ver
-    now = run.now.package(pkg)
-    if now is None:
-        run.io.die(f"pacman -Q {pkg} finds nothing after the install")
-    if now != f"{pkg} {ver}":
-        run.io.die(f"pacman -Q says '{now}', expected '{pkg} {ver}'")
-    run.io.out(f"Installed {now}.")
-    drop_orphan_link(run)
-    run.sudo.forget()
+    # A switch the package's conflicts rule out stops here, before sudo;
+    # its scripts are shown from the staged copy.
+    if run.now.replaces_other:
+        switch.require_conflict(run, file)
+    # The credential staging cached is needed once more, for the orphan
+    # link, and goes however this ends (sudo -k before the Leftovers
+    # message, or anything else).
+    try:
+        staging.stage_and_install(run, file, line, algo, want)
+        now = run.now.package(pkg)
+        if now is None:
+            run.io.die(f"pacman -Q {pkg} finds nothing after the install")
+        if now != f"{pkg} {ver}":
+            run.io.die(f"pacman -Q says '{now}', expected '{pkg} {ver}'")
+        run.io.out(f"Installed {now}.")
+        drop_orphan_link(run)
+    finally:
+        run.sudo.forget()
     pkgcache.clean_after_install(run.io, file)
     return ver
 
@@ -204,7 +214,7 @@ def drop_orphan_link(run):
     link = f"{run.env.bin_dir}/{run.pkg}"
     if not os.path.islink(link):
         return
-    r = procs.run(["pacman", "-Qqo", "--", link])
+    r = procs.run([f"{run.env.tool_dir}/pacman", "-Qqo", "--", link], env=procs.tool_env())
     if r.rc == 0:
         return
     # Only pacman saying no package owns it counts: any other failure
@@ -212,7 +222,7 @@ def drop_orphan_link(run):
     if "No package owns" not in r.text + r.etext:
         return
     target = os.path.realpath(link)
-    r = procs.run(["pacman", "-Qqo", "--", target], capture_err=False)
+    r = procs.run([f"{run.env.tool_dir}/pacman", "-Qqo", "--", target], capture_err=False, env=procs.tool_env())
     if r.line != run.pkg:
         return
     if run.req.prepare:

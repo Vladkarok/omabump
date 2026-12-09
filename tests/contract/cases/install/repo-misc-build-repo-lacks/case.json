@@ -76,7 +76,7 @@
     ],
     "calls": [
       {
-        "has": "makepkg * -sfC*"
+        "has": "makepkg * -fC*"
       }
     ],
     "files": [

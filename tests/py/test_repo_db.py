@@ -13,7 +13,7 @@ import types
 import unittest
 from unittest import mock
 
-from omabump import install, repo, route_repo
+from omabump import install, procs, repo, route_repo
 from omabump.output import Stop
 from unit_helpers import Scratch, ServedNet
 
@@ -219,3 +219,40 @@ class FileUrl(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipIf(shutil.which("bsdtar") is None, "bsdtar is not installed")
+class ToolsByPath(PacmanConf):
+    """In the installer (env.tools_by_path), pacman-conf and bsdtar run by
+    their path in env.tool_dir, with nothing of your environment but the
+    locale (procs.tool_env); the checker's Repo finds them on PATH."""
+
+    def test_the_installers_repo_runs_them_by_path(self):
+        tools = self.path("tools")
+        os.makedirs(tools)
+        os.symlink(self.path("bin", "pacman-conf"), os.path.join(tools, "pacman-conf"))
+        os.symlink(shutil.which("bsdtar"), os.path.join(tools, "bsdtar"))
+        seen = []
+        real = procs.run
+
+        def spy(argv, **kw):
+            seen.append((argv[0], kw.get("env")))
+            return real(argv, **({**kw, "env": {**kw["env"], "SERVERS": SERVER}} if kw.get("env") else kw))
+        env = types.SimpleNamespace(tool_dir=tools, tools_by_path=True)
+        r = repo.Repo(env)
+        net = ServedNet({f"{SERVER}/omarchy.db": DB})
+        with self.world(SERVER), mock.patch.object(procs, "run", spy):
+            self.assertTrue(r.load(net, ARCH))
+        self.assertEqual(seen, [(f"{tools}/pacman-conf", procs.tool_env()), (f"{tools}/bsdtar", procs.tool_env())])
+
+    def test_the_checkers_finds_them_on_path(self):
+        seen = []
+        real = procs.run
+
+        def spy(argv, **kw):
+            seen.append(argv[0])
+            return real(argv, **kw)
+        net = ServedNet({f"{SERVER}/omarchy.db": DB})
+        with self.world(SERVER), mock.patch.object(procs, "run", spy):
+            self.assertTrue(repo.Repo().load(net, ARCH))
+        self.assertEqual(seen, ["pacman-conf", "bsdtar"])

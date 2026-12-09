@@ -9,7 +9,7 @@
 #                                            world/sudo-n says fail
 #   install -d -o root -g root -m 0755 -- D  makes D, 0755
 #   mkdir -m 0755 -- D                       mkdir
-#   install -o root -g root -m 0644 /dev/stdin F
+#   install -o root -g root -m 0644 -- /dev/stdin F
 #                                            copies stdin to F, 0644
 #                                            (world/sudo-install fail: fails
 #                                            before it writes; sudo-tamper:
@@ -18,6 +18,7 @@
 #                                            to what pacman has installed,
 #                                            as another pacman would)
 #   pacman -U -- F                           the pacman stub
+#   -k pacman -S --asdeps --needed -- D...   the pacman stub
 #   rm -f [-d] -- P...                       rm
 # Anything else, or a path outside the scratch directory, is refused with
 # 97, loudly. The case's stop points (world/stop) apply before and after
@@ -43,7 +44,7 @@ case "$*" in
     under_root "$dest" || refuse "$@"
     mkdir -m 0755 -- "$dest" || exit
     stop_point after sudo "$@" ;;
-  "install -o root -g root -m 0644 /dev/stdin $dest")
+  "install -o root -g root -m 0644 -- /dev/stdin $dest")
     under_root "$dest" || refuse "$@"
     [[ $(cat "$W/sudo-install" 2>/dev/null) != fail ]] || exit 1
     cat >"$dest" && chmod 0644 -- "$dest" || exit
@@ -53,6 +54,8 @@ case "$*" in
   "pacman -U -- $dest")
     under_root "$dest" || refuse "$@"
     exec pacman -U -- "$dest" ;;
+  "pacman -S --asdeps --needed -- "*)
+    exec pacman "${@:2}" ;;
   "rm -f -d -- "*|"rm -f -- "*)
     cmd=("$@")
     shift 2

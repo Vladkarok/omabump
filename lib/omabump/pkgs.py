@@ -7,15 +7,108 @@ import fcntl
 import os
 import re
 import shutil
+import stat
 import time
 
 from . import jsonio, procs, state
 from .i18n import english, part
+from .text import term_safe
 
 PKGS_URL = "https://github.com/omacom/omarchy-pkgs.git"
 GIT_SAFE = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "protocol.allow=never",
             "-c", "protocol.https.allow=always", "-c", "gc.auto=0", "-c", "maintenance.auto=false"]
+GIT_ENV_DROP = ("GIT_CONFIG_PARAMETERS", "GIT_GRAFT_FILE", "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR",
+                "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_INDEX_FILE", "GIT_NAMESPACE",
+                "GIT_REPLACE_REF_BASE")
 _AGE = re.compile(r"([0-9]{1,9})([smhd]?)")
+# The clone's own .git/config holds what git init, remote add and a
+# blobless fetch write, and nothing else: a key outside these (a filter or
+# diff driver, a credential helper, core.pager, core.sshCommand,
+# core.fsmonitor, an include) could have git run a command of its choosing.
+# Section and key as git compares them (lower case), the subsection as
+# written.
+CLONE_CONFIG = {
+    ("core", None): {"repositoryformatversion", "filemode", "bare", "logallrefupdates", "ignorecase",
+                     "precomposeunicode", "symlinks"},
+    ("extensions", None): {"objectformat", "refstorage", "partialclone"},
+    ("remote", "origin"): {"url", "fetch", "promisor", "partialclonefilter"},
+}
+_SECTION = re.compile(r'\[([A-Za-z0-9.-]+)(?: +"((?:[^"\\\n]|\\.)*)")?\][ \t]*([#;].*)?')
+_KEY = re.compile(r"([A-Za-z][A-Za-z0-9-]*)[ \t]*(=.*)?")
+
+
+def clone_config_why_not(git_dir):
+    """Why the clone's git configuration could have git run a command, or
+    None when it holds only CLONE_CONFIG's keys (or there is no clone):
+    a .git that is a plain directory, with no commondir (a configuration
+    elsewhere), a config read strictly (a line this cannot read, an
+    include, a key outside the list), no info/attributes (attributes
+    git reads for every path, filters and diff drivers among them), and
+    no info/grafts or refs/replace (another parent for a commit, so
+    another answer to which commit is on origin's history)."""
+    try:
+        st = os.lstat(git_dir)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return "git configuration cannot be read"
+    if not stat.S_ISDIR(st.st_mode):
+        return "git directory is not a directory"
+    # Where git would read another configuration from: a commondir (a
+    # worktree's), which config does not show.
+    if os.path.lexists(os.path.join(git_dir, "commondir")):
+        return "git directory has a commondir"
+    if os.path.lexists(os.path.join(git_dir, "info", "attributes")):
+        return "git configuration has info/attributes"
+    # What could make git report another history: grafts, and replace refs
+    # (which GIT_NO_REPLACE_OBJECTS turns off as well).
+    if os.path.lexists(os.path.join(git_dir, "info", "grafts")):
+        return "git directory has info/grafts"
+    if os.path.lexists(os.path.join(git_dir, "refs", "replace")) or _packed_replace(git_dir):
+        return "git directory has refs/replace"
+    try:
+        with open(os.path.join(git_dir, "config"), "rb") as f:
+            text = f.read(65537).decode("utf-8")
+    except FileNotFoundError:
+        # git then reads only your own configuration and the system's.
+        return None
+    except (OSError, UnicodeDecodeError):
+        return "git configuration cannot be read"
+    if len(text) > 65536:
+        return "git configuration is larger than 64 KiB"
+    section = None
+    for raw in text.split("\n"):
+        line = raw.strip()
+        if not line or line[0] in "#;":
+            continue
+        if line.endswith("\\"):
+            return "git configuration has a line Omabump does not read"
+        m = _SECTION.fullmatch(line)
+        if m:
+            section = (m.group(1).lower(), m.group(2))
+            if section not in CLONE_CONFIG:
+                return f"git configuration has a [{term_safe(line[1:-1])}] section Omabump does not set"
+            continue
+        m = _KEY.fullmatch(line)
+        if not m or section is None:
+            return "git configuration has a line Omabump does not read"
+        if m.group(1).lower() not in CLONE_CONFIG[section]:
+            return f"git configuration sets {term_safe(section[0])}.{term_safe(m.group(1))}, which Omabump does not set"
+    return None
+
+
+def _packed_replace(git_dir):
+    """packed-refs names a ref under refs/replace/ (or cannot be read)."""
+    try:
+        with open(os.path.join(git_dir, "packed-refs"), "rb") as f:
+            for line in f:
+                if b" refs/replace/" in line:
+                    return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return False
 
 
 # --- the clone -------------------------------------------------------------------
@@ -59,8 +152,17 @@ class Clone:
         for i, (k, v) in enumerate(pairs):
             env[f"GIT_CONFIG_KEY_{i}"] = k
             env[f"GIT_CONFIG_VALUE_{i}"] = v
-        env = procs.base_env(env, drop=("GIT_CONFIG_PARAMETERS",))
+        # Nothing of yours names another repository, object store, index
+        # or graft file for git to use instead of the clone's.
+        env = procs.base_env(env, drop=GIT_ENV_DROP)
         if cwd_clone:
+            # The clone's own configuration is held to CLONE_CONFIG before
+            # every call: code that ran in it (the sync tool, the recipe's
+            # hook) may have written to it.
+            why = clone_config_why_not(os.path.join(self.env.pkgs_dir, ".git"))
+            if why:
+                return procs.Result(128, b"", f"omabump: the omarchy-pkgs clone's {why}; not running git there\n"
+                                    .encode("utf-8", "surrogateescape"))
             return procs.run(["git", *GIT_SAFE, "-C", self.env.pkgs_dir, *args], timeout=300, kill_after=10, env=env)
         return procs.run(["git", *GIT_SAFE, *args], timeout=300, kill_after=10, env=env)
 
@@ -108,6 +210,11 @@ class Clone:
         d = self.env.pkgs_dir
         git_dir = os.path.join(d, ".git")
         if os.path.isdir(git_dir):
+            why = clone_config_why_not(git_dir)
+            if why:
+                err.append(f"the omarchy-pkgs clone's {why}; making it again\n")
+                _remove(d)
+        if os.path.isdir(git_dir):
             r = self.git("remote", "get-url", "origin")
             if r.line != PKGS_URL:
                 err.append(f"the omarchy-pkgs clone's origin is not {PKGS_URL}; making it again\n")
@@ -149,6 +256,36 @@ class Clone:
                 err.append(f"pinned omarchy-pkgs commit {self.base[:12]} is unreachable{tail}\n")
                 return None, "".join(err)
         return self.base, "".join(err)
+
+    def pin_on_origin(self):
+        """None when the pinned commit (base) is on origin's history: an
+        ancestor of the pin's ref as fetched from origin just now, into
+        the clone's tracking ref (a branch's refs/remotes/origin/<name>, a
+        tag's own ref), with the clone's grafts and replace refs refused
+        and turned off (git); else why not. The tracking ref is a file of
+        yours, so it is fetched again each time, not trusted for what it
+        held. A commit fetched by its id alone may be one that only a fork
+        has (GitHub serves those from the parent too), or one this clone
+        only has locally."""
+        ref = self.pins.ref
+        # A branch or a tag: GitHub serves refs/pull/* (a fork's pull
+        # request) from the parent repository too.
+        if not ref.startswith(("refs/heads/", "refs/tags/")):
+            return (f"your pins.json names omarchy-pkgs' {term_safe(ref)}, not a branch or a tag, so the commit "
+                    f"{self.base[:12]} it names may be a fork's")
+        track = "refs/remotes/origin/" + ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else ref
+        r = self.git("fetch", "-q", "--no-tags", "--filter=blob:none", "origin", "--", f"+{ref}:{track}")
+        if r.rc != 0:
+            why = (r.text + r.etext).rstrip("\n")
+            tail = f" ({tail1(why)})" if why else ""
+            return (f"omarchy-pkgs' {ref} could not be fetched from origin{tail}, so Omabump cannot tell whether the "
+                    f"commit {self.base[:12]} your pins.json names is on it")
+        r = self.git("merge-base", "--is-ancestor", self.base, track)
+        if r.rc == 0:
+            return None
+        tail = f" ({tail1(r.eline)})" if r.rc != 1 and r.eline else ""
+        return (f"the omarchy-pkgs commit {self.base[:12]} your pins.json names is not on omarchy-pkgs' {ref} as "
+                f"fetched from origin{tail}")
 
     # recipes ------------------------------------------------------------------
 

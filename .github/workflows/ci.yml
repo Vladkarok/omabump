@@ -37,8 +37,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
+      # Omabump runs as a user, never as root, and so do its tests: makepkg
+      # refuses root, and the staging checks read who owns the directories
+      # above the staging directory, which under the runner's workspace are
+      # neither root's nor the user's. The copy sits in the user's home.
+      - name: A user to run them as
+        run: |
+          useradd -m tester
+          cp -a . /home/tester/omabump
+          chown -R tester: /home/tester/omabump
       - name: tests/run
-        run: tests/run
+        run: runuser -l tester -c 'cd omabump && tests/run' </dev/null
 
   # A release tag must name the version manifest.json carries, have a
   # CHANGELOG entry, and sit on a commit whose lint and tests pass.

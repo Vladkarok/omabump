@@ -202,7 +202,7 @@ The link to the newer version's notes, opened in the browser with `n`. Built onl
 `/var/cache/omabump/run.<10 letters or digits>`, made by root for one install run.
 
 **Staged copy**:
-The root-owned copy of a verified package in a run directory, checked again before pacman installs it. Owner: `staging.py` (`StagedCopy`, `stage_and_install`).
+The root-owned copy of a verified package in a run directory, checked again before pacman installs it. Owner: `staging.py` (`StagedCopy`, `stage_and_install`); a switch's install scripts are shown from it.
 
 **Recorded copy**:
 A staged copy a stopped run left, written to a record in the user's cache, which the next Update of that app removes after checking both directories on disk. Owner: `staging.py` (`staged_left_copies`, `clear_staged_left`).

@@ -1,0 +1,47 @@
+{
+  "about": "--switch to an entry of your apps.json that names a shipped repo app's package (disabled there) among its installed names under the vendor-pkg source, which would replace the signed package with the vendor's: that entry ignored and said so, not in the table, the vendor's package never downloaded, no sudo",
+  "run": {"cmd": "install", "args": ["--switch", "my-opencode"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {"pkg": "opencode", "disabled": true},
+      {
+        "pkg": "my-opencode",
+        "label": "My OpenCode",
+        "source": "vendor-pkg",
+        "installed": ["my-opencode", "opencode"],
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/oc/latest.yml"},
+        "vendorPkg": "https://vendor.example/oc/my-opencode-{version}-1-x86_64.pkg.tar",
+        "checksum": "feed"
+      }
+    ],
+    "installed": {"opencode": "1.0-1"},
+    "packages": {
+      "oc-1.2": {"pkginfo": {"pkgname": "my-opencode", "pkgver": "1.2-1", "conflict": ["opencode"]}}
+    },
+    "http": {
+      "https://vendor.example/oc/latest.yml": {
+        "latestYml": {
+          "package": "oc-1.2",
+          "version": "1.2",
+          "url": "https://vendor.example/oc/my-opencode-1.2-1-x86_64.pkg.tar"
+        }
+      },
+      "https://vendor.example/oc/my-opencode-1.2-1-x86_64.pkg.tar": {"package": "oc-1.2"}
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {
+        "contains": "ignoring your apps.json entry for \"my-opencode\": it names \"opencode\", a package Omabump ships from Omarchy's repo with its signed package, under the source \"vendor-pkg\"; name it only under \"source\": \"repo\"\n"
+      },
+      {"lastLine": "omabump: my-opencode is not in the app table"}
+    ],
+    "calls": [
+      {"hasNot": "curl * https://vendor.example/*"},
+      {"filter": "^sudo ", "count": 0}
+    ],
+    "files": [{"path": "$ROOT/world/installed", "lines": ["opencode 1.0-1"]}]
+  }
+}

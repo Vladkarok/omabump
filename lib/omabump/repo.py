@@ -119,19 +119,30 @@ class Repo:
     English, error_parts' words when it has them); entries name ->
     (version, file, sha256), or None for a name listed twice."""
 
-    def __init__(self):
+    def __init__(self, env=None):
+        # The installer's Env (tools_by_path): pacman-conf and bsdtar by
+        # their path there while a sudo credential may be cached; the
+        # checker's finds them on PATH.
+        self.env = env
         self.state = ""
         self.server = ""
         self.error = ""
         self.error_parts = []
         self.entries = {}
 
+    def _by_path(self):
+        return self.env is not None and self.env.tools_by_path
+
     def server_find(self):
         """0 found, 1 no such repo (or no https Server), 2 pacman-conf could
         not read pacman.conf."""
         self.server = ""
         self.error_parts = []
-        r = procs.run(["pacman-conf", "--repo", REPO_NAME, "Server"], timeout=10, kill_after=None)
+        if self._by_path():
+            r = procs.run([f"{self.env.tool_dir}/pacman-conf", "--repo", REPO_NAME, "Server"], timeout=10,
+                          kill_after=None, env=procs.tool_env())
+        else:
+            r = procs.run(["pacman-conf", "--repo", REPO_NAME, "Server"], timeout=10, kill_after=None)
         errtext = r.err.decode("utf-8", "surrogateescape")
         notconf = f"repo '{REPO_NAME}' not configured"
         if r.rc and notconf not in errtext:
@@ -186,8 +197,12 @@ class Repo:
             self.state = "failed"
             self.error = f"could not fetch Omarchy's repo database from {self.server} (curl exit {r.rc})"
             return False
-        t = procs.run(["bsdtar", "-xOf", "-"], stdin=r.out, timeout=30, kill_after=5, capture_err=False,
-                      limit=REPO_DESC_MAX)
+        if self._by_path():
+            t = procs.run([f"{self.env.tool_dir}/bsdtar", "-xOf", "-"], stdin=r.out, timeout=30, kill_after=5,
+                          capture_err=False, limit=REPO_DESC_MAX, env=procs.tool_env())
+        else:
+            t = procs.run(["bsdtar", "-xOf", "-"], stdin=r.out, timeout=30, kill_after=5, capture_err=False,
+                          limit=REPO_DESC_MAX)
         entries = db_entries(t.out.decode("utf-8", "surrogateescape"), arch) if t.rc == 0 else []
         if not entries:
             self.state = "failed"

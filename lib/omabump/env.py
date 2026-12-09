@@ -1,6 +1,7 @@
 """Where things are: the plugin, its state and cache, the user's files,
 and the root paths of paths.json (docs/sudo-surface.md)."""
 
+import errno
 import os
 import stat
 
@@ -9,7 +10,7 @@ from .text import root_path_ok, term_safe
 
 PLUGIN_ID = "io.github.vladkarok.omabump"
 PATHS_MAX_BYTES = 65536
-PATH_KEYS = ("stagingDir", "pacmanLock", "binDir", "pacmanLocalDir", "pacmanDbPath", "pacmanGpgDir")
+PATH_KEYS = ("stagingDir", "pacmanLock", "binDir", "pacmanLocalDir", "pacmanDbPath", "pacmanGpgDir", "toolDir")
 
 
 def _env(name, default):
@@ -57,9 +58,16 @@ class Env:
         self.pacman_local_dir = "/var/lib/pacman/local"
         self.pacman_db_path = "/var/lib/pacman/"
         self.pacman_gpg_dir = "/etc/pacman.d/gnupg"
+        # Where pacman, pacman-conf, gpg and bsdtar are run from while a
+        # sudo credential may be cached (staging to sudo -k), never PATH.
+        # The installer sets tools_by_path; the checker, which runs no sudo,
+        # finds pacman-conf on PATH as before.
+        self.tool_dir = "/usr/bin"
+        self.tools_by_path = False
         self.paths_file = plugin_dir + "/paths.json"
         self.paths_lock_given = False
         self.paths_local_given = False
+        self.paths_gpg_given = False
         self._pacman_paths_read = False
 
     # --- paths.json ---------------------------------------------------------
@@ -67,20 +75,15 @@ class Env:
     def paths_load(self):
         """Reads paths.json when there is one, strictly. Returns the
         message for stderr when it cannot be read (the run must stop), else
-        None."""
+        None. The file is opened once, without following a link and
+        without blocking, and what is read is what that descriptor is."""
         f = self.paths_file
-        try:
-            st = os.lstat(f)
-        except OSError:
+        why, data = _read_paths(f)
+        if why is None:
             return None
-        why = ""
         entries = []
-        if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
-            why = "not a regular file"
-        elif st.st_size > PATHS_MAX_BYTES:
-            why = f"larger than {PATHS_MAX_BYTES} bytes"
-        else:
-            why, entries = _paths_entries(f)
+        if not why:
+            why, entries = _paths_entries(data)
             if not why:
                 for key, value in entries:
                     if key != "stagingOwner" and (not root_path_ok(value) or (key == "pacmanLock" and value.endswith("/"))):
@@ -106,6 +109,9 @@ class Env:
                 self.pacman_db_path = value
             elif key == "pacmanGpgDir":
                 self.pacman_gpg_dir = value
+                self.paths_gpg_given = True
+            elif key == "toolDir":
+                self.tool_dir = value[:-1] if value.endswith("/") else value
         return None
 
     def pacman_paths(self):
@@ -116,7 +122,11 @@ class Env:
         self._pacman_paths_read = True
         if self.paths_lock_given and self.paths_local_given:
             return
-        r = procs.run(["pacman-conf", "DBPath"], timeout=10, kill_after=None, capture_err=False)
+        if self.tools_by_path:
+            r = procs.run([f"{self.tool_dir}/pacman-conf", "DBPath"], timeout=10, kill_after=None,
+                          capture_err=False, env=procs.tool_env())
+        else:
+            r = procs.run(["pacman-conf", "DBPath"], timeout=10, kill_after=None, capture_err=False)
         db = r.text.split("\n", 1)[0]
         if not root_path_ok(db):
             db = self.pacman_db_path
@@ -125,6 +135,23 @@ class Env:
             self.pacman_lock = base + "/db.lck"
         if not self.paths_local_given:
             self.pacman_local_dir = base + "/local"
+
+    def gpg_home(self):
+        """(pacman's keyring, pacman-conf's answer), as pacman finds it:
+        paths.json's pacmanGpgDir when it names one (as pacmanLock and
+        pacmanLocalDir win over DBPath), else the GPGDir pacman-conf names,
+        held to the rule of a paths.json path, else, when it names none,
+        the default /etc/pacman.d/gnupg. An answer that breaks the rule is
+        (None, the answer): no keyring but pacman's is the one to trust.
+        Asked on each call: it is what pacman reads now."""
+        if self.paths_gpg_given:
+            return self.pacman_gpg_dir, ""
+        r = procs.run([f"{self.tool_dir}/pacman-conf", "GPGDir"], timeout=10, kill_after=None, capture_err=False,
+                      env=procs.tool_env())
+        first = r.text.split("\n", 1)[0]
+        if not first:
+            return self.pacman_gpg_dir, ""
+        return (first if root_path_ok(first) else None), first
 
     def self_git_managed(self):
         """Omabump's plugin directory is a git clone of its own, as
@@ -150,11 +177,46 @@ def _uid(v):
     return str(int(v)) if 0 <= v <= 4294967294 else None
 
 
-def _paths_entries(path):
+def _read_paths(path):
+    """(why, bytes) of paths.json: why None when there is no file, "" when
+    it was read. One open, O_NOFOLLOW (a link is no regular file) and
+    O_NONBLOCK (a FIFO cannot hang the run), the type and size from fstat
+    of that descriptor, and no more than PATHS_MAX_BYTES + 1 bytes read."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC | os.O_NOCTTY)
+    except FileNotFoundError:
+        return None, b""
+    except OSError as e:
+        if e.errno == errno.ELOOP:
+            return "not a regular file", b""
+        return f"cannot be read ({e.strerror})", b""
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return "not a regular file", b""
+        if st.st_size > PATHS_MAX_BYTES:
+            return f"larger than {PATHS_MAX_BYTES} bytes", b""
+        chunks, n = [], 0
+        while n <= PATHS_MAX_BYTES:
+            chunk = os.read(fd, PATHS_MAX_BYTES + 1 - n)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            n += len(chunk)
+        if n > PATHS_MAX_BYTES:
+            return f"larger than {PATHS_MAX_BYTES} bytes", b""
+        return "", b"".join(chunks)
+    except OSError as e:
+        return f"cannot be read ({e.strerror})", b""
+    finally:
+        os.close(fd)
+
+
+def _paths_entries(data):
     """paths.json's entries, every one checked before any is taken.
     Returns (why, [(key, value)])."""
     try:
-        doc = jsonio.read(path)
+        doc = jsonio.loads(jsonio.decode(data))
     except jsonio.JsonError:
         return "not one JSON object", []
     if not isinstance(doc, dict):

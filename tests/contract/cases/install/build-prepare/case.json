@@ -49,7 +49,7 @@
       },
       {"lastLine": "Prepared: stopping before makepkg builds."}
     ],
-    "calls": [{"filter": "^sudo ", "count": 0}, {"filter": "^makepkg ", "hasNot": "* -sfC"}],
+    "calls": [{"filter": "^sudo ", "count": 0}, {"filter": "^makepkg ", "hasNot": "* -fC"}],
     "files": [
       {"path": "$ROOT/world/installed", "lines": ["ct-build 1.0.0-1"]},
       {"path": "$CACHE/omarchy-pkgs/pkgbuilds/ct-build/PKGBUILD", "contains": "pkgver=1.0.0\n"}
