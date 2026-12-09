@@ -1,20 +1,31 @@
-"""omabump.install and route_build: what no install run reaches through the
-contract stubs. A switch's conflicts read from a recipe's per-architecture
-fields (the makepkg stub prints the plain ones only) and from a package
-pacman cannot read; the -Qi / --printsrcinfo parsers; guard_version; the
-owners a built package may carry; and what the makepkg.conf a Build now
-writes makes of your PACMAN_AUTH, sourced by bash as makepkg sources it."""
+"""omabump.install, switch, installed_now and route_build: what no install
+run reaches through the contract stubs. A switch's conflicts read from a
+recipe's per-architecture fields (the makepkg stub prints the plain ones
+only) and from a package pacman cannot read; the -Qi / --printsrcinfo
+parsers; InstalledNow.why_not; the owners a built package may carry; and
+what the makepkg.conf a Build now writes makes of your PACMAN_AUTH, sourced
+by bash as makepkg sources it."""
 
+import contextlib
+import errno
 import io
 import os
 import shutil
+import signal
 import subprocess
+import sys
 import tarfile
 import tempfile
+import types
 import unittest
+from unittest import mock
 
-from omabump import procs, route_build, staging
-from omabump.install import Run, qi_names, srcinfo_values
+from omabump import procs, route_build, staging, switch
+from omabump.install import USAGE, parse_args
+from omabump.installed_now import InstalledNow
+from omabump.output import Output, Stop
+from omabump.signature import KeyError_, KeyringNotMade, recipe_keyring
+from omabump.switch import qi_names, srcinfo_values
 
 
 def qi(name, provides="None", conflicts="None"):
@@ -56,13 +67,11 @@ class Net:
 
 
 def make_run(pkg, installed_name, arch="x86_64"):
-    run = Run.__new__(Run)
-    run.pkg, run.installed_name, run.net = pkg, installed_name, Net(arch)
-    return run
+    return types.SimpleNamespace(pkg=pkg, installed_name=installed_name, net=Net(arch))
 
 
 class SwitchConflicts(unittest.TestCase):
-    """switch_conflicts: 0 when one package declares a conflict with the
+    """switch.conflicts: 0 when one package declares a conflict with the
     other, 1 when neither does, 2 when pacman or makepkg cannot say."""
 
     def setUp(self):
@@ -75,7 +84,7 @@ class SwitchConflicts(unittest.TestCase):
 
     def conflicts(self, old_qi, srcinfo, arch="x86_64", old_rc=0):
         procs.run = FakeRun({("pacman", "-Qi"): (old_rc, old_qi)})
-        return make_run("testpkg", "testpkg-bin", arch).switch_conflicts(self.dir, srcinfo)
+        return switch.conflicts(make_run("testpkg", "testpkg-bin", arch), self.dir, srcinfo)
 
     @staticmethod
     def recipe(line):
@@ -107,15 +116,14 @@ class SwitchConflicts(unittest.TestCase):
         with open(pkg, "w") as f:
             f.write("not a package")
         procs.run = FakeRun({("pacman", "-Qi"): (0, qi("testapp-bin"))})  # -Qip fails
-        self.assertEqual(make_run("testapp", "testapp-bin").switch_conflicts(pkg), 2)
+        self.assertEqual(switch.conflicts(make_run("testapp", "testapp-bin"), pkg), 2)
 
 
 class GuardVersion(unittest.TestCase):
     def guard(self, full, switch, installed="testapp 1.0.0-1"):
-        run = make_run("testapp", "testapp")
-        run.switch = switch
-        run.installed_package = lambda name: installed if name == "testapp" else None
-        return run.guard_version(full)
+        now = InstalledNow(None, Output(), "testapp", "repo", "testapp", "1.0.0-1", switch)
+        now.package = lambda name: installed if name == "testapp" else None
+        return now.why_not(full)
 
     def test_update_needs_a_newer_full_version(self):
         self.assertIsNone(self.guard("2.0.0-1", False))
@@ -240,7 +248,6 @@ class BuildKeyring(unittest.TestCase):
     def test_a_keyring_name_taken_is_not_this_runs(self):
         # Another run's keyring under the same name: refused as not made,
         # which tells Build now not to remove it on the way out.
-        from omabump.signature import KeyError_, KeyringNotMade, recipe_keyring
         with tempfile.TemporaryDirectory() as d:
             home = os.path.join(d, "gnupg.abcdef")
             os.mkdir(home, 0o700)
@@ -251,12 +258,20 @@ class BuildKeyring(unittest.TestCase):
             self.assertIsInstance(cm.exception, KeyError_)
             self.assertTrue(os.path.exists(os.path.join(home, "pubring.kbx")))
 
+    def test_a_keyring_stopped_part_way_goes(self):
+        def stopped(clone, rev, recipe, home, fprs):
+            os.mkdir(home, 0o700)
+            raise procs.Signalled(signal.SIGINT)
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(route_build, "recipe_keyring", stopped):
+            run = types.SimpleNamespace(env=types.SimpleNamespace(cache_dir=d), clone=None, pkg="app", io=Output())
+            with self.assertRaises(procs.Signalled), route_build._keyring(run, "0" * 40, []):
+                self.fail("the block ran without a keyring")
+            self.assertEqual(os.listdir(d), [])
+
 
 class HungUpTerminal(unittest.TestCase):
     def test_a_line_the_terminal_cannot_take_is_lost_and_the_run_goes_on(self):
-        import errno
-        import sys
-
         class Dead:
             def write(self, _):
                 raise OSError(errno.EIO, "Input/output error")
@@ -265,23 +280,25 @@ class HungUpTerminal(unittest.TestCase):
         saved = sys.stdout, sys.stderr
         sys.stdout = sys.stderr = Dead()
         try:
-            Run.out(None, "a", "b")
-            Run.err(None, "c")
+            Output().out("a", "b")
+            Output().err("c")
         finally:
             sys.stdout, sys.stderr = saved
 
 
 class Usage(unittest.TestCase):
     def test_no_package_after_the_options(self):
-        import contextlib
-        from omabump.install import USAGE, Stop
-        for argv in (["--prepare", "--switch"], [], ["--build", ""]):
-            run = Run.__new__(Run)
-            run.prepare = run.switch = run.build = False
+        for argv in (["--prepare", "--switch"], [], ["--build", ""], ["--other", "x"]):
             err = io.StringIO()
             with contextlib.redirect_stderr(err), self.assertRaises(Stop) as cm:
-                Run.args(run, argv)
+                parse_args(argv, Output())
             self.assertEqual((cm.exception.code, err.getvalue()), (2, USAGE + "\n"), argv)
+
+    def test_the_options_and_the_package(self):
+        req = parse_args(["--prepare", "--build", "app"], Output())
+        self.assertEqual((req.pkg, req.prepare, req.switch, req.build, req.action), ("app", True, False, True,
+                                                                                     "Build now"))
+        self.assertEqual(parse_args(["--switch", "app"], Output()).action, "Update")
 
 
 if __name__ == "__main__":

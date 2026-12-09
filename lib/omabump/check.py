@@ -14,12 +14,14 @@ import sys
 import time
 import traceback
 
-from . import jqlike, procs, state
-from .apps import SELF_APP, app_label, apps_table, build_allowed, has_feed, route, route_section
+from . import jsonio, procs, state
+from .apps import SELF_APP, apps_table, per_arch, route
+from .checkcore import Exit, err, now_iso
 from .env import Env
-from .feeds import FeedError, Net, feed_version, per_arch, release_notes_url
+from .feeds import FeedError, Net, feed_version, release_notes_url
 from .i18n import Catalog, part, parts_cat
 from .installed import Installed
+from .local import local_refresh
 from .mise import Mise
 from .pkgs import (Clone, build_hold, missing_tools, recipe_blocker_parts, recipe_blocker_text, repo_missing,
                    tail1)
@@ -38,38 +40,21 @@ PKGS_BUSY_NOTE = "The omarchy-pkgs clone is busy with an update; Build now reads
 DAY_OLD_SEC = 1441 * 60
 
 
-class Exit(BaseException):
-    """Ends the run with a status, as bash's exit does."""
-
-    def __init__(self, code):
-        super().__init__(code)
-        self.code = code
-
-
-def err(line):
-    sys.stderr.write(line + "\n")
-    sys.stderr.flush()
-
-
-def now_iso(epoch=None):
-    t = datetime.datetime.now() if epoch is None else datetime.datetime.fromtimestamp(epoch)
-    return t.astimezone().isoformat(timespec="seconds")
-
-
 _ISO = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([+-][0-9]{2}:[0-9]{2}|Z)")
 
 
 def date_epoch(text):
-    """`date -d TEXT +%s`, "" when date cannot read it: in process for the
-    times this checker writes, by date itself for any other text."""
+    """The epoch seconds of a time status.json holds, None when it is no
+    time: in process for the times this checker writes, by `date -d` for
+    any other text."""
     if _ISO.fullmatch(text):
         try:
-            return str(int(datetime.datetime.fromisoformat(text).timestamp()))
+            return int(datetime.datetime.fromisoformat(text).timestamp())
         except ValueError:
             pass
     r = procs.run(["date", "-d", text, "+%s"], capture_err=False)
-    out = jqlike.subst(r.text)
-    return out if r.rc == 0 else ""
+    out = r.text.rstrip("\n")
+    return int(out) if r.rc == 0 and re.fullmatch(r"-?[0-9]{1,12}", out) else None
 
 
 # --- locks ------------------------------------------------------------------------
@@ -246,36 +231,38 @@ class Checker:
     # --- whether a check is due ----------------------------------------------
 
     def due(self):
+        """Exits NOT_DUE_EXIT unless a check is due: an interval after the
+        last one started, or the retry of one that failed. The run's start
+        (epoch seconds) when it is."""
         env, o = self.env, self.o
         now_s = int(time.time())
-        started_at = checked_at = ""
+        run_s = None
         file_retry = failed = False
-        doc = state.status_load(env.status_file)
-        if doc is not None:
-            started_at = jqlike.field_text(doc.get("startedAt")).split("\n", 1)[0]
-            checked_at = jqlike.field_text(doc.get("checkedAt")).split("\n", 1)[0]
-            file_retry = doc.get("retry") is True
-            failed = state.check_failed(doc, self.settings.muted, 1 if self.with_cli else 0)
-        run_s = date_epoch(started_at) if started_at else ""
-        if not run_s and checked_at:
-            run_s = date_epoch(checked_at)
-        attempt_s, attempt_retry = "", "0"
+        status = state.status_load(env.status_file)
+        if status is not None:
+            for at in (status.started_at, status.checked_at):
+                at = at.split("\n", 1)[0]
+                run_s = date_epoch(at) if at else None
+                if run_s is not None:
+                    break
+            file_retry = status.retry
+            failed = state.check_failed(status, self.settings.muted, self.with_cli)
+        # The last attempt, "<epoch> <0|1, a retry>": a run that wrote no
+        # status.json still counts, as failed.
+        attempt_s, attempt_retry = None, False
         try:
-            if os.path.getsize(env.attempt_file) > 0:
-                with open(env.attempt_file, "rb") as f:
-                    line = f.read().decode("utf-8", "surrogateescape")
-                from .text import read_fields
-                attempt_s, attempt_retry = read_fields(line, 2)
+            with open(env.attempt_file, "rb") as f:
+                fields = f.read().decode("utf-8", "surrogateescape").split("\n", 1)[0].split()
         except OSError:
-            pass
-        if not (re.fullmatch(r"[0-9]{1,12}", attempt_s) and re.fullmatch(r"[01]", attempt_retry)
-                and int(attempt_s) <= now_s):
-            attempt_s, attempt_retry = "", "0"
+            fields = []
+        if (len(fields) == 2 and re.fullmatch(r"[0-9]{1,12}", fields[0]) and fields[1] in ("0", "1")
+                and int(fields[0]) <= now_s):
+            attempt_s, attempt_retry = int(fields[0]), fields[1] == "1"
         last_s, retried = run_s, file_retry
-        if attempt_s and (not run_s or int(attempt_s) >= int(run_s)):
-            if not run_s or int(attempt_s) > int(run_s):
+        if attempt_s is not None and (run_s is None or attempt_s >= run_s):
+            if run_s is None or attempt_s > run_s:
                 failed, retried = True, False
-            if attempt_retry == "1":
+            if attempt_retry:
                 retried = True
             last_s = attempt_s
         window = int(o.interval)
@@ -311,13 +298,12 @@ class Checker:
         self.take_locks()
         self.settings = load_quiet(env.shell_json, err)
         s = self.settings
-        self.notify = o.notify if o.notify is not None else s.notify != "false"
-        self.with_cli = o.with_cli if o.with_cli is not None else s.show_cli != "false"
-        self.build_ahead = s.build_ahead == "true"
+        self.notify = o.notify if o.notify is not None else s.notify is not False
+        self.with_cli = o.with_cli if o.with_cli is not None else s.show_cli is not False
+        self.build_ahead = s.build_ahead is True
         now_s = self.due() if o.if_due else None
         sweep(env)
         if o.local:
-            from .local import local_refresh
             local_refresh(self)
         self.check(now_s)
 
@@ -331,23 +317,12 @@ class Checker:
 
     def check(self, now_s):
         env, o = self.env, self.o
-        previous = state.status_load(env.status_file) or {"apps": []}
-        notified = {}
-        try:
-            if os.path.getsize(env.notified_file) > 0:
-                docs = jqlike.loads_all(jqlike.read_file(env.notified_file) or "")
-                if len(docs) == 1 and isinstance(docs[0], dict):
-                    notified = docs[0]
-        except (OSError, jqlike.JqError):
-            pass
+        previous = state.status_load(env.status_file) or state.Status()
         self.previous = previous
-        self.notified = notified
-        # The last check's pin commit, when its omarchyPkgs is an object:
-        # a file that holds anything else there starts from no commit.
-        pkgs = previous.get("omarchyPkgs")
-        commit = pkgs.get("commit") if isinstance(pkgs, dict) else None
+        # Each version a notification went out for, by key.
+        self.notified = jsonio.read_object(env.notified_file)
         self.pkgs_state = ""
-        self.pkgs_commit = jqlike.subst(jqlike.raw(commit if jqlike.truthy(commit) else ""))
+        self.pkgs_commit = previous.omarchy_pkgs.commit
         self.pkgs_error = self.pkgs_note = self.mise_note = ""
         self.pkgs_note_parts = []
         self.pkgs_error_parts = []
@@ -356,8 +331,7 @@ class Checker:
         self.order = []
         self.mkrun()
         self.traps()
-        at = previous.get("checkedAt")
-        self.previous_at = jqlike.subst(jqlike.raw(at if jqlike.truthy(at) else ""))
+        self.previous_at = previous.checked_at
         self.missing_line, self.missing_parts = missing_tools()
         self.repo_missing = None
         self.clone = Clone(env, self.pins)
@@ -367,14 +341,14 @@ class Checker:
         self.have_7z = lambda: shutil.which("7z") is not None
 
         table = apps_table(env.shipped_apps, env.user_apps, err)
-        self.order = [a.get("pkg") for a in table]
-        self.write_status(0)
+        self.order = [a.pkg for a in table]
+        self.write_status(state.RUNNING)
         self.mise = Mise(env, self.net)
         if self.with_cli:
             self.mise.load(True, table)
         if self.with_cli and self.mise.inventory_error:
             self.mise_note = clean_text(self.mise.inventory_error[:200])
-            for r in previous.get("apps", []):
+            for r in previous.apps:
                 if r.get("source") == "mise":
                     r = {k: v for k, v in r.items() if k != "checking"}
                     r["stale"] = True
@@ -384,25 +358,26 @@ class Checker:
         self.now = int(time.time())
         self.installed = Installed(env, self.mise.ls)
         for app in table + [SELF_APP]:
-            if not self.with_cli and route_section(app) == "cli":
+            if not self.with_cli and app.section == "cli":
                 continue
             self.check_row(app)
-        self.write_status(1)
+        self.write_status(state.DONE)
         self.status_done = True
 
     # --- status.json ----------------------------------------------------------
 
-    def write_status(self, final, why=""):
-        at = now_iso() if final == 1 else self.previous_at
+    def write_status(self, phase, why=""):
+        at = now_iso() if phase == state.DONE else self.previous_at
+        pkgs = state.OmarchyPkgs(commit=self.pkgs_commit, following=self.pins.follow,
+                                 error=clean_text(self.pkgs_error), note=clean_text(self.pkgs_note),
+                                 note_parts=self.pkgs_note_parts)
         ok = state.write_check(
-            self.env.status_file, self.tmp, self.rows, final=final, at=at, started=self.started,
-            retry=1 if self.o.retry else 0, run_error=clean_text(why), commit=self.pkgs_commit,
-            pkgs_error=clean_text(self.pkgs_error), pkgs_note=clean_text(self.pkgs_note),
-            mise_error=self.mise_note, previous=self.previous, order=self.order,
-            pkgs_note_parts=self.pkgs_note_parts, following=bool(self.pins.follow))
-        # A status that cannot be written fails the run, as under set -e;
-        # the dying run's own write (2) only tries.
-        if not ok and final != 2:
+            self.env.status_file, self.tmp, self.rows, phase=phase, at=at, started=self.started, retry=self.o.retry,
+            run_error=clean_text(why), pkgs=pkgs, mise_error=self.mise_note, previous=self.previous,
+            order=self.order)
+        # A status that cannot be written fails the run; the stopping
+        # run's own write only tries.
+        if not ok and phase != state.STOPPED:
             raise Exit(1)
         return ok
 
@@ -469,8 +444,8 @@ class Checker:
         return summary, body
 
     def announce(self, row, key, version, kind, shown, update, *opts):
-        v = self.notified.get(key)
-        announced = jqlike.subst(jqlike.raw(v if jqlike.truthy(v) else ""))
+        announced = self.notified.get(key)
+        announced = announced if isinstance(announced, str) else ""
         action = announce_action(row.source, update, row.error, row.quiet, version, announced)
         if not action:
             return
@@ -479,38 +454,29 @@ class Checker:
             r = procs.run(["notify-send", "-a", "Omabump", *opts, "--", clean_text(summary), clean_text(body)])
             if r.rc != 0:
                 return
-        self.notified = dict(self.notified)
         self.notified[key] = version
         if not state.save_json(self.notified, self.env.notified_file, self.tmp):
             raise Exit(1)
 
     def prev_fields(self, pkg):
-        p = state.status_row(self.previous, pkg)
-
-        def t(v):
-            return jqlike.tostring(v if jqlike.truthy(v) else "").split("\n", 1)[0]
-        vendor = p.get("vendorVersion")
-        if not jqlike.truthy(vendor):
-            vendor = p.get("latest") if p.get("versionFrom") == "feed" else ""
-        notes = p.get("releaseNotes")
-        notes_v = p.get("releaseNotesVersion")
+        """What the last check found for pkg, its texts on one line."""
+        p = self.previous.row(pkg)
         return {
-            "latest": t(p.get("latest")), "from": t(p.get("versionFrom")), "installed": t(p.get("installed")),
-            "update": p.get("updateAvailable") is True, "vendor": jqlike.tostring(vendor).split("\n", 1)[0],
-            "notes": notes.split("\n", 1)[0] if isinstance(notes, str) else "",
-            "notes_version": notes_v.split("\n", 1)[0] if isinstance(notes_v, str) else "",
+            "latest": state.row_text(p, "latest"), "from": state.row_text(p, "versionFrom"),
+            "installed": state.row_text(p, "installed"), "update": p.get("updateAvailable") is True,
+            "vendor": state.row_vendor(p), "notes": state.row_text(p, "releaseNotes"),
+            "notes_version": state.row_text(p, "releaseNotesVersion"),
         }
 
     def check_row(self, app):
         env = self.env
-        pkg, source = app.get("pkg"), app.get("source")
-        source = source if isinstance(source, str) else ""
+        pkg, source = app.pkg, app.source
         if not self.with_cli and source == "mise":
             return
         got = self.installed.of(app)
         if got is None:
-            if env.pacman_busy() and route(source, "installed", "pacman"):
-                prev = state.status_row(self.previous, pkg)
+            if env.pacman_busy() and route(source).installed == "pacman":
+                prev = self.previous.row(pkg)
                 if prev != {}:
                     prev = {k: v for k, v in prev.items() if k != "checking"}
                     prev["stale"] = True
@@ -518,8 +484,7 @@ class Checker:
                     prev["error"] = "pacman was in the middle of a transaction, so the installed version was not read"
                     self.rows.append(prev)
             return
-        label = app_label(app)
-        row = Row(pkg, source, app, label)
+        row = Row(pkg, source, app, app.label)
         row.installed_name, row.installed = got
         p = self.prev_fields(pkg)
         feed_read = False
@@ -538,10 +503,10 @@ class Checker:
             if shutil.which("sudo") is None or shutil.which("curl") is None:
                 row.note = "Missing: sudo or curl; sudo pacman -S --needed base-devel curl"
                 row.note_parts = parts_cat(part("note.missingSudoCurl"), part("note.installWith", "base-devel curl"))
-            elif not per_arch(app.get("vendorPkg"), self.net.arch).startswith("https://"):
+            elif not per_arch(app.vendor_pkg, self.net.arch).startswith("https://"):
                 row.note = f"No https vendor package for {self.net.arch}"
                 row.note_parts = part("note.noVendorPkg", self.net.arch)
-            elif not checksum_declared(app):
+            elif not (app.checksum and app.checksum.declared):
                 row.note, row.note_parts = "No published checksum for the vendor package", part("note.noChecksum")
             else:
                 row.installable = True
@@ -557,7 +522,7 @@ class Checker:
             if procs.run(["pacman", "-Qqn", "--", row.installed_name], capture_err=False).rc == 0:
                 row.omarchy_update = True
                 row.note, row.note_parts = "Updates with omarchy update", part("note.omarchyUpdate")
-            elif self.feed_type(app) == "aur-rpc":
+            elif app.has_feed and app.feed.type == "aur-rpc":
                 if procs.run(["pacman", "-Qqm", "--", row.installed_name], capture_err=False).rc == 0:
                     row.omarchy_update = True
                     row.note, row.note_parts = "Updates with omarchy update (AUR)", part("note.omarchyUpdateAur")
@@ -569,7 +534,7 @@ class Checker:
         row.blocked = update_blocked(app, row.self_updating)
         apply_blocked(row)
 
-        if route(source, "newest", "feed") or (route(source, "newest", "repo") and has_feed(app)):
+        if route(source).newest == "feed" or (route(source).newest == "repo" and app.has_feed):
             try:
                 row.latest = feed_version(app, self.net, tag_out)
                 row.from_ = "feed"
@@ -579,10 +544,10 @@ class Checker:
                 row.feed_error = str(e)
         if row.feed_error:
             row.latest, row.from_, row.stale = p["latest"], p["from"], True
-            if route(source, "newest", "mise") and p["installed"] == row.installed:
+            if route(source).newest == "mise" and p["installed"] == row.installed:
                 row.mise_update = p["update"]
 
-        if not row.self_updating and route(source, "newest", "repo"):
+        if not row.self_updating and route(source).newest == "repo":
             row.vendor_version = row.latest if not row.feed_error else p["vendor"]
             if not self.repo.state:
                 self.repo.load(self.net, self.net.arch)
@@ -596,7 +561,7 @@ class Checker:
                     row.repo_why, row.repo_why_parts = f"Omarchy's repo has no {pkg}", part("note.repoHasNo", pkg)
             else:
                 row.repo_failed = True
-            may_build = build_allowed(app)
+            may_build = app.build_allowed
             recipe_why, recipe_parts = "", []
             if (self.build_ahead and may_build and not row.blocked and not self.missing_line
                     and vendor_ahead(row.installed, row.repo_version, row.vendor_version, row.repo_failed)):
@@ -607,9 +572,9 @@ class Checker:
 
         if row.update and row.from_ == "feed" and row.latest:
             tag = prev = ""
-            if feed_read and tag_out and tag_out[0]:
-                tag = jqlike.subst((tag_out[0] + "\n").encode("utf-8", "surrogateescape")[:256]
-                                   .decode("utf-8", "surrogateescape"))
+            if feed_read and tag_out:
+                # At most 256 bytes of it, as the panel's link takes it.
+                tag = tag_out[0].encode("utf-8", "surrogateescape")[:256].decode("utf-8", "surrogateescape")
             if not feed_read and p["notes_version"] == row.latest:
                 prev = p["notes"]
             found = release_notes_url(app, row.latest, tag, prev)
@@ -622,7 +587,7 @@ class Checker:
 
         if self.notify and not row.held:
             shown, version, announces = row.latest, row.latest, True
-            if route(source, "newest", "repo") and not row.self_updating:
+            if route(source).newest == "repo" and not row.self_updating:
                 announces, version = row.repo_new, row.repo_version
                 if row.ahead:
                     shown = row.repo_version
@@ -632,13 +597,7 @@ class Checker:
             self.announce(row, f"ahead:{pkg}", row.vendor_version, "ahead", row.vendor_version, True, "-u", "low")
 
         self.rows.append(row_json(row))
-        self.write_status(0)
-
-    def feed_type(self, app):
-        """The entry's feed type, "" for none or a feed that is no object."""
-        feed = app.get("feed")
-        ftype = feed.get("type") if isinstance(feed, dict) else None
-        return jqlike.subst(jqlike.raw(ftype)) if jqlike.truthy(ftype) else ""
+        self.write_status(state.RUNNING)
 
     def repo_route_base(self, row):
         if self.repo_missing is None:
@@ -646,11 +605,6 @@ class Checker:
         row.note, row.note_parts = self.repo_missing
         row.installable = not row.note
 
-
-
-def checksum_declared(app):
-    c = app.get("checksum")
-    return (isinstance(c, str) and c == "feed") or (isinstance(c, dict) and "url" in c)
 
 
 def main(argv):
@@ -680,7 +634,7 @@ def main(argv):
         if c.tmp is not None and not c.status_done and not opts.local:
             # The run dies half way: the EXIT trap's write.
             try:
-                c.write_status(2, f"The check stopped early (exit {rc})")
+                c.write_status(state.STOPPED, f"The check stopped early (exit {rc})")
             except Exception:
                 pass
     finally:

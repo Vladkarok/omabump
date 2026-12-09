@@ -9,7 +9,7 @@ import shutil
 import sys
 import time
 
-from . import jqlike, procs, state
+from . import jsonio, procs, state
 from .i18n import part, parts_cat
 
 OMARCHY_TOOLS = (("makepkg", "base-devel"), ("git", "git"), ("jq", "jq"), ("python3", "python"),
@@ -99,7 +99,7 @@ class Clone:
             for scope in ("--system", "--global"):
                 r = procs.run(["git", "config", scope, "--get-regexp", r"^http\."], capture_err=False)
                 for line in r.text.split("\n"):
-                    key, value = jqlike_read2(line)
+                    key, _, value = line.partition(" ")
                     if key:
                         pairs.append((key, value))
             self._http = pairs
@@ -161,7 +161,7 @@ class Clone:
         git_dir = os.path.join(d, ".git")
         if os.path.isdir(git_dir):
             r = self.git("remote", "get-url", "origin")
-            if jqlike.subst(r.text) != PKGS_URL:
+            if r.text.rstrip("\n") != PKGS_URL:
                 err.append(f"the omarchy-pkgs clone's origin is not {PKGS_URL}; making it again\n")
                 _remove(d)
         if not os.path.isdir(git_dir):
@@ -186,16 +186,16 @@ class Clone:
             err.append(r.etext)
             if r.rc != 0:
                 return None, "".join(err)
-            return jqlike.subst(r.text), "".join(err)
+            return r.text.rstrip("\n"), "".join(err)
         if not self.base:
             err.append(self.pins.error + "\n")
             return None, "".join(err)
         if self.git("cat-file", "-e", f"{self.base}^{{commit}}").rc != 0:
             r = self.git("fetch", "-q", "--filter=blob:none", "origin", "--", self.base)
-            why = jqlike.subst(r.text + r.etext)
+            why = (r.text + r.etext).rstrip("\n")
             if r.rc != 0:
                 r = self.git("fetch", "-q", "--filter=blob:none", "origin", "--", self.pins.ref)
-                why = jqlike.subst(r.text + r.etext)
+                why = (r.text + r.etext).rstrip("\n")
             if self.git("cat-file", "-e", f"{self.base}^{{commit}}").rc != 0:
                 tail = f": {tail1(why)}" if why else ""
                 err.append(f"pinned omarchy-pkgs commit {self.base[:12]} is unreachable{tail}\n")
@@ -221,8 +221,8 @@ class Clone:
             return rc, "", why
         r = self.git("show", f"{rev}:pkgbuilds/{pkg}/{path}")
         if r.rc == 0:
-            return 0, jqlike.subst(r.text), ""
-        err = jqlike.subst(r.etext)
+            return 0, r.text.rstrip("\n"), ""
+        err = r.etext.rstrip("\n")
         tail = f": {tail1(err)}" if err else ""
         return 2, "", f"could not read pkgbuilds/{pkg}/{path} at {rev[:12]}{tail}"
 
@@ -234,7 +234,7 @@ class Clone:
         r = self.git("show", f"{rev}:pkgbuilds/{pkg}/{path}")
         if r.rc == 0:
             return 0, r.out, ""
-        err = jqlike.subst(r.etext)
+        err = r.etext.rstrip("\n")
         tail = f": {tail1(err)}" if err else ""
         return 2, b"", f"could not read pkgbuilds/{pkg}/{path} at {rev[:12]}{tail}"
 
@@ -246,65 +246,46 @@ class Clone:
             return "build.noRecipe", ""
         if rc:
             return None, why
-        rc, meta, why = self.file(rev, pkg, ".omarchy/package.json")
-        if rc == 1:
-            meta = "{}"
-        elif rc:
+        rc, meta, why = self.meta(rev, pkg)
+        if rc >= 2:
             return None, why
-        if jq_e(meta, lambda d: jqlike.index(d, "sync") is False):
+        if meta.get("sync") is False:
             return "build.noWatchSync", ""
         rc, why = self.has(rev, pkg, ".omarchy/upstream.sh")
         if rc == 0:
             return "", ""
         if rc == 2:
             return None, why
-        if jq_e(meta, lambda d: jqlike.truthy(jqlike.index(d, "upstream"))):
+        # omarchy-pkgs' own tools ask jq -e .upstream: any value but null
+        # and false is a watch.
+        if meta.get("upstream") not in (None, False):
             return "", ""
         return "build.noWatch", ""
 
+    def meta(self, rev, pkg):
+        """(rc, the recipe's .omarchy/package.json, reason) as file has it;
+        {} when there is none, or it is no JSON object."""
+        rc, text, why = self.file(rev, pkg, ".omarchy/package.json")
+        if rc:
+            return rc, {}, why
+        try:
+            doc = jsonio.loads(text)
+        except jsonio.JsonError:
+            doc = {}
+        return 0, doc if isinstance(doc, dict) else {}, ""
+
     def release_age(self, rev, pkg):
         """(seconds or None, reason)."""
-        rc, meta, why = self.file(rev, pkg, ".omarchy/package.json")
+        rc, meta, why = self.meta(rev, pkg)
         if rc >= 2:
             return None, why
-        age = ""
-        try:
-            out = []
-            for d in jqlike.loads_all(meta):
-                v = jqlike.index(d, "min_release_age")
-                if jqlike.truthy(v):
-                    out.append(jqlike.tostring(v))
-            age = "\n".join(out)
-        except jqlike.JqError:
-            age = ""
-        m = _AGE.fullmatch(age)
+        age = meta.get("min_release_age")
+        m = _AGE.fullmatch(str(age)) if isinstance(age, (str, int)) and not isinstance(age, bool) else None
         if not m:
             return 0, ""
         n = int(m.group(1))
         n *= {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2)]
         return n, ""
-
-
-def jqlike_read2(line):
-    """`read -r key value` with the default IFS."""
-    from .text import read_fields
-    return read_fields(line, 2)
-
-
-def jq_e(text, test):
-    """`jq -e FILTER <<<text` for a filter of one output per document:
-    true when every document parsed and was indexable and the last
-    output is truthy."""
-    try:
-        docs = jqlike.loads_all(text)
-        if not docs:
-            return False
-        last = None
-        for d in docs:
-            last = test(d)
-        return jqlike.truthy(last)
-    except jqlike.JqError:
-        return False
 
 
 def _remove(path):
@@ -321,20 +302,13 @@ def _remove(path):
 
 
 def seen_since(env, pkg, version, now, run_tmp):
-    seen = {}
-    try:
-        if os.path.getsize(env.seen_file) > 0:
-            docs = jqlike.loads_all(jqlike.read_file(env.seen_file) or "")
-            if len(docs) == 1 and isinstance(docs[0], dict):
-                seen = docs[0]
-    except (OSError, jqlike.JqError):
-        seen = {}
+    """When the release version of pkg was first seen (epoch seconds), by
+    seen.json; now, recorded there, when it was not."""
+    seen = jsonio.read_object(env.seen_file)
     e = seen.get(pkg)
-    at = ""
-    if isinstance(e, dict) and e.get("version") == version and "at" in e:
-        at = jqlike.raw(e.get("at"))
-    if re.fullmatch(r"[0-9]{1,12}", at):
-        return int(at)
+    at = e.get("at") if isinstance(e, dict) and e.get("version") == version else None
+    if isinstance(at, int) and not isinstance(at, bool) and 0 <= at < 10 ** 12:
+        return at
     seen[pkg] = {"version": version, "at": now}
     state.save_json(seen, env.seen_file, run_tmp or env.state_dir)
     return now

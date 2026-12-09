@@ -1,10 +1,11 @@
 """The widget's settings in shell.json (load_quiet), and the omarchy-pkgs
-pin of pins.json (pkgs_pin)."""
+pin of pins.json (load_pins), each read into its model once."""
 
+import dataclasses
 import os
 import re
 
-from . import jqlike
+from . import jsonio
 from .env import PLUGIN_ID
 from .text import app_id_ok, ref_ok, skip_version_ok
 
@@ -14,63 +15,47 @@ _HEX40 = re.compile(r"[0-9a-f]{40}")
 
 
 def _flag(v):
-    """load_quiet's flag: a boolean, or "true"/"false" in any case and
-    blanks; else None."""
+    """A setting's flag: a boolean, or "true" or "false" in any letter
+    case with blanks around it, as the shell's settings editor may write
+    it; None for anything else (not set)."""
     if isinstance(v, bool):
-        return "true" if v else "false"
+        return v
     if isinstance(v, str):
-        s = re.sub(r"^\s+", "", v)
-        s = re.sub(r"\s+$", "", s)
-        s = "".join(c.lower() if "A" <= c <= "Z" else c for c in s)
+        s = v.strip().lower()
         if s in ("true", "false"):
-            return s
+            return s == "true"
     return None
 
 
+@dataclasses.dataclass
+class Settings:
+    """The widget's entry in shell.json: muted rows, skipped versions, and
+    the notify, showCli and buildAhead flags (None when not set)."""
+    muted: list = dataclasses.field(default_factory=list)
+    skipped: dict = dataclasses.field(default_factory=dict)
+    notify: bool | None = None
+    show_cli: bool | None = None
+    build_ahead: bool | None = None
+
+    def is_muted(self, pkg):
+        return pkg in self.muted
+
+
 def _entry(doc):
-    """The widget's entry of one shell.json document, as load_quiet's jq
-    reads it."""
+    """The widget's entry in shell.json: on the bar's layout, or in the
+    plugins list; {} when it has none."""
     found = []
-    bar = jqlike.get(doc, "bar") if isinstance(doc, dict) else None
-    layout = jqlike.get(bar, "layout") if isinstance(bar, dict) else None
+    bar = doc.get("bar")
+    layout = bar.get("layout") if isinstance(bar, dict) else None
     if isinstance(layout, dict):
         for side in ("left", "center", "right"):
             v = layout.get(side)
             if isinstance(v, list):
                 found.extend(v)
-    plugins = doc.get("plugins") if isinstance(doc, dict) else None
+    plugins = doc.get("plugins")
     if isinstance(plugins, list):
         found.extend(plugins)
-    entry = next((e for e in found if isinstance(e, dict) and e.get("id") == PLUGIN_ID), {})
-    muted_v = entry.get("mutedApps")
-    muted = [m for m in muted_v if isinstance(m, str)] if isinstance(muted_v, list) else []
-    skipped_v = entry.get("skippedVersions")
-    skipped = [(k, v) for k, v in skipped_v.items() if isinstance(v, str)] if isinstance(skipped_v, dict) else []
-
-    def flag(key):
-        f = _flag(entry.get(key))
-        return f if f is not None else ""
-
-    cap = ""
-    if len(muted) > QUIET_MAX or len(skipped) > QUIET_MAX:
-        cap = f"more than {QUIET_MAX} muted or skipped entries; using the first {QUIET_MAX}"
-    return {"muted": muted[:QUIET_MAX], "skipped": skipped[:QUIET_MAX], "cap": cap,
-            "notify": flag("notify"), "showCli": flag("showCli"), "buildAhead": flag("buildAhead")}
-
-
-class Settings:
-    """Muted rows, skipped versions and the notify, showCli and buildAhead
-    settings (each "true", "false" or "" when unset)."""
-
-    def __init__(self):
-        self.muted = []
-        self.skipped = {}
-        self.notify = ""
-        self.show_cli = ""
-        self.build_ahead = ""
-
-    def is_muted(self, pkg):
-        return pkg in self.muted
+    return next((e for e in found if isinstance(e, dict) and e.get("id") == PLUGIN_ID), {})
 
 
 def load_quiet(shell_json, err):
@@ -87,100 +72,92 @@ def load_quiet(shell_json, err):
     if len(data) > SHELL_MAX:
         err(f"ignoring {shell_json}: larger than 1 MiB")
         return s
-    text = jqlike.decode(data)
     try:
-        docs = jqlike.loads_all(text)
-    except jqlike.JqError:
+        doc = jsonio.loads(jsonio.decode(data))
+    except jsonio.JsonError:
         err(f"ignoring {shell_json}: not JSON")
         return s
-    entries = [_entry(d) for d in docs]
-    # Several documents give several lines, as jq prints one per document.
-    for e in entries:
-        if e["cap"]:
-            err(f"{shell_json}: {e['cap']}")
-    s.notify = "\n".join(e["notify"] for e in entries)
-    s.show_cli = "\n".join(e["showCli"] for e in entries)
-    s.build_ahead = "\n".join(e["buildAhead"] for e in entries)
-    ids = []
-    for e in entries:
-        for i in e["muted"]:
-            if "\n" in i:
-                continue
-            if app_id_ok(i):
-                ids.append(i)
-            else:
-                err(f"ignoring muted id {jqlike.dumps(i)}")
-    pairs = []
-    for e in entries:
-        for k, v in e["skipped"]:
-            if "\t" in k + v or "\n" in k + v:
-                continue
-            if app_id_ok(k) and skip_version_ok(v):
-                pairs.append((k, v))
-            else:
-                err(f"ignoring skipped entry {jqlike.dumps(k + '=' + v)}")
-    s.muted = sorted(set(ids))
-    for k, v in pairs:
-        s.skipped[k] = v
+    entry = _entry(doc) if isinstance(doc, dict) else {}
+    muted = entry.get("mutedApps")
+    muted = [m for m in muted if isinstance(m, str)] if isinstance(muted, list) else []
+    skipped = entry.get("skippedVersions")
+    skipped = [(k, v) for k, v in skipped.items() if isinstance(v, str)] if isinstance(skipped, dict) else []
+    if len(muted) > QUIET_MAX or len(skipped) > QUIET_MAX:
+        err(f"{shell_json}: more than {QUIET_MAX} muted or skipped entries; using the first {QUIET_MAX}")
+    for i in muted[:QUIET_MAX]:
+        if "\n" in i:
+            continue
+        if app_id_ok(i):
+            s.muted.append(i)
+        else:
+            err(f"ignoring muted id {jsonio.compact(i)}")
+    for k, v in skipped[:QUIET_MAX]:
+        if "\t" in k + v or "\n" in k + v:
+            continue
+        if app_id_ok(k) and skip_version_ok(v):
+            s.skipped[k] = v
+        else:
+            err(f"ignoring skipped entry {jsonio.compact(k + '=' + v)}")
+    s.muted = sorted(set(s.muted))
+    s.notify, s.show_cli, s.build_ahead = (_flag(entry.get(k)) for k in ("notify", "showCli", "buildAhead"))
     return s
 
 
+@dataclasses.dataclass
 class Pins:
-    """pkgs_pin's answer: base (the 40-hex commit, "" when unusable),
-    follow, ref and error."""
-
-    def __init__(self):
-        self.base = ""
-        self.follow = False
-        self.ref = ""
-        self.error = ""
+    """pins.json's omarchy-pkgs pin: base (the 40-hex commit, "" when
+    there is none to use), follow (master instead of a pin), ref (where
+    the pinned commit is fetched from) and error (why the pin cannot be
+    used)."""
+    base: str = ""
+    follow: bool = False
+    ref: str = ""
+    error: str = ""
 
 
 def load_pins(shipped, user, err):
-    p = Pins()
-    user_doc = None
+    """The pin of the shipped pins.json with the user's merged over it,
+    key by key within omarchyPkgs."""
+    user_pins = {}
     if os.path.isfile(user):
         try:
-            docs = jqlike.loads_all(jqlike.read_file(user) or "")
-        except jqlike.JqError:
-            docs = []
-        if len(docs) == 1 and isinstance(docs[0], dict):
-            user_doc = docs[0]
+            doc = jsonio.read(user)
+        except jsonio.JsonError:
+            doc = None
+        if isinstance(doc, dict):
+            user_pins = doc.get("omarchyPkgs")
         else:
             err(f"ignoring {user}: not a JSON object")
-    # `. * ($user[0] // {}) | .omarchyPkgs // {}` over the shipped file:
-    # anything but an object there fails the jq, and the pin reads as {}.
     try:
-        shipped_doc = jqlike.loads_one(jqlike.read_file(shipped) or "")
-    except jqlike.JqError:
+        shipped_doc = jsonio.read(shipped)
+    except jsonio.JsonError:
         shipped_doc = None
-    pins = {}
-    if isinstance(shipped_doc, dict):
-        merged = jqlike.merge_deep(shipped_doc, user_doc if user_doc is not None else {})
-        pins = merged.get("omarchyPkgs")
-        if not jqlike.truthy(pins):
-            pins = {}
+    pins = shipped_doc.get("omarchyPkgs") if isinstance(shipped_doc, dict) else None
+    # A user's value replaces the shipped one, unless both are objects:
+    # those are merged.
+    if user_pins is not None and user_pins is not False:
+        pins = {**pins, **user_pins} if isinstance(pins, dict) and isinstance(user_pins, dict) else user_pins
+    if pins is None or pins is False or not isinstance(shipped_doc, dict):
+        pins = {}
+    p = Pins()
     if not isinstance(pins, dict):
         p.error = "omarchyPkgs in pins.json is not an object"
         return p
 
     def field(name, default):
         v = pins.get(name)
-        if not jqlike.truthy(v):
-            v = default
+        if v is None or v is False:
+            return default
         if not isinstance(v, str):
             p.error = f"omarchyPkgs.{name} in pins.json is not a string"
             return None
-        # $(...) drops trailing newlines.
-        return v.rstrip("\n")
+        return v
 
     follow = field("follow", "")
     if follow is None:
         return p
     if follow == "master":
-        p.follow = True
-        p.ref = "refs/heads/master"
-        return p
+        return Pins(follow=True, ref="refs/heads/master")
     if follow:
         p.error = f"omarchyPkgs.follow '{follow}' is not \"master\""
         return p

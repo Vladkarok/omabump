@@ -11,7 +11,7 @@ import time
 import unittest
 from unittest import mock
 
-from omabump import feeds, procs
+from omabump import apps, feeds, procs
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -122,3 +122,11 @@ class ServedNet(feeds.Net):
         if isinstance(got, int):
             return procs.Result(got, b"", b"")
         return procs.Result(0, got if isinstance(got, bytes) else got.encode("utf-8"), b"")
+
+
+def make_app(entry=None, **fields):
+    """An App of the app table from an apps.json entry (a dict, with
+    fields over it), as apps_table reads one; an App as it is."""
+    if isinstance(entry, apps.App):
+        return entry
+    return apps.App.from_entry({**(entry or {}), **fields})

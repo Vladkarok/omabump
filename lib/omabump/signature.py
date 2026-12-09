@@ -145,7 +145,7 @@ def package_signature(sig, file, default_gpg_dir):
     elif verdict == "noclass":
         error = "gpg's VALIDSIG line names no signature class, so nothing shows the signature covers the file"
     if error:
-        procs._flush()
+        procs.flush()
         os.write(2, term_safe_bytes(r.err))
         return Verdict(False, error=error)
     _, fpr, uid = verdict

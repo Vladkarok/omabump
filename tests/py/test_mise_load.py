@@ -10,13 +10,13 @@ import unittest
 from unittest import mock
 
 from omabump import mise, procs
-from unit_helpers import Scratch, ServedNet
+from unit_helpers import Scratch, ServedNet, make_app
 
-TABLE = [{"pkg": "mise:a", "source": "mise", "tool": ["a", "npm:a"]},
+TABLE = [make_app(e) for e in [{"pkg": "mise:a", "source": "mise", "tool": ["a", "npm:a"]},
          {"pkg": "mise:b", "source": "mise", "tool": "b"},
          {"pkg": "mise:c", "source": "mise", "tool": "asdf:c"},
          {"pkg": "mise:d", "source": "mise", "tool": "d"},
-         {"pkg": "mise:e", "source": "mise", "tool": "e"}]
+         {"pkg": "mise:e", "source": "mise", "tool": "e"}]]
 ALL = "ls --json " + " ".join(f"--backend {b}" for b in mise.SAFE_BACKENDS)
 NO_UBI = "ls --json " + " ".join(f"--backend {b}" for b in mise.SAFE_BACKENDS if b != "ubi")
 INVENTORY = ('{"a":[{"version":"1.0","installed":true,"active":true}],'
@@ -178,7 +178,7 @@ class Load(Scratch):
         m.safe = {"e": True}
         m.select([TABLE[4]])
         self.assertEqual(m.query, ["e"])
-        self.assertEqual(mise.active({"tool": ["x", "e"]}, m.ls), ("e", "5.0"))
+        self.assertEqual(mise.active(make_app({"tool": ["x", "e"]}), m.ls), ("e", "5.0"))
 
     def test_note_fetch_failures_on_a_large_stderr(self):
         m = StubMise(self.env, None)

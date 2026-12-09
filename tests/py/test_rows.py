@@ -9,17 +9,18 @@ import json
 import unittest
 
 from omabump import apps, mise, rules
+from unit_helpers import make_app
 from omabump.settings import Settings
 from omabump.text import clean_text
 
-R_APP = {"pkg": "r-app", "label": "R <App>", "icon": "assets/r.svg"}
+R_APP = make_app({"pkg": "r-app", "label": "R <App>", "icon": "assets/r.svg"})
 
 
 def derived(source, name, installed, latest, frm, app=None, **facts):
     """A row as a check's route would leave it (installable, the route's
     note), through row_derive and row_json."""
-    app = app or R_APP
-    r = rules.Row("r-app", source, app, apps.app_label(app))
+    app = make_app(app) if app else R_APP
+    r = rules.Row("r-app", source, app, app.label)
     r.installed_name, r.installed, r.latest, r.from_ = name, installed, latest, frm
     r.installable, r.note, r.note_parts = True, "A note of the route", None
     # A copy that updates itself has no route: nothing installable, no note.
@@ -84,30 +85,30 @@ class VendorAhead(unittest.TestCase):
 
 class UpdateBlocked(unittest.TestCase):
     def test_the_reason_apps_json_gives(self):
-        self.assertEqual(rules.update_blocked({"pkg": "a", "source": "repo", "updateBlocked": "a known problem"}, False),
+        self.assertEqual(rules.update_blocked(make_app({"pkg": "a", "source": "repo", "updateBlocked": "a known problem"}), False),
                          "a known problem")
 
     def test_none_for_an_app_that_updates_itself(self):
-        self.assertEqual(rules.update_blocked({"pkg": "a", "source": "repo", "updateBlocked": "x"}, True), "")
+        self.assertEqual(rules.update_blocked(make_app({"pkg": "a", "source": "repo", "updateBlocked": "x"}), True), "")
 
     def test_none_for_omabumps_own_row(self):
         self.assertEqual(rules.update_blocked(apps.SELF_APP, False), "")
 
     def test_none_without_one(self):
         for v in ("", None, False):
-            self.assertEqual(rules.update_blocked({"pkg": "a", "source": "repo", "updateBlocked": v}, False), "", v)
-        self.assertEqual(rules.update_blocked({"pkg": "a", "source": "repo"}, False), "")
+            self.assertEqual(rules.update_blocked(make_app({"pkg": "a", "source": "repo", "updateBlocked": v}), False), "", v)
+        self.assertEqual(rules.update_blocked(make_app({"pkg": "a", "source": "repo"}), False), "")
 
     def test_trailing_newlines_dropped(self):
-        self.assertEqual(rules.update_blocked({"pkg": "a", "updateBlocked": "broken\n\n"}, False), "broken")
+        self.assertEqual(rules.update_blocked(make_app({"pkg": "a", "updateBlocked": "broken\n\n"}), False), "broken")
 
     def test_apply_blocked_turns_update_off_and_says_why_first(self):
-        r = rules.Row("a", "repo", {}, "A")
+        r = rules.Row("a", "repo", make_app({}), "A")
         r.installable, r.note, r.note_parts, r.blocked = True, "a note", [], "a known problem"
         rules.apply_blocked(r)
         self.assertEqual((r.installable, r.note), (False, "Update off: a known problem; a note"))
         self.assertEqual(r.note_parts, [{"key": "note.updateOff", "args": ["a known problem"]}])
-        r = rules.Row("a", "repo", {}, "A")
+        r = rules.Row("a", "repo", make_app({}), "A")
         r.installable = True
         rules.apply_blocked(r)
         self.assertEqual((r.installable, r.note), (True, ""))
@@ -178,7 +179,7 @@ class Row(unittest.TestCase):
 
     def test_a_copy_whose_version_is_not_known_or_no_release_number(self):
         def note(have, have_7z, app=None):
-            r = rules.Row("r-app", "repo", app or {"pkg": "r-app"}, "R")
+            r = rules.Row("r-app", "repo", make_app(app or {"pkg": "r-app"}), "R")
             r.self_updating = True
             rules.self_row(r, lambda: have_7z, "~/.r/app", have, "1.2")
             return r.unchecked, r.note
@@ -197,7 +198,7 @@ class Row(unittest.TestCase):
 
 class BuildWhy(unittest.TestCase):
     def why(self, may_build, blocked, missing, recipe):
-        r = rules.Row("r-app", "repo", {}, "R")
+        r = rules.Row("r-app", "repo", make_app({}), "R")
         rules.build_why(r, may_build, blocked, missing, recipe, [], [])
         return r.build_reason, r.build_from
 
@@ -246,7 +247,7 @@ def repo_derived(installed, vendor, feed_error, repo_state, repo_version, instal
     """A check's repo row: the route's installable as given, the vendor's
     version as the feed gave it (or, with a feed error, the last check's),
     through row_derive and row_json, with the error as the check joins it."""
-    r = rules.Row("r-app", "repo", {"pkg": "r-app", "label": "R"}, "R")
+    r = rules.Row("r-app", "repo", make_app({"pkg": "r-app", "label": "R"}), "R")
     r.installed_name, r.installed, r.vendor_version, r.feed_error = name, installed, vendor, feed_error
     r.installable = installable
     r.repo_version = repo_version if repo_state == "ready" else ""

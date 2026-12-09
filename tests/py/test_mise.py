@@ -3,6 +3,7 @@
 import unittest
 
 from omabump import mise
+from unit_helpers import make_app
 
 
 class Readers(unittest.TestCase):
@@ -12,16 +13,16 @@ class Readers(unittest.TestCase):
 
     def test_outdated_table(self):
         t = mise.outdated_table('{"a": {"latest": "1.1", "n": 2.50, "x": [1], "c": "bad\\u0007"}, "b": "odd"}')
-        self.assertEqual(t, {"a": {"latest": "1.1", "n": "2.50"}, "b": {"odd": True}})
+        self.assertEqual(t, {"a": {"latest": "1.1", "n": "2.5"}, "b": {"odd": True}})
         self.assertIsNone(mise.outdated_table("[]"))
         self.assertIsNone(mise.outdated_table("nope"))
         self.assertIsNone(mise.outdated_table(""))
 
     def test_active(self):
         ls = {"npm:x": [{"version": "1.0", "active": False}], "x": [{"version": 2, "active": True}]}
-        self.assertEqual(mise.active({"tool": ["npm:x", "x"]}, ls), ("x", "2"))
-        self.assertIsNone(mise.active({"tool": "y"}, ls))
-        self.assertIsNone(mise.active({"tool": "x"}, {"x": [{"version": "1", "active": True, "installed": False}]}))
+        self.assertEqual(mise.active(make_app({"tool": ["npm:x", "x"]}), ls), ("x", "2"))
+        self.assertIsNone(mise.active(make_app({"tool": "y"}), ls))
+        self.assertIsNone(mise.active(make_app({"tool": "x"}), {"x": [{"version": "1", "active": True, "installed": False}]}))
 
 
 class Rows(unittest.TestCase):

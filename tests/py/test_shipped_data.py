@@ -7,8 +7,8 @@ import re
 import stat
 import unittest
 
-from omabump import apps, check, feeds, mise, text
-from unit_helpers import ROOT
+from omabump import apps, feeds, mise, text
+from unit_helpers import ROOT, make_app
 
 # Since Omarchy's migration 1795441383 each agent is a package of the
 # [omarchy] repo (omarchy-install-ai-cli names them), Pi among them.
@@ -48,7 +48,7 @@ class AppsJson(unittest.TestCase):
         lines = []
         table = apps.apps_table(os.path.join(ROOT, "apps.json"), os.path.join(ROOT, "no-such-file"), lines.append)
         self.assertEqual(lines, [])
-        self.assertEqual([a["pkg"] for a in table], [a["pkg"] for a in self.apps])
+        self.assertEqual([a.pkg for a in table], [a["pkg"] for a in self.apps])
 
     def test_no_command_feeds_and_no_user_feed_mark(self):
         self.assertEqual(self.pkgs(lambda a: feed(a).get("type") == "command"), [])
@@ -59,7 +59,7 @@ class AppsJson(unittest.TestCase):
         self.assertEqual(sorted({p for p in pkgs if pkgs.count(p) > 1}), [])
 
     def test_every_vendor_pkg_names_a_checksum_source(self):
-        self.assertEqual(self.pkgs(lambda a: a.get("source") == "vendor-pkg" and not check.checksum_declared(a)), [])
+        self.assertEqual(self.pkgs(lambda a: a.get("source") == "vendor-pkg" and not (make_app(a).checksum and make_app(a).checksum.declared)), [])
 
     def test_every_app_names_an_icon_a_regular_svg_under_assets(self):
         self.assertEqual(self.pkgs(lambda a: not a.get("icon")), [])
@@ -77,7 +77,7 @@ class AppsJson(unittest.TestCase):
 
     def test_every_release_notes_is_an_https_link_omabump_takes_and_gives_one(self):
         self.assertEqual(self.pkgs(lambda a: "releaseNotes" in a and not text.notes_ok(a["releaseNotes"])), [])
-        self.assertEqual(self.pkgs(lambda a: "releaseNotes" in a and feeds.release_notes_url(a, "1.2.3", "v1.2.3")
+        self.assertEqual(self.pkgs(lambda a: "releaseNotes" in a and feeds.release_notes_url(make_app(a), "1.2.3", "v1.2.3")
                                    is None), [])
 
     def test_release_notes_only_on_entries_with_a_feed_never_on_a_github_release_one(self):
@@ -114,7 +114,7 @@ class AppsJson(unittest.TestCase):
                           "lmstudio-bin", "oh-my-pi", "openai-codex", "openai-codex-desktop", "openclaw",
                           "openrouter-ori", "perplexity", "pi-coding-agent", "qwen-code", "t3code-bin"])
         self.assertEqual(self.pkgs(lambda a: a.get("build") is True and a.get("source") != "repo"), [])
-        self.assertEqual(self.pkgs(lambda a: a.get("build") is True and not apps.build_allowed(a)), [])
+        self.assertEqual(self.pkgs(lambda a: a.get("build") is True and not make_app(a).build_allowed), [])
 
     def test_no_feed_reads_omarchy_pkgs(self):
         self.assertEqual(self.pkgs(lambda a: a["pkg"] in ("cursor-cli", "muse-code", "deepseek-dsh") and "feed" in a), [])
@@ -126,7 +126,7 @@ class AppsJson(unittest.TestCase):
 
     def test_the_grok_cli_row_finds_mises_first_party_grok(self):
         grok = next(a for a in self.apps if a["pkg"] == "mise:grok-cli")
-        self.assertEqual(mise.active(grok, {"grok": [{"version": "1.0.46", "installed": True, "active": True}]}),
+        self.assertEqual(mise.active(make_app(grok), {"grok": [{"version": "1.0.46", "installed": True, "active": True}]}),
                          ("grok", "1.0.46"))
 
 

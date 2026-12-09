@@ -6,6 +6,7 @@ clean_text groups)."""
 import unittest
 
 from omabump import feeds, text
+from unit_helpers import make_app
 
 
 class Versions(unittest.TestCase):
@@ -82,56 +83,56 @@ class ReleaseNotes(unittest.TestCase):
         self.assertEqual(text.url_encode("é"), "%C3%A9")
 
     def test_a_github_release_feeds_page_by_its_exact_tag(self):
-        self.assertEqual(feeds.release_notes_url(GH_APP, "1.2", "v1.2"), ("notes", BASE + "v1.2"))
-        self.assertEqual(feeds.release_notes_url(GH_APP, "1.2", "1.2"), ("notes", BASE + "1.2"))
-        self.assertEqual(feeds.release_notes_url(GH_APP, "1.2+3", "v1.2+3"), ("notes", BASE + "v1.2%2B3"))
+        self.assertEqual(feeds.release_notes_url(make_app(GH_APP), "1.2", "v1.2"), ("notes", BASE + "v1.2"))
+        self.assertEqual(feeds.release_notes_url(make_app(GH_APP), "1.2", "1.2"), ("notes", BASE + "1.2"))
+        self.assertEqual(feeds.release_notes_url(make_app(GH_APP), "1.2+3", "v1.2+3"), ("notes", BASE + "v1.2%2B3"))
 
     def test_no_link_for_a_tag_of_another_version_or_an_odd_one(self):
         for version, tag in (("1.2", "v1.3"), ("1.2", ""), ("1.2", "rust-v1.2"), ("1..2", "v1..2"),
                              ("1.2", "v1.2/../x")):
-            self.assertIsNone(feeds.release_notes_url(GH_APP, version, tag), (version, tag))
+            self.assertIsNone(feeds.release_notes_url(make_app(GH_APP), version, tag), (version, tag))
 
     def test_no_link_for_a_repo_that_is_not_one(self):
         for repo in ("o", "../r", "o/r/x", "o/r?x", ".o/r", "o/.r", "o/r#", 5):
             app = {"feed": {"type": "github-release", "repo": repo}}
-            self.assertIsNone(feeds.release_notes_url(app, "1.2", "v1.2"), repo)
+            self.assertIsNone(feeds.release_notes_url(make_app(app), "1.2", "v1.2"), repo)
 
     def test_none_for_another_feed_without_release_notes(self):
-        self.assertIsNone(feeds.release_notes_url({"feed": {"type": "json", "url": "https://x.com/v"}}, "1.2", ""))
-        self.assertIsNone(feeds.release_notes_url({"pkg": "x"}, "1.2", ""))
+        self.assertIsNone(feeds.release_notes_url(make_app({"feed": {"type": "json", "url": "https://x.com/v"}}), "1.2", ""))
+        self.assertIsNone(feeds.release_notes_url(make_app({"pkg": "x"}), "1.2", ""))
 
     def test_no_tag_the_last_link_when_it_is_the_versions_release_page(self):
-        self.assertEqual(feeds.release_notes_url(GH_APP, "1.2", "", BASE + "v1.2"), ("notes", BASE + "v1.2"))
-        self.assertEqual(feeds.release_notes_url(GH_APP, "1.2+3", "", BASE + "1.2%2B3"), ("notes", BASE + "1.2%2B3"))
+        self.assertEqual(feeds.release_notes_url(make_app(GH_APP), "1.2", "", BASE + "v1.2"), ("notes", BASE + "v1.2"))
+        self.assertEqual(feeds.release_notes_url(make_app(GH_APP), "1.2+3", "", BASE + "1.2%2B3"), ("notes", BASE + "1.2%2B3"))
 
     def test_no_tag_and_not_the_last_link(self):
         for prev in (BASE + "v1.1", "https://github.com/o/other/releases/tag/v1.2", "https://ex.com/r/1.2",
                      BASE + "v1.2/x", BASE + "rust-v1.2", ""):
-            self.assertIsNone(feeds.release_notes_url(GH_APP, "1.2", "", prev), prev)
+            self.assertIsNone(feeds.release_notes_url(make_app(GH_APP), "1.2", "", prev), prev)
 
     def test_a_tag_of_another_version_takes_no_last_link_either(self):
-        self.assertIsNone(feeds.release_notes_url(GH_APP, "1.2", "v1.3", BASE + "v1.2"))
+        self.assertIsNone(feeds.release_notes_url(make_app(GH_APP), "1.2", "v1.3", BASE + "v1.2"))
 
     def test_release_notes_wins_version_filled_in_and_encoded_else_a_changelog(self):
-        self.assertEqual(feeds.release_notes_url(notes_app("https://ex.com/r/{version}?v={version}&x=1"), "1.2+3",
+        self.assertEqual(feeds.release_notes_url(make_app(notes_app("https://ex.com/r/{version}?v={version}&x=1")), "1.2+3",
                                                  "v1.2+3"),
                          ("notes", "https://ex.com/r/1.2%2B3?v=1.2%2B3&x=1"))
-        self.assertEqual(feeds.release_notes_url(notes_app("https://ex.com/changelog"), "1.2", ""),
+        self.assertEqual(feeds.release_notes_url(make_app(notes_app("https://ex.com/changelog")), "1.2", ""),
                          ("changelog", "https://ex.com/changelog"))
 
     def test_release_notes_refused(self):
-        self.assertIsNone(feeds.release_notes_url(notes_app("https://ex.com/a\nhttps://ex.com/{version}"), "1.2", ""))
-        self.assertIsNone(feeds.release_notes_url(notes_app("https://ex.com/changelog"), "", ""))
-        self.assertIsNone(feeds.release_notes_url(notes_app("http://ex.com/{version}"), "1.2", ""))
+        self.assertIsNone(feeds.release_notes_url(make_app(notes_app("https://ex.com/a\nhttps://ex.com/{version}")), "1.2", ""))
+        self.assertIsNone(feeds.release_notes_url(make_app(notes_app("https://ex.com/changelog")), "", ""))
+        self.assertIsNone(feeds.release_notes_url(make_app(notes_app("http://ex.com/{version}")), "1.2", ""))
 
     def test_release_notes_empty_turns_a_github_release_feeds_link_off(self):
-        self.assertIsNone(feeds.release_notes_url(notes_app(""), "1.2", "v1.2"))
+        self.assertIsNone(feeds.release_notes_url(make_app(notes_app("")), "1.2", "v1.2"))
 
     def test_release_notes_null_is_none(self):
         app = notes_app(None)
-        self.assertEqual(feeds.release_notes_url(app, "1.2", "v1.2"),
+        self.assertEqual(feeds.release_notes_url(make_app(app), "1.2", "v1.2"),
                          ("notes", "https://github.com/o/r/releases/tag/v1.2"))
-        self.assertEqual(feeds.release_notes_url(app, "1.2", "", "https://github.com/o/r/releases/tag/v1.2"),
+        self.assertEqual(feeds.release_notes_url(make_app(app), "1.2", "", "https://github.com/o/r/releases/tag/v1.2"),
                          ("notes", "https://github.com/o/r/releases/tag/v1.2"))
 
     def test_notes_url_ok(self):

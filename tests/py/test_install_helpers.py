@@ -20,7 +20,8 @@ import unittest
 from unittest import mock
 
 from omabump import env as envmod
-from omabump import install, pkgs, route_build, route_vendor, settings, signature, staging
+from unit_helpers import make_app
+from omabump import output, pkgs, route_build, route_vendor, settings, signature, staging, switch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DEFAULT_PATHS = ("/var/cache/omabump", "0", "/var/lib/pacman/db.lck", "/usr/bin", "/var/lib/pacman/local",
@@ -245,7 +246,7 @@ files:
 
 class VendorChecksumFeed(unittest.TestCase):
     def checksum(self, url, feed, app=FEED_APP):
-        return route_vendor.vendor_checksum(app, url, "1.2.3", feed, FakeNet({}))
+        return route_vendor.vendor_checksum(make_app(app), url, "1.2.3", feed, FakeNet({}))
 
     def test_exact_url_wins_over_basename(self):
         self.assertEqual(self.checksum(URL, FEED), ("sha512", hexsum("sha512", "exact")))
@@ -279,7 +280,7 @@ class VendorChecksumList(unittest.TestCase):
 
     def checksum(self, url, algo):
         app = {"pkg": "app", "checksum": {"url": url, "algo": algo}}
-        return route_vendor.vendor_checksum(app, URL, "1.2.3", "", self.net)
+        return route_vendor.vendor_checksum(make_app(app), URL, "1.2.3", "", self.net)
 
     def test_sha256(self):
         self.assertEqual(self.checksum("https://example.com/{version}/SHA256SUMS", "sha256"),
@@ -318,18 +319,19 @@ class VendorChecksumList(unittest.TestCase):
 
     def test_no_checksum_source(self):
         with self.assertRaisesRegex(route_vendor.ChecksumError, "apps.json names no checksum source"):
-            route_vendor.vendor_checksum({"pkg": "app"}, URL, "1.2.3", "", self.net)
+            route_vendor.vendor_checksum(make_app({"pkg": "app"}), URL, "1.2.3", "", self.net)
 
     def test_per_arch_list_url(self):
         app = {"pkg": "app", "checksum": {"url": {"aarch64": "https://example.com/{version}/SHA256SUMS"}}}
-        self.assertEqual(route_vendor.vendor_checksum(app, URL, "1.2.3", "", FakeNet(self.net.pages, "aarch64")),
+        self.assertEqual(route_vendor.vendor_checksum(make_app(app), URL, "1.2.3", "", FakeNet(self.net.pages, "aarch64")),
                          ("sha256", hexsum("sha256", "pkg")))
         with self.assertRaisesRegex(route_vendor.ChecksumError, "no https checksum url for x86_64"):
-            route_vendor.vendor_checksum(app, URL, "1.2.3", "", self.net)
+            route_vendor.vendor_checksum(make_app(app), URL, "1.2.3", "", self.net)
 
     def test_vendor_pkg_url(self):
         app = {"vendorPkg": {"x86_64": "https://v.example/{version}/app-{version}.pkg.tar.zst",
                              "aarch64": "http://v.example/app.pkg.tar.zst"}}
+        app = make_app(app)
         self.assertEqual(route_vendor.vendor_pkg_url(app, "1.2", "x86_64"), "https://v.example/1.2/app-1.2.pkg.tar.zst")
         self.assertEqual(route_vendor.vendor_pkg_url(app, "1.2", "aarch64"), "")
         self.assertEqual(route_vendor.vendor_pkg_url(app, "1.2", "riscv64"), "")
@@ -999,29 +1001,22 @@ class InstallReaders(unittest.TestCase):
                  ("Provides        :\n", "Provides", []),
                  ("", "Provides", []))
         for info, field, want in cases:
-            self.assertEqual(install.qi_names(field, info), want, (field, info))
+            self.assertEqual(switch.qi_names(field, info), want, (field, info))
 
     def test_srcinfo_values(self):
         srcinfo = ("pkgbase = app\n\tpkgver = 1.0\n\tconflicts = old-app\n\tconflicts_x86_64 = old-x86>=1\n"
                    "\tconflicts_aarch64 = old-arm\n\tprovides = app-bin=1.0\n\tconflictsx = no\n"
                    "pkgname = app\n\tconflicts = sub-old\n conflicts = not-a-tab\n")
-        self.assertEqual(install.srcinfo_values(srcinfo, "conflicts(_x86_64)?"), ["old-app", "old-x86", "sub-old"])
-        self.assertEqual(install.srcinfo_values(srcinfo, "provides(_x86_64)?"), ["app-bin"])
-        self.assertEqual(install.srcinfo_values(srcinfo, "conflicts(_[a-z0-9_]*)?"),
+        self.assertEqual(switch.srcinfo_values(srcinfo, "conflicts(_x86_64)?"), ["old-app", "old-x86", "sub-old"])
+        self.assertEqual(switch.srcinfo_values(srcinfo, "provides(_x86_64)?"), ["app-bin"])
+        self.assertEqual(switch.srcinfo_values(srcinfo, "conflicts(_[a-z0-9_]*)?"),
                          ["old-app", "old-x86", "old-arm", "sub-old"])
 
     def test_one_line(self):
         for text, want in (("Plain", "Plain"), ("a\tb\nc", "a b c"), ("x  \n\n", "x"), ("\x1b[1mBold", "^[[1mBold"),
                            ("a\xc2\x9bb".encode("latin-1").decode("utf-8"), "a?b"), ("cr\r\nlf", "cr lf"),
                            ("\x07bell\x7f", "bell"), ("é ", "é"), ("", "")):
-            self.assertEqual(install.one_line(text + "\n"), want, repr(text))
-
-    def test_first_line(self):
-        self.assertEqual(install.first_line("a\nb\n"), "a")
-        self.assertEqual(install.first_line("a"), "a")
-        self.assertEqual(install.first_line(""), "")
-        self.assertEqual(install.first_line("\nb"), "")
-        self.assertEqual(install.first_line("a\r\nb"), "a\r")
+            self.assertEqual(output.one_line(text + "\n"), want, repr(text))
 
 
 # --- the self route -----------------------------------------------------------

@@ -10,7 +10,7 @@ import zipfile
 from unittest import mock
 
 from omabump import installed
-from unit_helpers import Scratch
+from unit_helpers import Scratch, make_app
 
 AI_APP = {"pkg": "x", "source": "repo", "appImage": "~/apps/X.AppImage"}
 NP_REL = "~/claw/tools/node/lib/node_modules/claw"
@@ -70,7 +70,7 @@ class Home(Scratch):
 
     def of(self, app, have=None):
         with self.bin_path():
-            return Packages(self.home, have).of(app)
+            return Packages(self.home, have).of(make_app(app))
 
 
 class AppImageFile(Home):
@@ -81,10 +81,10 @@ class AppImageFile(Home):
         p = Packages(self.home)
         for app in ({"pkg": "x", "source": "repo"}, {"pkg": "x", "source": "repo", "appImage": ""},
                     {"pkg": "x", "source": "repo", "appImage": False}):
-            self.assertIsNone(p.appimage(app), app)
+            self.assertIsNone(p.appimage(make_app(app)), app)
 
     def test_a_path_the_rules_refuse(self):
-        self.assertIsNone(Packages(self.home).appimage({"appImage": "~/apps/../apps/X.AppImage"}))
+        self.assertIsNone(Packages(self.home).appimage(make_app({"appImage": "~/apps/../apps/X.AppImage"})))
 
     def test_a_symlink_a_directory_or_nothing_is_not_read(self):
         os.rename(self.image, self.path("home", "apps", "real"))
@@ -181,35 +181,35 @@ class NpmPackage(Home):
             self.assertIsNone(installed.npm_package_version(self.np_json), doc)
 
     def test_the_npm_package_as_apps_json_writes_it_and_the_version(self):
-        self.assertEqual(Packages(self.home).npm(NP_APP), f"{NP_REL} 2026.10.9")
+        self.assertEqual(Packages(self.home).npm(make_app(NP_APP)), (NP_REL, "2026.10.9"))
 
     def test_an_app_without_npm_package_or_with_none(self):
         p = Packages(self.home)
         for app in ({"pkg": "x", "source": "repo"}, {"pkg": "x", "source": "repo", "npmPackage": ""},
                     {"pkg": "x", "label": '"npmPackage"'}):
-            self.assertIsNone(p.npm(app), app)
+            self.assertIsNone(p.npm(make_app(app)), app)
 
     def test_a_path_the_rules_refuse(self):
-        self.assertIsNone(Packages(self.home).npm({"npmPackage": "~/claw/../claw/tools/node/lib/node_modules/claw"}))
+        self.assertIsNone(Packages(self.home).npm(make_app({"npmPackage": "~/claw/../claw/tools/node/lib/node_modules/claw"})))
 
     def test_a_package_json_that_is_a_symlink_or_missing_is_not_read(self):
         os.rename(self.np_json, os.path.join(self.np_dir, "real.json"))
         os.symlink("real.json", self.np_json)
-        self.assertIsNone(Packages(self.home).npm(NP_APP))
+        self.assertIsNone(Packages(self.home).npm(make_app(NP_APP)))
         os.unlink(self.np_json)
-        self.assertIsNone(Packages(self.home).npm(NP_APP))
+        self.assertIsNone(Packages(self.home).npm(make_app(NP_APP)))
 
     def test_nor_one_of_another_user(self):
         with mock.patch("os.getuid", return_value=os.getuid() + 1):
-            self.assertIsNone(Packages(self.home).npm(NP_APP))
+            self.assertIsNone(Packages(self.home).npm(make_app(NP_APP)))
 
     def test_nor_one_larger_than_npm_package_max_bytes(self):
         self.np_put('{"version": "2026.10.9", "pad": "' + "x" * installed.NPM_PACKAGE_MAX_BYTES + '"}')
-        self.assertIsNone(Packages(self.home).npm(NP_APP))
+        self.assertIsNone(Packages(self.home).npm(make_app(NP_APP)))
 
     def test_a_version_it_cannot_read_is_empty(self):
         self.np_put('{"name": "claw"}')
-        self.assertEqual(Packages(self.home).npm(NP_APP), f"{NP_REL} ")
+        self.assertEqual(Packages(self.home).npm(make_app(NP_APP)), (NP_REL, ""))
 
 
 class InstalledApp(Home):
@@ -219,41 +219,45 @@ class InstalledApp(Home):
 
     def test_the_app_image_as_apps_json_writes_it_and_the_version(self):
         with self.bin_path():
-            self.assertEqual(Packages(self.home).appimage(AI_APP), "~/apps/X.AppImage 0.1.0")
+            self.assertEqual(Packages(self.home).appimage(make_app(AI_APP)), ("~/apps/X.AppImage", "0.1.0"))
 
     def test_an_app_installed_as_its_app_image(self):
-        self.assertEqual(self.of(AI_APP), ("~/apps/X.AppImage", "0.1.0"))
+        self.assertEqual(self.of(make_app(AI_APP)), ("~/apps/X.AppImage", "0.1.0"))
 
     def test_its_package_wins(self):
-        self.assertEqual(self.of(AI_APP, {"x": "1.0-1"}), ("x", "1.0-1"))
+        self.assertEqual(self.of(make_app(AI_APP), {"x": "1.0-1"}), ("x", "1.0-1"))
+
+    def test_an_empty_installed_list_names_no_package(self):
+        app = make_app({**AI_APP, "installed": []})
+        self.assertEqual(self.of(app, {"x": "1.0-1"}), ("~/apps/X.AppImage", "0.1.0"))
 
     def test_no_package_and_no_app_image_not_installed(self):
-        self.assertIsNone(Packages(self.path("no-such-home")).of(AI_APP))
+        self.assertIsNone(Packages(self.path("no-such-home")).of(make_app(AI_APP)))
 
     def test_an_app_image_of_empty_names_no_file(self):
-        self.assertIsNone(self.of({"pkg": "x", "source": "repo", "appImage": ""}))
+        self.assertIsNone(self.of(make_app({"pkg": "x", "source": "repo", "appImage": ""})))
 
     def test_an_app_image_version_it_cannot_read_is_empty(self):
         self.desktop("[Desktop Entry]\n")
         with self.bin_path():
-            self.assertEqual(Packages(self.home).appimage(AI_APP), "~/apps/X.AppImage ")
-        self.assertEqual(self.of(AI_APP), ("~/apps/X.AppImage", ""))
+            self.assertEqual(Packages(self.home).appimage(make_app(AI_APP)), ("~/apps/X.AppImage", ""))
+        self.assertEqual(self.of(make_app(AI_APP)), ("~/apps/X.AppImage", ""))
 
     def test_an_app_installed_as_its_npm_package(self):
-        self.assertEqual(self.of(NP_APP), (NP_REL, "2026.10.9"))
+        self.assertEqual(self.of(make_app(NP_APP)), (NP_REL, "2026.10.9"))
 
     def test_the_npm_package_wins_over_its_seed_package_and_the_app_image(self):
-        self.assertEqual(self.of(NP_APP, {"x": "1.0-1"}), (NP_REL, "2026.10.9"))
+        self.assertEqual(self.of(make_app(NP_APP), {"x": "1.0-1"}), (NP_REL, "2026.10.9"))
 
     def test_without_its_package_json_the_package_again(self):
         os.unlink(self.np_json)
-        self.assertEqual(self.of(NP_APP, {"x": "1.0-1"}), ("x", "1.0-1"))
+        self.assertEqual(self.of(make_app(NP_APP), {"x": "1.0-1"}), ("x", "1.0-1"))
 
     def test_the_installed_names_of_a_copy_start_with_home(self):
         # The check takes a copy that updates itself by its name (self_updating_name).
-        self.assertTrue(self.of(AI_APP)[0].startswith("~/"))
-        self.assertTrue(self.of(NP_APP)[0].startswith("~/"))
-        self.assertFalse(self.of(AI_APP, {"x": "1.0-1"})[0].startswith("~/"))
+        self.assertTrue(self.of(make_app(AI_APP))[0].startswith("~/"))
+        self.assertTrue(self.of(make_app(NP_APP))[0].startswith("~/"))
+        self.assertFalse(self.of(make_app(AI_APP), {"x": "1.0-1"})[0].startswith("~/"))
 
 
 if __name__ == "__main__":

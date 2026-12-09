@@ -15,6 +15,7 @@ import unittest
 from unittest import mock
 
 from omabump import install, repo, route_repo
+from omabump.output import Stop
 from unit_helpers import Scratch, ServedNet
 
 ARCH = "x86_64"
@@ -195,16 +196,16 @@ class FileUrl(unittest.TestCase):
     def url(self, server, name):
         run = install.Run(types.SimpleNamespace(plugin_dir="/nonexistent", cache_dir="/nonexistent/cache"),
                           types.SimpleNamespace(base=""))
-        run.pkg, run.prepare, run.repo.server = "cursor-cli", True, server
+        run.pkg, run.req.prepare, run.repo.server = "cursor-cli", True, server
+        run.now = types.SimpleNamespace(replaces_other=False)
         out = []
-        run.out = lambda *lines: out.extend(lines)
+        run.io.out = lambda *lines: out.extend(lines)
 
         def stop(*lines):
-            raise install.Stop(0)
-        run.prepare_stop = stop
-        with mock.patch.object(route_repo.staging, "stage_and_install"), \
-                mock.patch.object(run, "replaces_other", return_value=False):
-            with self.assertRaises(install.Stop):
+            raise Stop(0)
+        run.io.prepare_stop = stop
+        with mock.patch.object(route_repo.staging, "stage_and_install"):
+            with self.assertRaises(Stop):
                 route_repo._install_file(run, "1:2.0-1", name, SUM64)
         return next(x for x in out if x.startswith("Package: "))[len("Package: "):]
 

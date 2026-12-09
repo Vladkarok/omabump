@@ -14,8 +14,9 @@ import binascii
 import os
 import re
 
-from . import jqlike, staging
-from .feeds import FeedError, feed_version, per_arch
+from . import pkgcache, privileged, procs, staging, switch
+from .apps import per_arch
+from .feeds import FeedError, feed_version
 from .rules import row_newer, switch_target_ok
 from .text import full_version_ok, upstream_part
 
@@ -30,7 +31,7 @@ class ChecksumError(Exception):
 def vendor_pkg_url(app, version, arch):
     """The vendor package URL for this machine's architecture, {version}
     filled in, or "" when the vendor builds none for it."""
-    url = per_arch(app.get("vendorPkg"), arch)
+    url = per_arch(app.vendor_pkg, arch)
     if not url.startswith("https://"):
         return ""
     return url.replace("{version}", version)
@@ -67,9 +68,10 @@ def vendor_checksum(app, url, version, feed_body, net):
       {"url": ..., "algo": ...}  a sha256sum/sha512sum style list at that
                                  HTTPS URL ({version} and per-arch keys)"""
     name = url.rsplit("/", 1)[-1]
-    c = app.get("checksum")
-    kind = c if isinstance(c, str) else "@list" if isinstance(c, dict) else ""
-    if kind == "feed":
+    c = app.checksum
+    if c is None or (not c.is_list and c.word == ""):
+        raise ChecksumError("apps.json names no checksum source for the vendor package")
+    if c.word == "feed":
         algo = "sha512"
         b64 = _feed_sha512(feed_body, url, name)
         if not _B64.fullmatch(b64):
@@ -78,12 +80,11 @@ def vendor_checksum(app, url, version, feed_body, net):
             hexd = base64.b64decode(b64).hex()
         except (binascii.Error, ValueError):
             hexd = ""
-    elif kind == "@list":
-        # jq's .algo // "sha256": only null (or no key) and false default.
-        algo = jqlike.raw(c["algo"]) if jqlike.truthy(c.get("algo")) else "sha256"
+    elif c.is_list:
+        algo = c.algo
         if algo not in ("sha256", "sha512"):
             raise ChecksumError(f"checksum algo '{algo}' is not sha256 or sha512")
-        sums_url = per_arch(c.get("url"), net.arch).replace("{version}", version)
+        sums_url = per_arch(c.url, net.arch).replace("{version}", version)
         if not sums_url.startswith("https://"):
             raise ChecksumError(f"no https checksum url for {net.arch}")
         rc, body = net.get(sums_url)
@@ -100,89 +101,132 @@ def vendor_checksum(app, url, version, feed_body, net):
             if fname == name:
                 hexd = f[0].lower()
                 break
-    elif kind == "":
-        raise ChecksumError("apps.json names no checksum source for the vendor package")
     else:
-        raise ChecksumError(f"unknown checksum source '{kind}'")
+        raise ChecksumError(f"unknown checksum source '{c.word}'")
     if not _HEX[algo].fullmatch(hexd):
         raise ChecksumError(f"no well-formed {algo} for {name}")
     return algo, hexd
 
 
 def install(run):
+    """The vendor's package at the feed's version; the full version
+    installed."""
     pkg, net = run.pkg, run.net
     body = []
     try:
         latest = feed_version(run.app, net, body_out=body)
     except FeedError as e:
-        run.err(str(e).rstrip("\n"))
-        run.die("the feed has no version")
-    run.out(f"Feed: {latest}")
+        run.io.err(str(e).rstrip("\n"))
+        run.io.die("the feed has no version")
+    run.io.out(f"Feed: {latest}")
     # An Update the feed has nothing newer for downloads nothing: the
     # package's URL and its checksum cannot fail it.
-    if not run.switch and run.installed and not row_newer(latest, run.installed, "feed"):
-        run.nothing_newer(run.installed, f"the vendor's feed gives {latest} now", "it gave at the last check")
+    if not run.req.switch and run.installed and not row_newer(latest, run.installed, "feed"):
+        run.now.nothing_newer(run.installed, f"the vendor's feed gives {latest} now", "it gave at the last check")
     url = vendor_pkg_url(run.app, latest, net.arch)
     if not url:
-        run.refuse(f"the vendor publishes no https {pkg} package for {net.arch}")
-    run.out(f"Vendor package: {url}")
+        run.io.refuse(f"the vendor publishes no https {pkg} package for {net.arch}")
+    run.io.out(f"Vendor package: {url}")
     name = url.rsplit("/", 1)[-1]
     staging.pkg_file_ok(run, name)
     try:
         algo, want = vendor_checksum(run.app, url, latest, (body[0] + "\n") if body else "", net)
     except ChecksumError as e:
-        run.err(str(e))
-        run.refuse(f"no published checksum for {name}; not downloading")
-    run.out(f"Published {algo}: {want}")
-    if run.switch and run.installed and not switch_target_ok(run.installed, latest):
-        run.refuse(f"{latest} is older than the installed {run.installed_name} {run.installed}; nothing to do")
+        run.io.err(str(e))
+        run.io.refuse(f"no published checksum for {name}; not downloading")
+    run.io.out(f"Published {algo}: {want}")
+    if run.req.switch and run.installed and not switch_target_ok(run.installed, latest):
+        run.io.refuse(f"{latest} is older than the installed {run.installed_name} {run.installed}; nothing to do")
     file = f"{run.env.cache_dir}/packages/{name}"
-    run.started = True
+    with pkgcache.Leftovers(run.io, run.env.cache_dir) as files:
+        ver = _download_and_install(run, files, url, file, latest, algo, want)
+        files.done()
+    run.io.prepare_stop("Prepared: stopping before sudo.")
+    return ver
+
+
+def _download_and_install(run, files, url, file, latest, algo, want):
+    """The package at url into file, its digest, name and version checked,
+    staged and installed; the full version installed. With --prepare it
+    stops before sudo. files: the Leftovers block it downloads in."""
+    pkg = run.pkg
     if os.path.isfile(file):
-        run.out(f"Using the download from an earlier run: {file}")
-    elif not run.download(url, file):
-        run.die(f"could not download {url}")
+        run.io.out(f"Using the download from an earlier run: {file}")
+    elif not pkgcache.download(url, file):
+        run.io.die(f"could not download {url}")
     try:
-        got = staging.file_digest(algo, file)
+        got = pkgcache.file_digest(algo, file)
     except OSError:
         got = ""
     if got != want:
-        staging.rm_f(file)
-        run.die(f"{algo} of the download is {got}, the vendor publishes {want}; removed the file, not installing")
-    run.out(f"{algo} matches.")
-    line = run.package_line(file)
+        pkgcache.rm_f(file)
+        files.done()
+        run.io.die(f"{algo} of the download is {got}, the vendor publishes {want}; removed the file, not installing")
+    run.io.out(f"{algo} matches.")
+    line = pkgcache.package_line(file)
     if line is None:
-        run.die(f"cannot read {file}")
+        run.io.die(f"cannot read {file}")
     got_name, _, ver = line.partition(" ")
     if " " not in line:
         ver = line
     if got_name != pkg:
-        run.die(f"the vendor package is '{got_name}', expected '{pkg}'")
+        run.io.die(f"the vendor package is '{got_name}', expected '{pkg}'")
     if not full_version_ok(ver):
-        run.die(f"the vendor package has an odd version '{ver}'")
+        run.io.die(f"the vendor package has an odd version '{ver}'")
     if upstream_part(ver) != latest:
-        run.die(f"the vendor package is {ver}, expected {latest}")
+        run.io.die(f"the vendor package is {ver}, expected {latest}")
     # The feed knows no epoch or pkgrel; the file does.
-    msg = run.guard_version(ver)
+    msg = run.now.why_not(ver)
     if msg:
-        run.refuse(f"vendor package: {msg}; not installing")
+        run.io.refuse(f"vendor package: {msg}; not installing")
     # Before sudo, and under --prepare too; the staged copy is checked again.
     staging.require_root_owners(run, file, line, f"the download stays in {file}")
-    run.out(f"Package file: {file} ({line})")
-    run.show_switch(file)
+    run.io.out(f"Package file: {file} ({line})")
+    switch.show(run, file)
     staging.stage_and_install(run, file, line, algo, want)
-    if run.prepare:
-        run.drop_orphan_link()
-        run.started = False
-        run.prepare_stop("Prepared: stopping before sudo.")
-    now = run.installed_package(pkg)
+    if run.req.prepare:
+        drop_orphan_link(run)
+        return ver
+    now = run.now.package(pkg)
     if now is None:
-        run.die(f"pacman -Q {pkg} finds nothing after the install")
+        run.io.die(f"pacman -Q {pkg} finds nothing after the install")
     if now != f"{pkg} {ver}":
-        run.die(f"pacman -Q says '{now}', expected '{pkg} {ver}'")
-    run.out(f"Installed {now}.")
-    run.drop_orphan_link()
-    run.sudo_forget()
-    run.clean_after_install(file)
-    run.started = False
-    run.target_version = ver
+        run.io.die(f"pacman -Q says '{now}', expected '{pkg} {ver}'")
+    run.io.out(f"Installed {now}.")
+    drop_orphan_link(run)
+    run.sudo.forget()
+    pkgcache.clean_after_install(run.io, file)
+    return ver
+
+
+def drop_orphan_link(run):
+    """A vendor package's install script can link <bin>/<pkg> to its
+    binary without the package owning the link (ZCode's post_install
+    runs ln -sf /opt/ZCode/zcode /usr/bin/zcode). pacman then refuses
+    the same-named repository or AUR package that ships that path, and
+    with it the whole yay -Sua. The link goes when pacman says no
+    package owns it and the package just installed owns its target."""
+    link = f"{run.env.bin_dir}/{run.pkg}"
+    if not os.path.islink(link):
+        return
+    r = procs.run(["pacman", "-Qqo", "--", link])
+    if r.rc == 0:
+        return
+    # Only pacman saying no package owns it counts: any other failure
+    # (a database it cannot read) leaves the link alone.
+    if "No package owns" not in r.text + r.etext:
+        return
+    target = os.path.realpath(link)
+    r = procs.run(["pacman", "-Qqo", "--", target], capture_err=False)
+    if r.text.rstrip("\n") != run.pkg:
+        return
+    if run.req.prepare:
+        run.io.out(f"Would run: sudo rm -f -- {link} (a link to {target} that no package owns)")
+        return
+    run.sudo.cached = True
+    if privileged.remove_orphan_link(link) == 0:
+        run.io.out(f"Removed {link}, a link to {target} that no package owns: pacman would refuse a {run.pkg} "
+                   "package that ships it.")
+    else:
+        run.io.err(f"omabump: could not remove {link}, a link to {target} that no package owns; pacman refuses a "
+                   f"{run.pkg} package that ships it until you remove it with: sudo rm -f -- {link}")

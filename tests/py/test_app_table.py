@@ -3,6 +3,7 @@ apps.json and the user's file, the rules each entry is held to, its
 sources and the routes (tests/run.sh's apps_table, the app table's sources
 and route groups)."""
 
+import dataclasses
 import unittest
 
 from omabump import apps, feeds, text
@@ -31,10 +32,10 @@ class TableCase(Scratch):
         return apps.apps_table(self.shipped, self.user, self.lines.append)
 
     def pkgs(self, user=None):
-        return [e["pkg"] for e in self.table(user)]
+        return [e.pkg for e in self.table(user)]
 
     def entry(self, table, pkg):
-        return next(e for e in table if e["pkg"] == pkg)
+        return next(e for e in table if e.pkg == pkg)
 
 
 class Merge(TableCase):
@@ -49,14 +50,14 @@ class Merge(TableCase):
 
     def test_a_user_entry_overrides_fields(self):
         t = self.table(self.USER)
-        self.assertEqual([t[0]["label"], t[1]["label"]], ["A2", "B2"])
+        self.assertEqual([t[0].label, t[1].label], ["A2", "B2"])
 
     def test_user_feed_is_never_taken_from_the_shipped_file(self):
-        self.assertNotIn("_userFeed", self.table(self.USER)[0])
+        self.assertFalse(self.table(self.USER)[0].user_feed)
 
     def test_a_user_feed_marks_the_entry(self):
         t = self.table(self.USER)
-        self.assertEqual([t[1]["_userFeed"], t[2]["_userFeed"]], [True, True])
+        self.assertEqual([t[1].user_feed, t[2].user_feed], [True, True])
 
     def test_a_command_feed_runs_only_from_the_users_file(self):
         t = self.table(self.USER)
@@ -101,7 +102,7 @@ class EntryRules(TableCase):
                         {"pkg": "b", "source": "indicator", "updateBlocked": "fine"},
                         {"pkg": "c", "source": "indicator", "updateBlocked": "x" * 200},
                         {"pkg": "x1", "source": "indicator", "updateBlocked": "x" * 201}])
-        self.assertEqual([(e["pkg"], e.get("updateBlocked", "")) for e in t],
+        self.assertEqual([(e.pkg, e.update_blocked) for e in t],
                          [("b", "fine"), ("c", "x" * 200)])
 
     def test_a_name_ending_in_a_newline_is_dropped(self):
@@ -123,10 +124,10 @@ class EntryRules(TableCase):
             {"pkg": "ai-dot", "source": "repo", "appImage": "~/./X.AppImage"},
             {"pkg": "ai-num", "source": "vendor-pkg", "appImage": 5},
             {"pkg": "mise:ai", "source": "mise", "tool": "ai", "appImage": "~/X.AppImage"}])
-        self.assertEqual([e["pkg"] for e in t],
+        self.assertEqual([e.pkg for e in t],
                          ["a", "b", "c", "ai-ok", "ai-none", "ai-empty", "ai-false", "mise:ai-empty"])
         # "" (or false) is none: a user's file turns a shipped appImage off with it.
-        self.assertEqual(self.entry(t, "a")["appImage"], "")
+        self.assertEqual(self.entry(t, "a").app_image, "")
         why = "an appImage or npmPackage that is not a ~/ path Omabump accepts"
         self.assertEqual(len([x for x in self.lines if x.startswith("ignoring app") and why in x]), 7)
 
@@ -176,14 +177,14 @@ class Sources(TableCase):
 
     def test_every_route_but_self_comes_from_apps_json(self):
         t = self.table([{"pkg": f"r-{r}", "source": r} for r in apps.ROUTES])
-        self.assertEqual([e["source"] for e in t if e["pkg"].startswith("r-")],
+        self.assertEqual([e.source for e in t if e.pkg.startswith("r-")],
                          ["repo", "vendor-pkg", "indicator", "mise"])
         self.assertEqual(apps.FILE_SOURCES, ("repo", "vendor-pkg", "indicator", "mise"))
 
     def test_source_omarchy_dropped_a_build_of_its_own_kept_a_non_boolean_refused(self):
         t = self.table([{"pkg": "o1", "source": "omarchy"}, {"pkg": "o2", "source": "repo", "build": False},
                         {"pkg": "o3", "source": "repo", "build": "yes"}, {"pkg": "o4", "source": "repo", "build": True}])
-        self.assertEqual([(e["pkg"], e["source"], e["build"]) for e in t if e["pkg"].startswith("o")],
+        self.assertEqual([(e.pkg, e.source, e.build) for e in t if e.pkg.startswith("o")],
                          [("o2", "repo", False), ("o4", "repo", True)])
         self.assertEqual(len([x for x in self.lines if '"o3"' in x]), 1)
         self.assertEqual(len([x for x in self.lines if x.startswith('ignoring app "o1": ') and
@@ -192,11 +193,13 @@ class Sources(TableCase):
         self.assertEqual([x for x in self.lines if '"o2"' in x or '"o4"' in x], [])
 
     def test_build_allowed(self):
-        self.assertTrue(apps.build_allowed({"source": "repo", "build": True}))
-        self.assertFalse(apps.build_allowed({"source": "repo", "build": False}))
-        self.assertFalse(apps.build_allowed({"source": "vendor-pkg", "build": True}))
-        self.assertFalse(apps.build_allowed({"source": "repo"}))
-        self.assertFalse(apps.build_allowed({"source": "repo", "build": "true"}))
+        def allowed(e):
+            return apps.App.from_entry(e).build_allowed
+        self.assertTrue(allowed({"source": "repo", "build": True}))
+        self.assertFalse(allowed({"source": "repo", "build": False}))
+        self.assertFalse(allowed({"source": "vendor-pkg", "build": True}))
+        self.assertFalse(allowed({"source": "repo"}))
+        self.assertFalse(allowed({"source": "repo", "build": "true"}))
 
     def test_a_self_row_from_the_users_file_is_dropped(self):
         self.assertNotIn("self:omabump", self.pkgs([{"pkg": "self:omabump", "source": "indicator"}]))
@@ -204,24 +207,22 @@ class Sources(TableCase):
 
 class Route(unittest.TestCase):
     def test_the_facts_of_each_route(self):
-        got = [" ".join([r] + [apps.route_fact(r, f) for f in ("versions", "newest", "installed", "switch", "section",
-                                                                "build")]) for r in apps.ROUTES]
-        self.assertEqual(got, ["repo vercmp repo pacman yes desktop yes",
-                               "vendor-pkg vercmp feed pacman yes desktop no",
-                               "indicator vercmp feed pacman no desktop no",
-                               "mise exact mise mise no cli no",
-                               "self exact feed manifest no plugin no"])
+        got = {name: dataclasses.astuple(r) for name, r in apps.ROUTES.items()}
+        self.assertEqual(got, {"repo": ("vercmp", "repo", "pacman", True, "desktop", True),
+                               "vendor-pkg": ("vercmp", "feed", "pacman", True, "desktop", False),
+                               "indicator": ("vercmp", "feed", "pacman", False, "desktop", False),
+                               "mise": ("exact", "mise", "mise", False, "cli", False),
+                               "self": ("exact", "feed", "manifest", False, "plugin", False)})
 
     def test_a_source_no_route_names_has_no_fact(self):
-        self.assertFalse(apps.route("shell", "switch", "yes"))
-        self.assertFalse(apps.route("", "versions", "vercmp"))
-        self.assertFalse(apps.route(None, "versions", "vercmp"))
-        self.assertIsNone(apps.route_fact("shell", "switch"))
+        for source in ("shell", "", None, 1):
+            self.assertIs(apps.route(source), apps.NO_ROUTE, source)
+        self.assertEqual(dataclasses.astuple(apps.NO_ROUTE), ("", "", "", False, "", False))
 
-    def test_route_section_by_source_desktop_for_none_or_another(self):
+    def test_row_section_by_source_desktop_for_none_or_another(self):
         objs = [{"source": "shell"}, {"source": "repo"}, {"source": "vendor-pkg"}, {"source": "indicator"},
                 {"source": "mise"}, {"source": "self"}, {"source": 1}, {}]
-        self.assertEqual([apps.route_section(o) for o in objs],
+        self.assertEqual([apps.row_section(o) for o in objs],
                          ["desktop", "desktop", "desktop", "desktop", "cli", "plugin", "desktop", "desktop"])
 
     def test_string_versions_on_the_exact_routes(self):
@@ -259,14 +260,30 @@ class Names(unittest.TestCase):
         self.assertEqual({p: text.home_path_ok(p) for p in paths}, paths)
 
 
+class HasFeed(unittest.TestCase):
+    def test_a_feed_object_with_a_wrong_field_is_still_a_feed(self):
+        """A repo row reads it, and reading it reports the field."""
+        app = apps.App.from_entry({"pkg": "a", "source": "repo", "feed": {"type": "github-release", "repo": 5}})
+        self.assertEqual((app.has_feed, app.feed.error), (True, "the feed's repo in apps.json is not a string"))
+        with self.assertRaises(feeds.FeedError) as e:
+            feeds.feed_version(app, feeds.Net("x86_64"))
+        self.assertEqual(str(e.exception), "the feed's repo in apps.json is not a string")
+
+    def test_no_feed_or_one_that_is_no_object(self):
+        for feed in (None, "x", [], False):
+            self.assertFalse(apps.App.from_entry({"pkg": "a", "source": "repo", "feed": feed}).has_feed, feed)
+
+
 class SelfUpdateText(unittest.TestCase):
     """What a copy that updates itself says to do."""
 
     def test_self_update_text(self):
-        self.assertEqual(apps.self_update_text({"pkg": "x", "selfUpdate": "run claw update"}, "X"), "run claw update")
-        self.assertEqual(apps.self_update_text({"pkg": "x"}, "X"), "open X to update")
-        self.assertEqual(apps.self_update_text({"pkg": "x", "selfUpdate": ""}, "X"), "open X to update")
-        self.assertEqual(apps.self_update_text({"pkg": "x", "selfUpdate": None}, "X"), "open X to update")
+        def text(**e):
+            return apps.App.from_entry({"pkg": "x", "label": "X", **e}).self_update_text("X")
+        self.assertEqual(text(selfUpdate="run claw update"), "run claw update")
+        self.assertEqual(text(), "open X to update")
+        self.assertEqual(text(selfUpdate=""), "open X to update")
+        self.assertEqual(text(selfUpdate=None), "open X to update")
 
 
 if __name__ == "__main__":

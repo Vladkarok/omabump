@@ -1,94 +1,78 @@
 """The repo route's parts a run cannot reach on its own: the version guard
-the staging asks right before it stages (omabump.install.Run.guard_version
-and guard_again, with what pacman has installed faked), and gpg's status
-lines read per signature (omabump.signature.status_verdict)."""
+the staging asks right before it stages (omabump.installed_now's
+InstalledNow.why_not and check, with what pacman has installed faked), and
+gpg's status lines read per signature (omabump.signature.status_verdict)."""
 
 import contextlib
 import io
-import types
 import unittest
 
-from omabump import install
+from omabump.installed_now import InstalledNow
+from omabump.output import AlreadyInstalled, Output, Stop
 from omabump.signature import status_verdict
 
 
-class FakeRun(install.Run):
-    """A run whose pacman answers from a dict and whose panel shows the
-    row given, with no refresh, sudo or lock of its own."""
+class FakeNow(InstalledNow):
+    """What is installed, answered from a dict, and the panel's row given."""
 
-    def __init__(self, have, panel=None, **facts):
-        super().__init__(types.SimpleNamespace(plugin_dir="/nonexistent"), types.SimpleNamespace(base=""))
+    def __init__(self, have, panel=None, pkg="rpapp", installed_name="rpapp", installed="1.0.0-1", switch=False):
+        super().__init__(None, Output(), pkg, "repo", installed_name, installed, switch)
         self.have = have
-        self.panel = panel or {}
-        self.refreshed = False
-        self.label, self.source = "Rp App", "repo"
-        for k, v in facts.items():
-            setattr(self, k, v)
+        self.row = panel or {}
 
-    def installed_package(self, *names):
+    def package(self, *names):
         for name in names:
             if name in self.have:
                 return f"{name} {self.have[name]}"
         return None
 
-    def panel_row(self, field):
-        return self.panel.get(field, "")
-
-    def refresh_panel(self):
-        self.refreshed = True
+    def panel(self):
+        return self.row
 
 
-def ends(run, fn, *args):
-    """(exit code, stdout, stderr) of fn(*args) ending the run; None as the
-    code when it returns."""
+def ends(fn, *args):
+    """How fn(*args) ends the run, ("exit", code), ("already", version) or
+    None when it returns, with what it printed on stdout and stderr."""
     out, err = io.StringIO(), io.StringIO()
-    code = None
+    end = None
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         try:
             fn(*args)
-        except install.Stop as e:
-            code = e.code
-    return code, out.getvalue(), err.getvalue()
+        except Stop as e:
+            end = ("exit", e.code)
+        except AlreadyInstalled as e:
+            end = ("already", e.have)
+    return end, out.getvalue(), err.getvalue()
 
 
 class Guard(unittest.TestCase):
     def test_switch_canonical_installed_meanwhile_at_the_target(self):
         # Asked before the staging: refused, and nothing is staged.
-        run = FakeRun({"rpapp-bin": "1.0.0-1", "rpapp": "2.0.0-1"}, pkg="rpapp", installed_name="rpapp-bin",
-                      installed="1.0.0-1", switch=True)
-        code, out, err = ends(run, run.guard_again, "2.0.0-1", "not installing")
-        self.assertEqual(code, 1)
-        self.assertEqual(err, "omabump: rpapp is installed now, at 2.0.0-1, which 2.0.0-1 is not newer than; "
-                              "not installing\n")
-        self.assertFalse(run.refreshed)
+        now = FakeNow({"rpapp-bin": "1.0.0-1", "rpapp": "2.0.0-1"}, installed_name="rpapp-bin", switch=True)
+        self.assertEqual(ends(now.check, "2.0.0-1", "not installing"),
+                         (("exit", 1), "", "omabump: rpapp is installed now, at 2.0.0-1, which 2.0.0-1 is not newer "
+                                           "than; not installing\n"))
 
     def test_target_installed_meanwhile_as_the_panel_showed(self):
         # Something else installed it, at what the panel showed: done.
-        run = FakeRun({"rpapp": "2.0.0-1"}, {"latest": "2.0.0", "installed": "1.0.0-1", "updateAvailable": "true"},
-                      pkg="rpapp", installed_name="rpapp", installed="1.0.0-1")
-        code, out, err = ends(run, run.guard_again, "2.0.0-1", "not installing")
-        self.assertEqual((code, out, err), (0, "Rp App 2.0.0-1 is already installed; nothing to do.\n", ""))
-        self.assertTrue(run.refreshed)
+        now = FakeNow({"rpapp": "2.0.0-1"}, {"latest": "2.0.0", "installed": "1.0.0-1", "updateAvailable": True})
+        self.assertEqual(ends(now.check, "2.0.0-1", "not installing"), (("already", "2.0.0-1"), "", ""))
 
     def test_target_installed_meanwhile_short_of_the_panel(self):
-        run = FakeRun({"rpapp": "2.0.0-1"}, {"latest": "2.1.0", "installed": "1.0.0-1", "updateAvailable": "true"},
-                      pkg="rpapp", installed_name="rpapp", installed="1.0.0-1")
-        code, out, err = ends(run, run.guard_again, "2.0.0-1", "not installing")
-        self.assertEqual((code, out), (1, ""))
-        self.assertEqual(err, "omabump: 2.0.0-1 is not newer than the installed rpapp 2.0.0-1; not installing\n")
-        self.assertFalse(run.refreshed)
+        now = FakeNow({"rpapp": "2.0.0-1"}, {"latest": "2.1.0", "installed": "1.0.0-1", "updateAvailable": True})
+        self.assertEqual(ends(now.check, "2.0.0-1", "not installing"),
+                         (("exit", 1), "", "omabump: 2.0.0-1 is not newer than the installed rpapp 2.0.0-1; not "
+                                           "installing\n"))
 
     def test_canonical_older_than_the_target_says_nothing_against_it(self):
-        run = FakeRun({"rpapp-bin": "1.0.0-1", "rpapp": "1.5.0-1"}, pkg="rpapp", installed_name="rpapp-bin",
-                      installed="1.0.0-1")
-        self.assertIsNone(run.guard_version("2.0.0-1"))
-        self.assertEqual(ends(run, run.guard_again, "2.0.0-1", "not installing"), (None, "", ""))
+        now = FakeNow({"rpapp-bin": "1.0.0-1", "rpapp": "1.5.0-1"}, installed_name="rpapp-bin")
+        self.assertIsNone(now.why_not("2.0.0-1"))
+        self.assertEqual(ends(now.check, "2.0.0-1", "not installing"), (None, "", ""))
 
     def test_switch_never_older(self):
-        run = FakeRun({"rpapp-bin": "2.0.0-2"}, pkg="rpapp", installed_name="rpapp-bin", installed="2.0.0-2",
-                      switch=True)
-        self.assertEqual(run.guard_version("2.0.0-1"), "2.0.0-1 is older than the installed rpapp-bin 2.0.0-2")
-        self.assertIsNone(run.guard_version("2.0.0-2"))
+        now = FakeNow({"rpapp-bin": "2.0.0-2"}, installed_name="rpapp-bin", installed="2.0.0-2", switch=True)
+        self.assertEqual(now.why_not("2.0.0-1"), "2.0.0-1 is older than the installed rpapp-bin 2.0.0-2")
+        self.assertIsNone(now.why_not("2.0.0-2"))
 
 
 FPR = "40DFB630FF42BCFFB047046CF0134EE680CAC571"

@@ -9,7 +9,8 @@ user's own code, accepted only from the user's apps.json.
 
 import re
 
-from . import jqlike, procs
+from . import feedpath, jsonio, procs
+from .apps import Feed, per_arch
 from .text import (SPACE, deb_version_ok, term_safe_bytes, trim, upstream_part,
                    url_encode, notes_url_ok, version_ok)
 from .vercmp import newer
@@ -37,7 +38,7 @@ class Net:
     def arch(self):
         """`uname -m`, asked once a run on first need."""
         if self._arch is None:
-            self._arch = jqlike.subst(procs.run(["uname", "-m"], capture_err=False).text)
+            self._arch = procs.run(["uname", "-m"], capture_err=False).text.rstrip("\n")
         return self._arch
 
     def fetch(self, args, max_time=30, max_size="8M", stdout_file=None):
@@ -48,7 +49,7 @@ class Net:
     def get(self, url):
         """fetch -fsSL url: (rc, body with its trailing newlines dropped)."""
         r = self.fetch(["-fsSL", url])
-        return r.rc, jqlike.subst(r.text)
+        return r.rc, r.text.rstrip("\n")
 
     # --- GitHub's API ---------------------------------------------------------
 
@@ -59,7 +60,7 @@ class Net:
             r = self.fetch(["-sS", "-H", "Accept: application/vnd.github+json", "-w", "\n%{http_code}",
                             "https://api.github.com/rate_limit"])
             left = ""
-            out = jqlike.subst(r.text)
+            out = r.text.rstrip("\n")
             if r.rc == 0 and out.rsplit("\n", 1)[-1] == "200":
                 body = out.rsplit("\n", 1)[0] if "\n" in out else ""
                 left = _rate_left(body)
@@ -79,7 +80,7 @@ class Net:
         """The tag of the GitHub repo's latest release, or FeedError."""
         r = self.fetch(["-sS", "-o", "/dev/null", "-w", "%{http_code} %{redirect_url}",
                         f"https://github.com/{repo}/releases/latest"])
-        out = jqlike.subst(r.text)
+        out = r.text.rstrip("\n")
         if r.rc == 0:
             if _TAG_REDIRECT.fullmatch(out):
                 return out.rsplit("/releases/tag/", 1)[1]
@@ -105,7 +106,7 @@ class Net:
         if r.rc != 0:
             raise FeedError(f"{web} and api.github.com could not be reached (curl exit {r.rc}) for "
                             f"{repo}'s latest release")
-        out = jqlike.subst(r.text)
+        out = r.text.rstrip("\n")
         code = out.rsplit("\n", 1)[-1]
         body = out.rsplit("\n", 1)[0] if "\n" in out else out
         if code == "200":
@@ -118,45 +119,40 @@ class Net:
         raise FeedError(f"{web} and api.github.com answered {code} for {repo}'s latest release")
 
 
-def _rate_left(body):
+def _json(body):
     try:
-        docs = jqlike.loads_all(body + "\n")
-    except jqlike.JqError:
-        return ""
-    out = []
-    for d in docs:
-        try:
-            core = jqlike.index(jqlike.index(d, "resources"), "core")
-        except jqlike.JqError:
-            return ""
-        if isinstance(core, dict) and jqlike.is_number(core.get("remaining")) and jqlike.is_number(core.get("limit")):
-            out.append(f"{jqlike.num_text(core['remaining'])} {jqlike.num_text(core['limit'])}")
-    return "\n".join(out)
+        return jsonio.loads(body)
+    except jsonio.JsonError:
+        return None
+
+
+def _get(doc, *keys):
+    """doc[k1][k2]..., None where a key or an index is not there."""
+    for k in keys:
+        if isinstance(k, int):
+            doc = doc[k] if isinstance(doc, list) and len(doc) > k else None
+        else:
+            doc = doc.get(k) if isinstance(doc, dict) else None
+    return doc
+
+
+def _count(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _rate_left(body):
+    """"<remaining> <limit>" of /rate_limit's core resource, "" when it
+    does not say."""
+    core = _get(_json(body), "resources", "core")
+    if isinstance(core, dict) and _count(core.get("remaining")) and _count(core.get("limit")):
+        return f"{core['remaining']} {core['limit']}"
+    return ""
 
 
 def _tag_name(body):
-    """`jq -er 'if type == "object" then .tag_name | strings else empty
-    end'`: the text, or None when jq -e fails."""
-    try:
-        docs = jqlike.loads_all(body + "\n")
-    except jqlike.JqError:
-        return None
-    out = [d["tag_name"] for d in docs if isinstance(d, dict) and isinstance(d.get("tag_name"), str)]
-    if not out:
-        return None
-    return jqlike.subst("\n".join(out))
-
-
-def per_arch(value, arch):
-    """A value given per architecture: a string, or an object keyed by
-    `uname -m`; "" when there is none for this one. As jq -r prints it."""
-    if isinstance(value, dict):
-        v = value.get(arch)
-    else:
-        v = value
-    if not jqlike.truthy(v):
-        return ""
-    return jqlike.subst(jqlike.raw(v))
+    """The tag_name of a release, or None."""
+    tag = _get(_json(body), "tag_name")
+    return tag if isinstance(tag, str) else None
 
 
 def apt_newest(index, want):
@@ -206,22 +202,21 @@ def regex_first(pattern, body):
     return ""
 
 
-def feed_version(app, net, tag_out=None, err_extra=None, body_out=None):
+def feed_version(app, net, tag_out=None, body_out=None):
     """The newest version the app's feed names, or FeedError with the
     reason. tag_out, a list, gets a github-release feed's tag; body_out, a
     list, the document a feed fetched by its url (the vendor's checksum may
     be in it)."""
     errs = []
-    feed = app.get("feed")
+    feed = app.feed or Feed()
 
     def fail(msg):
-        raise FeedError(jqlike.subst("".join(errs) + msg + "\n"))
+        raise FeedError(("".join(errs) + msg).rstrip("\n"))
 
-    if feed is not None and not isinstance(feed, dict):
-        fail("the feed in apps.json is not an object")
-    ftype = jqlike.get(feed, "type")
-    ftype = jqlike.subst(jqlike.raw(ftype)) if jqlike.truthy(ftype) else ""
-    url = per_arch(jqlike.get(feed, "url"), net.arch)
+    if feed.error:
+        fail(feed.error)
+    ftype = feed.type
+    url = per_arch(feed.url, net.arch)
 
     body = ""
     if ftype in ("apt-index", "zcode-manifest", "latest-yml", "regex", "json"):
@@ -233,45 +228,38 @@ def feed_version(app, net, tag_out=None, err_extra=None, body_out=None):
         if body_out is not None:
             body_out.append(body)
     if ftype == "apt-index":
-        want = _field_text(feed, "package", app.get("pkg"))
+        want = feed.package or app.pkg
         v = apt_newest(body, want)
         if v is None:
             fail(f"no {want} in the apt index")
     elif ftype in ("zcode-manifest", "latest-yml"):
         v = ""
-        for line in (body + "\n").split("\n")[:-1]:
-            if line.endswith("\r"):
-                line = line[:-1]
+        for line in body.split("\n"):
             if line.startswith("version:"):
-                v = line[len("version:"):].lstrip(" ")
+                v = line[len("version:"):].removesuffix("\r").lstrip(" ")
                 break
     elif ftype == "regex":
-        pattern = jqlike.get(feed, "pattern")
-        pattern = jqlike.subst(jqlike.raw(pattern)) if jqlike.truthy(pattern) else ""
-        v = regex_first(pattern, body + "\n")
+        v = regex_first(feed.pattern, body + "\n")
         if v is None:
             fail("bad feed pattern")
-        v = jqlike.subst(v)
     elif ftype == "json":
         try:
-            docs = jqlike.loads_all(body + "\n")
-        except jqlike.JqError:
+            docs = feedpath.documents(body)
+        except feedpath.PathError:
             fail("feed is not JSON")
         if not docs:
             fail("the feed is empty")
         if len(docs) > 1:
             fail(f"the feed holds {len(docs)} JSON documents, not one")
-        path = jqlike.get(feed, "path")
-        path = jqlike.subst(jqlike.raw(path)) if jqlike.truthy(path) else ".version"
         try:
-            vals = [x for x in jqlike.path_values(path, docs[0]) if jqlike.truthy(x)]
-        except jqlike.JqError:
+            vals = [x for x in feedpath.values(feed.path or ".version", docs[0]) if x is not None and x is not False]
+        except feedpath.PathError:
             fail("the feed path fails on this feed")
         if len(vals) > 1:
             fail(f"the feed path gives {len(vals)} values, not one")
-        v = jqlike.tostring(vals[0]) if vals else ""
+        v = feedpath.text(vals[0]) if vals else ""
     elif ftype == "aur-rpc":
-        want = _field_text(feed, "name", app.get("pkg"))
+        want = feed.name or app.pkg
         rc, body = net.get(f"https://aur.archlinux.org/rpc/v5/info?arg%5B%5D={want}")
         if rc != 0:
             fail(f"could not reach the AUR (curl exit {rc})")
@@ -280,28 +268,22 @@ def feed_version(app, net, tag_out=None, err_extra=None, body_out=None):
             fail(f"the AUR has no {want}")
         v = upstream_part(v)
     elif ftype == "github-release":
-        repo = jqlike.get(feed, "repo")
-        repo = jqlike.subst(jqlike.raw(repo)) if jqlike.truthy(repo) else ""
         try:
-            v = jqlike.subst(net.latest_tag(repo))
+            v = net.latest_tag(feed.repo).rstrip("\n")
         except FeedError as e:
             fail(str(e))
         if tag_out is not None:
             tag_out.append(v)
-        if v.startswith("v"):
-            v = v[1:]
+        v = v.removeprefix("v")
     elif ftype == "command":
-        if app.get("_userFeed") is not True:
+        if not app.user_feed:
             fail("command feeds are allowed only from ~/.config/omarchy/omabump/apps.json")
-        cmd = jqlike.get(feed, "command")
-        cmd = jqlike.subst(jqlike.raw(cmd)) if jqlike.truthy(cmd) else ""
-        r = procs.run(["bash", "-c", cmd], timeout=60, kill_after=10)
+        r = procs.run(["bash", "-c", feed.command], timeout=60, kill_after=10)
         if r.err:
             errs.append(r.etext)
         if r.rc != 0:
             fail("feed command failed")
-        out = jqlike.subst(r.text)
-        v = (out + "\n").split("\n", 1)[0]
+        v = r.text.split("\n", 1)[0]
     elif ftype == "":
         fail("no feed declared")
     else:
@@ -316,63 +298,41 @@ def feed_version(app, net, tag_out=None, err_extra=None, body_out=None):
     return v
 
 
-def _field_text(feed, key, default):
-    v = jqlike.get(feed, key)
-    if not jqlike.truthy(v):
-        v = default
-    return jqlike.subst(jqlike.raw(v)) if v is not None else "null"
-
-
 def _aur_version(body):
-    try:
-        docs = jqlike.loads_all(body + "\n")
-    except jqlike.JqError:
-        return ""
-    out = []
-    for d in docs:
-        try:
-            v = jqlike.index(jqlike.index(jqlike.index(d, "results"), 0), "Version")
-        except jqlike.JqError:
-            return ""
-        out.append(jqlike.raw(v if jqlike.truthy(v) else ""))
-    return jqlike.subst("\n".join(out))
+    """The Version of the AUR's first result, "" when it names none."""
+    v = _get(_json(body), "results", 0, "Version")
+    return v if isinstance(v, str) else ""
 
 
 # --- release notes ----------------------------------------------------------------
 
 
 def release_notes_url(app, version, tag="", prev=""):
-    """("notes"|"changelog", link) for the app's feed version, or None."""
+    """("notes"|"changelog", link) for the app's feed version, or None:
+    the entry's own link, else a github-release feed's release page (by
+    the tag the feed read, or the link the last check found for this
+    version when the feed was not read)."""
     if not version_ok(version):
         return None
-    notes = app.get("releaseNotes", None)
-    feed = app.get("feed")
-    if notes == "":
-        return None
-    if isinstance(notes, str):
-        if any(ord(c) < 32 or ord(c) == 127 for c in notes):
+    notes = app.release_notes
+    if notes is not None:
+        if notes == "" or any(ord(c) < 32 or ord(c) == 127 for c in notes):
             return None
         mode = "notes" if "{version}" in notes else "changelog"
         url = notes.replace("{version}", url_encode(version))
         return (mode, url) if notes_url_ok(url) else None
-    if notes is None:
-        if feed is not None and not isinstance(feed, dict):
-            return None
-        if not (isinstance(feed, dict) and feed.get("type") == "github-release"):
-            return None
-        given = feed.get("repo")
-        if not isinstance(given, str):
-            return None
-        given = given.split("\n", 1)[0]
-        if not (len(given) <= 200 and _REPO.fullmatch(given) and ".." not in given and not given.startswith(".")
-                and "/." not in given):
-            return None
-        base = f"https://github.com/{given}/releases/tag/"
-        if tag:
-            if tag != version and tag != "v" + version:
-                return None
-            return "notes", base + url_encode(tag)
-        if prev and (prev == base + url_encode(version) or prev == base + url_encode("v" + version)):
-            return "notes", prev
+    feed = app.feed
+    if feed is None or feed.error or feed.type != "github-release":
         return None
+    given = feed.repo.split("\n", 1)[0]
+    if not (len(given) <= 200 and _REPO.fullmatch(given) and ".." not in given and not given.startswith(".")
+            and "/." not in given):
+        return None
+    base = f"https://github.com/{given}/releases/tag/"
+    if tag:
+        if tag != version and tag != "v" + version:
+            return None
+        return "notes", base + url_encode(tag)
+    if prev and (prev == base + url_encode(version) or prev == base + url_encode("v" + version)):
+        return "notes", prev
     return None

@@ -33,7 +33,7 @@ def quiet(entry):
 def route_row(source):
     """The row a check writes for a route, installed under another name,
     with an Update."""
-    r = rules.Row(f"p-{source}", source, {}, "P")
+    r = rules.Row(f"p-{source}", source, apps.App(f"p-{source}", source), "P")
     r.installed_name, r.installed, r.latest, r.from_ = "other", "1.0-1", "1.1", "feed"
     r.update = r.installable = True
     return rules.row_json(r)
@@ -53,7 +53,7 @@ def repo_row(installed, vendor, hold_sec, extra=None):
     now (1767225600), as row_derive and row_json write it. extra sets more
     of the row's facts first."""
     now = 1767225600
-    r = rules.Row("qml-app", "repo", {"pkg": "qml-app", "label": "Qml App"}, "Qml App")
+    r = rules.Row("qml-app", "repo", apps.App("qml-app", "repo", label="Qml App"), "Qml App")
     r.installed_name, r.installed, r.vendor_version, r.repo_version = "qml-app", installed, vendor, "1.0-1"
     r.installable = True
     for k, v in (extra or {}).items():
@@ -72,29 +72,36 @@ def run_error_written(run_error):
     check's file, writes with it."""
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "status.json")
-        state.write_check(path, d, [], final=2, at="2026-01-01T00:00:00+00:00", started="2026-01-01T00:00:00+00:00",
-                          retry=0, run_error=run_error, commit="", pkgs_error="", pkgs_note="", mise_error="",
-                          previous={"apps": []}, order=[], pkgs_note_parts=[], following=False)
+        state.write_check(path, d, [], phase=state.STOPPED, at="2026-01-01T00:00:00+00:00",
+                          started="2026-01-01T00:00:00+00:00", retry=False, run_error=run_error,
+                          pkgs=state.OmarchyPkgs(), mise_error="", previous=state.Status(), order=[])
         with open(path, encoding="utf-8") as f:
             return json.load(f)["runError"]
+
+
+def status(doc):
+    """The Status of a status.json the widget reads: the rows status_load
+    would refuse (no object, no pkg) left out, as Model.parseStatus counts
+    them for nothing."""
+    rows = [r for r in doc.get("apps", []) if isinstance(r, dict) and isinstance(r.get("pkg"), str)]
+    return state.Status.from_json({**doc, "schemaVersion": state.STATUS_SCHEMA, "apps": rows})
 
 
 FUNCTIONS = {
     "skipVersionOk": text.skip_version_ok,
     "notesUrlOk": text.notes_url_ok,
     "quiet": quiet,
-    "checkFailed": lambda doc, muted, cli: state.check_failed(doc, muted, 1 if cli else 0),
-    "statusApps": lambda doc, cli: [a.get("pkg") for a in state.status_apps(doc, 1 if cli else 0)],
+    "checkFailed": lambda doc, muted, cli: state.check_failed(status(doc), muted, cli),
+    "statusApps": lambda doc, cli: [a["pkg"] for a in state.shown_rows(status(doc), cli)],
     "rowOrder": lambda rows: [r.get("pkg") for r in state.row_order(rows, [])],
-    "runRecent": state.run_recent,
+    "runRecent": lambda now, last, window: state.run_recent(int(now), int(last) if last != "" else None, int(window)),
     "routeRow": route_row,
     "repoRow": repo_row,
     "runErrorWritten": run_error_written,
 }
 VALUES = {
     "routes": list(apps.ROUTES),
-    "routeFacts": {r: {"section": apps.route_fact(r, "section"), "switch": apps.route(r, "switch", "yes")}
-                   for r in apps.ROUTES},
+    "routeFacts": {name: {"section": r.section, "switch": r.switch} for name, r in apps.ROUTES.items()},
     "dueSlackSec": state.DUE_SLACK_SEC,
     "quietMax": settings.QUIET_MAX,
 }

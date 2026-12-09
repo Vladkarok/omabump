@@ -110,10 +110,10 @@ else
 {"name": "ahead not exactly true is not ahead", "file": {$perr, "apps": [{"pkg": "a", "ahead": "true"}]}, "muted": [], "mise": 1, "want": "ok"}
 {"name": "an error that is no string", "file": {"apps": [{"pkg": "a", "source": "repo", "error": 5}, {"pkg": "b", "error": true}]}, "muted": [], "mise": 1, "want": "failed"}
 {"name": "an error false is none", "file": {"runError": false, "apps": [{"pkg": "a", "source": "repo", "error": false}]}, "muted": [], "mise": 1, "want": "ok"}
-{"name": "an error 0", "file": {"apps": [{"pkg": "a", "source": "repo", "error": 0}]}, "muted": [], "mise": 1, "want": "failed", "widget": "ok"}
-{"name": "an error []", "file": {"apps": [{"pkg": "a", "source": "repo", "error": []}]}, "muted": [], "mise": 1, "want": "failed", "widget": "ok"}
-{"name": "a runError 0", "file": {"runError": 0}, "muted": [], "mise": 1, "want": "failed", "widget": "ok"}
-{"name": "a miseError []", "file": {"miseError": []}, "muted": [], "mise": 1, "want": "failed", "widget": "ok"}
+{"name": "an error 0", "file": {"apps": [{"pkg": "a", "source": "repo", "error": 0}]}, "muted": [], "mise": 1, "want": "ok"}
+{"name": "an error []", "file": {"apps": [{"pkg": "a", "source": "repo", "error": []}]}, "muted": [], "mise": 1, "want": "ok"}
+{"name": "a runError 0", "file": {"runError": 0}, "muted": [], "mise": 1, "want": "ok"}
+{"name": "a miseError []", "file": {"miseError": []}, "muted": [], "mise": 1, "want": "ok"}
 {"name": "a check still marked as running", "file": {"checking": true}, "muted": [], "mise": 1, "want": "failed", "widget": "checking"}
 EOF
   }
@@ -148,21 +148,17 @@ EOF
   #   runs, so the mark is a killed run's and earns a retry; the widget,
   #   which reads the file while checks run, shows a check running (and
   #   after Main.qml's staleMs none), and the next --if-due retries it.
-  # - an error 0 or [] (a row's, runError, miseError): check_failed takes
-  #   any value but null, false and "" for an error, the widget's
-  #   String(x || "") reads those two as none. The checker writes every
-  #   error as a string (clean_text), and a retry is all it costs.
   same "Model.failureText and Model.errorCount give the widget's verdict on the same files" \
     "$(jq -r '"\(.name): \(.widget // .want)"' "$scratch/failed-cases")" "$model_failed_js"
 
-  # The rows the two read: status_apps drops what is no object, and mise
+  # The rows the two read: shown_rows (on the rows status_load keeps) drops what is no object, and mise
   # rows while Show CLI tools is off, as Model.parseStatus does. An array
   # row is the one difference: an object to JavaScript, so parseStatus keeps
   # it (no checker writes one, and it counts toward no failure, above).
   model_rows_doc='{"apps": [{"pkg": "a", "source": "repo"}, {"pkg": "mise:m", "source": "mise"}, 7, null, "x", [],
     {"pkg": "s", "source": "repo", "selfUpdating": true}, {"pkg": "n"}, {"pkg": "mise:o", "source": "mise", "section": "cli"}, {"pkg": "mise:p", "source": "mise", "section": "desktop"}]}'
   for model_mise in 1 0; do
-    same "status_apps lists the rows Model.parseStatus lists, Show CLI tools $model_mise, an array row aside" \
+    same "shown_rows lists the rows Model.parseStatus lists, Show CLI tools $model_mise, an array row aside" \
       "$(jq -c --argjson s "$model_mise" '[., $s == 1]' <<<"$model_rows_doc" | py_call statusApps)" \
       "$(jq -c --argjson s "$model_mise" '[tojson, $s == 1]' <<<"$model_rows_doc" | model_call parseStatus \
         | jq -c '[.apps[] | objects | .pkg]')"

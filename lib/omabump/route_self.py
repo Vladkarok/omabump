@@ -11,7 +11,6 @@ plugin's files under it.
 
 import os
 import shutil
-import signal
 import subprocess
 
 from . import procs
@@ -55,31 +54,31 @@ def plan(run, latest):
     with the reason on stderr."""
     tag = f"v{latest}"
     if not version_ok(latest):
-        run.err(f"'{latest}' is not a release version")
+        run.io.err(f"'{latest}' is not a release version")
         return None
     # --untracked-files=normal whatever status.showUntrackedFiles says: the
     # rollback's git clean -fd deletes any untracked file this would not see.
     r = self_git(run, "status", "--porcelain", "--untracked-files=normal")
     if r.rc != 0:
-        run.err(f"git status failed in {run.env.plugin_dir}")
+        run.io.err(f"git status failed in {run.env.plugin_dir}")
         return None
     if _text(r):
-        run.err(f"the plugin clone {run.env.plugin_dir} has local changes")
+        run.io.err(f"the plugin clone {run.env.plugin_dir} has local changes")
         return None
     r = self_git(run, "fetch", "-q", "--no-tags", "origin", "--", f"refs/tags/{tag}")
     if r.out:
-        procs._flush()
+        procs.flush()
         os.write(2, r.out)
     if r.rc != 0:
-        run.err(f"could not fetch the tag {tag}")
+        run.io.err(f"could not fetch the tag {tag}")
         return None
     r = self_git(run, "rev-parse", "--verify", "-q", "FETCH_HEAD^{commit}")
     target = _text(r)
     if r.rc != 0:
-        run.err(f"the tag {tag} names no commit")
+        run.io.err(f"the tag {tag} names no commit")
         return None
     if self_git(run, "merge-base", "--is-ancestor", "HEAD", target).rc != 0:
-        run.err(f"the tag {tag} ({target[:12]}) does not contain the installed commit, so it is not a fast-forward")
+        run.io.err(f"the tag {tag} ({target[:12]}) does not contain the installed commit, so it is not a fast-forward")
         return None
     return target
 
@@ -89,54 +88,55 @@ def install(run):
     validate = ["omarchy-plugin-validate"] if shutil.which("omarchy-plugin-validate") else ["omarchy", "plugin",
                                                                                            "validate"]
     if not shutil.which(validate[0]):
-        run.die("omarchy-plugin-validate is missing")
+        run.io.die("omarchy-plugin-validate is missing")
     try:
         latest = feed_version(run.app, run.net)
     except FeedError as e:
-        run.err(str(e).rstrip("\n"))
-        run.die("could not read Omabump's newest release")
-    run.out(f"Newest release: {latest}")
+        run.io.err(str(e).rstrip("\n"))
+        run.io.die("could not read Omabump's newest release")
+    run.io.out(f"Newest release: {latest}")
     if not newer(latest, run.installed):
-        run.nothing_newer(run.installed, f"Omabump's newest release is {latest}", "the panel showed")
+        run.now.nothing_newer(run.installed, f"Omabump's newest release is {latest}", "the panel showed")
     if not origin_ok(run):
-        run.refuse(f"the plugin clone's origin is not {SELF_REPO}; update it with: omarchy plugin update {PLUGIN_ID}")
+        run.io.refuse(f"the plugin clone's origin is not {SELF_REPO}; update it with: omarchy plugin update "
+                      f"{PLUGIN_ID}")
     target = plan(run, latest)
     if target is None:
-        run.die(f"not updating to v{latest}. omarchy plugin update {PLUGIN_ID} still works; it installs the "
-                "repository's HEAD")
-    run.out(f"Release v{latest} is commit {target}.", "")
+        run.io.die(f"not updating to v{latest}. omarchy plugin update {PLUGIN_ID} still works; it installs the "
+                   "repository's HEAD")
+    run.io.out(f"Release v{latest} is commit {target}.", "")
     short = self_git(run, "rev-parse", "--short", "HEAD")
-    run.out(f"Commits after the installed {_text(short)}:")
-    run.write_raw(term_safe_bytes(self_git(run, "--no-pager", "log", "--no-color", "--oneline",
+    run.io.out(f"Commits after the installed {_text(short)}:")
+    run.io.write_raw(term_safe_bytes(self_git(run, "--no-pager", "log", "--no-color", "--oneline",
                                            f"HEAD..{target}").out))
-    run.out("")
-    run.write_raw(term_safe_bytes(self_git(run, "--no-pager", "diff", "--no-color", "--stat", "HEAD", target).out))
-    run.out("")
-    run.prepare_stop(f"Would ask: Update Omabump to {latest}? [y/N]",
-                     f"Would run: git merge --ff-only {target} in {env.plugin_dir}, {' '.join(validate)} "
-                     f"{env.plugin_dir} (if either fails or the run is stopped before the validation passed: git "
-                     "reset --hard to the installed commit and git clean -fd), omarchy-shell shell rescanPlugins")
+    run.io.out("")
+    run.io.write_raw(term_safe_bytes(self_git(run, "--no-pager", "diff", "--no-color", "--stat", "HEAD", target).out))
+    run.io.out("")
+    run.io.prepare_stop(f"Would ask: Update Omabump to {latest}? [y/N]",
+                        f"Would run: git merge --ff-only {target} in {env.plugin_dir}, {' '.join(validate)} "
+                        f"{env.plugin_dir} (if either fails or the run is stopped before the validation passed: git "
+                        "reset --hard to the installed commit and git clean -fd), omarchy-shell shell rescanPlugins")
     r = self_git(run, "rev-parse", "HEAD")
     if r.rc != 0:
-        run.die(f"git rev-parse HEAD failed in {env.plugin_dir}")
+        run.io.die(f"git rev-parse HEAD failed in {env.plugin_dir}")
     before = _text(r)
     if ask(run, f"Update Omabump to {latest}? [y/N] ") not in ("y", "Y"):
-        run.out("Not updated.")
-        run.exit(0)
+        run.io.out("Not updated.")
+        run.io.exit(0)
     # The prompt can wait for minutes: refuse if the clone changed
     # meanwhile, so a rollback can never discard an edit made while it
     # waited.
     if _text(self_git(run, "rev-parse", "HEAD")) != before:
-        run.die("the plugin clone moved while waiting; nothing changed, run Update again")
+        run.io.die("the plugin clone moved while waiting; nothing changed, run Update again")
     if _text(self_git(run, "status", "--porcelain", "--untracked-files=normal")):
-        run.die("the plugin clone has local changes now; nothing changed")
+        run.io.die("the plugin clone has local changes now; nothing changed")
     merge(run, before, target, validate)
     procs.run(["omarchy-shell", "shell", "rescanPlugins"], capture_err=False)
     procs.fg([f"{env.plugin_dir}/bin/omabump-check", "--no-notify", "--wait"])
     # rescanPlugins finds the plugin again, but QML it already loaded can
     # stay cached, while the row already reads the new version.
-    run.out(f"Omabump is now {latest}. Restart the shell to load its new panel: omarchy restart shell")
-    run.exit(0)
+    run.io.out(f"Omabump is now {latest}. Restart the shell to load its new panel: omarchy restart shell")
+    run.io.exit(0)
 
 
 def ask(run, prompt):
@@ -145,10 +145,10 @@ def ask(run, prompt):
     try:
         tty = open("/dev/tty", "r+b", buffering=0)
     except OSError as e:
-        run.err(f"omabump: no terminal to ask on (/dev/tty: {e.strerror})")
+        run.io.err(f"omabump: no terminal to ask on (/dev/tty: {e.strerror})")
         return ""
     with tty:
-        procs._flush()
+        procs.flush()
         os.write(2, prompt.encode())
         line = b""
         while not line.endswith(b"\n"):
@@ -168,42 +168,36 @@ def _held_git(run, *args):
 
 def merge(run, before, target, validate):
     """Fast-forwards the clone from before to target and validates the
-    result; if either fails, or the run is stopped meanwhile, self_undo
-    puts the clone back. A signal waits for the step it comes in: rolling
-    back at once would race a merge that carries on and lands, and either
-    step cut short would leave a plugin no release names or one never
-    validated."""
-    stopped = []
-    run.self_before = before
-
-    def hold(signum, frame):
-        stopped.append(signum)
-    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-        signal.signal(sig, hold)
-    rc = _held_git(run, "merge", "-q", "--ff-only", target)
-    if stopped:
-        self_undo(run, "the update stopped part way")
-    if rc != 0:
-        self_undo(run, f"git merge --ff-only {target} failed")
-    rc = procs.fg(validate + [run.env.plugin_dir], stdin=subprocess.DEVNULL)
-    if stopped:
-        self_undo(run, "the update stopped part way")
-    if rc != 0:
-        self_undo(run, "the new version failed validation")
-    run.self_before = ""
-    procs.stop_on_signals()
+    result; if either fails, or the run is stopped or fails meanwhile,
+    self_undo puts the clone back. A signal waits for the step it comes in
+    (procs.signals_held): rolling back at once would race a merge that
+    carries on and lands, and either step cut short would leave a plugin
+    no release names or one never validated."""
+    with procs.signals_held() as stopped:
+        try:
+            rc = _held_git(run, "merge", "-q", "--ff-only", target)
+            if stopped:
+                self_undo(run, before, "the update stopped part way")
+            if rc != 0:
+                self_undo(run, before, f"git merge --ff-only {target} failed")
+            rc = procs.fg(validate + [run.env.plugin_dir], stdin=subprocess.DEVNULL)
+            if stopped:
+                self_undo(run, before, "the update stopped part way")
+            if rc != 0:
+                self_undo(run, before, "the new version failed validation")
+        except Exception:
+            self_undo(run, before, "the update stopped part way")
 
 
-def self_undo(run, why):
+def self_undo(run, before, why):
     """Puts the clone back at the commit before the merge and ends the run
     with why. git clean -fd removes the new files a failed merge left
     untracked; not -x, which would delete ignored files of yours too.
     Signals are ignored from here on: a reset cut short would leave the
     release in place."""
     procs.ignore_signals()
-    before, run.self_before = run.self_before, ""
     d = run.env.plugin_dir
     if _held_git(run, "reset", "-q", "--hard", before) == 0 and _held_git(run, "clean", "-qfd") == 0:
-        run.die(f"{why}; rolled back to {before[:12]}, the old version is still installed")
-    run.die(f"{why}, and the rollback failed; see git -C {d} status, and restore it with: git -C {d} reset --hard "
-            f"{before}")
+        run.io.die(f"{why}; rolled back to {before[:12]}, the old version is still installed")
+    run.io.die(f"{why}, and the rollback failed; see git -C {d} status, and restore it with: git -C {d} reset --hard "
+               f"{before}")

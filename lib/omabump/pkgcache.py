@@ -1,0 +1,111 @@
+"""The package files a run downloads or builds in your cache
+(PKGDEST, SRCDEST, BUILDDIR under ~/.cache/omabump): fetched, read, and
+removed once installed. Those of a run that ends before it installed them
+stay for a retry, and the run says where (Leftovers).
+"""
+
+import hashlib
+import os
+import time
+
+from . import procs
+
+
+def rm_f(*paths):
+    """rm -f: each file, when it is there."""
+    for p in paths:
+        try:
+            os.unlink(p)
+        except (FileNotFoundError, IsADirectoryError):
+            pass
+
+
+def remove_old_files(directory, days=7):
+    """find DIR -mindepth 1 -maxdepth 1 -type f -mtime +days -delete: how
+    many it removed."""
+    n = 0
+    now = time.time()
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return 0
+    for name in names:
+        p = os.path.join(directory, name)
+        try:
+            st = os.lstat(p)
+        except OSError:
+            continue
+        if not (st.st_mode & 0o170000 == 0o100000):
+            continue
+        if int((now - st.st_mtime) // 86400) > days:
+            try:
+                os.unlink(p)
+                n += 1
+            except OSError:
+                pass
+    return n
+
+
+def file_digest(algo, path):
+    h = hashlib.new(algo)
+    with open(path, "rb") as f:
+        while True:
+            chunk = f.read(1 << 20)
+            if not chunk:
+                return h.hexdigest()
+            h.update(chunk)
+
+
+def download(url, dest, max_time=1800, max_size="4G"):
+    """curl into dest.part, then dest: HTTPS only, redirects included,
+    bounded in time and size (a package's, unless told a signature's),
+    its progress on the terminal."""
+    part = dest + ".part"
+    rc = procs.fg(["curl", "--no-insecure", "--proto", "=https", "--proto-redir", "=https", "--connect-timeout",
+                   "15", "--max-time", str(max_time), "--max-filesize", max_size, "-fL", "--retry", "2",
+                   "-o", part, url])
+    if rc != 0:
+        return False
+    os.replace(part, dest)
+    return True
+
+
+def package_line(path):
+    """pacman -Qp: "<name> <full version>", or None."""
+    r = procs.run(["pacman", "-Qp", "--", path], pass_err=True)
+    return r.text.rstrip("\n") if r.rc == 0 else None
+
+
+def clean_after_install(io, *files):
+    """After pacman -U succeeded: the package files go, and any an
+    earlier run kept for a retry that no run came back for in a week."""
+    pkgdest = os.environ["PKGDEST"]
+    for f in files:
+        if os.path.isfile(f):
+            rm_f(f)
+    io.out(f"Removed the installed package file from {pkgdest}.")
+    n = remove_old_files(pkgdest)
+    if n:
+        io.out(f"Removed {n} package file(s) older than a week from {pkgdest}.")
+
+
+class Leftovers:
+    """A with block that downloads or builds into the cache: a run that
+    ends inside it, before done() (the files installed and removed, or
+    removed as bad), says that they stay."""
+
+    def __init__(self, io, cache_dir):
+        self.io, self.cache_dir = io, cache_dir
+        self.left = True
+
+    def done(self):
+        self.left = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if exc_type is not None:
+            procs.ending()
+        if exc_type is not None and self.left:
+            self.io.err(f"omabump: the build and download files stay in {self.cache_dir}/{{build,packages,sources}}")

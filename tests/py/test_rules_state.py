@@ -6,11 +6,12 @@ import tempfile
 import unittest
 
 from omabump import rules, state
+from unit_helpers import make_app
 from omabump.settings import Settings
 
 
 def repo_row(installed, repo_version, vendor_version, repo_failed=False, installable=True):
-    r = rules.Row("ct", "repo", {"pkg": "ct"}, "CT")
+    r = rules.Row("ct", "repo", make_app({"pkg": "ct"}), "CT")
     r.installed_name, r.installed = "ct", installed
     r.repo_version, r.vendor_version, r.repo_failed = repo_version, vendor_version, repo_failed
     r.installable = installable
@@ -41,7 +42,7 @@ class Skips(unittest.TestCase):
     def test_skipped_and_over(self):
         s = Settings()
         s.skipped = {"ct": "1.2"}
-        r = rules.Row("ct", "repo", {}, "")
+        r = rules.Row("ct", "repo", make_app({}), "")
         rules.row_quiet(r, s, True, "1.2", "1.0-1")
         self.assertEqual((r.skipped, r.skip_end, r.quiet), (True, "", True))
         rules.row_quiet(r, s, True, "1.3", "1.0-1")
@@ -63,27 +64,27 @@ class Status(unittest.TestCase):
         self.assertEqual(got, ["a", "b", "z", "m", "self:omabump"])
 
     def test_check_failed(self):
-        doc = {"runError": "", "miseError": "x", "apps": [{"pkg": "m", "source": "mise", "error": ""}]}
-        self.assertTrue(state.check_failed(doc, [], 1))
-        self.assertFalse(state.check_failed(doc, ["m"], 1))
-        self.assertFalse(state.check_failed(doc, [], 0))
+        doc = state.Status(mise_error="x", apps=[{"pkg": "m", "source": "mise", "error": ""}])
+        self.assertTrue(state.check_failed(doc, [], True))
+        self.assertFalse(state.check_failed(doc, ["m"], True))
+        self.assertFalse(state.check_failed(doc, [], False))
 
     def test_run_recent(self):
         self.assertTrue(state.run_recent(1000, 990, 60))
         self.assertFalse(state.run_recent(1000, 960, 60))
         self.assertFalse(state.run_recent(1000, 1001, 60))
-        self.assertFalse(state.run_recent("x", 990, 60))
+        self.assertFalse(state.run_recent(1000, None, 60))
 
     def test_write_and_load(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "status.json")
-            prev = {"apps": [{"pkg": "old", "source": "repo"}], "inventoryAt": "t0"}
-            state.write_check(path, d, [{"pkg": "new", "source": "repo"}], final=0, at="t1", started="t2", retry=0,
-                              run_error="", commit="", pkgs_error="", pkgs_note="", mise_error="", previous=prev,
-                              order=["old", "new"], pkgs_note_parts=[], following=False)
+            prev = state.Status(apps=[{"pkg": "old", "source": "repo"}], inventory_at="t0")
+            state.write_check(path, d, [{"pkg": "new", "source": "repo"}], phase=state.RUNNING, at="t1", started="t2",
+                              retry=False, run_error="", pkgs=state.OmarchyPkgs(), mise_error="", previous=prev,
+                              order=["old", "new"])
             doc = state.status_load(path)
-            self.assertEqual([(a["pkg"], a.get("checking")) for a in doc["apps"]], [("old", True), ("new", None)])
-            self.assertEqual((doc["checking"], doc["inventoryAt"]), (True, "t0"))
+            self.assertEqual([(a["pkg"], a.get("checking")) for a in doc.apps], [("old", True), ("new", None)])
+            self.assertEqual((doc.checking, doc.inventory_at), (True, "t0"))
             self.assertIsNone(state.status_load(path, finished=True))
             self.assertEqual(sorted(os.listdir(d)), ["status.json"])
             with open(path, "w") as f:
@@ -101,13 +102,13 @@ class Failures(unittest.TestCase):
         me = SimpleNamespace(
             env=SimpleNamespace(status_file="/nonexistent/status.json"), tmp="/nonexistent", rows=[],
             o=SimpleNamespace(retry=False), pkgs_commit="", pkgs_error="", pkgs_note="", mise_note="",
-            previous={"apps": []}, order=[], pkgs_note_parts=[], pins=SimpleNamespace(follow=False),
+            previous=state.Status(), order=[], pkgs_note_parts=[], pins=SimpleNamespace(follow=False),
             previous_at="", started="")
         with mock.patch.object(state, "write_check", return_value=False):
             with self.assertRaises(check.Exit) as e:
-                check.Checker.write_status(me, 0)
+                check.Checker.write_status(me, state.RUNNING)
             self.assertEqual(e.exception.code, 1)
-            self.assertFalse(check.Checker.write_status(me, 2))
+            self.assertFalse(check.Checker.write_status(me, state.STOPPED))
 
     def test_unopenable_clone_lock_is_busy(self):
         from types import SimpleNamespace

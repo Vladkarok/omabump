@@ -196,7 +196,7 @@ A button on a row runs `bin/omabump-install` in a floating terminal, and the row
 
 ### Route facts
 
-One table in `lib/omabump/apps.py` (`ROUTES`) holds what differs between routes. The check, the local refresh and the installer ask it with `route(source, fact, value)`, never by the source's name.
+One table in `lib/omabump/apps.py` (`ROUTES`, a `Route` for each source) holds what differs between routes. The check, the local refresh and the installer ask it with `route(source)`, never by the source's name; a source the table does not name gets `NO_ROUTE`, which has none of the facts.
 
 | Route | versions | newest | installed | switch | section | build |
 |---|---|---|---|---|---|---|
@@ -534,6 +534,7 @@ A check's failure, or its step's time limit, does not fail the run, so a network
 - **Stopping a run.** TERM to the checker's pid alone (`kill <pid>`) ended it only once the command it waited for ended, up to 120 s for mise; it now stops that command and ends at once, exit 143. The panel signals the whole group through `timeout`, which both always handled. A Ctrl-C during Omabump's own fast-forward was sometimes lost in bash, which then kept the release; Python rolls back every time.
 - **A status.json of the wrong shape.** One whose `omarchyPkgs` was not an object stopped every check with a jq error and exit 5, so the rows never refreshed until the file was removed; a check now starts from no pin commit. One holding several JSON documents was accepted; it now counts as no check.
 - **An apps.json feed that is not an object** printed jq's errors as the row's error and on the indicator's stderr; the row now says the feed is not an object.
+- **JSON files read as plain JSON.** The checker no longer imitates jq on its own files: a `shell.json` that holds several JSON documents is ignored as not JSON (jq read each, and the settings joined their answers line by line); a user `pins.json` whose `omarchyPkgs` is `null` or `false` leaves the shipped pin in place, as for every other field where `null` means not set (jq's merge took it as no pin at all); a pin's `commit`, `ref` or `follow` keeps a trailing newline, which then fails its check, where a shell's `$(...)` dropped it. A row's `error` counts toward a failed check when it is set to anything but `null`, `false`, `0`, `""` or an empty list, as the widget reads it; a `runError` or `miseError` that is no string counts as none.
 - **Build now's keyring.** The keyring's name was chosen before the directory was made, so a run whose name was taken removed another run's keyring on its way out; a name taken now refuses and removes nothing.
 - **Shell errors.** No terminal for the `[y/N]` of Omabump's own Update printed bash's own error with a line number; it now says `omabump: no terminal to ask on (/dev/tty: ...)`, and reads it as no as before. `omabump-install` with options and no package exited 1 with bash's `${1:?}` error; it now prints the usage line and exits 2, as for an unknown option.
 - **Paths printed for you to paste** are quoted in the form of bash's `printf %q`, but a path with any character that does not show as itself (a no-break space, a zero-width or format character, a private-use one) is written whole as `$'...'`, where `printf %q` left those as they were.
