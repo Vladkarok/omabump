@@ -436,9 +436,10 @@ function onCheckExited(s, out, now, code) {
   // After any other end, a check from before the request may hold the
   // lock (one that failed may have failed before it took it).
   if (s.queued) startCheck(s, out, now, outcome !== "ok", s.queuedForRefresh, false)
-  // The local refresh asked for meanwhile, when this run read no
-  // versions: none was due, or it left on another bar's run.
-  if (local && (outcome === "notDue" || outcome === "left")) localRefresh(s, out, now)
+  // The local refresh asked for meanwhile, unless this run completed a
+  // check, which read the versions: none was due, it left on another bar's
+  // run, or it failed, maybe before it read them.
+  if (local && outcome !== "ok") localRefresh(s, out, now)
 }
 
 // A failure is only logged: a refresh that left on the lock, or found

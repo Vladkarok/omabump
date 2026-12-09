@@ -191,10 +191,14 @@ test("panel: opened during the poll's run, which leaves on the lock (exit 75): a
   started().play(["+1m tick", "check if-due", "opened", "-", "exit 75", "local", "local exit 0", "-"])
 })
 
-test("panel: opened during the poll's run that finds none due: a local refresh follows; one that ran a check: none", () => {
+test("panel: opened during the poll's run that finds none due: a local refresh follows; one that completed a check: none", () => {
   started().play(["+1m tick", "check if-due", "opened", "-", "exit 76", "local"])
   started().play(["+1m tick", "check if-due", "opened", "-", "said due", "-", "exit 0", "-"])
-  started().play(["+1m tick", "check if-due", "opened", "-", "exit 1", "-"])
+})
+
+test("panel: opened during the poll's run that fails, maybe before it read the versions: a local refresh follows", () => {
+  started().play(["+1m tick", "check if-due", "opened", "-", "said due", "-", "exit 124", "local"])
+  started().play(["+1m tick", "check if-due", "opened", "-", `exit ${s.noStartExit}`, "local"])
 })
 
 test("panel: opened with nothing running asks for the due check, then reads the installed versions when none was due", () => {

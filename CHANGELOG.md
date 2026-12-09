@@ -9,6 +9,10 @@ Changed
 - A check the shell could not start (its program missing) now shows as a failed check, as one that started and failed does; before, the panel said nothing.
 - The checker reads the machine's architecture from the kernel instead of running `uname -m`, and the times in `status.json` in process instead of with `date -d`. A time without its UTC offset, which no checker writes, now reads as no time.
 
+Fixed
+
+- When the panel opened during a due check that then failed, it did not reread the installed versions until the next check; it now does, as when no check was due.
+
 ## 0.5.1 (2026-12-09)
 
 Changed

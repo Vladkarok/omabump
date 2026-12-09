@@ -427,7 +427,7 @@ function barIconLevel(s) {
 
 // The status.json schema this panel reads (STATUS_SCHEMA in
 // lib/omabump/state.py). A file of an older one, from a checker before
-// the rows' views, is no check to this panel: Main.qml starts one, which
+// the rows' views, is no check to this panel: Scheduler.js starts one, which
 // writes the file anew.
 var schemaVersion = 2
 
