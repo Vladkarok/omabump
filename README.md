@@ -51,9 +51,9 @@ Everything but the install runs as you. sudo runs only in that visible terminal,
 - `sudo pacman -U` installs that copy, after pacman asks.
 - `sudo rm -f -d` removes the copy and its directory (`sudo -n` when the run is stopped before pacman starts; the next run for that app removes what a run stopped during pacman left).
 - After a vendor install, `sudo rm` removes `/usr/bin/<pkg>` when it is a link no package owns to a file of the installed package ([why](docs/internals.md#vendor)). While the vendor build of ZCode is installed, `zcode` is not on PATH, so start it from the app launcher or run `/opt/ZCode/zcode`.
-- Build now's `makepkg -s` runs `sudo -k pacman -S --asdeps` when the recipe's build dependencies are missing, and pacman asks first.
+- When the recipe's build dependencies are missing, Build now installs them before makepkg runs, in a step of its own that it prints first: `sudo -k pacman -S --asdeps --needed -- <dependencies>`, from your repos, after pacman asks. makepkg itself runs without `-s` and has no way to sudo.
 
-Once the install is done, Omabump drops the cached sudo credential (`sudo -k`), so nothing that runs after it can reuse it; that includes one you cached in that terminal before the run. What runs as root is pacman, the package's install script and pacman's hooks. Omabump never changes sudo configuration, and the background check runs as you and executes nothing it downloads. [docs/sudo-surface.md](docs/sudo-surface.md) lists every privileged call with its guard.
+Once the install is done, or has failed or been declined, Omabump drops the cached sudo credential (`sudo -k`) before anything else runs, so nothing that runs after it can reuse it; that includes one you cached in that terminal before the run. What runs as root is pacman, the package's install script and pacman's hooks. Omabump never changes sudo configuration, and the background check runs as you and executes nothing it downloads. [docs/sudo-surface.md](docs/sudo-surface.md) lists every privileged call with its guard.
 
 Omabump itself writes to `~/.cache/omabump`, `~/.local/state/omarchy/plugins/io.github.vladkarok.omabump`, `/var/cache/omabump` (the staged package, through sudo), the plugin's own clone in `~/.config/omarchy/plugins/io.github.vladkarok.omabump` (its own Update, which refuses while the clone has local changes or untracked files, and rolls a failed update back with `git reset --hard` and `git clean -fd`) and, when you change a setting, Omarchy's `~/.config/omarchy/shell.json`. Beyond that, pacman installs packages, `mise install` (and `mise outdated`) may write under `~/.local/share/mise`, `mise up` rewrites a lockfile as above, and `bin/sync-upstream`, its hooks and your own `command` feeds can write wherever your user can. What runs at each step, and what each guarantee covers, is in the [security model](docs/internals.md#security-model).
 
@@ -277,7 +277,7 @@ rm -rf ~/.config/omarchy/omabump   # only if you created overrides
 sudo rm -rf /var/cache/omabump     # the staging directory: empty unless a staged package failed its check or a stopped run left one (in a run.* directory)
 ```
 
-Packages Omabump installed stay installed; pacman manages them like any other. Build dependencies that Build now's `makepkg -s` installed stay too, marked as dependencies, also after a failed or declined build: `pacman -Qdtq` lists the packages nothing needs, every orphan and not only Omabump's; check the list, then remove the ones you want with `sudo pacman -Rns <package>...`.
+Packages Omabump installed stay installed; pacman manages them like any other. Build dependencies that Build now installed stay too, marked as dependencies, also after a failed or declined build: `pacman -Qdtq` lists the packages nothing needs, every orphan and not only Omabump's; check the list, then remove the ones you want with `sudo pacman -Rns <package>...`.
 
 ## Internals
 
