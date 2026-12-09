@@ -56,7 +56,7 @@
       ]
     },
     "status": {
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "apps": [
         {
           "pkg": "ct-build",

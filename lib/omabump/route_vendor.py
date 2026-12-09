@@ -218,7 +218,7 @@ def drop_orphan_link(run):
         return
     target = os.path.realpath(link)
     r = procs.run(["pacman", "-Qqo", "--", target], capture_err=False)
-    if r.text.rstrip("\n") != run.pkg:
+    if r.line != run.pkg:
         return
     if run.req.prepare:
         run.io.out(f"Would run: sudo rm -f -- {link} (a link to {target} that no package owns)")

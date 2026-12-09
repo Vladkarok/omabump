@@ -30,7 +30,7 @@ The stubs read their answers from `<scratch>/world`, which the runner builds fro
 | `curl` | `http`, by exact URL: body, status, redirect or exit code. `-f` turns a status of 400 or more into exit 22. An unknown URL gets exit 7 (no network). |
 | `gpg` | `--verify`: the signature file's text decides (see `signature` below). |
 | `makepkg` | Reads `./PKGBUILD`. `--packagelist` and `--printsrcinfo` answer from it, and `-sfC` packs a package of its `.PKGINFO` (owned by root, or by `makepkgOwner`). |
-| `uname` | `-m` prints `arch` (x86_64). |
+| `uname` | `-m` prints `arch` (x86_64), for the `makepkg` stub's file names. The checker and the installer read the machine's own architecture from the kernel (`os.uname`), which no stub answers: the cases expect an x86_64 machine, as Omarchy is. |
 | `git`, `mise`, `gpgconf`, `7z`, `notify-send`, `omarchy`, `omarchy-shell`, `omarchy-plugin-validate` | `commands` rules, then defaults (git: `config` fails; mise: no tools, empty settings; the rest succeed silently). With no matching rule a stub exits 99 and says so. With `realGit`, `git` is the host's git behind a logging stub. |
 
 ## A case
@@ -98,7 +98,7 @@ Every key is optional.
 | `dbPath` | what `pacman-conf DBPath` prints (`$PKGDB/` by default) |
 | `paths` | keys that override the runner's `paths.json`; `pathsJson`: the file's raw text, or `null` for none |
 | `absent` | stubs or host tools left out of `PATH` (`["sudo"]`) |
-| `arch`, `pacmanU`, `makepkgOwner`, `sudo: {"n": "fail", "install": "fail"}` | the machine's architecture; pacman's answer (`yes`, `no`, `hookfail`); the owner makepkg packs with; sudo `-n` or `install` failing |
+| `arch`, `pacmanU`, `makepkgOwner`, `sudo: {"n": "fail", "install": "fail"}` | the architecture `makepkg` builds for; pacman's answer (`yes`, `no`, `hookfail`); the owner makepkg packs with; sudo `-n` or `install` failing |
 | `sudo: {"tamper": true, "meanwhile": ["name version"]}` | sudo's `install` adds a byte to the staged copy once written; adds those lines to what pacman has installed, as another pacman would while sudo asked |
 | `pacmanKeep` | pacman `-U` leaves installed the packages the new one conflicts with |
 | `qpStaged` | what `pacman -Qp` prints for a staged copy (a path under `$STAGING`), or `"fail"` |

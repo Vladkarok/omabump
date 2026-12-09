@@ -4,20 +4,23 @@ writers, and save_json.
 
 status.json is read here into a Status once, and written here from one;
 the rest of the checker and the installer work on its attributes. Rows are
-kept as dicts (StatusRow): a check carries the last check's rows over as
-they are while it runs, and the local refresh changes a few fields of
-each, so a row passes through without being rebuilt."""
+kept as dicts (StatusRow) of their facts: a check carries the last check's
+rows over as they are while it runs, and the local refresh changes a few
+fields of each, so a row passes through without being rebuilt. Every
+write adds what the panel reads, made from those facts (view.py): each
+row's view and the check's failures."""
 
 import dataclasses
+import datetime
 import os
 import secrets
 import string
 from typing import TypedDict
 
-from . import jsonio
-from .apps import row_section
+from . import jsonio, view
 
-STATUS_SCHEMA = 1
+# 2 since the panel reads each row's view: a file of 1 counts as no check.
+STATUS_SCHEMA = 2
 DUE_SLACK_SEC = 30
 _ALNUM = string.ascii_letters + string.digits
 
@@ -51,8 +54,8 @@ class StatusRow(TypedDict, total=False):
     holdClause: str
     note: str
     error: str
-    noteParts: list | None
-    buildNoteParts: list | None
+    noteParts: list
+    buildNoteParts: list
     switchable: bool
     stale: bool
     unchecked: bool
@@ -69,6 +72,7 @@ class StatusRow(TypedDict, total=False):
     releaseNotesChangelog: bool
     request: str
     checking: bool
+    view: dict
 
 
 def _text(v):
@@ -92,13 +96,12 @@ def row_vendor(row):
 
 @dataclasses.dataclass
 class OmarchyPkgs:
-    """status.json's omarchyPkgs: the omarchy-pkgs pin the check used.
-    note_parts is None in a file from a checker before parts."""
+    """status.json's omarchyPkgs: the omarchy-pkgs pin the check used."""
     commit: str = ""
     following: bool = False
     error: str = ""
     note: str = ""
-    note_parts: list | None = dataclasses.field(default_factory=list)
+    note_parts: list = dataclasses.field(default_factory=list)
 
     @classmethod
     def from_json(cls, v):
@@ -108,7 +111,7 @@ class OmarchyPkgs:
             return cls()
         parts = v.get("noteParts")
         return cls(commit=_text(v.get("commit")), following=v.get("following") is True, error=_text(v.get("error")),
-                   note=_text(v.get("note")), note_parts=parts if isinstance(parts, list) else None)
+                   note=_text(v.get("note")), note_parts=parts if isinstance(parts, list) else [])
 
     def to_json(self):
         return {"commit": self.commit, "following": self.following, "error": self.error, "note": self.note,
@@ -131,8 +134,8 @@ class Status:
     @classmethod
     def from_json(cls, doc):
         """The Status of a parsed status.json, or None when it is not one:
-        schemaVersion 1 and every row an object with a pkg. A field of
-        another type reads as not set."""
+        schemaVersion STATUS_SCHEMA and every row an object with a pkg. A
+        field of another type reads as not set."""
         if not isinstance(doc, dict):
             return None
         apps, version = doc.get("apps"), doc.get("schemaVersion")
@@ -147,10 +150,14 @@ class Status:
                    apps=apps)
 
     def to_json(self):
+        """The file, with what the panel reads made from the facts: each
+        row's view (a view the row held is made again) and the failures."""
+        commit = self.omarchy_pkgs.commit
+        apps = [{**r, "view": view.row_view(r, commit)} for r in self.apps]
         return {"schemaVersion": STATUS_SCHEMA, "checkedAt": self.checked_at, "checking": self.checking,
                 "startedAt": self.started_at, "inventoryAt": self.inventory_at, "runError": self.run_error,
                 "retry": self.retry, "omarchyPkgs": self.omarchy_pkgs.to_json(), "miseError": self.mise_error,
-                "apps": self.apps}
+                "failures": view.failures(self), "apps": apps}
 
     def row(self, pkg) -> StatusRow:
         """The row of pkg, {} when there is none."""
@@ -224,45 +231,46 @@ def status_load(path, finished=False):
     return status
 
 
+def _section(row):
+    s = row.get("section")
+    return s if s in view.SECTIONS else "desktop"
+
+
 def row_order(rows, order):
     """The rows by section (desktop, cli, plugin), then by their place in
     order (the app table's)."""
     pos = {}
     for i, p in enumerate(order):
         pos.setdefault(p, i)
-    rank = {"desktop": 0, "cli": 1, "plugin": 2}
-    return sorted(rows, key=lambda r: (rank[row_section(r)], pos.get(r.get("pkg"), len(pos))))
+    return sorted(rows, key=lambda r: (view.SECTIONS.index(_section(r)), pos.get(r.get("pkg"), len(pos))))
 
 
 def shown_rows(status, with_cli):
     """The rows the panel shows: the CLI rows only with Show CLI tools on."""
-    return [r for r in status.apps if with_cli or row_section(r) != "cli"]
-
-
-def _error(v):
-    """A row's error counts when it is set: any value but null, false, 0,
-    "" or an empty list, as the widget reads one too."""
-    return bool(v)
+    return [r for r in status.apps if with_cli or _section(r) != "cli"]
 
 
 def check_failed(status, muted, with_cli):
-    """Whether the last check failed, as the panel counts it: the run, an
-    unmuted row, omarchy-pkgs while an unmuted row is ahead, mise's
-    inventory unless every mise row is muted, or a run killed while it
-    checked."""
+    """Whether the last check failed, as the panel counts it: a failure of
+    the check that counts (view.failure_counts), an unmuted row's error,
+    or a run killed while it checked."""
     rows = shown_rows(status, with_cli)
-
-    def is_muted(r):
-        return r.get("pkg") in muted
-
-    def all_muted(source):
-        found = [r for r in rows if r.get("source") == source and r.get("selfUpdating") is not True]
-        return len(found) > 0 and all(is_muted(r) for r in found)
-    return (status.run_error != ""
-            or (status.omarchy_pkgs.error != "" and any(r.get("ahead") is True and not is_muted(r) for r in rows))
-            or (with_cli and status.mise_error != "" and not all_muted("mise"))
-            or any(_error(r.get("error")) and not is_muted(r) for r in rows)
+    shown = {r["pkg"] for r in rows}
+    return (any(view.failure_counts(f, shown, muted, with_cli) for f in view.failures(status))
+            or any(isinstance(r.get("error"), str) and r["error"] != "" and r["pkg"] not in muted for r in rows)
             or status.checking)
+
+
+def date_epoch(text):
+    """The epoch seconds of a time status.json holds, as the checker
+    writes them (an ISO 8601 time with its offset, checkcore.now_iso, or
+    UTC's Z), None for any other text: a time with no offset names no
+    moment."""
+    try:
+        t = datetime.datetime.fromisoformat(text)
+    except (TypeError, ValueError):
+        return None
+    return int(t.timestamp()) if t.tzinfo is not None else None
 
 
 def run_recent(now, last, window):

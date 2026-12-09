@@ -1,9 +1,9 @@
 # shellcheck shell=bash disable=SC2154 # root and the helpers come from tests/run.sh
-# Sourced by tests/run.sh: where Main.qml or Model.js repeats a rule of the
-# checker (lib/omabump), the two must agree. The QML itself needs a shell to run, so these
-# run the command lines Model.js builds for it, or read it; tests/model.sh
-# runs Model.js under node, and qmllint and the panel's pointer test run
-# below.
+# Sourced by tests/run.sh: where Main.qml and Model.js meet the checker
+# (lib/omabump), the protocol between them: the command lines Model.js
+# builds, run against the checker; the exits and words it reads; the
+# fields of status.json it reads. The QML itself needs a shell to run, so
+# the rest reads it, lints it and runs its parts under qmltestrunner.
 
 # The widget's QML: Panel.qml (the entry point), the parts it is drawn
 # with, Main.qml (the checker's side) and the translator.
@@ -172,6 +172,8 @@ PACMAN
   # (Model.lockWaitSec) lasts as long as the checker's, and both outlast a
   # check: its deadline and the KILL after it.
   same "Model.lockWaitSec is as long as the checker's --wait" "$lock_wait" "$(py_waits check)"
+  same "Model.dueSlackSec is the checker's DUE_SLACK_SEC: a local refresh is due when a check would be" \
+    "$(sed -n 's/^DUE_SLACK_SEC = \([0-9]*\)$/\1/p' "$root/lib/omabump/state.py")" "$(model_value dueSlackSec)"
   check "and a check under Model.checkCommand's deadline ends before that wait gives up" \
     test "$(( check_deadline + kill_after ))" -le "$(py_waits check)"
   let_go
@@ -224,78 +226,32 @@ check "Main.qml counts the run as a check once the checker says Model.dueWord" \
   grep -qx '        else if (line === Model.dueWord) root.runIfDue = false' "$root/Main.qml"
 check "and shows none before" grep -qx '  readonly property bool checking: checkProcess.running && !runIfDue || fileChecking' "$root/Main.qml"
 
-# The checker decides whether a skip applies and writes it as each row's
-# skipped; Model.js reads that field and compares no versions itself.
-# The contract cases read the fields the checker writes and
-# tests/model.test.mjs feeds Model.js rows with them, so only these say
-# both use one name. The rows are the checker's own: row_derive and
-# row_json, which build every row a check writes, on a repo row the vendor
-# is ahead on (the repo has 1.0-1).
-# qml_row <installed> <latest> <hold seconds> <jq filter> [<facts>]: that
-# row, with a skip of 1.2 in the settings, through the filter; the release
-# first seen now, the recipe holding it that long (tests/py/call repoRow).
-qml_row() {
-  jq -cn --arg i "$1" --arg l "$2" --argjson h "$3" --argjson x "${5:-{\}}" '[$i, $l, $h, $x]' \
-    | python3 -I "$root/tests/py/call" repoRow | jq -r "$4"
-}
-check "Model.js reads the skipped field bin/omabump-check writes" grep -q 'app.skipped === true' "$root/Model.js"
-same "the rows a check writes (row_json) carry skipped" true "$(qml_row 1.0-1 1.2 0 .skipped)"
+# The panel reads of each row only the view the checker writes
+# (lib/omabump/view.py): every field Model.js or the QML reads off a row
+# (app.x) is one row_view writes, or the row's pkg.
+view_fields=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); from omabump import view
+print("\n".join(sorted(["pkg", *view.row_view({"pkg": "p"})])))' "$root/lib" </dev/null)
+same "the panel reads only the fields of a row's view" "" \
+  "$(comm -23 <(grep -ho '\bapp\.[A-Za-z]*' "${qml_files[@]}" "$root/Model.js" | sed 's/^app\.//' | sort -u) \
+    <(echo "$view_fields") | paste -sd' ')"
+check "and reads some" grep -q 'app\.newer' "$root/Model.js"
 refuse "Model.js compares no versions" grep -qiE 'vercmp\(|rpmvercmp' "$root/Model.js"
-# A skip leaves the settings only once a run read it and found it over.
-check "Model.js drops a skip by the skipEnded field bin/omabump-check writes" grep -q 'app.skipEnded' "$root/Model.js"
-same "the rows a check writes (row_json) carry skipEnded" '1.2|' \
-  "$(qml_row 1.0-1 1.3 0 .skipEnded)|$(qml_row 1.0-1 1.2 0 .skipEnded)"
-# A row shortens the release-age hold clause by its key (Model.partText's
-# build.hold), never by its words, and writes its end from the date.
-same "a check (build_hold_parts) writes the hold as build.hold, its end a date" "build.hold|24|$(( 1767225600 + 86400 ))" \
-  "$(qml_row 1.0-1 1.3 86400 '.buildNoteParts[0] | "\(.key)|\(.args[0])|\(.args[1].date)"')"
-check "and Model.js shortens it by that key" grep -q 'part.key === "build.hold"' "$root/Model.js"
 refuse "Model.js reads no note by its words" grep -qE 'holdNote|Build now from |indexOf\("All current' "$root/Model.js"
-same "Model.js caps the quiet settings where load_quiet does" "$(python3 -I "$root/tests/py/call" quietMax)" \
+# Both read the same shell.json entry: the panel's mutes and skips are
+# the checker's while no more than it reads are set.
+same "Model.js caps the quiet settings where load_quiet does" \
+  "$(sed -n 's/^QUIET_MAX = \([0-9]*\)$/\1/p' "$root/lib/omabump/settings.py")" \
   "$(sed -n 's/^var quietMax = \([0-9]*\)$/\1/p' "$root/Model.js")"
 
-# status.json's runError, and a row's selfUpdating, by the same name on
-# both sides: the panel offers no Update or Switch for a selfUpdating row.
-check "Model.js reads the runError field bin/omabump-check writes" grep -q 'file.runError' "$root/Model.js"
-# write_check, which writes every check's status.json, into a file of its
-# own.
-same "a check (write_check) writes runError into status.json" "The check stopped early (exit 143)" \
-  "$(jq -cn '["The check stopped early (exit 143)"]' | python3 -I "$root/tests/py/call" runErrorWritten | jq -r .)"
-check "Model.js reads the selfUpdating field bin/omabump-check writes" \
-  grep -q 'function selfUpdating(app) { return !!app && app.selfUpdating === true }' "$root/Model.js"
-same "the rows a check writes (row_json) carry selfUpdating" false "$(qml_row 1.0-1 1.2 0 .selfUpdating)"
-
-# The link to a row's release notes: the checker writes releaseNotes and
-# releaseNotesVersion, and the panel opens the link only by the rule the
-# checker built it by (notes_url_ok, Model.notesUrlOk), for the version
-# the row offers.
-same "the rows a check writes (row_json) carry releaseNotes, releaseNotesVersion and releaseNotesChangelog" \
-  'https://ex.com/n/1.3?a=1&b=2|1.3|true' \
-  "$(qml_row 1.0-1 1.3 0 '"\(.releaseNotes)|\(.releaseNotesVersion)|\(.releaseNotesChangelog)"' \
-    '{"release_notes": "https://ex.com/n/1.3?a=1&b=2", "release_notes_version": "1.3", "release_notes_changelog": true}')"
-check "Model.js reads them" grep -q 'app.releaseNotesVersion' "$root/Model.js"
-check "and the changelog field" grep -q 'app.releaseNotesChangelog === true' "$root/Model.js"
+# The link to a row's release notes: the panel opens the view's notes
+# only by the rule the checker wrote it by (Model.notesUrl, notes_url_ok),
+# and only from Panel.qml.
 check "Panel.qml closes only once the browser has the link" grep -q '^    if (Qt.openUrlExternally(url)) {$' "$root/Panel.qml"
 check "the release notes button gives way to two of Update, Build now and Switch" \
   grep -q 'appRow.hasNotes && appRow.textButtons < 2$' "$root/AppRow.qml"
 check "and Panel.qml opens only the link Model.notesUrl takes" grep -q '^    var url = Model.notesUrl(app)$' "$root/Panel.qml"
 same "and the panel opens no other link" "Panel.qml:1" \
   "$(grep -c 'openUrlExternally' "${qml_files[@]}" | grep -v ':0$' | sed "s|^$root/||" | paste -sd' ')"
-if command -v node >/dev/null 2>&1; then
-  notes_samples=(https://ex.com https://ex.com:8443/a?b=1\&c=2#d https://github.com/o/r/releases/tag/v1.2%2B3
-    https://github.com/MoonshotAI/kimi-code/releases/tag/@moonshot-ai/kimi-code@2.9.1 https://ex.com/%2e
-    http://ex.com/ https://localhost/ https://1.2.3.4/ https://ex.0x7f/ https://ex.08/ https://u@ex.com/ 'https://ex.com/a b'
-    "https://ex.com/'" 'https://ex.com/"' 'https://ex.com/<x>' 'https://ex.com/\x' $'https://ex.com/\t' https://ex.com/%
-    https://ex.com/%2 https://ex.com/%25 https://ex.com/%1f https://ex.com/%7F https://ex.com/é 'https://ex.com/{version}'
-    https://-ex.com/ https://ex-.com/ https://ex.com.:1/ "https://ex.com/$(printf 'a%.0s' {1..497})" "https://ex.com/$(printf 'a%.0s' {1..498})" ''
-    https://ex.com:0/ https://ex.com:00 https://ex.com:1 https://ex.com:65535/x https://ex.com:65536 https://ex.com:99999/
-    https://ex.com:00443/)
-  notes_json=$(for u in "${notes_samples[@]}"; do jq -cn --arg u "$u" '[$u]'; done)
-  notes_py=$(python3 -I "$root/tests/py/call" notesUrlOk <<<"$notes_json" | paste -sd' ')
-  notes_js=$(model_call notesUrlOk <<<"$notes_json" | paste -sd' ')
-  same "Model.notesUrlOk takes the links notes_url_ok takes, and no other" "$notes_py" "$notes_js"
-  check "and takes some, refuses some" test "${notes_py//true}" != "$notes_py" -a "${notes_py//false}" != "$notes_py"
-fi
 
 # A row without Update has no action at all: the panel starts no agent.
 refuse "the widget starts no coding agent" grep -qE 'omarchy-agent' "${qml_files[@]}"

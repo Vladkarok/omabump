@@ -575,7 +575,7 @@ def _check_copy(run, copy, file, expect, algo, want, sig):
     if r.rc != 0:
         copy.disown()
         run.io.die(f"cannot read {staged}; not installing (the copy stays there)")
-    line = r.text.rstrip("\n")
+    line = r.line
     if line != expect:
         copy.disown()
         run.io.die(f"the staged copy is '{line}', expected '{expect}'; not installing (the copy stays in {staged})")

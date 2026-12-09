@@ -24,7 +24,7 @@
     "calls": [
       {"filter": "^sudo ", "count": 0},
       {"filter": "^makepkg ", "count": 0},
-      {"filter": "^(?!uname -m$|git config |pacman -Q -- )", "count": 0}
+      {"filter": "^(?!git config |pacman -Q -- )", "count": 0}
     ],
     "files": [{"path": "$ROOT/world/installed", "lines": ["ct-blocked 1.0-1"]}]
   }

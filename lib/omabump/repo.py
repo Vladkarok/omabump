@@ -118,7 +118,7 @@ class Repo:
             self.error = f"pacman-conf could not read pacman.conf: {why}"
             self.error_parts = []
             return 2
-        servers = r.text.rstrip("\n")
+        servers = r.line
         if not servers:
             self.error = f"No [{REPO_NAME}] repo in pacman.conf"
             self.error_parts = part("note.noRepo", REPO_NAME)

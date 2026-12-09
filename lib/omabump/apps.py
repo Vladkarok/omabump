@@ -59,15 +59,6 @@ def string_versions(source):
     return route(source).versions == "exact"
 
 
-def row_section(row):
-    """The section of a status.json row: the one it names, else its
-    source's, else desktop."""
-    s = row.get("section")
-    if s in ("desktop", "cli", "plugin"):
-        return s
-    return route(row.get("source")).section or "desktop"
-
-
 def _given(v):
     """A field that is set: null and false count as not set."""
     return v is not None and v is not False

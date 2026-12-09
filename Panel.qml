@@ -47,6 +47,7 @@ Panel {
   // i18n/en.json, for a shell without Omarchy's Commons.Translations.
   property string englishCatalog: ""
 
+  // The rows, each the view the checker wrote of it (Model.parseStatus).
   readonly property var apps: checker.apps
   // Desktop apps, the CLI tools, then Omabump's own row while it has
   // something to say (Model.panelLayout): the keyboard cursor walks
@@ -73,7 +74,7 @@ Panel {
   property bool keyCursor: false
   // Why the last Skip did nothing, or what Build now does while it is off,
   // by pkg, shown as the row's second line until the panel closes: as
-  // Model.noteText reads them, worded where they show.
+  // Model.partText reads them, worded where they show.
   property var actionNotes: ({})
   // The row whose Build now was explained while the setting is off: its
   // next b turns the setting on (Model.buildStep).
@@ -376,6 +377,11 @@ Panel {
     printErrors: false
     // Read before the first binding words anything: small and local.
     blockLoading: true
+    // Read again when an update of Omabump replaces it, as
+    // Commons.Translations reads its catalogs: the checker, already the
+    // new one, words its views with the new catalog's keys.
+    watchChanges: true
+    onFileChanged: reload()
     onLoaded: root.englishCatalog = text()
   }
 
@@ -480,8 +486,7 @@ Panel {
           settingsOpen: root.settingsOpen
           checking: checker.checking
           checkedText: root.checkedText
-          note: checker.failureText !== "" ? checker.failureText
-            : Model.pkgsNoteText(root.tr, { note: checker.pkgsNote, noteParts: checker.pkgsNoteParts })
+          note: checker.failureText !== "" ? checker.failureText : Model.partsText(root.tr, checker.pkgsNoteParts)
           onRefreshClicked: root.refreshNow()
           onSettingsClicked: root.showSettings(!root.settingsOpen, false)
         }
@@ -523,7 +528,6 @@ Panel {
               buildAhead: checker.buildAhead
               mutedApps: checker.mutedApps
               skippedVersions: checker.skippedVersions
-              pkgsCommit: checker.pkgsCommit
               actionNotes: root.actionNotes
               buildExplained: root.buildExplained
               onRowPointed: function(index) {

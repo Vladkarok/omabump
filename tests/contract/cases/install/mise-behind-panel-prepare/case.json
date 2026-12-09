@@ -75,7 +75,7 @@
       ]
     },
     "status": {
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "apps": [
         {
           "pkg": "mise:ct-tool",

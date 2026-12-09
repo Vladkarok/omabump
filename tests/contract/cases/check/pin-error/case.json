@@ -43,8 +43,21 @@
         "equals": "Could not fetch omarchy-pkgs: omarchyPkgs.commit in pins.json is not a string"
       },
       {
+        "q": ".failures",
+        "equals": [
+          {
+            "text": "Could not fetch omarchy-pkgs: omarchyPkgs.commit in pins.json is not a string",
+            "rows": ["ct-ahead"],
+            "cli": false
+          }
+        ]
+      },
+      {
         "row": "ct-ahead",
         "fields": {
+          "view.newer": "ahead",
+          "view.actions": [],
+          "view.line": [{"key": "build.pkgsFetchFailed", "args": ["omarchyPkgs.commit in pins.json is not a string"]}],
           "latest": "2.0",
           "ahead": true,
           "held": true,

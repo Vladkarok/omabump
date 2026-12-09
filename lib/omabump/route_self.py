@@ -34,7 +34,7 @@ def self_git(run, *args, quiet=False, inherit=False):
 
 
 def _text(r):
-    return r.text.rstrip("\n")
+    return r.line
 
 
 def origin_ok(run):

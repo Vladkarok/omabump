@@ -7,6 +7,7 @@ limit. Feeds are data: nothing fetched is run. A command feed is the
 user's own code, accepted only from the user's apps.json.
 """
 
+import os
 import re
 
 from . import feedpath, jsonio, procs
@@ -36,9 +37,9 @@ class Net:
 
     @property
     def arch(self):
-        """`uname -m`, asked once a run on first need."""
+        """The machine's architecture, as `uname -m` names it."""
         if self._arch is None:
-            self._arch = procs.run(["uname", "-m"], capture_err=False).text.rstrip("\n")
+            self._arch = os.uname().machine
         return self._arch
 
     def fetch(self, args, max_time=30, max_size="8M", stdout_file=None):
@@ -49,7 +50,7 @@ class Net:
     def get(self, url):
         """fetch -fsSL url: (rc, body with its trailing newlines dropped)."""
         r = self.fetch(["-fsSL", url])
-        return r.rc, r.text.rstrip("\n")
+        return r.rc, r.line
 
     # --- GitHub's API ---------------------------------------------------------
 
@@ -60,7 +61,7 @@ class Net:
             r = self.fetch(["-sS", "-H", "Accept: application/vnd.github+json", "-w", "\n%{http_code}",
                             "https://api.github.com/rate_limit"])
             left = ""
-            out = r.text.rstrip("\n")
+            out = r.line
             if r.rc == 0 and out.rsplit("\n", 1)[-1] == "200":
                 body = out.rsplit("\n", 1)[0] if "\n" in out else ""
                 left = _rate_left(body)
@@ -80,7 +81,7 @@ class Net:
         """The tag of the GitHub repo's latest release, or FeedError."""
         r = self.fetch(["-sS", "-o", "/dev/null", "-w", "%{http_code} %{redirect_url}",
                         f"https://github.com/{repo}/releases/latest"])
-        out = r.text.rstrip("\n")
+        out = r.line
         if r.rc == 0:
             if _TAG_REDIRECT.fullmatch(out):
                 return out.rsplit("/releases/tag/", 1)[1]
@@ -106,7 +107,7 @@ class Net:
         if r.rc != 0:
             raise FeedError(f"{web} and api.github.com could not be reached (curl exit {r.rc}) for "
                             f"{repo}'s latest release")
-        out = r.text.rstrip("\n")
+        out = r.line
         code = out.rsplit("\n", 1)[-1]
         body = out.rsplit("\n", 1)[0] if "\n" in out else out
         if code == "200":

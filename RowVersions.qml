@@ -17,7 +17,7 @@ RowLayout {
   // Under the action buttons there is no room for two long versions:
   // only the newer one then, the installed one is in the row's card.
   property bool newestOnly: false
-  readonly property bool hasNewer: !!app && app.updateAvailable === true
+  readonly property bool hasNewer: !!app && app.newer !== ""
   spacing: Style.spacing.sm
 
   Text {

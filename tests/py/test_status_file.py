@@ -13,7 +13,7 @@ from omabump import state
 from omabump.installed_now import InstalledNow
 from unit_helpers import Scratch, make_app
 
-ST_OK = {"schemaVersion": 1, "apps": [{"pkg": "a", "latest": "1"}, {"pkg": "b"}]}
+ST_OK = {"schemaVersion": 2, "apps": [{"pkg": "a", "latest": "1"}, {"pkg": "b"}]}
 
 
 class Load(Scratch):
@@ -22,20 +22,23 @@ class Load(Scratch):
         doc = state.status_load(path, finished)
         return None if doc is None else doc.apps
 
-    def test_a_file_of_schema_version_1(self):
+    def test_a_file_of_schema_version_2(self):
         self.assertEqual(self.load(json.dumps(ST_OK)), ST_OK["apps"])
 
     def test_no_status_json(self):
-        for text in ('{"schemaVersion": 2, "apps": []}', '{"apps": []}', '{"schemaVersion": 1, "apps": [{"pkg": 1}]}',
-                     '{"schemaVersion": 1, "apps": {}}', '{"schemaVersion": true, "apps": []}', "not json", ""):
+        # A file of schema 1 (0.5.1 and earlier) counts as no check: the
+        # next check writes the file anew.
+        for text in ('{"schemaVersion": 1, "apps": []}', '{"schemaVersion": 3, "apps": []}', '{"apps": []}',
+                     '{"schemaVersion": 2, "apps": [{"pkg": 1}]}',
+                     '{"schemaVersion": 2, "apps": {}}', '{"schemaVersion": true, "apps": []}', "not json", ""):
             self.assertIsNone(self.load(text), text)
         self.assertIsNone(state.status_load(self.path("none.json")))
 
     def test_a_running_checks_file_reads_but_is_no_finished_check(self):
-        text = '{"schemaVersion": 1, "checking": true, "apps": []}'
+        text = '{"schemaVersion": 2, "checking": true, "apps": []}'
         self.assertEqual(self.load(text), [])
         self.assertIsNone(self.load(text, finished=True))
-        self.assertEqual(self.load('{"schemaVersion": 1, "checking": false, "apps": []}', finished=True), [])
+        self.assertEqual(self.load('{"schemaVersion": 2, "checking": false, "apps": []}', finished=True), [])
 
     def test_a_row_by_its_pkg(self):
         status = state.Status.from_json(ST_OK)
@@ -44,14 +47,18 @@ class Load(Scratch):
         self.assertEqual(state.row_text(status.row("b"), "latest"), "")
 
     def test_the_fields_read_back_as_written(self):
-        doc = {"schemaVersion": 1, "checkedAt": "c", "checking": False, "startedAt": "s", "inventoryAt": "i",
+        doc = {"schemaVersion": 2, "checkedAt": "c", "checking": False, "startedAt": "s", "inventoryAt": "i",
                "runError": "", "retry": True, "omarchyPkgs": {"commit": "abc", "following": True, "error": "",
                                                               "note": "n", "noteParts": [{"key": "k", "args": []}]},
                "miseError": "m", "apps": [{"pkg": "a"}]}
-        self.assertEqual(state.Status.from_json(doc).to_json(), doc)
+        written = state.Status.from_json(doc).to_json()
+        # With what the panel reads beside the facts (tests/py/test_view.py).
+        self.assertEqual(written.pop("failures"), [{"text": "m", "rows": [], "cli": True}])
+        self.assertEqual(written["apps"][0].pop("view")["label"], "a")
+        self.assertEqual(written, doc)
 
     def test_a_field_of_another_type_reads_as_not_set(self):
-        status = state.Status.from_json({"schemaVersion": 1, "checkedAt": 5, "retry": "yes", "runError": None,
+        status = state.Status.from_json({"schemaVersion": 2, "checkedAt": 5, "retry": "yes", "runError": None,
                                          "omarchyPkgs": [], "apps": []})
         self.assertEqual((status.checked_at, status.retry, status.run_error, status.omarchy_pkgs),
                          ("", False, "", state.OmarchyPkgs()))
@@ -67,16 +74,16 @@ class Field(Scratch):
         return now.panel_row(name)
 
     def test_a_text_field_and_nothing_for_a_flag(self):
-        doc = {"schemaVersion": 1, "apps": [{"pkg": "a", "latest": "1", "updateAvailable": True}]}
+        doc = {"schemaVersion": 2, "apps": [{"pkg": "a", "latest": "1", "updateAvailable": True}]}
         self.assertEqual((self.field(doc, "a", "latest"), self.field(doc, "a", "updateAvailable")), ("1", ""))
 
     def test_nothing_from_another_schema_version_a_missing_row_or_a_number(self):
-        self.assertEqual(self.field({"schemaVersion": 2, "apps": [{"pkg": "a", "latest": "1"}]}, "a", "latest"), "")
+        self.assertEqual(self.field({"schemaVersion": 1, "apps": [{"pkg": "a", "latest": "1"}]}, "a", "latest"), "")
         self.assertEqual(self.field(ST_OK, "c", "latest"), "")
-        self.assertEqual(self.field({"schemaVersion": 1, "apps": [{"pkg": "a", "n": 5}]}, "a", "n"), "")
+        self.assertEqual(self.field({"schemaVersion": 2, "apps": [{"pkg": "a", "n": 5}]}, "a", "n"), "")
 
     def test_one_line_terminal_safe(self):
-        doc = {"schemaVersion": 1, "apps": [{"pkg": "a", "note": "x\x1b[2J\nsecond"}]}
+        doc = {"schemaVersion": 2, "apps": [{"pkg": "a", "note": "x\x1b[2J\nsecond"}]}
         self.assertEqual(self.field(doc, "a", "note"), "x^[[2J")
 
 
@@ -97,10 +104,10 @@ class Write(Scratch):
                 [a["pkg"] + ("*" if a.get("checking") else "") for a in d["apps"]]]
 
     def test_while_checking_the_last_rows_not_read_yet_stay_marked(self):
-        self.assertEqual(self.write(state.RUNNING), [1, True, "then", True, "commit", ["x*", "y", "mise:m*", "self:omabump"]])
+        self.assertEqual(self.write(state.RUNNING), [2, True, "then", True, "commit", ["x*", "y", "mise:m*", "self:omabump"]])
 
     def test_the_final_write_has_the_runs_rows_alone_read_now(self):
-        self.assertEqual(self.write(state.DONE), [1, False, "started", True, "commit", ["y", "self:omabump"]])
+        self.assertEqual(self.write(state.DONE), [2, False, "started", True, "commit", ["y", "self:omabump"]])
         self.assertIsNotNone(state.status_load(self.path("status.json"), finished=True))
         self.assertEqual(sorted(os.listdir(self.dir)), ["status.json"])
 
@@ -116,6 +123,8 @@ class Write(Scratch):
         self.assertTrue(state.write_local(path, self.dir, prev, table, {"w": {"pkg": "w", "v": 3}, "z": None}, "now"))
         with open(path) as f:
             d = json.load(f)
+        # Each row's view is made again, its icons the table's.
+        self.assertEqual([a.pop("view")["icon"] for a in d["apps"]], ["new", ""])
         self.assertEqual([d["checkedAt"], d["inventoryAt"], d["apps"]],
                          ["c", "now", [{"pkg": "x", "v": 1, "icon": "new", "iconLight": ""},
                                        {"pkg": "w", "v": 3, "icon": "", "iconLight": ""}]])

@@ -28,10 +28,13 @@
   "expect": {
     "exit": 0,
     "status": [
-      {"q": ".schemaVersion", "equals": 1},
+      {"q": ".schemaVersion", "equals": 2},
       {
         "row": "ct-same-bin",
         "fields": {
+          "view.actions": ["switch"],
+          "view.line": [{"key": "row.installedAs", "args": ["ct-same-old"]}],
+          "view.tips": {"switch": {"key": "row.switchTip", "args": ["ct-same-old", "ct-same-bin"]}},
           "installedName": "ct-same-old",
           "installable": true,
           "updateAvailable": false,
@@ -45,6 +48,8 @@
       {
         "row": "ct-new-bin",
         "fields": {
+          "view.actions": ["update"],
+          "view.line": [{"key": "row.installedAs", "args": ["ct-new-old"]}],
           "installedName": "ct-new-old",
           "installable": true,
           "updateAvailable": true,

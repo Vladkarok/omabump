@@ -29,7 +29,6 @@ Column {
   property bool buildAhead: false
   property var mutedApps: []
   property var skippedVersions: ({})
-  property string pkgsCommit: ""
   property var actionNotes: ({})
   property string buildExplained: ""
 
@@ -113,7 +112,6 @@ Column {
           buildAhead: list.buildAhead
           mutedApps: list.mutedApps
           skippedVersions: list.skippedVersions
-          pkgsCommit: list.pkgsCommit
           actionNotes: list.actionNotes
           buildExplained: list.buildExplained
           onPointed: list.rowPointed(row.rowIndex)

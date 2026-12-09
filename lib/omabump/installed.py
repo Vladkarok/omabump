@@ -110,7 +110,7 @@ class Installed:
             r = procs.run(["pacman", "-Q", "--", name])
             if r.rc != 0:
                 return None
-            line = r.text.rstrip("\n")
+            line = r.line
             return line if line.split(" ", 1)[0] == name else None
         return self._pacman.get(name)
 

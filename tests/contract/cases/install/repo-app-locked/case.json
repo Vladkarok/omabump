@@ -17,7 +17,7 @@
     "stderr": [{"lastLine": "omabump: another update of CT Repo is already running"}],
     "calls": [
       {"filter": "^sudo ", "count": 0},
-      {"filter": "^(?!uname -m$|git config |pacman -Q -- )", "count": 0}
+      {"filter": "^(?!git config |pacman -Q -- )", "count": 0}
     ],
     "stdout": [{"equals": ""}],
     "files": [{"path": "$ROOT/world/installed", "lines": ["ct-repo 1.0-1"]}]

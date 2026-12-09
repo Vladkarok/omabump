@@ -1,119 +1,39 @@
 #!/usr/bin/env -S python3 -I
-"""Calls one rule of lib/omabump once per line of stdin, each line a JSON
-array of its arguments, and prints each answer as one line of JSON. For a
-value that is no function, prints that value and reads no stdin. The
-Python half of tests/model.mjs: how tests/model.sh and tests/qml.sh set the
-widget's rules (Model.js) against the checker's.
+"""Calls one function of lib/omabump for a test that is no Python: once
+per line of stdin, each line a JSON array of its arguments, and prints
+each answer as one line of JSON.
 
     python3 -I tests/py/call <name> <lines
+
+statusFile: a status.json as the checker writes it (state.Status.to_json,
+every row's view and the check's failures), from a document of the rows'
+facts and the file's fields, of whatever schemaVersion. How the lab's
+screenshots (tests/e2e) show the panel a crafted check.
 """
 
 import json
 import os
 import sys
-import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), "lib"))
 
-from omabump import apps, pkgs, rules, settings, state, text  # noqa: E402
+from omabump import state  # noqa: E402
 
 
-def quiet(entry):
-    """load_quiet on a shell.json whose plugins list holds the entry: the
-    sorted mutes and the skips it keeps."""
-    with tempfile.TemporaryDirectory() as d:
-        path = os.path.join(d, "shell.json")
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump({"plugins": [{"id": "io.github.vladkarok.omabump", **entry}]}, f)
-        s = settings.load_quiet(path, lambda line: None)
-    return [sorted(s.muted), s.skipped]
-
-
-def route_row(source):
-    """The row a check writes for a route, installed under another name,
-    with an Update."""
-    r = rules.Row(f"p-{source}", source, apps.App(f"p-{source}", source), "P")
-    r.installed_name, r.installed, r.latest, r.from_ = "other", "1.0-1", "1.1", "feed"
-    r.update = r.installable = True
-    return rules.row_json(r)
-
-
-class _Seen:
-    """The two paths build_hold reads: seen.json in a scratch directory."""
-
-    def __init__(self, d):
-        self.state_dir = d
-        self.seen_file = os.path.join(d, "seen.json")
-
-
-def repo_row(installed, vendor, hold_sec, extra=None):
-    """A repo row the vendor is ahead on (the repo has 1.0-1), with a skip
-    of 1.2 in the settings and the recipe holding the release hold_sec from
-    now (1767225600), as row_derive and row_json write it. extra sets more
-    of the row's facts first."""
-    now = 1767225600
-    r = rules.Row("qml-app", "repo", apps.App("qml-app", "repo", label="Qml App"), "Qml App")
-    r.installed_name, r.installed, r.vendor_version, r.repo_version = "qml-app", installed, vendor, "1.0-1"
-    r.installable = True
-    for k, v in (extra or {}).items():
-        setattr(r, k, v)
-    s = settings.Settings()
-    s.skipped = {"qml-app": "1.2"}
-    with tempfile.TemporaryDirectory() as d:
-        clause, parts = pkgs.build_hold(_Seen(d), r.pkg, vendor, hold_sec, now, d)
-    rules.build_why(r, True, "", "", clause, "", parts)
-    rules.row_derive(r, s, lambda: False, "")
-    return rules.row_json(r)
-
-
-def run_error_written(run_error):
-    """The runError of the status.json write_check, which writes every
-    check's file, writes with it."""
-    with tempfile.TemporaryDirectory() as d:
-        path = os.path.join(d, "status.json")
-        state.write_check(path, d, [], phase=state.STOPPED, at="2026-01-01T00:00:00+00:00",
-                          started="2026-01-01T00:00:00+00:00", retry=False, run_error=run_error,
-                          pkgs=state.OmarchyPkgs(), mise_error="", previous=state.Status(), order=[])
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)["runError"]
-
-
-def status(doc):
-    """The Status of a status.json the widget reads: the rows status_load
-    would refuse (no object, no pkg) left out, as Model.parseStatus counts
-    them for nothing."""
-    rows = [r for r in doc.get("apps", []) if isinstance(r, dict) and isinstance(r.get("pkg"), str)]
-    return state.Status.from_json({**doc, "schemaVersion": state.STATUS_SCHEMA, "apps": rows})
+def status_file(doc):
+    return state.Status.from_json({**doc, "schemaVersion": state.STATUS_SCHEMA}).to_json()
 
 
 FUNCTIONS = {
-    "skipVersionOk": text.skip_version_ok,
-    "notesUrlOk": text.notes_url_ok,
-    "quiet": quiet,
-    "checkFailed": lambda doc, muted, cli: state.check_failed(status(doc), muted, cli),
-    "statusApps": lambda doc, cli: [a["pkg"] for a in state.shown_rows(status(doc), cli)],
-    "rowOrder": lambda rows: [r.get("pkg") for r in state.row_order(rows, [])],
-    "runRecent": lambda now, last, window: state.run_recent(int(now), int(last) if last != "" else None, int(window)),
-    "routeRow": route_row,
-    "repoRow": repo_row,
-    "runErrorWritten": run_error_written,
-}
-VALUES = {
-    "routes": list(apps.ROUTES),
-    "routeFacts": {name: {"section": r.section, "switch": r.switch} for name, r in apps.ROUTES.items()},
-    "dueSlackSec": state.DUE_SLACK_SEC,
-    "quietMax": settings.QUIET_MAX,
+    "statusFile": status_file,
 }
 
 
 def main():
     name = sys.argv[1] if len(sys.argv) == 2 else ""
-    if name in VALUES:
-        print(json.dumps(VALUES[name], separators=(",", ":"), ensure_ascii=False))
-        return 0
     if name not in FUNCTIONS:
-        print(f"tests/py/call: no rule named '{name}'", file=sys.stderr)
+        print(f"tests/py/call: no function named '{name}'", file=sys.stderr)
         return 2
     for line in sys.stdin:
         if line.strip():

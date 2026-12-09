@@ -7,7 +7,7 @@
     "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
     "repo": {"server": "https://pkgs.example/omarchy", "packages": [{"name": "ct-repo", "version": "1.1-1"}]},
     "status": {
-      "schemaVersion": 1,
+      "schemaVersion": 2,
       "checkedAt": "$NOW-3600",
       "startedAt": "$NOW-3600",
       "checking": false,

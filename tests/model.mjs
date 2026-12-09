@@ -7,11 +7,10 @@
 // calls a Model.js function once per line of stdin, each line a JSON array
 // of its arguments (after the translator for <language>, tests/strings.mjs's,
 // when one is named: for a function that words text), and prints each
-// answer as one line of JSON: how
-// tests/model.sh and tests/qml.sh set the widget's rules against the
-// scripts'. For a value that is no function, it prints that value as JSON
-// and reads no stdin: how tests/qml.sh reads the numbers and words Model.js
-// reads bin/omabump-check by.
+// answer as one line of JSON. For a value that is no function, it prints
+// that value as JSON and reads no stdin. How tests/qml.sh runs the command
+// lines Model.js builds, and reads the exits and words it expects, against
+// the checker.
 import fs from "node:fs"
 import path from "node:path"
 import vm from "node:vm"

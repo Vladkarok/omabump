@@ -4,10 +4,11 @@ import Quickshell.Io
 import "Model.js" as Model
 
 // The display side of the plugin. bin/omabump-check does all the work and
-// writes status.json; this file runs it on a timer (and its local refresh
-// in between) and watches the result, so a check started from a terminal
-// (or by omabump-install) lands here too. The rules it applies to the
-// result live in Model.js.
+// writes status.json, each row with its view, what the panel shows of it;
+// this file runs it on a timer (and its local refresh in between) and
+// watches the result, so a check started from a terminal (or by
+// omabump-install) lands here too. What the settings change between
+// checks, and this shell's checks, are Model.js's rules.
 Item {
   id: root
   visible: false
@@ -71,16 +72,22 @@ Item {
   readonly property var mutedApps: Model.mutedApps(settings)
   readonly property var skippedVersions: Model.skippedVersions(settings)
 
+  // The rows, each its view with its pkg (Model.parseStatus).
   property var apps: []
   // The rows apps was last set from, as JSON: see parse().
   property string appsJson: ""
   property string checkedAt: ""
-  property string pkgsCommit: ""
   // The user opted out of the pinned omarchy-pkgs commit (pins.json).
   property bool pkgsFollowing: false
-  property string pkgsError: ""
-  property string pkgsNote: ""
-  property var pkgsNoteParts: null
+  // omarchy-pkgs' note, as parts (Model.partsText).
+  property var pkgsNoteParts: []
+  // Why the check failed as a whole (Model.failureText).
+  property var failures: []
+  // status.json is of an older schemaVersion, from a checker before the
+  // rows' views: it reads as no check, and one check is started to write
+  // it anew (checkOutdated). outdatedAsked: that check was started.
+  property bool outdated: false
+  property bool outdatedAsked: false
   // This shell's own check failed, or gave up waiting for the lock: the
   // outcome (Model.checkOutcome's) and the exit of the check that did, ""
   // for none, worded in a binding (checkError) so that a change of
@@ -99,11 +106,6 @@ Item {
   property double checkErrorAfterMs: 0
   // When this shell's running check was asked for.
   property double runAskedMs: 0
-  // status.json says its run stopped part way (killed, timed out, a failed
-  // command), whoever started it: every bar and a run from a terminal see it.
-  property string runError: ""
-  // mise could not list its tools: no CLI row could be read this run.
-  property string miseError: ""
   // When this shell's last check ended, not counting a run that never took
   // the lock; IPC refresh is throttled on it.
   property double lastCheckEndMs: 0
@@ -158,8 +160,7 @@ Item {
   readonly property bool checking: checkProcess.running && !runIfDue || fileChecking
   // Why no summary may read as up to date, for the line under the panel's
   // header; checkFailed while there is one.
-  readonly property string failureText: Model.failureText({ checkError: checkError, runError: runError,
-    pkgsError: pkgsError, miseError: miseError }, apps, mutedApps)
+  readonly property string failureText: Model.failureText(checkError, failures, apps, mutedApps)
   readonly property bool checkFailed: failureText !== ""
   readonly property int updateCount: Model.updateCount(apps, mutedApps, skippedVersions)
   readonly property int aheadCount: Model.aheadCount(apps, mutedApps, skippedVersions)
@@ -314,19 +315,33 @@ Item {
       fileStartedMs = status.startedMs
       inventoryMs = status.inventoryMs
       nowMs = Date.now()
-      pkgsCommit = status.pkgsCommit
       pkgsFollowing = status.pkgsFollowing
-      pkgsError = status.pkgsError
-      pkgsNote = status.pkgsNote
       pkgsNoteParts = status.pkgsNoteParts
-      miseError = status.miseError
-      runError = status.runError
+      failures = status.failures
       // A run that started after this shell's failed one, and completed,
       // has the answer that one could not give.
       if (checkErrorOutcome !== "" && Model.answersError(status, checkErrorAfterMs)) checkErrorOutcome = ""
+      outdated = !status.current && status.older
+      if (status.current) outdatedAsked = false
+      checkOutdated()
     } catch (e) {
       console.warn("omabump", "Ignoring bad status file", statusPath, e)
     }
+  }
+
+  // A status.json of an older schemaVersion (the release before this one
+  // left it) gets one check, which writes it anew, once the settings are
+  // in, rather than wait for a due one: the last attempt the older checker
+  // noted can put that an interval off. It takes no wait for the lock: a
+  // check holding it (another bar's, on the same file) writes the file
+  // anew itself, and this one leaves on it. A file of a newer
+  // schemaVersion (a checker newer than this panel, until the shell
+  // restarts) gets none: the check would write the same.
+  onSettingsReadyChanged: checkOutdated()
+  function checkOutdated() {
+    if (!outdated || outdatedAsked || !settingsReady || checkProcess.running) return
+    outdatedAsked = true
+    runCheck(false, false)
   }
 
   FileView {

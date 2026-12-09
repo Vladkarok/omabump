@@ -161,7 +161,7 @@ class Clone:
         git_dir = os.path.join(d, ".git")
         if os.path.isdir(git_dir):
             r = self.git("remote", "get-url", "origin")
-            if r.text.rstrip("\n") != PKGS_URL:
+            if r.line != PKGS_URL:
                 err.append(f"the omarchy-pkgs clone's origin is not {PKGS_URL}; making it again\n")
                 _remove(d)
         if not os.path.isdir(git_dir):
@@ -186,7 +186,7 @@ class Clone:
             err.append(r.etext)
             if r.rc != 0:
                 return None, "".join(err)
-            return r.text.rstrip("\n"), "".join(err)
+            return r.line, "".join(err)
         if not self.base:
             err.append(self.pins.error + "\n")
             return None, "".join(err)
@@ -221,8 +221,8 @@ class Clone:
             return rc, "", why
         r = self.git("show", f"{rev}:pkgbuilds/{pkg}/{path}")
         if r.rc == 0:
-            return 0, r.text.rstrip("\n"), ""
-        err = r.etext.rstrip("\n")
+            return 0, r.line, ""
+        err = r.eline
         tail = f": {tail1(err)}" if err else ""
         return 2, "", f"could not read pkgbuilds/{pkg}/{path} at {rev[:12]}{tail}"
 
@@ -234,7 +234,7 @@ class Clone:
         r = self.git("show", f"{rev}:pkgbuilds/{pkg}/{path}")
         if r.rc == 0:
             return 0, r.out, ""
-        err = r.etext.rstrip("\n")
+        err = r.eline
         tail = f": {tail1(err)}" if err else ""
         return 2, b"", f"could not read pkgbuilds/{pkg}/{path} at {rev[:12]}{tail}"
 

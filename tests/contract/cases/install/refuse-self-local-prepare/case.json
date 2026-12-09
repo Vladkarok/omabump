@@ -7,7 +7,7 @@
     "stdout": [{"lastLine": "Would refuse: Omabump runs from a local checkout ($PLUGIN); update it with git"}],
     "calls": [
       {"filter": "^sudo ", "count": 0},
-      {"filter": "^(?!uname -m$|git config |pacman -Q -- )", "count": 0}
+      {"filter": "^(?!git config |pacman -Q -- )", "count": 0}
     ]
   }
 }

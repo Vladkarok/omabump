@@ -1,0 +1,53 @@
+{
+  "about": "--local over a status.json of the schema before the rows' views (1): no check to start from, exit 81, the file left as it is; the panel reads it as no check and starts one",
+  "run": {"cmd": "check", "args": ["--local"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "installed": {"ct-repo": "1.2-1"},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-repo", "version": "1.2-1"}]
+    },
+    "status": {
+      "schemaVersion": 1,
+      "checkedAt": "$NOW-600",
+      "startedAt": "$NOW-610",
+      "checking": false,
+      "runError": "",
+      "omarchyPkgs": {"commit": "", "following": false, "error": "", "note": ""},
+      "apps": [
+        {
+          "pkg": "ct-repo",
+          "label": "CT Repo",
+          "source": "repo",
+          "installedName": "ct-repo",
+          "installed": "1.0-1",
+          "latest": "1.2-1",
+          "versionFrom": "repo",
+          "repoVersion": "1.2-1",
+          "updateAvailable": true,
+          "installable": true,
+          "error": "",
+          "note": "",
+          "noteParts": [],
+          "section": "desktop",
+          "switchRoute": true
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 81,
+    "stderr": [
+      {
+        "equals": "omabump-check: no status.json of a finished check to start from; a full check is needed\n"
+      }
+    ],
+    "status": [
+      {"q": ".schemaVersion", "equals": 1},
+      {"q": "[.apps[] | has(\"view\")] | any", "equals": false}
+    ],
+    "calls": [{"filter": "^(curl|mise|gpg|sudo|notify-send) |^git (?!config )", "count": 0}]
+  }
+}
