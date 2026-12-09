@@ -55,6 +55,8 @@ from .privileged import unstage
 from . import procs as pr
 from .procs import fg
 from os import system
+from . import route_build
+from .route_build import mkpkg_read as mk
 
 GIT = "git"
 SHELL = "bash"
@@ -90,6 +92,8 @@ def a(x):
     procs.run(["git", "status"] if x else ["sh", "-c", x])
     procs.run(["git", "status"], env={"GIT_CONFIG_PARAMETERS": "'alias.status=!sudo id'"})
     procs.fg(**x)
+    procs.run(argv=["git", "status"])
+    procs.run(argv=["bash", "-c", x])
     x.procs.run(["git", "status"])
     r = procs.run
     privileged.unstage(x)
@@ -121,6 +125,29 @@ def calls(clone, x):
     clone.git("submodule", "foreach", x)
     clone.git(*x)
     x.retry(clone.git, "submodule", "foreach", x)
+    route_build.mkpkg_read(x, x, x, "--packagelist")
+    route_build.mkpkg_read(x, x, x, "-s")
+'''
+# A module-level wrapper, called through its module by the fixture.
+ROUTE_BUILD = '''\
+from . import procs
+
+
+def mkpkg_read(run, recipe_dir, keyring, *args, quiet=False):
+    return procs.run(["makepkg", "--config", "c", *args])
+'''
+# Wrappers whose own words after their callers' *args break git's rule
+# (self_git), or do not (_held_git).
+ROUTE_SELF = '''\
+from . import procs
+
+
+def self_git(run, *args):
+    return procs.run(["git", "-C", run, *args, "--upload-pack=x"])
+
+
+def _held_git(run, *args):
+    return procs.run(["git", "-C", run, *args, "--", "x"])
 '''
 PKGS = '''\
 from . import procs
@@ -144,6 +171,7 @@ FOUND = '''\
 (top level)	OUTSIDE: procs and privileged are imported as themselves: from . import procs as pr
 (top level)	OUTSIDE: procs and privileged are imported as themselves: from .procs import fg
 (top level)	OUTSIDE: only procs.py starts processes; this imports a way to start processes by name: from os import system
+(top level)	OUTSIDE: a wrapper imported under another name, whose calls go unread: from .route_build import mkpkg_read as mk
 a	OUTSIDE: sudo id
 a	OUTSIDE: /usr/bin/doas id
 a	OUTSIDE: a program that is neither a literal nor a module-level constant: {shutil.which('git')} status
@@ -168,6 +196,7 @@ a	OUTSIDE: sh runs the code it is handed: sh -c {x}
 a	OUTSIDE: an env= that names root: procs.run(['git', 'status'], env={'GIT_CONFIG_PARAMETERS': "'alias.status=!sudo id'"})
 a	OUTSIDE: a command whose argv is not written at the call: procs.fg(**x)
 a	OUTSIDE: a command with **keywords, whose env= this reader cannot read: procs.fg(**x)
+a	OUTSIDE: bash runs the code it is handed: bash -c {x}
 a	OUTSIDE: procs read other than by its own name: x.procs
 a	OUTSIDE: procs used other than by calling it: procs.run
 a	privileged.unstage(x)
@@ -181,7 +210,8 @@ via	OUTSIDE: a function that hands its *args to git, not in WRAPPERS with it: cl
 calls	OUTSIDE: git with an argument that names root: clone.git('-c', 'alias.x=!sudo id', 'x')
 calls	OUTSIDE: git with a subcommand other than those it runs (GIT_SUBCOMMANDS): clone.git('submodule', 'foreach', x)
 calls	OUTSIDE: git with an option before its subcommand this reader does not allow: clone.git(*x)
-calls	OUTSIDE: a wrapper used other than by calling it: x.retry(clone.git, 'submodule', 'foreach', x)'''
+calls	OUTSIDE: a wrapper used other than by calling it: x.retry(clone.git, 'submodule', 'foreach', x)
+calls	OUTSIDE: makepkg -s: route_build.mkpkg_read(x, x, x, '-s')'''
 
 # codex and agy as the reviews see them. STUB_CODEX=refuse makes codex
 # answer as OpenAI's filter does, STUB_CODEX=hang has it write its pid to
@@ -240,9 +270,16 @@ class SudoSurface(Checks):
             write(os.path.join(self.dir, "py", f"{name}.py"), "")
         write(os.path.join(self.dir, "py", "fixture.py"), FIXTURE)
         write(os.path.join(self.dir, "py", "pkgs.py"), PKGS)
-        r = surface("pycalls", os.path.join(self.dir, "py", "fixture.py"), os.path.join(self.dir, "py", "pkgs.py"))
+        write(os.path.join(self.dir, "py", "route_build.py"), ROUTE_BUILD)
+        r = surface("pycalls", *(os.path.join(self.dir, "py", n) for n in ("fixture.py", "pkgs.py", "route_build.py")))
         self.same("sudo surface: the Python reader finds each mistake of the fixture, and a call of privileged as one",
                   FOUND, "\n".join("\t".join(line.split("\t")[1:3]) for line in r.out.split("\n")))
+        # A wrapper's own words after its callers' are read at its procs call.
+        write(os.path.join(self.dir, "py", "route_self.py"), ROUTE_SELF)
+        r = surface("pycalls", os.path.join(self.dir, "py", "route_self.py"))
+        self.same("sudo surface: a wrapper's own words after its *args are held to its program's rule",
+                  "self_git\tOUTSIDE: git with an option that runs a command: git -C {run} {*args} --upload-pack=x",
+                  "\n".join("\t".join(line.split("\t")[1:3]) for line in r.out.split("\n")))
         # A wrapper WRAPPERS lists that its module no longer has.
         write(os.path.join(self.dir, "py", "pkgs.py"), "")
         r = surface("pycalls", os.path.join(self.dir, "py", "pkgs.py"))

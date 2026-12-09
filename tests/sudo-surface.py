@@ -413,14 +413,17 @@ def pycalls(m):
                                          and n.level and not n.module for a in n.names}
 
     def wrapper_named(node):
-        """The wrapper a name reads: a function by its name, a method as an
+        """The wrapper a name reads: a function by its name, or as an
+        attribute of its module (route_build.mkpkg_read); a method as an
         attribute of anything but a module, and of self only in its class."""
         if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and "." not in wrappers.get(node.id, "..")[1]:
             return wrappers[node.id]
         if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load) and node.attr in wrappers:
             w, receiver = wrappers[node.attr], node.value.id if isinstance(node.value, ast.Name) else getattr(
                 node.value, "attr", None)
-            if receiver not in modules and (receiver != "self" or "." not in w[1] or m.cls(node) == w[1].split(".")[0]):
+            if "." not in w[1]:
+                return w if receiver == w[0].removesuffix(".py") else None
+            if receiver not in modules and (receiver != "self" or m.cls(node) == w[1].split(".")[0]):
                 return w
         return None
     for node in ast.walk(m.tree):
@@ -432,6 +435,9 @@ def pycalls(m):
                 or isinstance(node, ast.Import) and any(a.name.rsplit(".", 1)[-1] in ("procs", "privileged")
                                                         for a in node.names):
             outside(node, "procs and privileged are imported as themselves: " + ast.unparse(node))
+        if isinstance(node, ast.ImportFrom) and any(a.asname not in (None, a.name) and a.name in wrappers
+                                                    for a in node.names):
+            outside(node, "a wrapper imported under another name, whose calls go unread: " + ast.unparse(node))
         if isinstance(node, ast.Attribute) and node.attr in ("procs", "privileged"):
             outside(node, f"{node.attr} read other than by its own name: " + ast.unparse(node))
         # A wrapper only called by its name, which is how its calls are found.
@@ -458,7 +464,7 @@ def pycalls(m):
             if env is not None and not is_priv and any(isinstance(n, ast.Constant) and isinstance(n.value, str)
                                                        and ROOT_RE.search(n.value) for n in ast.walk(env)):
                 outside(node, "an env= that names root: " + ast.unparse(node))
-            argv = node.args[0] if node.args else None
+            argv = node.args[0] if node.args else next((k.value for k in node.keywords if k.arg == "argv"), None)
             argvs = [m.words(e, fn) for e in ([argv.body, argv.orelse] if isinstance(argv, ast.IfExp) else [argv])]
             shown = None
         elif wrapper_named(f):
