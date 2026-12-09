@@ -135,6 +135,16 @@ class Load(Scratch):
     def test_an_outdated_failure(self):
         self.assertEqual(self.row(self.load(fail_outdated=True), "e", "5.0"), "|true|false||mise outdated failed: boom")
 
+    def test_an_outdated_failure_asks_no_bump(self):
+        # Every row then says outdated's error: --bump's answer would be
+        # read by none, and would spend GitHub's calls again.
+        m = self.load(fail_outdated=True)
+        self.assertEqual([c for c in m.calls if c.startswith("outdated")], ["outdated --json -- a e"])
+        self.assertEqual([self.row(m, k, have) for k, have in (("a", "1.0"), ("e", "5.0"))],
+                         ["|true|false||mise outdated failed: boom"] * 2)
+        m = self.load(fail_silent=True)
+        self.assertEqual([c for c in m.calls if c.startswith("outdated")], ["outdated --json -- a e"])
+
     def test_a_silent_outdated_failure_is_a_mise_error(self):
         self.assertEqual(self.load(fail_silent=True).error, "mise outdated failed: no error message")
 
