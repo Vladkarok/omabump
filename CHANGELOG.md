@@ -27,6 +27,9 @@ Fixed
 - A `pacman-conf` that fails while the repo route looks up pacman's keyring now refuses the package instead of checking it against `/etc/pacman.d/gnupg`.
 - The installer finds an app by its `tool` name only for a mise entry: an `apps.json` entry of your own under another source could reach a shipped repo package by naming it as its `tool`.
 - A HUP that cut short the `sudo -k` after a successful install left the credential cached while Build now cleaned up; that `sudo -k` now runs again at once.
+- The repo route refuses a package signed by a key pacman's keyring has disabled (as `pacman-key --revoke` leaves it), as pacman does, even when the key is still trusted fully.
+- Build now removes the omarchy-pkgs clone's index before each checkout, so a file marked `skip-worktree` there can no longer keep its changes into the build.
+- Omabump's cache directory is now made 0700 before each Update and Build now, so no other account can reach the packages built and downloaded there. A cache another account could replace (`XDG_CACHE_HOME` in a directory it can write) is refused: that account could have swapped the built package before its digest.
 
 ## 0.6.0 (2026-12-09)
 

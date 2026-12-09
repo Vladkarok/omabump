@@ -62,6 +62,7 @@ import dataclasses
 import fcntl
 import os
 import signal
+import stat
 import sys
 import traceback
 
@@ -225,6 +226,7 @@ class Run:
         self.io.prepare = self.req.prepare
         self.find_app()
         self.settings = load_quiet(self.env.shell_json, lambda line: None)
+        self.cache_ok()
         self.take_lock()
         # A copy that updates itself is refused before the staged copies
         # go: one an earlier Update of its package left would then stay for
@@ -262,6 +264,30 @@ class Run:
         os.environ.update(PKGDEST=f"{c}/packages", SRCDEST=f"{c}/sources", BUILDDIR=f"{c}/build", PKGEXT=".pkg.tar")
         for key in ("PKGDEST", "SRCDEST", "BUILDDIR"):
             os.makedirs(os.environ[key], exist_ok=True)
+
+    def cache_ok(self):
+        """Makes the cache directory, and refuses when another account
+        could change what is built or downloaded in it before root
+        installs it: it must be yours, where no other account can put
+        another (staging.own_dir), and is made 0700, so no other
+        account can reach anything in it."""
+        d = self.env.cache_dir
+        try:
+            os.makedirs(d, mode=0o700, exist_ok=True)
+        except OSError:
+            pass
+        why, real = staging.own_dir(d, os.geteuid())
+        if why is None:
+            # real: the directory d leads to, through links no other
+            # account can point elsewhere.
+            try:
+                if stat.S_IMODE(os.lstat(real).st_mode) & 0o077:
+                    os.chmod(real, 0o700)
+            except OSError as e:
+                why = f"cannot be made 0700 ({e.strerror})"
+        if why:
+            self.io.refuse(f"Omabump's cache directory {d} {why}; another account could change what is built or "
+                           "downloaded there before it is installed")
 
     def installed_facts(self):
         """What is installed for the app now: its source, the name it is

@@ -441,7 +441,7 @@ The bar tooltip and the panel footer then say "omarchy-pkgs: following master (u
 
 ## Security model
 
-Which uses of sudo there are, and where Omabump writes, is in the README's [What Update and Build now do to your machine](../README.md#what-update-and-build-now-do-to-your-machine). Every privileged call in `bin/`, with the check that guards it, is listed in [sudo-surface.md](sudo-surface.md); `tests/run sudo-surface` fails when the code and that list differ.
+Which uses of sudo there are, and where Omabump writes, is in the README's [What Update and Build now do to your machine](../README.md#what-update-and-build-now-do-to-your-machine). Every privileged call, all of them in `lib/omabump/privileged.py`, with the check that guards it, is listed in [sudo-surface.md](sudo-surface.md); `tests/run sudo-surface` fails when the code and that list differ.
 
 | Step | What runs | As whom |
 |---|---|---|
@@ -483,7 +483,7 @@ The staged copy and its directory are removed once pacman finishes, whether or n
 
 The marketplace's static security baseline will report these capabilities, all expected:
 
-- `privilege`: `sudo pacman -U` in `bin/omabump-install`
+- `privilege`: `sudo pacman -U` in `lib/omabump/privileged.py`, which `bin/omabump-install` runs
 - `package-manager`: pacman (and gpg in pacman's keyring, and in a scratch keyring for a build), makepkg and mise
 - `installer`: `bin/omabump-install` (scanned by its name)
 - `remote-build`: Build now, once turned on, builds the omarchy-pkgs recipe at the pinned commit with makepkg
