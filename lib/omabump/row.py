@@ -137,9 +137,9 @@ class Stored:
     """A row of status.json as the checker reads it, and the one list of a
     row's fields: each field here is one of the file's, named in camelCase
     (or by its "json" metadata), of its type: a text (str), a flag (bool)
-    or a list of parts (list). Row.to_json writes these fields (a test
-    holds it to them), state.StatusRow types them with the row's view, and
-    docs/internals.md lists them (a test holds it to them too).
+    or a list of parts (list). Row.to_json writes these fields,
+    state.StatusRow types them with the row's view, and docs/internals.md
+    lists them: tests/py/test_rows.py holds all three to them.
 
     Each is read once: a text as its first line ("" when it is no text), a
     flag True only when it is true, a list of parts without what is no
@@ -190,9 +190,8 @@ class Stored:
     @classmethod
     def read(cls, r):
         """The Stored of a status.json row (a dict; {} for no row)."""
-        read_as = {str: _text, bool: lambda v: v is True, list: _parts}
         v = r.get("vendorVersion")
-        return cls(**{name: read_as[kind](r.get(key)) for name, (key, kind) in ROW_FIELDS.items()},
+        return cls(**{name: _READ_AS[kind](r.get(key)) for name, (key, kind) in ROW_FIELDS.items()},
                    vendor_given=v is not None and v is not False)
 
     @property
@@ -213,8 +212,12 @@ def _json_name(f):
     return head + "".join(w.capitalize() for w in rest)
 
 
+# How Stored.read reads a field of each type.
+_READ_AS = {str: _text, bool: lambda v: v is True, list: _parts}
 # A row's fields, from Stored: {name on Stored: (name in status.json, type)}.
 ROW_FIELDS = {f.name: (_json_name(f), f.type) for f in dataclasses.fields(Stored) if _json_name(f)}
+if not all(kind in _READ_AS for _, kind in ROW_FIELDS.values()):
+    raise TypeError("a field of row.Stored is no str, bool or list")
 
 
 def kept_stale(r, error):
