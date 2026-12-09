@@ -45,8 +45,9 @@ ROOT_RE = re.compile(r"(?<![\w-])(" + "|".join(sorted(ROOT_WORDS)) + r")(?![\w-]
 #     timeout, read strictly; an argument known whole that names root;
 #     procs or privileged imported by name or used other than by calling
 #     one of its functions.
-# An OUTSIDE line is a failure whatever the inventory says. procs.py itself
-# is read by its reviewers, not here: its argv is its caller's.
+# An OUTSIDE line is a failure whatever the inventory says, but for one of
+# EXCEPTIONS, which is printed EXCEPTED instead. procs.py itself is read by
+# its reviewers, not here: its argv is its caller's.
 
 # The calls that start a command, as module.function: procs's own.
 PY_SPAWNERS = {("procs", "run"), ("procs", "fg"), ("procs", "become")}
@@ -58,7 +59,10 @@ PY_SPAWN_MODULES = {"procs.py"}
 # (shutil.os, asyncio.subprocess): each starts processes, loads code by
 # name, or hands out the modules and functions that do.
 SPAWN_MODULES = {"subprocess", "_posixsubprocess", "posix", "pty", "multiprocessing", "concurrent", "ctypes",
-                 "_ctypes", "cffi", "importlib", "runpy", "code", "builtins", "webbrowser", "inspect"}
+                 "_ctypes", "cffi", "importlib", "runpy", "code", "builtins", "webbrowser", "inspect",
+                 # These start a process of their own: platform's file,
+                 # pydoc's pager, uuid's getnode, ensurepip's and venv's pip.
+                 "platform", "pydoc", "uuid", "ensurepip", "venv"}
 # Read as an attribute of anything, or named in an import (from os import
 # system), these start a process or reach a module or name past this
 # reader: os's exec, spawn, fork, system and popen, asyncio's
@@ -68,9 +72,9 @@ SPAWN_ATTR = re.compile(
     r"create_subprocess_(exec|shell)|subprocess_(exec|shell)|ProcessPoolExecutor|modules|"
     r"attrgetter|methodcaller|getattr_static|"
     r"__(dict|globals|builtins|import|getattribute|subclasses|loader|spec|code|closure)__")
-# Their names, as a variable or an attribute (code and inspect are a
-# variable's names too often: their import is what fails).
-SPAWN_MODULE_WORDS = SPAWN_MODULES - {"code", "inspect"}
+# Their names, as a variable or an attribute (code, inspect, platform and
+# uuid are a variable's names too often: their import is what fails).
+SPAWN_MODULE_WORDS = SPAWN_MODULES - {"code", "inspect", "platform", "uuid"}
 # Attributes that are modules of their own: os and sys reach every other.
 MODULE_ATTRS = SPAWN_MODULE_WORDS | {"os", "sys"}
 # Builtins that run code given as text, or look a name up by a string:
@@ -118,6 +122,17 @@ SIGNAL = re.compile(r"[A-Z0-9]+")
 # Never exec, x, run, tasks or any other that runs a command it is given.
 MISE_SUBCOMMANDS = {"ls", "outdated", "latest", "current", "where", "version", "--version", "settings", "config",
                     "install", "up"}
+# The OUTSIDE lines of lib/omabump that stand, as file, function and line,
+# each with why: tests/test_sudo_surface.py fails on any other, and on one
+# of these the code no longer has; tests/verify-review does not count them.
+EXCEPTIONS = {
+    ("lib/omabump/feeds.py", "feed_version", "OUTSIDE: bash runs the code it is handed: bash -c {feed.command}"):
+        "a `command` feed is a command line you wrote in your own apps.json; it runs as you, as your shell would",
+    ("lib/omabump/tools.py", "_python_old",
+     "OUTSIDE: python3 runs the code it is handed: {found} -c import sys; sys.exit(sys.version_info < (3, 11))"):
+        "asks the python3 the launcher would use for its version, with a constant program that runs nothing else",
+}
+
 # Modules whose calls are commands (PY_SPAWNERS), never a wrapper's *args.
 SPAWN_MODULE_NAMES = {m for m, _ in PY_SPAWNERS}
 UNKNOWN = object()
@@ -587,6 +602,8 @@ def pycalls(path, src, name=None, project=None):
                 else node
             found.append((path, pf.qualname(node), f"OUTSIDE: only procs.py starts processes; this {what}: "
                           + ast.unparse(shown), node.lineno))
+    found = [(p, fn, "EXCEPTED: " + shape.removeprefix("OUTSIDE: ") if EXCEPTIONS.get((p, fn, shape), "").strip()
+              else shape, line) for p, fn, shape, line in found]
     return sorted(set(found), key=lambda r: (r[3], r[2]))
 
 

@@ -4,8 +4,8 @@ as root, against the reviewed inventory in docs/sudo-surface.md.
 tests/sudo-surface.py reads lib/omabump with Python's parser
 (privileged.py's commands and every call of them; any other way to root,
 any process started but through procs.py, and any command whose program
-is not one lib/omabump may run, fails outright, but for EXCEPTIONS
-below): a call is its file, its enclosing
+is not one lib/omabump may run, fails outright, but for the reader's
+EXCEPTIONS): a call is its file, its enclosing
 function and its command as written (no line numbers), and a call the code
 makes that the inventory does not list fails, named, as does a row whose
 call is gone.
@@ -21,6 +21,7 @@ import collections
 import glob
 import os
 import re
+import runpy
 import shutil
 import signal
 import subprocess
@@ -29,6 +30,9 @@ import sys
 from tap import ROOT, Checks, processes, run, scratch, stop_midway
 
 READER = os.path.join(ROOT, "tests", "sudo-surface.py")
+# The OUTSIDE lines of lib/omabump that stand, each with why; the reader
+# prints them EXCEPTED, so that tests/verify-review does not count them.
+EXCEPTIONS = runpy.run_path(READER)["EXCEPTIONS"]
 
 # A module that runs commands every way it can. Outside procs.py no module
 # touches a process-spawning API at all (subprocess, os's exec, spawn,
@@ -270,16 +274,6 @@ M.run	OUTSIDE: mise with a subcommand other than those it runs (MISE_SUBCOMMANDS
 M.run	OUTSIDE: mise with an argument that names root: mise {*args}
 K2.m	privileged.make_run_dir('/x')'''
 
-# The OUTSIDE lines of lib/omabump that stand, each with why: the test fails
-# on any other, and on one of these the code no longer has.
-EXCEPTIONS = {
-    ("lib/omabump/feeds.py", "feed_version", "OUTSIDE: bash runs the code it is handed: bash -c {feed.command}"):
-        "a `command` feed is a command line you wrote in your own apps.json; it runs as you, as your shell would",
-    ("lib/omabump/tools.py", "_python_old",
-     "OUTSIDE: python3 runs the code it is handed: {found} -c import sys; sys.exit(sys.version_info < (3, 11))"):
-        "asks the python3 the launcher would use for its version, with a constant program that runs nothing else",
-}
-
 # codex and agy as the reviews see them. STUB_CODEX=refuse makes codex
 # answer as OpenAI's filter does, STUB_CODEX=hang has it write its pid to
 # VR_MARK and never end; VR_PROMPT keeps the prompt it was given.
@@ -372,14 +366,16 @@ class SudoSurface(Checks):
         self.check("sudo surface: every module in lib/omabump parses", r.rc == 0, r.err)
         found = [line.split("\t") for line in r.out.split("\n") if line]
         outside = [row for row in found if len(row) > 2 and row[2].startswith("OUTSIDE: ")]
-        excepted = {key for key in EXCEPTIONS if EXCEPTIONS[key].strip()}
+        excepted = [row for row in found if len(row) > 2 and row[2].startswith("EXCEPTED: ")]
         self.check("sudo surface: lib/omabump runs nothing as root but through privileged.py, starts no process "
                    "but through procs.py, and no program but those it may run (tests/sudo-surface.py ALLOWED)",
-                   not [row for row in outside if tuple(row[:3]) not in excepted],
-                   "\n".join("\t".join(row[:4]) for row in outside if tuple(row[:3]) not in excepted))
+                   not outside, "\n".join("\t".join(row[:4]) for row in outside))
+        self.same("sudo surface: each exception says why it stands", [],
+                  sorted(key for key, why in EXCEPTIONS.items() if not why.strip()))
         self.same("sudo surface: each exception still names a call lib/omabump makes", [],
-                  sorted(set(excepted) - {tuple(row[:3]) for row in outside}))
-        calls = [row for row in found if not (len(row) > 2 and row[2].startswith("OUTSIDE: "))]
+                  sorted(set(EXCEPTIONS) - {(row[0], row[1], "OUTSIDE: " + row[2].removeprefix("EXCEPTED: "))
+                                            for row in excepted}))
+        calls = [row for row in found if not (len(row) > 2 and row[2].startswith(("OUTSIDE: ", "EXCEPTED: ")))]
         self.check("sudo surface: lib/omabump has privileged commands and calls of them to check",
                    any(row[0] == "lib/omabump/privileged.py" for row in calls)
                    and any("\tprivileged." in "\t".join(row) for row in calls),
@@ -429,6 +425,9 @@ class VerifyReview(Checks):
         write(os.path.join(lib, "staging.py"), "from . import privileged\n\n\ndef f(p):\n    privileged.rm(p)\n")
         write(os.path.join(lib, "text.py"), "def g():\n    return 1\n")
         write(os.path.join(lib, "procs.py"), "import subprocess\n\n\ndef fg(argv):\n    return subprocess.call(argv)\n")
+        # An exception the sudo-surface part accepts: no module that reaches root.
+        write(os.path.join(lib, "feeds.py"),
+              'from . import procs\n\n\ndef feed_version(feed):\n    procs.run(["bash", "-c", feed.command])\n')
         git("init", "-q", cwd=self.repo)
         git("add", "-A", cwd=self.repo)
         git("commit", "-q", "--no-verify", "-m", "fixture", cwd=self.repo)

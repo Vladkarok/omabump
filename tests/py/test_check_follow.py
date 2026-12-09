@@ -134,6 +134,16 @@ class Follow(Scratch):
         with mock.patch.dict(os.environ, {check.LOCK_FD_ENV: str(other)}):
             locks.take(check.parse([]))
         self.assertNotEqual(locks.check_fd, other)
+        # Inherited, as a handed lock is, it is let go; stdout never is.
+        inherited = os.open(self.path("other"), os.O_WRONLY)
+        os.set_inheritable(inherited, True)
+        with mock.patch.dict(os.environ, {check.LOCK_FD_ENV: str(inherited)}):
+            self.assertIsNone(check._handed_lock(self.path(".check.lock")))
+        with self.assertRaises(OSError):
+            os.fstat(inherited)
+        with mock.patch.dict(os.environ, {check.LOCK_FD_ENV: "1"}):
+            self.assertIsNone(check._handed_lock(self.path(".check.lock")))
+        os.fstat(1)
 
     def test_the_check_run_record(self):
         path = self.path("check-run")

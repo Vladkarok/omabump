@@ -131,16 +131,17 @@ def review_bash_era(sha, reviewer):
 def privileged_modules(sha, tree):
     """The modules with privileged calls, found by this checkout's reader,
     with procs.py, through which every command starts (the reader leaves
-    it to the reviewer), and the calls that reach root outside
-    privileged.py (an OUTSIDE line, which the sudo-surface part fails on)
-    as "file: command"."""
+    it to the reviewer), and the calls outside privileged.py that the
+    sudo-surface part fails on (an OUTSIDE line: a way to root, or a
+    command or API the reader cannot vouch for) as "file: command"."""
     modules = sorted(glob.glob("lib/omabump/*.py", root_dir=tree))
     r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tests", "sudo-surface.py"), "pycalls", *modules],
                        cwd=tree, stdin=subprocess.DEVNULL, capture_output=True, text=True)
     if r.returncode != 0:
         raise Die(f"tests/sudo-surface.py could not read lib/omabump at {sha[:12]}")
     rows = [line.split("\t") for line in r.stdout.split("\n") if line]
-    files = {row[0] for row in rows if row[0]}
+    # An exception the sudo-surface part accepts (EXCEPTED) is none of them.
+    files = {row[0] for row in rows if row[0] and not (len(row) > 2 and row[2].startswith("EXCEPTED: "))}
     if not files:
         raise Die(f"no privileged calls found in lib/omabump at {sha[:12]}")
     if os.path.exists(os.path.join(tree, "lib", "omabump", "procs.py")):
@@ -264,10 +265,11 @@ def main(args):
             prompt = f.read().rstrip("\n")
         prompt = prompt.replace("@COMMIT@", sha).replace("@FILES@", "\n".join(f"- {f}" for f in files))
         if outside:
-            say(f"{sha[:12]} reaches root outside lib/omabump/privileged.py:")
+            say(f"{sha[:12]} has calls outside lib/omabump/privileged.py that tests/sudo-surface.py fails on:")
             print("\n".join(f"  {o}" for o in outside), file=sys.stderr, flush=True)
-            prompt += ("\n\nNot every root command at this commit is privileged.py's: these reach root\n"
-                       "outside it, and need the closest reading of all:\n" + "\n".join(f"- {o}" for o in outside))
+            prompt += ("\n\nNot every command at this commit passes tests/sudo-surface.py: these, outside\n"
+                       "privileged.py, may reach root, or run what that test cannot vouch for, and need\n"
+                       "the closest reading of all:\n" + "\n".join(f"- {o}" for o in outside))
         if not Review(sha, tree, files, prompt).run(reviewer):
             raise Die(f"not every review of {sha[:12]} finished: what is printed above, if anything, is all there is")
         return 0

@@ -119,7 +119,8 @@ def flock(fd, wait=0.0):
     if wait <= 0:
         return False
     # An alarm the process set stays set: its handler and what is left of
-    # its time come back after the wait (at once, when that ran out in it).
+    # its time come back after the wait (at once, when that ran out in it,
+    # so one due before the wait ends fires as it ends).
     old = signal.signal(signal.SIGALRM, _give_up)
     old_left, old_every = signal.getitimer(signal.ITIMER_REAL)
     began = time.monotonic()
@@ -156,6 +157,11 @@ def _handed_lock(path):
     except OSError:
         return None
     if (st.st_dev, st.st_ino) != (want.st_dev, want.st_ino) or not _take(fd):
+        # A lock of another file (the state directory made anew) is let
+        # go: only an fd inherited as the lock is (Python opens none
+        # inheritable), never stdin, stdout or stderr.
+        if fd > 2 and os.get_inheritable(fd):
+            close(fd)
         return None
     os.set_inheritable(fd, False)
     return fd
@@ -515,6 +521,9 @@ class Checker:
         self.previous = previous
         self.mise_note = ""
         self.started = state.now_iso(now_s)
+        # TERM, INT and HUP end the run by procs.Signalled (main), which
+        # removes the record this writes as running.
+        procs.stop_on_signals()
         # Under the lock, so a --follow run that waits reads it (follow).
         write_run(env.run_file, Run(self.began, self.with_cli, False))
         self.recorded = True
@@ -523,8 +532,6 @@ class Checker:
         self.tmp = state.mkdtemp(env.state_dir, ".run.")
         self.recipes = Recipes(env, self.pins, previous.omarchy_pkgs.commit, self.tmp)
         self.notifications = Notifications(env, self.tmp, self.build_ahead) if self.notify else None
-        # TERM, INT and HUP end the run by procs.Signalled (main).
-        procs.stop_on_signals()
         self.previous_at = previous.checked_at
         net = Net()
 
