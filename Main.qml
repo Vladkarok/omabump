@@ -55,6 +55,7 @@ Item {
 
   // The rows, each its view with its pkg (Model.parseStatus).
   property var apps: []
+  property int hiddenCliCount: 0
   // The rows apps was last set from, as JSON: see parse().
   property string appsJson: ""
   property string checkedAt: ""
@@ -80,7 +81,7 @@ Item {
   // What the hero, the bar tooltip and IPC status summarise (Model.heroMeta,
   // Model.tooltipText): these, and the rows' counts (Model.summary).
   readonly property var summary: Model.summary({
-    checking: checking, checkFailed: checkFailed, checkedAt: checkedAt, appCount: apps.length,
+    checking: checking, checkFailed: checkFailed, checkedAt: checkedAt, appCount: Model.installedAppCount(apps),
     pkgsFollowing: pkgsFollowing
   }, apps, mutedApps, skippedVersions)
 
@@ -149,6 +150,7 @@ Item {
         apps = status.apps
       }
       checkedAt = status.checkedAt
+      hiddenCliCount = status.hiddenCliCount
       pkgsFollowing = status.pkgsFollowing
       pkgsNoteParts = status.pkgsNoteParts
       failures = status.failures

@@ -439,9 +439,10 @@ function parseStatus(text, showCli) {
   var file = parsed && typeof parsed === "object" ? parsed : {}
   var version = typeof file.schemaVersion === "number" ? file.schemaVersion : 0
   if (version !== schemaVersion)
-    return { current: false, older: version < schemaVersion, apps: [], failures: [], checkedAt: "", checking: false,
-      startedMs: 0, inventoryMs: 0, pkgsFollowing: false, pkgsNoteParts: [], runError: "" }
+    return { current: false, older: version < schemaVersion, apps: [], hiddenCliCount: 0, failures: [], checkedAt: "",
+      checking: false, startedMs: 0, inventoryMs: 0, pkgsFollowing: false, pkgsNoteParts: [], runError: "" }
   var apps = []
+  var hiddenCliCount = 0
   var rows = Array.isArray(file.apps) ? file.apps : []
   for (var i = 0; i < rows.length; i++) {
     var row = rows[i]
@@ -449,6 +450,7 @@ function parseStatus(text, showCli) {
     var app = viewOf(row.view)
     app.pkg = row.pkg
     if (showCli || app.section !== "cli") apps.push(app)
+    else if (app.listed === true) hiddenCliCount++
   }
   var failures = []
   var listed = Array.isArray(file.failures) ? file.failures : []
@@ -464,6 +466,7 @@ function parseStatus(text, showCli) {
   return {
     current: true,
     apps: apps,
+    hiddenCliCount: hiddenCliCount,
     failures: failures,
     checkedAt: file.checkedAt ? String(file.checkedAt) : "",
     checking: file.checking === true,
@@ -819,28 +822,56 @@ function settingsLayout(toggleCount, quietShown) {
 
 function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)) }
 
-// Qt.ShiftModifier, in the modifiers the key catcher passes.
+// Count of user-facing rows (desktop + CLI), excluding the hidden plugin row
+// so bar.noneInstalled triggers accurately when no apps/CLIs are installed.
+function installedAppCount(apps) {
+  var n = 0
+  for (var i = 0; i < apps.length; i++) if (apps[i].section !== "plugin") n++
+  return n
+}
+
+// Qt modifiers the key catcher passes.
 var shiftModifier = 0x02000000
+var altModifier = 0x08000000
+var metaModifier = 0x10000000
+
+// Map Russian/Ukrainian JCUKEN letters to their physical QWERTY Latin keys so
+// single-letter shortcuts keep working when a ru/uk XKB layout is active.
+var nonLatinKeys = {
+  "о": "j", "О": "J",
+  "л": "k", "Л": "K",
+  "к": "r", "К": "R",
+  "ы": "s", "Ы": "S", "і": "s", "І": "S",
+  "ь": "m", "Ь": "M",
+  "и": "b", "И": "B",
+  "ц": "w", "Ц": "W",
+  "т": "n", "Т": "N"
+}
 
 // What a key the panel's catcher hands over as text does (Panel.qml's
 // onTextKey), or "". k moves the cursor up (PanelKeyCatcher), so skip is
 // Shift+K, a settings write. With CapsLock on, j and k arrive as J and K
-// without Shift and move the cursor as j and k do. A shell whose catcher
-// passes no modifiers keeps K as skip. b is Build now (buildStep says what
-// it does on the row), n the release notes (notesUrl).
+// without Shift and move the cursor as j and k do; CapsLock+Shift+K arrives
+// as "k" with Shift and still skips. Non-Latin ru/uk letters map to their
+// physical QWERTY keys. Alt/Meta chords are ignored.
 function keyAction(text, modifiers, settingsOpen, cursorActive) {
-  var shifted = modifiers === undefined || modifiers === null || (modifiers & shiftModifier) !== 0
-  if ((text === "J" || text === "K") && !shifted) return text === "J" ? "down" : "up"
-  if (text === "s" || text === "S") return "settings"
-  if (text === "\b") return settingsOpen ? "back" : ""
+  var mods = modifiers === undefined || modifiers === null ? 0 : modifiers
+  if ((mods & (altModifier | metaModifier)) !== 0) return ""
+  var shifted = modifiers === undefined || modifiers === null || (mods & shiftModifier) !== 0
+  var ch = Object.prototype.hasOwnProperty.call(nonLatinKeys, text) ? nonLatinKeys[text] : text
+  if (ch === "j" && !shifted) return "down"
+  if (ch === "k" && !shifted) return "up"
+  if ((ch === "J" || ch === "K") && !shifted) return ch === "J" ? "down" : "up"
+  if (ch === "s" || ch === "S") return "settings"
+  if (ch === "\b") return settingsOpen ? "back" : ""
   if (settingsOpen) return ""
-  if (text === "r" || text === "R") return "refresh"
+  if (ch === "r" || ch === "R") return "refresh"
   if (!cursorActive) return ""
-  if (text === "w" || text === "W") return "switch"
-  if (text === "b" || text === "B") return "build"
-  if (text === "m" || text === "M") return "mute"
-  if (text === "n" || text === "N") return "notes"
-  return text === "K" ? "skip" : ""
+  if (ch === "w" || ch === "W") return "switch"
+  if (ch === "b" || ch === "B") return "build"
+  if (ch === "m" || ch === "M") return "mute"
+  if (ch === "n" || ch === "N") return "notes"
+  return (ch === "K" || (ch === "k" && shifted)) ? "skip" : ""
 }
 
 // What the footer's key hints are joined with: each is whole on its own.

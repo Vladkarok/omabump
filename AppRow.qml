@@ -122,22 +122,26 @@ CursorSurface {
     id: rowMouse
     anchors.fill: parent
     hoverEnabled: true
-    acceptedButtons: Qt.NoButton
+    // Left-click / touch tap selects the row so touch users can reveal and
+    // tap its action buttons without pointer hover; buttons sit above in z-order.
+    acceptedButtons: Qt.LeftButton
     onPositionChanged: function(mouse) {
       if (!appRow.pointerGate.moved(rowMouse, mouse.x, mouse.y)) return
       appRow.pointed()
     }
+    onClicked: appRow.pointed()
   }
 
-  // The card of the row under the pointer, or, after a key moved the
-  // cursor, of the cursor's row: one card at a time.
+  // The card of the cursor's row (hovered or moved to by keyboard): never
+  // shown for a non-cursor row under a still pointer, so its "Enter: Update"
+  // line always matches the row Enter will actually act on.
   Omabump.RowCard {
     id: rowTip
     look: appRow.look
     row: appRow
     frame: appRow.cardFrame
     hot: appRow.hoveredButton !== ""
-      || (appRow.keyCursor ? appRow.hasCursor && !appRow.settingsOpen : rowMouse.containsMouse)
+      || (appRow.hasCursor && !appRow.settingsOpen && (appRow.keyCursor || rowMouse.containsMouse))
     // Worded only while it may show.
     cardNow: {
       if (!rowTip.hot) return null

@@ -347,7 +347,8 @@ test("parseStatus: the fields the panel reads, each row its view with its pkg", 
   }), true)
   const empty = JSON.parse(JSON.stringify(m.emptyView))
   same(status, {
-    current: true, apps: [{ ...empty, label: "App", pkg: "app" }, { ...empty, label: "X", section: "cli", pkg: "mise:x" }], failures: failures,
+    current: true, apps: [{ ...empty, label: "App", pkg: "app" }, { ...empty, label: "X", section: "cli", pkg: "mise:x" }],
+    hiddenCliCount: 0, failures: failures,
     checkedAt: "2026-10-07T10:00:00+00:00", checking: true, startedMs: Date.parse("2026-10-07T09:59:00+00:00"),
     inventoryMs: Date.parse("2026-10-07T10:04:00+00:00"), pkgsFollowing: true, pkgsNoteParts: [P("note.pkgsBusy")], runError: "r"
   })
@@ -362,8 +363,8 @@ test("parseStatus: every field of a view the checker writes, as it wrote it", ()
 })
 
 test("parseStatus: a file of an older schema is no check, which Main.qml then starts; a newer one is none either", () => {
-  const empty = { current: false, apps: [], failures: [], checkedAt: "", checking: false, startedMs: 0, inventoryMs: 0,
-    pkgsFollowing: false, pkgsNoteParts: [], runError: "" }
+  const empty = { current: false, apps: [], hiddenCliCount: 0, failures: [], checkedAt: "", checking: false, startedMs: 0,
+    inventoryMs: 0, pkgsFollowing: false, pkgsNoteParts: [], runError: "" }
   const older = JSON.stringify({ schemaVersion: 1, checkedAt: "2026-10-07T10:00:00+00:00", apps: [{ pkg: "a", label: "A" }] })
   same([m.parseStatus(older, true), m.parseStatus("{}", true), m.parseStatus('{"schemaVersion": "2"}', true),
     m.parseStatus(JSON.stringify({ schemaVersion: m.schemaVersion + 1 }), true)],
@@ -375,8 +376,9 @@ test("parseStatus: Show CLI tools off hides the CLI section, a pacman package in
   const text = checkerFile([{ pkg: "app" }, { pkg: "mise:x", source: "mise" }, { pkg: "claude-code", section: "cli" }],
     { miseError: "mise ls failed", runError: "stopped" })
   const read = (show) => m.parseStatus(text, show)
-  same([read(true).apps.map(a => a.pkg), read(false).apps.map(a => a.pkg), read(true).failures.length,
-    read(false).failures.map(f => f.cli)], [["app", "mise:x", "claude-code"], ["app"], 2, [false]])
+  same([read(true).apps.map(a => a.pkg), read(false).apps.map(a => a.pkg), read(false).hiddenCliCount,
+    read(true).failures.length, read(false).failures.map(f => f.cli)],
+    [["app", "mise:x", "claude-code"], ["app"], 2, 2, [false]])
 })
 
 test("parseStatus: a view field missing or of another kind reads as empty, so it counts nothing", () => {
@@ -724,11 +726,25 @@ test("keyAction: CapsLock J and K move the cursor, Shift+K skips", () => {
 test("keyAction: the panel's letter keys, in the settings view and without a cursor", () => {
   const keys = ["s", "S", "\b", "r", "R", "c", "C", "w", "W", "m", "M", "x", "k", "n", "N"]
   same(keys.map(k => m.keyAction(k, 0, false, true)),
-    ["settings", "settings", "", "refresh", "refresh", "", "", "switch", "switch", "mute", "mute", "", "", "notes", "notes"])
-  same(keys.map(k => m.keyAction(k, 0, true, true)), ["settings", "settings", "back", "", "", "", "", "", "", "", "", "", "", "", ""])
-  same(keys.map(k => m.keyAction(k, 0, false, false)), ["settings", "settings", "", "refresh", "refresh", "", "", "", "", "", "", "", "", "", ""])
+    ["settings", "settings", "", "refresh", "refresh", "", "", "switch", "switch", "mute", "mute", "", "up", "notes", "notes"])
+  same(keys.map(k => m.keyAction(k, 0, true, true)), ["settings", "settings", "back", "", "", "", "", "", "", "", "", "", "up", "", ""])
+  same(keys.map(k => m.keyAction(k, 0, false, false)), ["settings", "settings", "", "refresh", "refresh", "", "", "", "", "", "", "", "up", "", ""])
   same([m.keyAction("b", 0, false, true), m.keyAction("B", 0x02000000, false, true), m.keyAction("b", 0, true, true), m.keyAction("b", 0, false, false)],
     ["build", "build", "", ""])
+})
+
+test("keyAction: Russian/Ukrainian JCUKEN keys, CapsLock+Shift+K, and Alt modifier guard", () => {
+  const shift = m.shiftModifier
+  same(["о", "л", "к", "ы", "і", "ь", "и", "ц", "т"].map(k => m.keyAction(k, 0, false, true)),
+    ["down", "up", "refresh", "settings", "settings", "mute", "build", "switch", "notes"])
+  same([m.keyAction("Л", shift, false, true), m.keyAction("л", shift, false, true), m.keyAction("k", shift, false, true)],
+    ["skip", "skip", "skip"])
+  same([m.keyAction("r", m.altModifier, false, true), m.keyAction("s", m.metaModifier, false, true)], ["", ""])
+})
+
+test("installedAppCount: counts user apps/CLIs without the hidden plugin row", () => {
+  same(m.installedAppCount([{ pkg: "self:omabump", section: "plugin" }]), 0)
+  same(m.installedAppCount([{ pkg: "claude-desktop", section: "desktop" }, { pkg: "self:omabump", section: "plugin" }]), 1)
 })
 
 test("clamp", () => {

@@ -76,8 +76,10 @@ Panel {
   // Model.partText reads them, worded where they show.
   property var actionNotes: ({})
   // The row whose Build now was explained while the setting is off: its
-  // next b turns the setting on (Model.buildStep).
+  // next b turns the setting on (Model.buildStep). buildExplainedAt guards
+  // against an accidental double-click silently enabling unsigned builds.
   property string buildExplained: ""
+  property double buildExplainedAt: 0
 
   // The settings view (SettingsView) swaps in for the app list; the
   // cursor's row there is settingIndex.
@@ -274,11 +276,16 @@ Panel {
   function buildApp(app) {
     var step = Model.buildStep(app, checker.buildAhead, buildExplained)
     if (step === "explain") {
+      if (buildExplained !== "" && buildExplained !== app.pkg) setActionNote(buildExplained, null)
       buildExplained = app.pkg
+      buildExplainedAt = Date.now()
       setActionNote(app.pkg, Model.buildOffNote(app))
     } else if (step === "enable") {
+      // Ignore a double-click / double-press right after the warning appears.
+      if (Date.now() - buildExplainedAt < 500) return
       setActionNote(app.pkg, null)
       buildExplained = ""
+      buildExplainedAt = 0
       setSetting("buildAhead", true)
     } else if (step === "build" && root.bar) runInstaller("--build", app)
   }
@@ -328,6 +335,7 @@ Panel {
   onOpenedChanged: if (opened) {
     actionNotes = {}
     buildExplained = ""
+    buildExplainedAt = 0
     settingsOpen = false
     if (panelFlick) panelFlick.contentY = 0
     resetCursor()
@@ -432,13 +440,16 @@ Panel {
       blocked: settingsView.dropdownOpen
 
       onMoveRequested: function(dx, dy) { root.cursorKey(dy) }
+      // Return/Enter updates the selected app; Space toggles settings only so
+      // a stray Space after opening the panel cannot accidentally start Update.
+      onReturnRequested: {
+        if (!root.cursorActive || root.settingsOpen) return
+        root.cursorMoved = true
+        root.primaryAction(root.selectedApp())
+      }
       onActivateRequested: {
-        if (!root.cursorActive) return
-        if (root.settingsOpen) settingsView.activate(root.settingIndex)
-        else {
-          root.cursorMoved = true
-          root.primaryAction(root.selectedApp())
-        }
+        if (!root.cursorActive || !root.settingsOpen) return
+        settingsView.activate(root.settingIndex)
       }
       onCloseRequested: root.settingsOpen ? root.showSettings(false, false) : root.close()
       onTabRequested: function(direction) { root.switchPanel(direction) }
@@ -510,6 +521,7 @@ Panel {
               width: parent.width
               look: root.look
               layout: root.layout
+              hiddenCliCount: checker.hiddenCliCount
               rowsShown: root.rowsShown
               checking: checker.checking
               cursorActive: root.cursorActive
