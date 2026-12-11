@@ -3,6 +3,7 @@ and the root paths of paths.json (docs/sudo-surface.md)."""
 
 import errno
 import os
+import pwd
 import stat
 
 from . import jsonio, procs
@@ -18,6 +19,23 @@ def _env(name, default):
     return v if v else default
 
 
+def _xdg(name, default):
+    """Per the XDG Base Directory spec, relative paths in XDG_* are invalid
+    and ignored so a terminal cwd cannot split state/locks from the shell."""
+    v = os.environ.get(name, "")
+    return v if v.startswith("/") else default
+
+
+def _home():
+    h = os.environ.get("HOME", "")
+    if h:
+        return h
+    try:
+        return pwd.getpwuid(os.getuid()).pw_dir
+    except KeyError:
+        return ""
+
+
 class Env:
     """The paths one run works with, from the environment (HOME and the
     XDG directories), and the plugin directory this package sits in."""
@@ -27,10 +45,10 @@ class Env:
             here = os.path.dirname(os.path.realpath(__file__))
             plugin_dir = os.path.dirname(os.path.dirname(here))
         self.plugin_dir = plugin_dir
-        self.home = os.environ.get("HOME", "")
-        config = _env("XDG_CONFIG_HOME", self.home + "/.config")
-        state = _env("XDG_STATE_HOME", self.home + "/.local/state")
-        cache = _env("XDG_CACHE_HOME", self.home + "/.cache")
+        self.home = _home()
+        config = _xdg("XDG_CONFIG_HOME", self.home + "/.config")
+        state = _xdg("XDG_STATE_HOME", self.home + "/.local/state")
+        cache = _xdg("XDG_CACHE_HOME", self.home + "/.cache")
         self.shipped_apps = plugin_dir + "/apps.json"
         self.user_apps = config + "/omarchy/omabump/apps.json"
         self.state_dir = state + "/omarchy/plugins/" + PLUGIN_ID
@@ -48,7 +66,7 @@ class Env:
         self.plugins_dir = self.home + "/.config/omarchy/plugins"
         self.i18n_dir = plugin_dir + "/i18n"
         self.language_file = _env("OMARCHY_LANGUAGE_FILE", config + "/omarchy/language")
-        self.mise_data_dir = _env("MISE_DATA_DIR", _env("XDG_DATA_HOME", self.home + "/.local/share") + "/mise")
+        self.mise_data_dir = _env("MISE_DATA_DIR", _xdg("XDG_DATA_HOME", self.home + "/.local/share") + "/mise")
         self.gh_config_dir = _env("GH_CONFIG_DIR", config + "/gh")
         # The root paths, as paths_load leaves them.
         self.staging_dir = "/var/cache/omabump"

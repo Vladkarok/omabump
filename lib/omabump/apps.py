@@ -377,8 +377,9 @@ def user_apps_ok(path, err):
         return None
     try:
         doc = jsonio.read(path)
-    except jsonio.JsonError:
-        doc = None
+    except jsonio.JsonError as e:
+        err(f"ignoring {path}: invalid JSON ({e})")
+        return None
     if isinstance(doc, list):
         return doc
     err(f"ignoring {path}: not a JSON array")

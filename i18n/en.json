@@ -42,6 +42,7 @@
 
   "error.notRun": { "one": "Check not run: another check held the lock for over %1 min", "other": "Check not run: another check held the lock for over %1 min" },
   "error.checkFailed": "Check failed (exit %1), see the shell log",
+  "error.checkNoStart": "Check could not start (is timeout / bin/omabump-check available?), see the shell log",
 
   "hint.settings": "Space change · Esc back",
   "hint.update": "Enter update",

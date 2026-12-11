@@ -489,6 +489,7 @@ function parseStatus(text, showCli) {
 function checkErrorText(tr, outcome, exitCode, lockWaitSec) {
   if (outcome === "" || outcome === "ok") return ""
   if (outcome === "notRun") return sayCount(tr, "error.notRun", Math.round(lockWaitSec / 60))
+  if (exitCode === -1) return say(tr, "error.checkNoStart")
   return say(tr, "error.checkFailed", [String(exitCode)])
 }
 

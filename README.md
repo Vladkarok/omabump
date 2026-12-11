@@ -15,9 +15,10 @@ How it works inside, from the check's schedule to the security model, is in [doc
 ## Prerequisites
 
 - sudo rights: Update runs `pacman -U` and a few file commands as root ([which](#what-update-and-build-now-do-to-your-machine))
-- `python` (`python3`) 3.11 or newer: the check and the installer are Python. Without it the check fails with a line in the shell log saying so, and the panel shows the check as failed
+- `python` (`python3`) 3.11 or newer and `timeout` (`coreutils`): the check and the installer are Python, and the panel bounds background checks with `timeout`. Without `python3` the check fails with a line in the shell log saying so, and the panel shows the check as failed
 - For Update: `sudo`, `curl`, `gpg` (`gnupg`), `bsdtar` (`libarchive`) and `vercmp` (`pacman`)
 - For Build now, also: `base-devel` (makepkg), `git`, `jq`, `python` 3.11 or newer (what omarchy-pkgs' `bin/sync-upstream` needs), and `gpgconf` (`gnupg`)
+- `notify-send` (`libnotify`), optional, for desktop notifications when "Notify on new releases" is on
 - `mise`, optional, for the agent CLIs your own mise config still asks for
 - `7zip`, optional, to read the version of an app installed as its self-updating AppImage (T3 Code); without it that row shows "version unknown"
 
@@ -168,7 +169,7 @@ What stays English on purpose: everything `bin/omabump-install` and `bin/omabump
 | <img src="assets/claude.svg" width="16" height="16" alt=""> Claude Desktop | `claude-desktop` | repo, Build now |
 | <picture><source media="(prefers-color-scheme: light)" srcset="assets/codex-light.svg"><img src="assets/codex.svg" width="16" height="16" alt=""></picture> Codex (also found as AUR `chatgpt-desktop`) | `openai-codex-desktop` | repo, Build now |
 | <picture><source media="(prefers-color-scheme: light)" srcset="assets/t3code-light.svg"><img src="assets/t3code.svg" width="16" height="16" alt=""></picture> T3 Code | `t3code-bin` | repo, Build now, as the `t3code-bin` package; once Omarchy's migration 1792345511 replaces it with T3 Code's self-updating app, the row shows that app's version and no Update (it updates itself) |
-| <picture><source media="(prefers-color-scheme: light)" srcset="assets/hermes-light.svg"><img src="assets/hermes.svg" width="16" height="16" alt=""></picture> Hermes | `hermes-desktop` | repo; no Build now until the recipe has an upstream watch |
+| <picture><source media="(prefers-color-scheme: light)" srcset="assets/hermes-light.svg"><img src="assets/hermes.svg" width="16" height="16" alt=""></picture> Hermes | `hermes-desktop` | repo, Build now (when the pinned omarchy-pkgs recipe has an upstream watch) |
 | <picture><source media="(prefers-color-scheme: light)" srcset="assets/grokbot-light.svg"><img src="assets/grokbot.svg" width="16" height="16" alt=""></picture> Grok | `grok-bot` | repo, Build now |
 | <picture><source media="(prefers-color-scheme: light)" srcset="assets/lmstudio-light.svg"><img src="assets/lmstudio.svg" width="16" height="16" alt=""></picture> LM Studio | `lmstudio-bin` | repo, Build now |
 | <picture><source media="(prefers-color-scheme: light)" srcset="assets/openclaw-light.svg"><img src="assets/openclaw.svg" width="16" height="16" alt=""></picture> OpenClaw | `openclaw` | repo as the `openclaw` package, no Update and no Build now (it is the seed of OpenClaw's own copy); once Omarchy's migration 1792334754 sets that copy up in `~/.openclaw`, the row shows its version and no Update (it updates itself) |
@@ -234,7 +235,7 @@ An agent Omarchy adds later needs an entry: until a release has it, add one to y
 
 ## Adding an app
 
-`~/.config/omarchy/omabump/apps.json` is merged over the shipped `apps.json` by `pkg`: a new `pkg` adds an app, an existing one overrides the fields it sets, and `"disabled": true` hides one.
+`~/.config/omarchy/omabump/apps.json` (or `$XDG_CONFIG_HOME/omarchy/omabump/apps.json`) is merged over the shipped `apps.json` by `pkg`: a new `pkg` adds an app, an existing one overrides the fields it sets, and `"disabled": true` hides one.
 
 ```json
 [
@@ -261,7 +262,7 @@ Every field, and every kind of feed, is in the [apps.json reference](docs/intern
 
 ## Updating Omabump
 
-`omarchy update` updates Omarchy and your packages, not plugins. So Omabump checks its own GitHub release too, and shows a Plugin section with an Omabump row while a newer release exists or that check failed. Its Update prints the release's commits and a diffstat, asks `Update Omabump to <version>? [y/N]`, and on `y` fast-forwards the plugin's clone to the release tag, validates the plugin and reloads the shell's plugins. If that fails, the clone goes back to the installed commit and the old version stays. `omarchy restart shell` then loads the new panel code. Mute and skip work on this row too (`self:omabump`). [What it checks first, and the rollback](docs/internals.md#omabump-itself).
+`omarchy update` updates Omarchy and your packages, not plugins. So Omabump checks its own GitHub release too, and shows a Plugin section with an Omabump row while a newer release exists or that check failed. Its Update prints the release's commits and a diffstat, asks `Update Omabump to <version>? [y/N]`, and on `y` fast-forwards the plugin's clone to the release tag (without overwriting ignored files such as `assets/user/`), validates the plugin and asks the shell to rescan plugins. If the merge or validation fails, the clone goes back to the installed commit and the old version stays; if the post-validation plugin rescan fails, Omabump warns and `omarchy restart shell` loads the new panel code. Mute and skip work on this row too (`self:omabump`). [What it checks first, and the rollback](docs/internals.md#omabump-itself).
 
 `omarchy plugin update io.github.vladkarok.omabump`, run by hand, still follows the repository's HEAD, which can be ahead of the release. A plugin directory that is a symlink or has no `.git` (a developer checkout) shows "Local checkout, update it with git" and no Update button.
 
@@ -276,7 +277,7 @@ That leaves the cache (the omarchy-pkgs clone, downloaded recipe sources, any fa
 ```sh
 rm -rf ~/.cache/omabump
 rm -rf ~/.local/state/omarchy/plugins/io.github.vladkarok.omabump
-rm -rf ~/.config/omarchy/omabump   # only if you created overrides
+rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/omabump"   # only if you created overrides
 sudo rm -rf /var/cache/omabump     # the staging directory: empty unless a staged package failed its check or a stopped run left one (in a run.* directory)
 ```
 

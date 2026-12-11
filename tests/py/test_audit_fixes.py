@@ -1,14 +1,20 @@
 """Regression tests for backend integrity, rollback and security fixes."""
 
 import io
+import json
+import os
+import re
+import tempfile
 import unittest
 from unittest import mock
 
-from omabump import install, installed, procs, repo, route_build, route_mise, route_repo, route_self, route_vendor, view
+from omabump import apps, install, installed, notify, procs, repo, route_build, route_mise, route_repo, route_self, route_vendor, view
 from omabump.apps import App
 from omabump.env import Env
 from omabump.output import Stop
 from omabump.procs import Result
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
 class AuditBackendFixes(unittest.TestCase):
@@ -76,7 +82,8 @@ class AuditBackendFixes(unittest.TestCase):
                 env_passed = prun.call_args.kwargs["env"]
                 self.assertNotIn("GIT_DIR", env_passed)
                 self.assertNotIn("GIT_WORK_TREE", env_passed)
-            with mock.patch.object(procs, "run", return_value=Result(0, b"", b"")) as prun, \
+            with mock.patch.object(procs, "signals_held", return_value=mock.MagicMock(__enter__=lambda s: [], __exit__=lambda *a: False)), \
+                    mock.patch.object(procs, "run", return_value=Result(0, b"", b"")) as prun, \
                     mock.patch.object(procs, "fg", return_value=0):
                 route_self.merge(run, "abc123", "def456", standalone=True)
                 argv = prun.call_args.args[0]
@@ -161,6 +168,75 @@ class AuditBackendFixes(unittest.TestCase):
             run.check_again()
         pfg.assert_not_called()
         self.assertIn("sudo -k", err.getvalue())
+
+    def test_env_ignores_relative_xdg_and_falls_back_when_home_unset(self):
+        with mock.patch.dict(os.environ, {"HOME": "", "XDG_STATE_HOME": "relative/state", "XDG_CONFIG_HOME": "rel/cfg"}, clear=False):
+            env = Env("/tmp/plugin")
+        self.assertTrue(env.home.startswith("/"))
+        self.assertTrue(env.state_dir.startswith(env.home + "/.local/state/"))
+        self.assertTrue(env.user_apps.startswith(env.home + "/.config/"))
+
+    def test_user_apps_ok_distinguishes_invalid_json_from_non_array(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "apps.json")
+            with open(p, "w") as f:
+                f.write("{bad")
+            msgs = []
+            self.assertIsNone(apps.user_apps_ok(p, msgs.append))
+            self.assertTrue(msgs and "invalid JSON" in msgs[0])
+            with open(p, "w") as f:
+                f.write('{"a": 1}')
+            msgs.clear()
+            self.assertIsNone(apps.user_apps_ok(p, msgs.append))
+            self.assertTrue(msgs and "not a JSON array" in msgs[0])
+
+    def test_notify_warns_once_when_notify_send_missing(self):
+        with tempfile.TemporaryDirectory() as d:
+            env = Env("/tmp/plugin")
+            env.notified_file = os.path.join(d, "notified.json")
+            n = notify.Notifications(env, d, False)
+            row = mock.Mock(
+                pkg="claude-desktop", label="Claude Desktop", source="repo", held=False,
+                self_updating=False, latest="1.2.0", repo_new=True, repo_version="1.2.0-1",
+                ahead=False, update=True, error="", quiet=False, buildable=False,
+                installed="1.1.0", installable=True,
+            )
+            with mock.patch.object(procs, "run", return_value=Result(127, b"", b"")), \
+                    mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+                self.assertTrue(n.row(row))
+                self.assertTrue(n.row(row))
+            self.assertEqual(err.getvalue().count("notify-send not found"), 1)
+
+    def test_manifest_defaults_and_bounds_match_js_and_qml(self):
+        with open(os.path.join(ROOT, "manifest.json")) as f:
+            manifest = json.load(f)["barWidget"]
+        defaults = manifest["defaults"]
+        schema = {item["key"]: item for item in manifest["schema"]}
+        for key, item in schema.items():
+            self.assertEqual(defaults[key], item["defaultValue"], f"manifest default mismatch for {key}")
+
+        model_js = open(os.path.join(ROOT, "Model.js")).read()
+        sched_js = open(os.path.join(ROOT, "Scheduler.js")).read()
+        main_qml = open(os.path.join(ROOT, "Main.qml")).read()
+        panel_qml = open(os.path.join(ROOT, "Panel.qml")).read()
+        settings_qml = open(os.path.join(ROOT, "SettingsView.qml")).read()
+
+        # Check refreshIntervalSec bounds & default across manifest, Model.js, Scheduler.js
+        iv = schema["refreshIntervalSec"]
+        self.assertIn(f"Math.min({iv['max']}, Math.max({iv['min']}, Number(setting(settings, \"refreshIntervalSec\", {iv['defaultValue']})) || {iv['defaultValue']}))", model_js)
+        self.assertIn(f"intervalSec: {iv['defaultValue']}", sched_js)
+
+        # Check boolean defaults across manifest, Model.js, Main.qml, Panel.qml, SettingsView.qml
+        self.assertIn(f'boolSetting(settings, "showCli", {str(defaults["showCli"]).lower()})', model_js)
+        self.assertIn(f'boolSetting(settings, "buildAhead", {str(defaults["buildAhead"]).lower()})', model_js)
+        self.assertIn(f'boolSetting(settings, "notify", {str(defaults["notify"]).lower()})', main_qml)
+        self.assertIn(f'boolSetting(root.settings, "barIconOnlyWithUpdates", {str(defaults["barIconOnlyWithUpdates"]).lower()})', panel_qml)
+        for key in ("showCli", "barIconOnlyWithUpdates", "notify", "buildAhead"):
+            self.assertRegex(settings_qml, rf'key: "{key}", fallback: {str(defaults[key]).lower()}')
+
+        # Section ordering contract between Python apps.SECTIONS and Model.js panelLayout
+        self.assertEqual(apps.SECTIONS, ("desktop", "cli", "plugin"))
+        self.assertIn("rows: desktop.concat(cli).concat(plugin)", model_js)
 
 
 if __name__ == "__main__":

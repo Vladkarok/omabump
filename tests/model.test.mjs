@@ -1020,4 +1020,9 @@ test("ensureContrast and dimColor: raise low-contrast light/dark theme colors to
   same(m.ensureContrast(black, white, 4.5), black)
 })
 
+test("checkErrorText: synthetic -1 reports a human-readable start failure", () => {
+  same(m.checkErrorText(tr, "failed", -1, 660), tr.t("error.checkNoStart"))
+  same(m.checkErrorText(tr, "failed", 2, 660), "Check failed (exit 2), see the shell log")
+})
+
 done()

@@ -5,6 +5,8 @@ repo row the one Update installs; `ahead:<pkg>` for a buildable release
 ahead of the repo while Build now's setting is on). A quiet row's version
 is recorded without a notification."""
 
+import sys
+
 from . import jsonio, procs, state
 from .apps import route
 from .i18n import Catalog
@@ -18,6 +20,7 @@ class Notifications:
         # Each version a notification went out for, by key.
         self.notified = jsonio.read_object(env.notified_file)
         self._catalog = None
+        self._missing_logged = False
 
     def row(self, row):
         """Announces what is new on a derived row (row.Row). False when
@@ -46,6 +49,12 @@ class Notifications:
             summary, body = self._text(row, kind, shown)
             r = procs.run(["notify-send", "-a", "Omabump", *opts, "--", clean_text(summary), clean_text(body)])
             if r.rc != 0:
+                if r.rc == 127 and not self._missing_logged:
+                    self._missing_logged = True
+                    try:
+                        sys.stderr.write("omabump-check: notify-send not found on PATH; install libnotify for desktop notifications\n")
+                    except OSError:
+                        pass
                 return True
         self.notified[key] = version
         return state.save_json(self.notified, self.env.notified_file, self.tmp)

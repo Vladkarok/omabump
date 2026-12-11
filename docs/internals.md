@@ -404,7 +404,7 @@ Codex may be installed as the AUR's `chatgpt-desktop` and ZCode as `z-code-bin`.
 `pins.json` holds the omarchy-pkgs commit every check that reads a recipe and every Build now starts from:
 
 ```json
-{ "omarchyPkgs": { "commit": "a4a3f954e32067a06561cc5845326db24976792a", "date": "2026-11-27T09:51:01Z", "ref": "refs/heads/master" } }
+{ "omarchyPkgs": { "commit": "cc0fd12b5248adb797b090d2b111c4d46d124c75", "date": "2026-12-03T21:44:46Z", "ref": "refs/heads/master" } }
 ```
 
 Build now executes code from that repository (`bin/sync-upstream` and each recipe's upstream hook), so it runs only code from a commit reviewed for the release, never a moving branch. Update runs none of it. The marketplace baseline checks for exactly this. Moving the pin is a plugin release: usually by merging the pull request the pin repair opens (below), else by hand, with the commit and date `.github/scripts/pin-watch` suggests after reading its diff; then release.
@@ -498,7 +498,7 @@ The local refresh contacts no host: it fetches nothing, and runs mise with `MISE
 - `persistent.oaistatic.com` (Codex apt index)
 - `packages.perplexity.ai` (Perplexity apt index)
 - `api2.cursor.sh` (Grok's update feed)
-- `github.com` (`/releases/latest` redirects for T3 Code, Hermes and Omabump itself; the omarchy-pkgs clone, fetched only while Build now is on and a row is ahead), and `api.github.com` for such a release when github.com's page fails
+- `github.com` (`/releases/latest` redirects for T3 Code, Hermes, Crush, Antigravity CLI, Oh My Pi, Pi and Omabump itself; the omarchy-pkgs clone, fetched only while Build now is on and a row is ahead), and `api.github.com` for such a release when github.com's page fails
 - `registry.npmjs.org` (OpenClaw, OpenCode Desktop; and the CLI tools Codex CLI, OpenCode, Copilot CLI, Kimi CLI, Qwen Code, MiniMax Code, Freebuff and Kilo, only while installed and CLI tools are shown)
 - `downloads.claude.ai/claude-code-releases` (Claude Code, the same condition)
 - `lmstudio.ai` (LM Studio download page)
@@ -529,7 +529,7 @@ No other host, no telemetry.
 Without a token GitHub's REST API allows 60 calls an hour per IP address, shared by everything on the machine (and behind the same NAT) that calls it without one, mise in your terminal included; calls with a token count against your account's own 5,000 an hour instead. Omabump sends no token of its own: mise sends the one you gave it. `bin/sync-upstream` runs without `UPSTREAM_GITHUB_TOKEN`, even when your environment has it: with a token it replaces the `.curlrc` that holds its downloads to HTTPS and to their limits, and writes the token to a file under the cache. What it calls:
 
 - mise rows: the check's `mise outdated` asks the API for the newest release of each installed tool whose versions come from GitHub (aqua and github backends, such as Claude Code, Codex, Crush and herdr), and mise caches each answer for an hour: about one call per such tool an hour, however often the panel checks. Tools from npm (OpenCode) or a vendor's site ask those instead. The check asks mise about a tool on GitHub only while at least 20 of the hour's calls are left, counting the ones it is about to spend on the tools before it: the rest keep the versions the last check found and say why, and so do all of them when GitHub does not say how many are left. If you gave mise a token (`MISE_GITHUB_TOKEN`, `GITHUB_TOKEN`, `github.credential_command`, git's credentials, or gh's when gh keeps it in its `hosts.yml` rather than the keyring), its calls count against your account, and the check asks as usual. Update installs through mise's versions host, which needs no call while it answers; it calls the API when that host fails, when you turned the host off (`use_versions_host = false`), and when a lockfile keeps the old version and Update runs `mise up`.
-- GitHub release feeds (T3 Code, Hermes, Omabump itself): none, since the `/releases/latest` page is not the API. Only when github.com does not answer that page, or answers it with a 5xx, 403 or 429, does a feed ask the API: one call, and only while at least 20 of the hour's calls are left, counting the ones the check's mise rows may spend. A check reads that count once, from `/rate_limit`, which GitHub does not count against the limit. With fewer left, or no answer about them, the row says so and the check tries again later.
+- GitHub release feeds (T3 Code, Hermes, Crush, Antigravity CLI, Oh My Pi, Pi, Omabump itself): none, since the `/releases/latest` page is not the API. Only when github.com does not answer that page, or answers it with a 5xx, 403 or 429, does a feed ask the API: one call, and only while at least 20 of the hour's calls are left, counting the ones the check's mise rows may spend. A check reads that count once, from `/rate_limit`, which GitHub does not count against the limit. With fewer left, or no answer about them, the row says so and the check tries again later.
 
 When the limit runs out, GitHub answers 403 or 429 until the hour is over. Omabump then shows the check as failed and tries once more five minutes later, not again until the next check.
 
