@@ -22,7 +22,7 @@ Column {
   property var apps: []
   property var mutedApps: []
   property var skippedVersions: ({})
-  property int refreshIntervalSec: 3600
+  property int refreshIntervalSec: Model.defaults.refreshIntervalSec
   // The panel's cursor: whether it shows, and the row it is on.
   property bool cursorActive: false
   property int settingIndex: 0
@@ -37,10 +37,10 @@ Column {
   signal dropdownClosed()
 
   readonly property var rows: [
-    { key: "showCli", fallback: true, label: look.t("settings.showCli"), description: look.t("settings.showCliNote") },
-    { key: "barIconOnlyWithUpdates", fallback: false, label: look.t("settings.iconOnly"), description: look.t("settings.iconOnlyNote") },
-    { key: "notify", fallback: true, label: look.t("settings.notify"), description: "" },
-    { key: "buildAhead", fallback: false, label: look.t("settings.buildAhead"), description: look.t("settings.buildAheadNote") }
+    { key: "showCli", fallback: Model.defaults.showCli, label: look.t("settings.showCli"), description: look.t("settings.showCliNote") },
+    { key: "barIconOnlyWithUpdates", fallback: Model.defaults.barIconOnlyWithUpdates, label: look.t("settings.iconOnly"), description: look.t("settings.iconOnlyNote") },
+    { key: "notify", fallback: Model.defaults.notify, label: look.t("settings.notify"), description: "" },
+    { key: "buildAhead", fallback: Model.defaults.buildAhead, label: look.t("settings.buildAhead"), description: look.t("settings.buildAheadNote") }
   ]
   readonly property string quietText: Model.quietText(look.tr, apps, mutedApps, skippedVersions)
   // Which row is which: the interval, the toggles, then the quiet line.

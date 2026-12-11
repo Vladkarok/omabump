@@ -37,7 +37,7 @@ Item {
   readonly property string installScript: binDir + "/omabump-install"
 
   readonly property int refreshIntervalSec: Model.refreshIntervalSec(settings)
-  readonly property bool notify: Model.boolSetting(settings, "notify", true)
+  readonly property bool notify: Model.boolSetting(settings, "notify", Model.defaults.notify)
   readonly property bool showCli: Model.showCli(settings)
   // Build now runs only while this is on (Model.buildStep); the checker
   // and the installer read it from shell.json themselves.

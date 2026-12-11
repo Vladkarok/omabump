@@ -107,12 +107,13 @@ def _install_file(run, version, name, sha, companions=(), *, primary_override=No
     env = run.env
     pkgdest = f"{env.cache_dir}/packages"
     items = []
-    for name_pkg, have, ver, fname, fsha in (primary, *companions):
+    for i, (name_pkg, have, ver, fname, fsha) in enumerate((primary, *companions)):
         file, sig = f"{pkgdest}/{fname}", f"{pkgdest}/{fname}.sig"
         # The file name is a single path component of the database entry's
         # characters; only an epoch's ":" is percent-encoded.
         url = f"{run.repo.server}/{fname.replace(':', '%3A')}"
-        pkg = staging.Package(file, name_pkg, ver, "sha256", fsha, sig, installed=have)
+        pkg = staging.Package(file, name_pkg, ver, "sha256", fsha, sig, installed=have,
+                              companion=(i > 0 or companion_only))
         items.append((pkg, url, file, sig, fname, fsha, have))
     main_pkg = items[0][0]
     extra_pkgs = tuple(it[0] for it in items[1:])
@@ -142,7 +143,7 @@ def _install_file(run, version, name, sha, companions=(), *, primary_override=No
         staging.stage_and_install(run, main_pkg, all_files,
                                   hint="if pacman stopped on a dependency, run omarchy update: it updates the rest of "
                                        "the system with Omarchy's repo",
-                                  extras=extra_pkgs, primary_is_companion=companion_only)
+                                  extras=extra_pkgs)
         files.done()
     return version
 

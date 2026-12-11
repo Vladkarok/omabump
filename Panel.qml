@@ -60,7 +60,7 @@ Panel {
   // every row is rebuilt, tooltips and all; otherwise that happened in
   // every monitor's closed panel too.
   readonly property bool rowsShown: root.opened || panel.visible
-  readonly property bool iconOnlyWithUpdates: Model.boolSetting(root.settings, "barIconOnlyWithUpdates", false)
+  readonly property bool iconOnlyWithUpdates: Model.boolSetting(root.settings, "barIconOnlyWithUpdates", Model.defaults.barIconOnlyWithUpdates)
 
   property int rowIndex: 0
   property bool cursorActive: false
@@ -271,29 +271,21 @@ Panel {
     runInstaller("--switch", app)
   }
 
-  // Build now (b, or the row's button), as Model.buildStep says: in a
+  // Build now (b, or the row's button), as Model.buildPress says: in a
   // terminal while the setting is on; else first what it does, then the
-  // setting turned on.
+  // setting turned on (after a deliberate pause).
   function buildApp(app) {
-    var step = Model.buildStep(app, checker.buildAhead, buildExplained)
-    if (step === "explain") {
-      if (buildExplained !== "" && buildExplained !== app.pkg) setActionNote(buildExplained, null)
-      buildExplained = app.pkg
-      buildExplainedAt = Date.now()
+    var prev = buildExplained
+    var res = Model.buildPress(app, checker.buildAhead, buildExplained, buildExplainedAt, Date.now())
+    buildExplained = res.explainedPkg
+    buildExplainedAt = res.explainedAt
+    if (res.action === "explain") {
+      if (prev !== "" && prev !== app.pkg) setActionNote(prev, null)
       setActionNote(app.pkg, Model.buildOffNote(app))
-    } else if (step === "enable") {
-      // Ignore a double-click / auto-repeated key hold right after the warning appears;
-      // slide the window forward so holding `b` cannot break through.
-      var now = Date.now()
-      if (now - buildExplainedAt < 500) {
-        buildExplainedAt = now
-        return
-      }
+    } else if (res.action === "enable") {
       setActionNote(app.pkg, null)
-      buildExplained = ""
-      buildExplainedAt = 0
       setSetting("buildAhead", true)
-    } else if (step === "build" && root.bar) runInstaller("--build", app)
+    } else if (res.action === "build" && root.bar) runInstaller("--build", app)
   }
 
   // The release notes of the row's newer version (n, or the row's button),

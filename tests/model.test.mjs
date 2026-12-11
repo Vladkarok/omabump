@@ -1032,4 +1032,40 @@ test("checkErrorText: synthetic -1 reports a human-readable start failure", () =
   same(m.checkErrorText(tr, "failed", 2, 660), "Check failed (exit 2), see the shell log")
 })
 
+test("buildPress: two-step warning, sliding hold guard, row switch, and immediate build when enabled", () => {
+  const rowA = { pkg: "a", actions: ["build"] }
+  const rowB = { pkg: "b", actions: ["build"] }
+  const plain = { pkg: "c", actions: ["update"] }
+
+  // Non-buildable row does nothing and preserves state
+  same(m.buildPress(plain, false, "", 0, 1000), { action: "", explainedPkg: "", explainedAt: 0 })
+
+  // First press when buildAhead is off explains and timestamps
+  let st = m.buildPress(rowA, false, "", 0, 1000)
+  same(st, { action: "explain", explainedPkg: "a", explainedAt: 1000 })
+
+  // Double-click at +120 ms is ignored and slides the guard timestamp forward
+  st = m.buildPress(rowA, false, st.explainedPkg, st.explainedAt, 1120)
+  same(st, { action: "ignore", explainedPkg: "a", explainedAt: 1120 })
+
+  // Held `b` auto-repeating every 25 ms from +250 ms to +2000 ms never enables
+  st = m.buildPress(rowA, false, "", 0, 1000)
+  for (let t = 1250; t <= 3000; t += 25) {
+    st = m.buildPress(rowA, false, st.explainedPkg, st.explainedAt, t)
+    same(st.action, "ignore")
+    same(st.explainedAt, t)
+  }
+
+  // Switching to another buildable row explains the new row immediately
+  st = m.buildPress(rowB, false, st.explainedPkg, st.explainedAt, 3050)
+  same(st, { action: "explain", explainedPkg: "b", explainedAt: 3050 })
+
+  // Deliberate second press after >= 500 ms enables and resets explanation state
+  st = m.buildPress(rowB, false, st.explainedPkg, st.explainedAt, 3550)
+  same(st, { action: "enable", explainedPkg: "", explainedAt: 0 })
+
+  // With buildAhead already on, builds immediately
+  same(m.buildPress(rowA, true, "", 0, 4000), { action: "build", explainedPkg: "", explainedAt: 0 })
+})
+
 done()

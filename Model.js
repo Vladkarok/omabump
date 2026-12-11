@@ -154,14 +154,27 @@ function boolSetting(settings, name, fallback) {
   return fallback
 }
 
+// Frontend setting defaults and interval bounds (kept in sync with
+// manifest.json and Python's checker by tests/py/test_audit_fixes.py).
+var defaults = {
+  refreshIntervalSec: 3600,
+  refreshIntervalMin: 300,
+  refreshIntervalMax: 86400,
+  showCli: true,
+  barIconOnlyWithUpdates: false,
+  notify: true,
+  buildAhead: false
+}
+
 // Show CLI tools (default on) and Build now (default off).
-function showCli(settings) { return boolSetting(settings, "showCli", true) }
-function buildAhead(settings) { return boolSetting(settings, "buildAhead", false) }
+function showCli(settings) { return boolSetting(settings, "showCli", defaults.showCli) }
+function buildAhead(settings) { return boolSetting(settings, "buildAhead", defaults.buildAhead) }
 
 // Between five minutes and a day, whatever shell.json holds: a check asks
 // every feed, and nothing they say changes faster than that.
 function refreshIntervalSec(settings) {
-  return Math.min(86400, Math.max(300, Number(setting(settings, "refreshIntervalSec", 3600)) || 3600))
+  var d = defaults.refreshIntervalSec
+  return Math.min(defaults.refreshIntervalMax, Math.max(defaults.refreshIntervalMin, Number(setting(settings, "refreshIntervalSec", d)) || d))
 }
 
 // --- mute and skip settings ----------------------------------------------------
@@ -551,6 +564,27 @@ function buildStep(app, buildAheadOn, explainedPkg) {
   if (!offers(app, "build")) return ""
   if (buildAheadOn) return "build"
   return explainedPkg === app.pkg ? "enable" : "explain"
+}
+
+// Minimum quiet pause after the Build now warning appears before a second press
+// enables the setting (blocks accidental double-clicks and held-key auto-repeat).
+var buildEnableDelayMs = 500
+
+// Pure state transition for pressing Build now (b or button). Slides the
+// explainedAt timestamp forward on ignored rapid presses so holding `b`
+// cannot break through the warning.
+function buildPress(app, buildAheadOn, explainedPkg, explainedAt, nowMs) {
+  var step = buildStep(app, buildAheadOn, explainedPkg)
+  if (step === "explain") {
+    return { action: "explain", explainedPkg: app.pkg, explainedAt: nowMs }
+  }
+  if (step === "enable") {
+    if (nowMs - explainedAt < buildEnableDelayMs) {
+      return { action: "ignore", explainedPkg: explainedPkg, explainedAt: nowMs }
+    }
+    return { action: "enable", explainedPkg: "", explainedAt: 0 }
+  }
+  return { action: step, explainedPkg: explainedPkg, explainedAt: explainedAt }
 }
 
 // The row's note while Build now is off and was asked for, as partText

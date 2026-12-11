@@ -697,6 +697,7 @@ class Package:
     sig: str = ""
     upstream: bool = False
     installed: str = ""
+    companion: bool = False
 
 
 def _locked(env):
@@ -739,7 +740,7 @@ def would_stage(run, pkg, expect="", extras=()):
                "it or not)")
 
 
-def stage_and_install(run, pkg, files=(), hint="", then=None, extras=(), *, primary_is_companion=False):
+def stage_and_install(run, pkg, files=(), hint="", then=None, extras=()):
     """Installs the file a route verified (pkg, plus any companion packages
     extras in the same pacman -U transaction): the checks before sudo
     (_ready, _ready_companions), the root-owned copies, checked again, the
@@ -751,14 +752,14 @@ def stage_and_install(run, pkg, files=(), hint="", then=None, extras=(), *, prim
     fails. With --prepare it checks the files and says the rest. Returns
     pkg's full version."""
     try:
-        expect = _ready(run, pkg, primary_is_companion=primary_is_companion)
+        expect = _ready(run, pkg)
         extra_expects = _ready_companions(run, pkg, extras) if extras else ()
         if run.req.prepare:
             would_stage(run, pkg, expect, extras=extras)
         elif extra_expects:
-            _stage_and_install(run, pkg, expect, hint, extra_expects, primary_is_companion=primary_is_companion)
+            _stage_and_install(run, pkg, expect, hint, extra_expects)
         else:
-            _stage_and_install(run, pkg, expect, hint, primary_is_companion=primary_is_companion)
+            _stage_and_install(run, pkg, expect, hint)
         if then is not None:
             then()
         # Inside the try: a sudo -k a signal cuts short runs again below,
@@ -832,7 +833,7 @@ def _ready_companions(run, primary, extras):
     return tuple(out)
 
 
-def _ready(run, pkg, *, primary_is_companion=False):
+def _ready(run, pkg):
     """The checks before sudo, on the file in your cache; its "<name>
     <full version>". Under --prepare a switch's scripts are shown from it;
     a real run shows them from the staged copy."""
@@ -851,14 +852,14 @@ def _ready(run, pkg, *, primary_is_companion=False):
                    f"does, the lock file is stale: sudo rm {env.pacman_lock})")
     # What is installed may have moved since the run read it (a download
     # or a build takes minutes).
-    if primary_is_companion:
+    if pkg.companion:
         _guard_companion(run, pkg, full, "not installing", allow_already=True)
     else:
         run.now.guard(full, "not installing")
     require_root_owners(run, file, line, f"the package stays in {file}")
     run.io.out(f"Package file: {file} ({line})")
     # A switch the package's conflicts rule out stops here, before sudo.
-    if not primary_is_companion:
+    if not pkg.companion:
         if run.req.prepare:
             switch.show(run, file)
         elif run.now.replaces_other:
@@ -866,7 +867,7 @@ def _ready(run, pkg, *, primary_is_companion=False):
     return line
 
 
-def _stage_and_install(run, pkg, expect, hint, extra_expects=(), *, primary_is_companion=False):
+def _stage_and_install(run, pkg, expect, hint, extra_expects=()):
     env, file = run.env, pkg.file
     full = expect.split(" ", 1)[1]
     all_pkgs = [(pkg, expect), *extra_expects]
@@ -899,7 +900,7 @@ def _stage_and_install(run, pkg, expect, hint, extra_expects=(), *, primary_is_c
             # A switch: the scripts pacman will run as root, read from the
             # copy pacman installs (root's, checked above), not from the
             # file in your cache.
-            if not primary_is_companion and run.now.replaces_other:
+            if not pkg.companion and run.now.replaces_other:
                 try:
                     switch.show(run, staged_paths[0])
                 except Stop:
@@ -908,7 +909,7 @@ def _stage_and_install(run, pkg, expect, hint, extra_expects=(), *, primary_is_c
             # Once more, with the password answered and the copies checked:
             # pacman takes its lock next.
             removed = staged_paths[0] if len(staged_paths) == 1 else rdir
-            if primary_is_companion:
+            if pkg.companion:
                 _guard_companion(run, pkg, full, f"removed {removed}, not installing", copy.remove,
                                  allow_already=not extra_expects)
             else:
@@ -940,7 +941,7 @@ def _stage_and_install(run, pkg, expect, hint, extra_expects=(), *, primary_is_c
     if rc != 0:
         run.io.err(f"omabump: warning: pacman reported an error, but {expect} is installed; read pacman's output "
                    "above for the hook or install script that failed")
-    if not primary_is_companion:
+    if not pkg.companion:
         switch.confirm_replaced(run, expect)
     for _, _, p_now in nows:
         run.io.out(f"Installed {p_now}.")

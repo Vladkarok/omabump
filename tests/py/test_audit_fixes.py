@@ -225,19 +225,27 @@ class AuditBackendFixes(unittest.TestCase):
         main_qml = read_text("Main.qml")
         panel_qml = read_text("Panel.qml")
         settings_qml = read_text("SettingsView.qml")
+        check_py = read_text("lib/omabump/check.py")
 
-        # Check refreshIntervalSec bounds & default across manifest, Model.js, Scheduler.js
+        # Check refreshIntervalSec bounds & default across manifest, Model.js, Scheduler.js, SettingsView.qml
         iv = schema["refreshIntervalSec"]
-        self.assertIn(f"Math.min({iv['max']}, Math.max({iv['min']}, Number(setting(settings, \"refreshIntervalSec\", {iv['defaultValue']})) || {iv['defaultValue']}))", model_js)
+        self.assertIn(f"refreshIntervalSec: {iv['defaultValue']},", model_js)
+        self.assertIn(f"refreshIntervalMin: {iv['min']},", model_js)
+        self.assertIn(f"refreshIntervalMax: {iv['max']},", model_js)
         self.assertIn(f"intervalSec: {iv['defaultValue']}", sched_js)
+        self.assertIn("property int refreshIntervalSec: Model.defaults.refreshIntervalSec", settings_qml)
 
-        # Check boolean defaults across manifest, Model.js, Main.qml, Panel.qml, SettingsView.qml
-        self.assertIn(f'boolSetting(settings, "showCli", {str(defaults["showCli"]).lower()})', model_js)
-        self.assertIn(f'boolSetting(settings, "buildAhead", {str(defaults["buildAhead"]).lower()})', model_js)
-        self.assertIn(f'boolSetting(settings, "notify", {str(defaults["notify"]).lower()})', main_qml)
-        self.assertIn(f'boolSetting(root.settings, "barIconOnlyWithUpdates", {str(defaults["barIconOnlyWithUpdates"]).lower()})', panel_qml)
+        # Check boolean defaults in Model.js defaults object and QML references
         for key in ("showCli", "barIconOnlyWithUpdates", "notify", "buildAhead"):
-            self.assertRegex(settings_qml, rf'key: "{key}", fallback: {str(defaults[key]).lower()}')
+            self.assertIn(f"{key}: {str(defaults[key]).lower()}", model_js)
+            self.assertRegex(settings_qml, rf'key: "{key}", fallback: Model\.defaults\.{key}')
+        self.assertIn('boolSetting(settings, "notify", Model.defaults.notify)', main_qml)
+        self.assertIn('boolSetting(root.settings, "barIconOnlyWithUpdates", Model.defaults.barIconOnlyWithUpdates)', panel_qml)
+
+        # Check Python checker defaults match manifest.json
+        self.assertIn("s.notify is not False" if defaults["notify"] else "s.notify is True", check_py)
+        self.assertIn("s.show_cli is not False" if defaults["showCli"] else "s.show_cli is True", check_py)
+        self.assertIn("s.build_ahead is not False" if defaults["buildAhead"] else "s.build_ahead is True", check_py)
 
         # Section ordering contract between Python apps.SECTIONS and Model.js panelLayout
         self.assertEqual(apps.SECTIONS, ("desktop", "cli", "plugin"))
