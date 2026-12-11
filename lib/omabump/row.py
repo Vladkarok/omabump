@@ -226,9 +226,10 @@ if not all(kind in _READ_AS for _, kind in ROW_FIELDS.values()):
 
 def kept_stale(r, error):
     """A row of the last check (a status.json dict) kept as it was, for a
-    check that could not read it again: stale, with no Update, and why."""
+    check that could not read it again: stale, with no Update, Build now or
+    Switch, and why."""
     r = {k: v for k, v in r.items() if k != "checking"}
-    r.update(stale=True, installable=False, error=error)
+    r.update(stale=True, installable=False, buildable=False, switchable=False, error=error)
     return r
 
 

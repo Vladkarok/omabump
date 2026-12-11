@@ -74,7 +74,7 @@ def refresh(env, settings, with_cli, err):
             if why:
                 err(f"omabump-check: {why}; a full check is needed")
                 need_full = True
-        if env.pacman_busy():
+        if env.pacman_busy() or installed.saw_busy:
             return busy()
         if not state.write_local(env.status_file, tmp, previous, table, changes, at):
             return 1

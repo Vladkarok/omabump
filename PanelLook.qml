@@ -30,6 +30,9 @@ QtObject {
   // at rest and under the cursor on every light and dark theme.
   readonly property var _cursorBg: Model.mixRgb(surface, foreground, 0.08)
   function _rgba(c) { return Qt.rgba(c.r, c.g, c.b, 1) }
+  // Raw theme roles for the bar icon (drawn on the bar, not the popup).
+  readonly property color barUrgent: _rawUrgent
+  readonly property color barWarning: _rawWarning
   readonly property color urgent: _rgba(Model.ensureContrast(_rawUrgent, _cursorBg, 4.5))
   readonly property color warning: _rgba(Model.ensureContrast(_rawWarning, _cursorBg, 4.5))
   // Part way from the foreground to the card's background, raised to meet

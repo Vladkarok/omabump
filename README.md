@@ -277,7 +277,7 @@ That leaves the cache (the omarchy-pkgs clone, downloaded recipe sources, any fa
 ```sh
 rm -rf ~/.cache/omabump
 rm -rf ~/.local/state/omarchy/plugins/io.github.vladkarok.omabump
-rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/omabump"   # only if you created overrides
+rm -rf ~/.config/omarchy/omabump   # only if you created overrides (or $XDG_CONFIG_HOME/omarchy/omabump if set to an absolute path)
 sudo rm -rf /var/cache/omabump     # the staging directory: empty unless a staged package failed its check or a stopped run left one (in a run.* directory)
 ```
 

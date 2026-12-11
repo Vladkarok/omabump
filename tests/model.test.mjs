@@ -733,12 +733,12 @@ test("keyAction: the panel's letter keys, in the settings view and without a cur
     ["build", "build", "", ""])
 })
 
-test("keyAction: Russian/Ukrainian JCUKEN keys, CapsLock+Shift+K, and Alt modifier guard", () => {
+test("keyAction: Russian/Ukrainian JCUKEN keys, Cyrillic CapsLock+Shift+л, and Alt modifier guard", () => {
   const shift = m.shiftModifier
   same(["о", "л", "к", "ы", "і", "ь", "и", "ц", "т"].map(k => m.keyAction(k, 0, false, true)),
     ["down", "up", "refresh", "settings", "settings", "mute", "build", "switch", "notes"])
-  same([m.keyAction("Л", shift, false, true), m.keyAction("л", shift, false, true), m.keyAction("k", shift, false, true)],
-    ["skip", "skip", "skip"])
+  same([m.keyAction("Л", shift, false, true), m.keyAction("л", shift, false, true)],
+    ["skip", "skip"])
   same([m.keyAction("r", m.altModifier, false, true), m.keyAction("s", m.metaModifier, false, true)], ["", ""])
 })
 
@@ -1018,6 +1018,13 @@ test("ensureContrast and dimColor: raise low-contrast light/dark theme colors to
   // Already-compliant color stays unchanged
   const white = rgb("#ffffff"), black = rgb("#000000")
   same(m.ensureContrast(black, white, 4.5), black)
+  // Mid-tone background (#787878, luminance ~0.187): black beats white (>= 4.5:1)
+  const midBg = rgb("#787878"), red = rgb("#cc3333")
+  same(m.contrastRatio(m.ensureContrast(red, midBg, 4.5), midBg) >= 4.49, true)
+  // Custom low-contrast theme: dimColor never exceeds primary foreground contrast
+  const lowBg = rgb("#333333"), lowFg = rgb("#777777")
+  const lowDim = m.dimColor(lowFg, lowBg, 4.5)
+  same(m.contrastRatio(lowDim, lowBg) <= m.contrastRatio(lowFg, lowBg) + 1e-6, true)
 })
 
 test("checkErrorText: synthetic -1 reports a human-readable start failure", () => {

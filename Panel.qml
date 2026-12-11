@@ -23,9 +23,10 @@ Panel {
   ipcTarget: "io.github.vladkarok.omabump"
   manageIpc: false
 
-  // The bar icon's colour by Model.barIconLevel.
+  // The bar icon's colour by Model.barIconLevel (uses the raw theme role so
+  // the bar icon matches other bar widgets rather than the popup surface).
   readonly property string iconLevel: Model.barIconLevel(checker.summary)
-  readonly property color iconColor: iconLevel === "warning" ? root.look.warning : root.look.urgent
+  readonly property color iconColor: iconLevel === "warning" ? root.look.barWarning : root.look.barUrgent
   // The theme's colours, the font, the marks and the words every part of
   // the panel takes.
   readonly property Omabump.PanelLook look: Omabump.PanelLook {
@@ -281,8 +282,13 @@ Panel {
       buildExplainedAt = Date.now()
       setActionNote(app.pkg, Model.buildOffNote(app))
     } else if (step === "enable") {
-      // Ignore a double-click / double-press right after the warning appears.
-      if (Date.now() - buildExplainedAt < 500) return
+      // Ignore a double-click / auto-repeated key hold right after the warning appears;
+      // slide the window forward so holding `b` cannot break through.
+      var now = Date.now()
+      if (now - buildExplainedAt < 500) {
+        buildExplainedAt = now
+        return
+      }
       setActionNote(app.pkg, null)
       buildExplained = ""
       buildExplainedAt = 0

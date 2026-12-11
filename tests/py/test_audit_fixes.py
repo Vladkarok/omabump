@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from omabump import apps, install, installed, notify, procs, repo, route_build, route_mise, route_repo, route_self, route_vendor, view
+from omabump import apps, install, installed, local, notify, procs, repo, route_build, route_mise, route_repo, route_self, route_vendor, row, staging, view
 from omabump.apps import App
 from omabump.env import Env
 from omabump.output import Stop
@@ -149,16 +149,17 @@ class AuditBackendFixes(unittest.TestCase):
         run.env = Env("/tmp/plugin")
         run.net = mock.Mock(arch="x86_64")
         run.io = install.Output()
-        srcinfo = "pkgbase = demo\n\tmakedepends = rust>=1.85\npkgname = demo\n"
+        srcinfo = "pkgbase = demo\n\tmakedepends = libfoo.so=2-64\npkgname = demo\n"
+        qei = b"Name            : libfoo\nProvides        : libfoo.so=1-64\n\n"
         with mock.patch.object(procs, "run") as prun, \
                 mock.patch("sys.stderr", new_callable=io.StringIO) as err:
             prun.side_effect = [
-                Result(127, b"rust>=1.85\n", b""),
-                Result(0, b"rust\ngit\n", b""),
+                Result(127, b"libfoo.so=2-64\n", b""),
+                Result(0, qei, b""),
             ]
             with self.assertRaises(Stop):
                 route_build.build_deps(run, srcinfo)
-        self.assertIn("explicitly installed", err.getvalue())
+        self.assertIn("libfoo is explicitly installed", err.getvalue())
 
     def test_check_again_skipped_if_sudo_cached_remains_true(self):
         run = install.Run(Env("/tmp/plugin"), mock.Mock())
@@ -215,11 +216,15 @@ class AuditBackendFixes(unittest.TestCase):
         for key, item in schema.items():
             self.assertEqual(defaults[key], item["defaultValue"], f"manifest default mismatch for {key}")
 
-        model_js = open(os.path.join(ROOT, "Model.js")).read()
-        sched_js = open(os.path.join(ROOT, "Scheduler.js")).read()
-        main_qml = open(os.path.join(ROOT, "Main.qml")).read()
-        panel_qml = open(os.path.join(ROOT, "Panel.qml")).read()
-        settings_qml = open(os.path.join(ROOT, "SettingsView.qml")).read()
+        def read_text(name):
+            with open(os.path.join(ROOT, name)) as f:
+                return f.read()
+
+        model_js = read_text("Model.js")
+        sched_js = read_text("Scheduler.js")
+        main_qml = read_text("Main.qml")
+        panel_qml = read_text("Panel.qml")
+        settings_qml = read_text("SettingsView.qml")
 
         # Check refreshIntervalSec bounds & default across manifest, Model.js, Scheduler.js
         iv = schema["refreshIntervalSec"]
@@ -237,6 +242,77 @@ class AuditBackendFixes(unittest.TestCase):
         # Section ordering contract between Python apps.SECTIONS and Model.js panelLayout
         self.assertEqual(apps.SECTIONS, ("desktop", "cli", "plugin"))
         self.assertIn("rows: desktop.concat(cli).concat(plugin)", model_js)
+
+    def test_repo_load_falls_back_on_corrupt_http_200_db(self):
+        env = Env("/tmp/plugin")
+        r = repo.Repo(env)
+        servers_out = b"https://corrupt.example/omarchy\nhttps://healthy.example/omarchy\n"
+        good_desc = b"%FILENAME%\napp-1.0-1-x86_64.pkg.tar.zst\n%NAME%\napp\n%VERSION%\n1.0-1\n%ARCH%\nx86_64\n%SHA256SUM%\n" + b"a" * 64 + b"\n"
+        net = mock.Mock()
+        net.fetch.side_effect = [Result(0, b"not-a-tar", b""), Result(0, b"good-tar", b"")]
+        with mock.patch.object(procs, "run") as prun:
+            prun.side_effect = [
+                Result(0, servers_out, b""),
+                Result(1, b"", b"bsdtar: truncated"),
+                Result(0, good_desc, b""),
+            ]
+            ok = r.load(net, "x86_64")
+        self.assertTrue(ok)
+        self.assertEqual(r.server, "https://healthy.example/omarchy")
+
+    def test_kept_stale_clears_buildable_and_switchable(self):
+        old = {
+            "pkg": "demo", "source": "repo", "label": "Demo",
+            "installed": "1.0-1", "latest": "2.0-1", "update": True,
+            "installable": True, "buildable": True, "switchable": True,
+        }
+        stale = row.kept_stale(old, "pacman -Q failed")
+        self.assertTrue(stale["stale"])
+        self.assertFalse(stale["installable"])
+        self.assertFalse(stale["buildable"])
+        self.assertFalse(stale["switchable"])
+        self.assertEqual(stale["error"], "pacman -Q failed")
+
+    def test_route_repo_companion_only_returns_primary_version(self):
+        run = mock.Mock()
+        run.req = install.Request(pkg="opencode")
+        run.pkg = "opencode"
+        run.label = "OpenCode"
+        run.installed = "2.0-1"
+        run.installed_name = "opencode"
+        run.app = App(pkg="opencode", source="repo", companions=("opencode-desktop",))
+        run.net = mock.Mock(arch="x86_64")
+        run.repo = mock.Mock(server="https://pkgs.omarchy.org/edge/x86_64")
+        run.repo.load.return_value = True
+        run.repo.lookup.side_effect = lambda name: {
+            "opencode": ("2.0-1", "opencode-2.0-1-x86_64.pkg.tar.zst", "a" * 64),
+            "opencode-desktop": ("7.0-1", "opencode-desktop-7.0-1-x86_64.pkg.tar.zst", "b" * 64),
+        }.get(name)
+        run.now = mock.Mock()
+        run.now.package.side_effect = lambda name: "opencode-desktop 6.0-1" if name == "opencode-desktop" else None
+        with mock.patch.object(route_repo, "require_tools"), \
+                mock.patch.object(route_repo, "_install_file", return_value="7.0-1"):
+            got = route_repo.install(run)
+        self.assertEqual(got, "2.0-1")
+
+    def test_guard_companion_raises_already_installed_when_allowed(self):
+        run = mock.Mock()
+        run.now.package.return_value = "comp 2.0-1"
+        pkg = staging.Package(file="/tmp/comp.pkg.tar.zst", name="comp", version="2.0-1", installed="1.0-1")
+        cleaned = []
+        with self.assertRaises(staging.AlreadyInstalled) as cm:
+            staging._guard_companion(run, pkg, "2.0-1", "after", before=lambda: cleaned.append(True), allow_already=True)
+        self.assertEqual(cm.exception.have, "2.0-1")
+        self.assertEqual(cleaned, [True])
+
+    def test_local_detects_mid_transaction_pacman_busy(self):
+        env = Env("/tmp/plugin")
+        busy_calls = iter([False, True, False])
+        with mock.patch.object(env, "pacman_busy", side_effect=lambda: next(busy_calls)), \
+                mock.patch.object(procs, "run", return_value=Result(1, b"", b"")):
+            inv = installed.Installed(env, None)
+            self.assertIsNone(inv.pacman_line("demo"))
+            self.assertTrue(inv.saw_busy)
 
 
 if __name__ == "__main__":

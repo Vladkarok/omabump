@@ -330,17 +330,36 @@ def build_deps(run, srcinfo, checks=True):
     missing = [d for d in r.text.split("\n") if d]
     if r.rc != 127 or not missing or any(d not in deps for d in missing):
         run.io.die(f"pacman -T could not say which build dependencies are missing (exit {r.rc})")
-    # An already-explicitly-installed package listed by pacman -T (because the
-    # recipe wants a newer version) would have its Install Reason overwritten to
-    # --asdeps if upgraded here, turning it into a future orphan candidate.
-    eq = procs.run([f"{run.env.tool_dir}/pacman", "-Qeq"], env=procs.tool_env(), capture_err=False)
-    if eq.rc == 0:
-        explicit = set(eq.text.split("\n"))
-        for dep in missing:
-            base = re.split(r"[<>=]", dep, maxsplit=1)[0]
-            if base in explicit:
-                run.io.refuse(f"{base} is explicitly installed and older than the recipe requires ({dep}); upgrade it "
-                              f"first with: sudo pacman -S {base}")
+    # An already-explicitly-installed package (or one providing a virtual/soname
+    # alias) listed by pacman -T because the recipe wants a newer version would
+    # have its Install Reason overwritten to --asdeps if upgraded here.
+    ei = procs.run([f"{run.env.tool_dir}/pacman", "-Qei"], env=procs.tool_env(), capture_err=False)
+    if ei.rc != 0:
+        # Empty explicit set exits 1 with empty stdout; any other error fails safe.
+        if ei.rc != 1 or ei.text.strip():
+            run.io.die(f"pacman -Qei could not read explicitly installed packages (exit {ei.rc})")
+        explicit_map = {}
+    else:
+        explicit_map = {}
+        cur = ""
+        for line in ei.text.split("\n"):
+            if line.startswith("Name"):
+                cur = line.partition(":")[2].strip()
+                if cur:
+                    explicit_map[cur] = cur
+            elif line.startswith("Provides") and cur:
+                val = line.partition(":")[2].strip()
+                if val and val != "None":
+                    for tok in val.split():
+                        prov = re.split(r"[<>=]", tok, maxsplit=1)[0]
+                        if prov and prov not in explicit_map:
+                            explicit_map[prov] = cur
+    for dep in missing:
+        base = re.split(r"[<>=]", dep, maxsplit=1)[0]
+        owner = explicit_map.get(base)
+        if owner:
+            run.io.refuse(f"{owner} is explicitly installed and older than the recipe requires ({dep}); upgrade it "
+                          f"first with: sudo pacman -S {owner}")
     return missing
 
 

@@ -91,6 +91,7 @@ class Installed:
         self.mise_ls = mise_ls
         self._pacman = None
         self.pacman_error = ""
+        self.saw_busy = False
 
     def pacman_line(self, name):
         if self._pacman is None:
@@ -101,6 +102,8 @@ class Installed:
             busy = self.env.pacman_busy()
             r = procs.run(["pacman", "-Q"])
             busy_after = self.env.pacman_busy()
+            if busy or busy_after:
+                self.saw_busy = True
             if r.rc == 0 and not busy and not busy_after:
                 table = {}
                 for line in r.text.split("\n"):
@@ -116,8 +119,10 @@ class Installed:
                 self._pacman = False
         if self._pacman is False:
             r = procs.run(["pacman", "-Q", "--", name])
+            if self.env.pacman_busy():
+                self.saw_busy = True
             if r.rc != 0:
-                if (r.rc >= 126 or (r.eline != "" and "was not found" not in r.etext)) and not self.env.pacman_busy():
+                if (r.rc >= 126 or (r.eline != "" and "was not found" not in r.etext)) and not self.saw_busy:
                     detail = r.eline.split("\n", 1)[0].strip()
                     self.pacman_error = f"pacman -Q failed (exit {r.rc}): {detail}" if detail else f"pacman -Q failed (exit {r.rc})"
                     self._pacman = {}

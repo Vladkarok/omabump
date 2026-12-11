@@ -330,7 +330,7 @@ CursorSurface {
       textFormat: Text.PlainText
       visible: !!appRow.actionNote && appRow.extra !== ""
       Layout.fillWidth: true
-      Layout.leftMargin: Style.font.icon + Style.space(10)
+      Layout.leftMargin: Style.font.icon + (appRow.showAction ? Style.space(6) : Style.space(10))
       text: appRow.extra
       color: appRow.look.dim
       font.family: appRow.look.fontFamily

@@ -115,9 +115,10 @@ def install(run):
     run.io.write_raw(term_safe_bytes(self_git(run, "--no-pager", "diff", "--no-color", "--stat", "HEAD", target).out))
     run.io.out("")
     run.io.prepare_stop(f"Would ask: Update Omabump to {latest}? [y/N]",
-                        f"Would run: git merge --ff-only {target} in {env.plugin_dir}, {' '.join(validate)} "
-                        f"{env.plugin_dir} (if either fails or the run is stopped before the validation passed: git "
-                        "reset --hard to the installed commit and git clean -fd), omarchy-shell shell rescanPlugins")
+                        f"Would run: git merge --ff-only --no-overwrite-ignore {target} in {env.plugin_dir}, "
+                        f"{' '.join(validate)} {env.plugin_dir} (if either fails or the run is stopped before the "
+                        "validation passed: git reset --hard to the installed commit and git clean -fd), "
+                        "omarchy-shell shell rescanPlugins")
     r = self_git(run, "rev-parse", "HEAD")
     if r.rc != 0:
         run.io.die(f"git rev-parse HEAD failed in {env.plugin_dir}")

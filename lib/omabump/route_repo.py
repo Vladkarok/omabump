@@ -52,8 +52,9 @@ def install(run):
         companions = _companions(run, repo, file)
         if companions:
             run.io.out(f"{run.pkg} {run.installed} is already current; updating pending companion(s).")
-            return _install_file(run, companions[0][2], companions[0][3], companions[0][4], companions[1:],
-                                 primary_override=companions[0])
+            _install_file(run, companions[0][2], companions[0][3], companions[0][4], companions[1:],
+                          primary_override=companions[0])
+            return run.installed
         # The vendor ahead of the repo, which usually catches up soon; or a
         # repo version the last check saw that the repo no longer has.
         said, hint = "the vendor's feed shows", "It usually follows within the hour."

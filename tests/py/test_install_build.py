@@ -354,11 +354,13 @@ class BuildDeps(unittest.TestCase):
         self.assertEqual(route_build.srcinfo_deps(self.SRCINFO, "x86_64"),
                          ["glibc", "libfoo.so=1-64", "nodejs>=20", "nasm", "xvfb"])
 
-    def run_with(self, srcinfo, rc=0, missing=""):
+    def run_with(self, srcinfo, rc=0, missing="", explicit=""):
         calls = []
 
         def fake(argv, **kw):
             calls.append((argv, kw.get("env")))
+            if len(argv) > 1 and argv[1] == "-Qei":
+                return procs.Result(0 if explicit else 1, explicit.encode(), b"")
             return procs.Result(rc, missing.encode(), b"")
         said = []
         io_ = types.SimpleNamespace(refuse=lambda m: (said.append(m), (_ for _ in ()).throw(Stop(1))),

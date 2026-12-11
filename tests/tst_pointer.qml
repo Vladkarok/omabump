@@ -63,6 +63,11 @@ Item {
       cursorMoved = true
     }
 
+    function rowClick(index) {
+      rowIndex = index
+      cursorMoved = true
+    }
+
     PointerGate {
       id: pointerGate
     }
@@ -100,8 +105,9 @@ Item {
                 id: rowMouse
                 anchors.fill: parent
                 hoverEnabled: true
-                acceptedButtons: Qt.NoButton
+                acceptedButtons: Qt.LeftButton
                 onPositionChanged: function(mouse) { card.rowHover(rowMouse, row.index, mouse.x, mouse.y) }
+                onClicked: card.rowClick(row.index)
               }
             }
           }
@@ -296,6 +302,14 @@ Item {
       verify(win.rowHovers > hovers, "a row came under the pointer")
       compare(card.rowIndex, 2)
       compare(card.cursorMoved, false)
+    }
+    function test_tapping_a_row_without_pointer_motion_selects_it() {
+      // Touch input sends a click without prior pointer movement.
+      open()
+      compare(card.rowIndex, 2)
+      mouseClick(win, 220, rowY(0), Qt.LeftButton)
+      compare(card.rowIndex, 0)
+      compare(card.cursorMoved, true)
     }
   }
 }

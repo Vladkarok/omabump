@@ -195,29 +195,28 @@ class Repo:
             self.state = "none"
             return False
         candidates = getattr(self, "servers", None) or ([self.server] if self.server else [])
-        r = None
+        entries = []
         last_err = ""
         for srv in candidates:
             self.server = srv
             args, max_size = self.db_request()
             r = net.fetch(args, max_size=max_size)
-            if r.rc == 0:
+            if r.rc:
+                last_err = f"could not fetch Omarchy's repo database from {self.server} (curl exit {r.rc})"
+                continue
+            if self._by_path():
+                t = procs.run([f"{self.env.tool_dir}/bsdtar", "-xOf", "-"], stdin=r.out, timeout=30, kill_after=5,
+                              capture_err=False, limit=REPO_DESC_MAX, env=procs.tool_env())
+            else:
+                t = procs.run(["bsdtar", "-xOf", "-"], stdin=r.out, timeout=30, kill_after=5, capture_err=False,
+                              limit=REPO_DESC_MAX)
+            entries = db_entries(t.out.decode("utf-8", "surrogateescape"), arch) if t.rc == 0 else []
+            if entries:
                 break
-            last_err = f"could not fetch Omarchy's repo database from {self.server} (curl exit {r.rc})"
-        if r is None or r.rc:
-            self.state = "failed"
-            self.error = last_err or f"could not fetch Omarchy's repo database from {self.server}"
-            return False
-        if self._by_path():
-            t = procs.run([f"{self.env.tool_dir}/bsdtar", "-xOf", "-"], stdin=r.out, timeout=30, kill_after=5,
-                          capture_err=False, limit=REPO_DESC_MAX, env=procs.tool_env())
-        else:
-            t = procs.run(["bsdtar", "-xOf", "-"], stdin=r.out, timeout=30, kill_after=5, capture_err=False,
-                          limit=REPO_DESC_MAX)
-        entries = db_entries(t.out.decode("utf-8", "surrogateescape"), arch) if t.rc == 0 else []
+            last_err = f"Omarchy's repo database from {self.server} could not be read"
         if not entries:
             self.state = "failed"
-            self.error = f"Omarchy's repo database from {self.server} could not be read"
+            self.error = last_err or f"Omarchy's repo database from {self.server} could not be read"
             return False
         for name, version, file, sum_ in entries:
             if name in self.entries:

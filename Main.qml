@@ -25,8 +25,9 @@ Item {
   property bool settingsReady: false
 
   readonly property string home: Quickshell.env("HOME") || ""
-  // Env.state_dir in lib/omabump/env.py.
-  readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || home + "/.local/state")
+  // Env.state_dir in lib/omabump/env.py (ignore relative XDG_STATE_HOME per XDG spec).
+  readonly property string xdgState: Quickshell.env("XDG_STATE_HOME") || ""
+  readonly property string stateDir: (xdgState.charAt(0) === "/" ? xdgState : home + "/.local/state")
     + "/omarchy/plugins/io.github.vladkarok.omabump"
   readonly property string statusPath: stateDir + "/status.json"
   // A file URL percent-encodes spaces and non-ASCII characters in the path.
@@ -81,7 +82,8 @@ Item {
   // What the hero, the bar tooltip and IPC status summarise (Model.heroMeta,
   // Model.tooltipText): these, and the rows' counts (Model.summary).
   readonly property var summary: Model.summary({
-    checking: checking, checkFailed: checkFailed, checkedAt: checkedAt, appCount: Model.installedAppCount(apps),
+    checking: checking, checkFailed: checkFailed, checkedAt: checkedAt,
+    appCount: Model.installedAppCount(apps) + hiddenCliCount,
     pkgsFollowing: pkgsFollowing
   }, apps, mutedApps, skippedVersions)
 

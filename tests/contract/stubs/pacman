@@ -49,6 +49,17 @@ case $1 in
       echo "error: package '$last' was not found" >&2
       exit 1
     fi ;;
+  -Qei)
+    found=0
+    while IFS=' ' read -r name ver _; do
+      [[ -n $name ]] || continue
+      found=1
+      if [[ -f $W/qi/$name ]]; then cat -- "$W/qi/$name"
+      else
+        printf 'Name            : %s\nVersion         : %s\nProvides        : None\nConflicts With  : None\n\n' "$name" "$ver"
+      fi
+    done <"$W/installed" 2>/dev/null
+    (( found )) || exit 1 ;;
   -Qqo)
     if [[ -f $W/owners-fail ]] && grep -qxF -- "$last" "$W/owners-fail"; then
       echo "error: could not open file /var/lib/pacman/local/ALPM_DB_VERSION: Permission denied" >&2

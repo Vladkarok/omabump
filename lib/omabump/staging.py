@@ -781,7 +781,7 @@ def stage_and_install(run, pkg, files=(), hint="", then=None, extras=(), *, prim
     return expect.split(" ", 1)[1]
 
 
-def _guard_companion(run, pkg, full, after, before=None):
+def _guard_companion(run, pkg, full, after, before=None, *, allow_already=False):
     """Checks that companion pkg is still installed at pkg.installed and
     older than full; removes staged copies (before) and refuses otherwise."""
     if not pkg.installed:
@@ -790,6 +790,10 @@ def _guard_companion(run, pkg, full, after, before=None):
         now = run.now.package(pkg.name)
         was = f"{pkg.name} {pkg.installed}"
         why = None
+        if allow_already and now == f"{pkg.name} {full}":
+            if before is not None:
+                before()
+            raise AlreadyInstalled(full)
         if now != was:
             why = f"companion {was} changed to {now or 'nothing'} while this run worked"
         elif not newer(full, pkg.installed):
@@ -848,7 +852,7 @@ def _ready(run, pkg, *, primary_is_companion=False):
     # What is installed may have moved since the run read it (a download
     # or a build takes minutes).
     if primary_is_companion:
-        _guard_companion(run, pkg, full, "not installing")
+        _guard_companion(run, pkg, full, "not installing", allow_already=True)
     else:
         run.now.guard(full, "not installing")
     require_root_owners(run, file, line, f"the package stays in {file}")
@@ -905,7 +909,8 @@ def _stage_and_install(run, pkg, expect, hint, extra_expects=(), *, primary_is_c
             # pacman takes its lock next.
             removed = staged_paths[0] if len(staged_paths) == 1 else rdir
             if primary_is_companion:
-                _guard_companion(run, pkg, full, f"removed {removed}, not installing", copy.remove)
+                _guard_companion(run, pkg, full, f"removed {removed}, not installing", copy.remove,
+                                 allow_already=not extra_expects)
             else:
                 run.now.guard(full, f"removed {removed}, not installing", copy.remove)
             for c, c_expect in extra_expects:

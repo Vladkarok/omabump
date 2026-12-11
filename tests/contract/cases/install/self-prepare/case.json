@@ -42,7 +42,7 @@
       {"contains": "Commits after the installed 1234567:\nabcdef0 feat: the next release\n"},
       {"contains": "Would ask: Update Omabump to 99.0.0? [y/N]\n"},
       {
-        "regex": "^Would run: git merge --ff-only abcdef0123456789abcdef0123456789abcdef01 in \\$PLUGIN, "
+        "regex": "^Would run: git merge --ff-only --no-overwrite-ignore abcdef0123456789abcdef0123456789abcdef01 in \\$PLUGIN, "
       }
     ],
     "calls": [
