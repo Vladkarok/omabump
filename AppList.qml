@@ -83,6 +83,8 @@ Column {
     spacing: Style.space(10)
 
     PanelSectionHeader {
+      width: parent.width
+      horizontalAlignment: Text.AlignLeft
       text: section.title
       foreground: list.look.foreground
       fontFamily: list.look.fontFamily

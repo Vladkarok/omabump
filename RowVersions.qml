@@ -23,12 +23,20 @@ RowLayout {
     : tone === "warning" ? versions.look.warning : versions.look.foreground
   spacing: Style.spacing.xs
 
+  TextMetrics {
+    id: installedMetrics
+    font: installedText.font
+    text: installedText.text
+  }
+
   Text {
+    id: installedText
     textFormat: Text.PlainText
     visible: !(versions.newestOnly && versions.hasNewer)
     Layout.fillWidth: true
     Layout.minimumWidth: 0
-    Layout.maximumWidth: implicitWidth
+    Layout.preferredWidth: Math.ceil(installedMetrics.advanceWidth) + 2
+    Layout.maximumWidth: Math.ceil(installedMetrics.advanceWidth) + 2
     text: Model.installedText(versions.look.tr, versions.app)
     color: versions.look.dim
     font.family: versions.look.fontFamily
@@ -48,12 +56,20 @@ RowLayout {
     font.bold: versions.tone === "urgent"
   }
 
+  TextMetrics {
+    id: latestMetrics
+    font: latestText.font
+    text: latestText.text
+  }
+
   Text {
+    id: latestText
     textFormat: Text.PlainText
     visible: versions.hasNewer
     Layout.fillWidth: true
-    Layout.minimumWidth: 0
-    Layout.maximumWidth: implicitWidth
+    Layout.minimumWidth: versions.newestOnly ? 0 : Math.min(Math.ceil(latestMetrics.advanceWidth) + 2, Style.space(80))
+    Layout.preferredWidth: Math.ceil(latestMetrics.advanceWidth) + 2
+    Layout.maximumWidth: Math.ceil(latestMetrics.advanceWidth) + 2
     elide: Text.ElideRight
     text: versions.app ? versions.app.latest : ""
     color: versions.latestColor

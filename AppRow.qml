@@ -213,11 +213,19 @@ CursorSurface {
           Layout.fillWidth: true
           spacing: Style.space(6)
 
+          TextMetrics {
+            id: labelMetrics
+            font: labelText.font
+            text: labelText.text
+          }
+
           Text {
+            id: labelText
             textFormat: Text.PlainText
             Layout.fillWidth: true
             Layout.minimumWidth: 0
-            Layout.maximumWidth: implicitWidth
+            Layout.preferredWidth: Math.ceil(labelMetrics.advanceWidth) + 2
+            Layout.maximumWidth: Math.ceil(labelMetrics.advanceWidth) + 2
             text: appRow.app ? appRow.app.label : ""
             color: appRow.muted ? appRow.look.dim : appRow.look.foreground
             font.family: appRow.look.fontFamily
@@ -235,7 +243,11 @@ CursorSurface {
             font.pixelSize: Style.font.body
           }
 
-          Item { Layout.fillWidth: true }
+          Item {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            Layout.preferredWidth: 0
+          }
         }
 
         Text {
@@ -265,7 +277,8 @@ CursorSurface {
       Omabump.RowVersions {
         visible: !appRow.showAction
         Layout.fillWidth: false
-        Layout.maximumWidth: Math.max(Style.space(80), appRow.width * 0.45)
+        Layout.minimumWidth: 0
+        Layout.maximumWidth: Math.max(Style.space(64), appRow.width - Style.font.icon - Style.space(140))
         Layout.alignment: Qt.AlignVCenter
         look: appRow.look
         app: appRow.app
