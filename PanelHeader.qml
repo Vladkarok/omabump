@@ -90,6 +90,7 @@ Column {
   }
 
   Text {
+    id: headerNote
     textFormat: Text.PlainText
     visible: !header.settingsOpen && text !== ""
     width: parent.width
@@ -100,6 +101,15 @@ Column {
     wrapMode: Text.WordWrap
     maximumLineCount: 2
     elide: Text.ElideRight
+
+    HoverHandler { id: noteHover }
+
+    PanelToolTip {
+      visible: noteHover.hovered && headerNote.truncated
+      text: header.note
+      fontFamily: header.look.fontFamily
+      width: Math.min(implicitWidth, header.look.cardMaxWidth)
+    }
   }
 
   PanelSeparator { foreground: header.look.foreground }

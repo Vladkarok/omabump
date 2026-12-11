@@ -17,20 +17,26 @@ QtObject {
   property bool rightToLeft: false
 
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
-  readonly property color urgent: bar ? bar.urgent : Commons.Color.urgent
+  readonly property color _rawUrgent: bar ? bar.urgent : Commons.Color.urgent
   // A release only the vendor has: a caution short of urgent.
   // A shell before the warning role (Omarchy's Color.qml of mid-November
   // 2026 and earlier) has none, and an undefined colour paints black: its
   // own default for the role then.
-  readonly property color warning: Commons.Color.warning !== undefined ? Commons.Color.warning : "#c4a35a"
-  // Part way from the foreground to the card's background, so it is dimmer
-  // on light themes too (Qt.darker turns dark text darker still). Flattened
-  // rather than Util.alpha(foreground, …): buttons that take dim as their
-  // foreground replace its alpha. 0.6 about matches the old
-  // Qt.darker(foreground, 1.55) on dark themes.
-  readonly property color dim: Qt.tint(Qt.rgba(surface.r, surface.g, surface.b, 1), Util.alpha(foreground, 0.6))
+  readonly property color _rawWarning: Commons.Color.warning !== undefined ? Commons.Color.warning : "#c4a35a"
   readonly property color surface: Commons.Color.popups.background
   readonly property bool lightSurface: Model.luminance(surface) >= 0.5
+  // Cursor rows paint an ~8% hover tint over surface: enforcing WCAG AA
+  // (4.5:1) against that tinted cursor surface guarantees readability both
+  // at rest and under the cursor on every light and dark theme.
+  readonly property var _cursorBg: Model.mixRgb(surface, foreground, 0.08)
+  function _rgba(c) { return Qt.rgba(c.r, c.g, c.b, 1) }
+  readonly property color urgent: _rgba(Model.ensureContrast(_rawUrgent, _cursorBg, 4.5))
+  readonly property color warning: _rgba(Model.ensureContrast(_rawWarning, _cursorBg, 4.5))
+  // Part way from the foreground to the card's background, raised to meet
+  // WCAG AA (4.5:1) on light and low-contrast themes too. Flattened rather
+  // than Util.alpha(foreground, …): buttons that take dim as their
+  // foreground replace its alpha.
+  readonly property color dim: _rgba(Model.dimColor(foreground, _cursorBg, 4.5))
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
 
   readonly property string glyph: ""

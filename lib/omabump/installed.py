@@ -108,15 +108,19 @@ class Installed:
                     if first and first not in table:
                         table[first] = line
                 self._pacman = table
-            elif busy or busy_after:
-                self._pacman = False
-            else:
+            elif not busy and not busy_after and (r.rc >= 126 or r.eline != ""):
                 detail = r.eline.split("\n", 1)[0].strip()
                 self.pacman_error = f"pacman -Q failed (exit {r.rc}): {detail}" if detail else f"pacman -Q failed (exit {r.rc})"
                 self._pacman = {}
+            else:
+                self._pacman = False
         if self._pacman is False:
             r = procs.run(["pacman", "-Q", "--", name])
             if r.rc != 0:
+                if (r.rc >= 126 or (r.eline != "" and "was not found" not in r.etext)) and not self.env.pacman_busy():
+                    detail = r.eline.split("\n", 1)[0].strip()
+                    self.pacman_error = f"pacman -Q failed (exit {r.rc}): {detail}" if detail else f"pacman -Q failed (exit {r.rc})"
+                    self._pacman = {}
                 return None
             line = r.line
             return line if line.split(" ", 1)[0] == name else None

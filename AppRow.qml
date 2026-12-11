@@ -90,9 +90,10 @@ CursorSurface {
 
   hasCursor: cursorActive && cursorIndex === rowIndex
   foreground: look.foreground
+  clip: true
   // Room for two lines on every row, so the versions moving under the
-  // name do not make it taller.
-  implicitHeight: Math.max(rowContent.implicitHeight, updateButton.implicitHeight, look.twoLineHeight) + Style.spacing.rowPaddingX
+  // name do not make it taller. Full-width action notes grow below cleanly.
+  implicitHeight: Math.max(rowStack.implicitHeight, updateButton.implicitHeight, look.twoLineHeight) + Style.spacing.rowPaddingX
 
   // Update, Build now and Switch: a bordered word. Their cards are the
   // row's (RowCard), not their own tooltips.
@@ -145,151 +146,192 @@ CursorSurface {
     }
   }
 
-  RowLayout {
+  ColumnLayout {
+    id: rowStack
     anchors.left: parent.left
     anchors.right: parent.right
     anchors.verticalCenter: parent.verticalCenter
     anchors.leftMargin: Style.space(10)
     anchors.rightMargin: Style.space(8)
-    spacing: Style.space(10)
+    spacing: Style.space(4)
 
-    Item {
-      Layout.alignment: Qt.AlignVCenter
-      implicitWidth: Style.font.icon
-      implicitHeight: Style.font.icon
-      opacity: appRow.muted ? 0.55 : 1
+    RowLayout {
+      Layout.fillWidth: true
+      spacing: appRow.showAction ? Style.space(6) : Style.space(10)
 
-      Image {
-        id: mark
-        anchors.fill: parent
-        source: appRow.iconUrl(appRow.app)
-        sourceSize.width: Style.font.icon * 2
-        sourceSize.height: Style.font.icon * 2
-        fillMode: Image.PreserveAspectFit
-        mipmap: true
-      }
+      Item {
+        Layout.alignment: Qt.AlignVCenter
+        implicitWidth: Style.font.icon
+        implicitHeight: Style.font.icon
+        opacity: appRow.muted ? 0.55 : 1
 
-      // Centred by its ink: a Nerd Font icon draws wider than its one-cell
-      // advance, so centring the advance puts it off the column the
-      // marks share. On a whole pixel: text drawn between two renders soft.
-      Text {
-        id: fallbackMark
-        textFormat: Text.PlainText
-        x: Math.round((parent.width - fallbackInk.tightBoundingRect.width) / 2 - fallbackInk.tightBoundingRect.x)
-        y: Math.round((parent.height - fallbackInk.tightBoundingRect.height) / 2 - fallbackInk.tightBoundingRect.y - baselineOffset)
-        visible: mark.status !== Image.Ready
-        text: !appRow.app ? "" : appRow.app.section === "cli" ? appRow.look.cliMark
-          : appRow.app.section === "plugin" ? appRow.look.glyph : appRow.look.appMark
-        color: appRow.look.foreground
-        font.family: appRow.look.fontFamily
-        font.pixelSize: Style.font.icon
+        Image {
+          id: mark
+          anchors.fill: parent
+          source: appRow.iconUrl(appRow.app)
+          sourceSize.width: Style.font.icon * 2
+          sourceSize.height: Style.font.icon * 2
+          fillMode: Image.PreserveAspectFit
+          mipmap: true
+        }
 
-        TextMetrics {
-          id: fallbackInk
-          font: fallbackMark.font
-          text: fallbackMark.text
+        // Centred by its ink: a Nerd Font icon draws wider than its one-cell
+        // advance, so centring the advance puts it off the column the
+        // marks share. On a whole pixel: text drawn between two renders soft.
+        Text {
+          id: fallbackMark
+          textFormat: Text.PlainText
+          x: Math.round((parent.width - fallbackInk.tightBoundingRect.width) / 2 - fallbackInk.tightBoundingRect.x)
+          y: Math.round((parent.height - fallbackInk.tightBoundingRect.height) / 2 - fallbackInk.tightBoundingRect.y - baselineOffset)
+          visible: mark.status !== Image.Ready
+          text: !appRow.app ? "" : appRow.app.section === "cli" ? appRow.look.cliMark
+            : appRow.app.section === "plugin" ? appRow.look.glyph : appRow.look.appMark
+          color: appRow.look.foreground
+          font.family: appRow.look.fontFamily
+          font.pixelSize: Style.font.icon
+
+          TextMetrics {
+            id: fallbackInk
+            font: fallbackMark.font
+            text: fallbackMark.text
+          }
         }
       }
-    }
 
-    ColumnLayout {
-      id: rowContent
-      Layout.fillWidth: true
-      Layout.alignment: Qt.AlignVCenter
-      spacing: Style.space(1)
-
-      Text {
-        textFormat: Text.PlainText
+      ColumnLayout {
+        id: rowContent
         Layout.fillWidth: true
-        text: appRow.app ? appRow.app.label + (appRow.muted ? "  󰖁" : "") : ""
-        color: appRow.muted ? appRow.look.dim : appRow.look.foreground
-        font.family: appRow.look.fontFamily
-        font.pixelSize: Style.font.body
-        elide: Text.ElideRight
-      }
+        Layout.minimumWidth: appRow.showAction ? Style.space(44) : Style.space(96)
+        Layout.alignment: Qt.AlignVCenter
+        spacing: Style.space(1)
 
-      Text {
-        textFormat: Text.PlainText
-        visible: appRow.extra !== "" && !appRow.versionsBelow
-        Layout.fillWidth: true
-        text: appRow.extra
-        color: appRow.look.dim
-        font.family: appRow.look.fontFamily
-        font.pixelSize: Style.font.caption
-        // An action's note (what Build now does) is read whole.
-        wrapMode: appRow.actionNote ? Text.WordWrap : Text.NoWrap
-        maximumLineCount: appRow.actionNote ? 5 : 1
-        elide: Text.ElideRight
+        RowLayout {
+          Layout.fillWidth: true
+          spacing: Style.space(6)
+
+          Text {
+            textFormat: Text.PlainText
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            Layout.maximumWidth: implicitWidth
+            text: appRow.app ? appRow.app.label : ""
+            color: appRow.muted ? appRow.look.dim : appRow.look.foreground
+            font.family: appRow.look.fontFamily
+            font.pixelSize: Style.font.body
+            elide: Text.ElideRight
+          }
+
+          // Kept outside the elided label so a long app name never hides the muted indicator.
+          Text {
+            textFormat: Text.PlainText
+            visible: appRow.muted
+            text: "󰖁"
+            color: appRow.look.dim
+            font.family: appRow.look.fontFamily
+            font.pixelSize: Style.font.body
+          }
+
+          Item { Layout.fillWidth: true }
+        }
+
+        Text {
+          textFormat: Text.PlainText
+          visible: appRow.extra !== "" && !appRow.actionNote && !appRow.versionsBelow
+          Layout.fillWidth: true
+          text: appRow.extra
+          color: appRow.look.dim
+          font.family: appRow.look.fontFamily
+          font.pixelSize: Style.font.caption
+          wrapMode: Text.NoWrap
+          maximumLineCount: 1
+          elide: Text.ElideRight
+        }
+
+        Omabump.RowVersions {
+          visible: appRow.versionsBelow
+          Layout.fillWidth: true
+          look: appRow.look
+          app: appRow.app
+          newestOnly: true
+          quiet: appRow.quiet
+          skipped: appRow.skipped
+        }
       }
 
       Omabump.RowVersions {
-        visible: appRow.versionsBelow
-        Layout.fillWidth: true
+        visible: !appRow.showAction
+        Layout.fillWidth: false
+        Layout.maximumWidth: Math.max(Style.space(80), appRow.width * 0.45)
+        Layout.alignment: Qt.AlignVCenter
         look: appRow.look
         app: appRow.app
-        newestOnly: true
         quiet: appRow.quiet
         skipped: appRow.skipped
       }
+
+      TextButton {
+        id: updateButton
+        visible: appRow.showAction && appRow.updatable
+        action: "update"
+        text: appRow.look.t("row.update")
+        foreground: appRow.look.urgent
+      }
+
+      // Build now: secondary to Update, in the warning tone.
+      TextButton {
+        visible: appRow.showAction && appRow.buildStep !== ""
+        action: "build"
+        text: Model.buildButtonText(appRow.look.tr, appRow.buildStep)
+        foreground: appRow.look.warning
+      }
+
+      TextButton {
+        visible: appRow.showAction && appRow.switchable
+        action: "switch"
+        text: appRow.look.t("row.switch")
+        foreground: appRow.look.foreground
+      }
+
+      // The release notes of the newer version, in the browser. Not beside
+      // two of Update, Build now and Switch, which leave the name no room:
+      // n and the row's card have them there.
+      IconButton {
+        visible: appRow.hasCursor && appRow.hasNotes && appRow.textButtons < 2
+        action: "notes"
+        iconText: "󰧮"
+        foreground: appRow.look.dim
+      }
+
+      IconButton {
+        visible: appRow.hasCursor && appRow.hasUpdate
+        action: "skip"
+        iconText: "󰒭"
+        bordered: appRow.skipped
+        foreground: appRow.skipped ? appRow.look.foreground : appRow.look.dim
+      }
+
+      IconButton {
+        visible: appRow.hasCursor
+        action: "mute"
+        iconText: "󰖁"
+        bordered: appRow.muted
+        foreground: appRow.muted ? appRow.look.foreground : appRow.look.dim
+      }
     }
 
-    Omabump.RowVersions {
-      visible: !appRow.showAction
-      Layout.fillWidth: false
-      Layout.alignment: Qt.AlignVCenter
-      look: appRow.look
-      app: appRow.app
-      quiet: appRow.quiet
-      skipped: appRow.skipped
-    }
-
-    TextButton {
-      id: updateButton
-      visible: appRow.showAction && appRow.updatable
-      action: "update"
-      text: appRow.look.t("row.update")
-      foreground: appRow.look.urgent
-    }
-
-    // Build now: secondary to Update, in the warning tone.
-    TextButton {
-      visible: appRow.showAction && appRow.buildStep !== ""
-      action: "build"
-      text: Model.buildButtonText(appRow.look.tr, appRow.buildStep)
-      foreground: appRow.look.warning
-    }
-
-    TextButton {
-      visible: appRow.showAction && appRow.switchable
-      action: "switch"
-      text: appRow.look.t("row.switch")
-      foreground: appRow.look.foreground
-    }
-
-    // The release notes of the newer version, in the browser. Not beside
-    // two of Update, Build now and Switch, which leave the name no room:
-    // n and the row's card have them there.
-    IconButton {
-      visible: appRow.hasCursor && appRow.hasNotes && appRow.textButtons < 2
-      action: "notes"
-      iconText: "󰧮"
-      foreground: appRow.look.dim
-    }
-
-    IconButton {
-      visible: appRow.hasCursor && appRow.hasUpdate
-      action: "skip"
-      iconText: "󰒭"
-      bordered: appRow.skipped
-      foreground: appRow.skipped ? appRow.look.foreground : appRow.look.dim
-    }
-
-    IconButton {
-      visible: appRow.hasCursor
-      action: "mute"
-      iconText: "󰖁"
-      bordered: appRow.muted
-      foreground: appRow.muted ? appRow.look.foreground : appRow.look.dim
+    // Full-width action note (e.g. Build now unsigned-recipe warning, skip
+    // refused, browser open failed) so narrow columns next to action buttons
+    // never truncate away the warning.
+    Text {
+      textFormat: Text.PlainText
+      visible: !!appRow.actionNote && appRow.extra !== ""
+      Layout.fillWidth: true
+      Layout.leftMargin: Style.font.icon + Style.space(10)
+      text: appRow.extra
+      color: appRow.look.dim
+      font.family: appRow.look.fontFamily
+      font.pixelSize: Style.font.caption
+      wrapMode: Text.WordWrap
     }
   }
 }

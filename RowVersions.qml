@@ -18,12 +18,16 @@ RowLayout {
   // only the newer one then, the installed one is in the row's card.
   property bool newestOnly: false
   readonly property bool hasNewer: !!app && app.newer !== ""
-  spacing: Style.spacing.sm
+  readonly property string tone: Model.latestTone(versions.app, versions.quiet)
+  readonly property color latestColor: tone === "dim" ? versions.look.dim : tone === "urgent" ? versions.look.urgent
+    : tone === "warning" ? versions.look.warning : versions.look.foreground
+  spacing: Style.spacing.xs
 
   Text {
     textFormat: Text.PlainText
     visible: !(versions.newestOnly && versions.hasNewer)
     Layout.fillWidth: true
+    Layout.minimumWidth: 0
     Layout.maximumWidth: implicitWidth
     text: Model.installedText(versions.look.tr, versions.app)
     color: versions.look.dim
@@ -32,26 +36,30 @@ RowLayout {
     elide: Text.ElideRight
   }
 
+  // Drawn as its own layout item between installed and latest so RTL mirroring
+  // places it visually between the two versions instead of at the outer edge.
   Text {
     textFormat: Text.PlainText
     visible: versions.hasNewer
-    // Under the buttons it gives way to them (Update and Build now
-    // together leave little room); the card has it whole.
-    Layout.fillWidth: versions.newestOnly
-    Layout.minimumWidth: versions.newestOnly ? 0 : implicitWidth
-    Layout.maximumWidth: implicitWidth
-    elide: Text.ElideRight
-    text: versions.app ? versions.look.forwardGlyph + " " + versions.app.latest : ""
-    // Red and bold for a release Update installs from here, which is
-    // what the header and the bar icon count; the warning colour for
-    // one only the vendor has (Model.latestTone). A newer one Omabump
-    // does not install (updated elsewhere, no install path) is plain.
-    readonly property string tone: Model.latestTone(versions.app, versions.quiet)
-    color: tone === "dim" ? versions.look.dim : tone === "urgent" ? versions.look.urgent
-      : tone === "warning" ? versions.look.warning : versions.look.foreground
+    text: versions.look.forwardGlyph
+    color: versions.latestColor
     font.family: versions.look.fontFamily
     font.pixelSize: Style.font.caption
-    font.bold: tone === "urgent"
+    font.bold: versions.tone === "urgent"
+  }
+
+  Text {
+    textFormat: Text.PlainText
+    visible: versions.hasNewer
+    Layout.fillWidth: true
+    Layout.minimumWidth: 0
+    Layout.maximumWidth: implicitWidth
+    elide: Text.ElideRight
+    text: versions.app ? versions.app.latest : ""
+    color: versions.latestColor
+    font.family: versions.look.fontFamily
+    font.pixelSize: Style.font.caption
+    font.bold: versions.tone === "urgent"
   }
 
   Text {

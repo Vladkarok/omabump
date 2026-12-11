@@ -36,13 +36,16 @@ PanelToolTip {
 
   readonly property color ink: Commons.Color.tooltip ? Commons.Color.tooltip.text : tip.look.foreground
   readonly property color paper: Commons.Color.tooltip ? Commons.Color.tooltip.background : tip.look.surface
-  readonly property color faint: Qt.tint(Qt.rgba(tip.paper.r, tip.paper.g, tip.paper.b, 1), Util.alpha(tip.ink, 0.6))
+  function _rgba(c) { return Qt.rgba(c.r, c.g, c.b, 1) }
+  readonly property color faint: _rgba(Model.dimColor(tip.ink, tip.paper, 4.5))
+  readonly property color cardUrgent: _rgba(Model.ensureContrast(tip.look.urgent, tip.paper, 4.5))
+  readonly property color cardWarning: _rgba(Model.ensureContrast(tip.look.warning, tip.paper, 4.5))
   readonly property real padX: Style.space(12)
   readonly property real padY: Style.space(8)
   readonly property real gutter: Style.space(12)
 
   function tone(name) {
-    return name === "urgent" ? tip.look.urgent : name === "warning" ? tip.look.warning : name === "dim" ? tip.faint : tip.ink
+    return name === "urgent" ? tip.cardUrgent : name === "warning" ? tip.cardWarning : name === "dim" ? tip.faint : tip.ink
   }
   // A version, and what it is when it is something (stale, skipped).
   function valueText(v) { return v.value + (v.tag !== "" ? "  · " + v.tag : "") }

@@ -19,6 +19,8 @@ Column {
     font.family: footer.look.fontFamily
     font.pixelSize: Style.font.caption
     horizontalAlignment: Text.AlignHCenter
+    wrapMode: Text.WordWrap
+    maximumLineCount: 2
     elide: Text.ElideRight
   }
 
@@ -31,6 +33,8 @@ Column {
     font.family: footer.look.fontFamily
     font.pixelSize: Style.font.caption
     horizontalAlignment: Text.AlignHCenter
+    wrapMode: Text.WordWrap
+    maximumLineCount: 2
     elide: Text.ElideRight
   }
 }

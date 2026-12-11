@@ -983,4 +983,25 @@ test("failureText: a failure of the check counts as failure_counts has it", () =
   })
 })
 
+test("ensureContrast and dimColor: raise low-contrast light/dark theme colors to >= 4.5:1", () => {
+  const rgb = hex => ({
+    r: parseInt(hex.slice(1, 3), 16) / 255,
+    g: parseInt(hex.slice(3, 5), 16) / 255,
+    b: parseInt(hex.slice(5, 7), 16) / 255
+  })
+  // Rose Pine light: yellow warning (#ea9d34) and dim on #faf4ed previously < 2.8:1
+  const rpBg = rgb("#faf4ed"), rpFg = rgb("#575279"), rpWarn = rgb("#ea9d34")
+  const rpCur = m.mixRgb(rpBg, rpFg, 0.08)
+  const fixedWarn = m.ensureContrast(rpWarn, rpCur, 4.5)
+  const fixedDim = m.dimColor(rpFg, rpCur, 4.5)
+  same(m.contrastRatio(fixedWarn, rpCur) >= 4.49, true)
+  same(m.contrastRatio(fixedDim, rpCur) >= 4.49, true)
+  // Miasma dark: urgent (#685742) on #222222 previously 1.94:1
+  const miBg = rgb("#222222"), miUrg = rgb("#685742")
+  same(m.contrastRatio(m.ensureContrast(miUrg, miBg, 4.5), miBg) >= 4.49, true)
+  // Already-compliant color stays unchanged
+  const white = rgb("#ffffff"), black = rgb("#000000")
+  same(m.ensureContrast(black, white, 4.5), black)
+})
+
 done()

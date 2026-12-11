@@ -721,6 +721,52 @@ function luminance(c) {
   return 0.2126 * channel(c.r) + 0.7152 * channel(c.g) + 0.0722 * channel(c.b)
 }
 
+// WCAG 2.1 contrast ratio between two {r, g, b} colors (1 to 21).
+function contrastRatio(a, b) {
+  var la = luminance(a), lb = luminance(b)
+  var hi = Math.max(la, lb), lo = Math.min(la, lb)
+  return (hi + 0.05) / (lo + 0.05)
+}
+
+function mixRgb(a, b, t) {
+  return { r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t }
+}
+
+// Adjusts color fg toward the higher-contrast extreme (black on light bg,
+// white on dark bg) until contrastRatio(result, bg) >= minRatio. Keeps fg
+// unchanged when it already passes.
+function ensureContrast(fg, bg, minRatio) {
+  var base = { r: fg.r, g: fg.g, b: fg.b }
+  if (contrastRatio(base, bg) >= minRatio) return base
+  var lightBg = luminance(bg) >= 0.5
+  var target = lightBg ? { r: 0, g: 0, b: 0 } : { r: 1, g: 1, b: 1 }
+  if (contrastRatio(target, bg) < minRatio) return target
+  var lo = 0, hi = 1
+  for (var i = 0; i < 16; i++) {
+    var mid = (lo + hi) / 2
+    if (contrastRatio(mixRgb(base, target, mid), bg) >= minRatio) hi = mid
+    else lo = mid
+  }
+  return mixRgb(base, target, hi)
+}
+
+// Muted/secondary text color blended from bg toward fg at 0.6, then raised
+// toward fg (and black/white if needed) until it meets minRatio against bg.
+function dimColor(fg, bg, minRatio) {
+  var start = mixRgb(bg, fg, 0.6)
+  if (contrastRatio(start, bg) >= minRatio) return start
+  if (contrastRatio(fg, bg) >= minRatio) {
+    var lo = 0.6, hi = 1
+    for (var i = 0; i < 16; i++) {
+      var mid = (lo + hi) / 2
+      if (contrastRatio(mixRgb(bg, fg, mid), bg) >= minRatio) hi = mid
+      else lo = mid
+    }
+    return mixRgb(bg, fg, hi)
+  }
+  return ensureContrast(fg, bg, minRatio)
+}
+
 // --- the panel's layout ------------------------------------------------------------
 
 // The panel's rows by section (AppList.qml's three Repeaters): desktop apps,
