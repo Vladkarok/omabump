@@ -187,7 +187,7 @@ def makepkg_build(run, recipe_dir, keyring):
     install_build_deps installed are there, and runs nothing as root."""
     write_makepkg_conf(run)
     return procs.fg(["makepkg", "--config", f"{run.env.cache_dir}/makepkg.conf", "-fC"], env=_makepkg_env(keyring),
-                    cwd=recipe_dir)
+                    cwd=recipe_dir, stop_on_signal=True)
 
 
 def makepkg_conf_files():
@@ -330,6 +330,17 @@ def build_deps(run, srcinfo, checks=True):
     missing = [d for d in r.text.split("\n") if d]
     if r.rc != 127 or not missing or any(d not in deps for d in missing):
         run.io.die(f"pacman -T could not say which build dependencies are missing (exit {r.rc})")
+    # An already-explicitly-installed package listed by pacman -T (because the
+    # recipe wants a newer version) would have its Install Reason overwritten to
+    # --asdeps if upgraded here, turning it into a future orphan candidate.
+    eq = procs.run([f"{run.env.tool_dir}/pacman", "-Qeq"], env=procs.tool_env(), capture_err=False)
+    if eq.rc == 0:
+        explicit = set(eq.text.split("\n"))
+        for dep in missing:
+            base = re.split(r"[<>=]", dep, maxsplit=1)[0]
+            if base in explicit:
+                run.io.refuse(f"{base} is explicitly installed and older than the recipe requires ({dep}); upgrade it "
+                              f"first with: sudo pacman -S {base}")
     return missing
 
 

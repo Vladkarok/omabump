@@ -90,22 +90,30 @@ class Installed:
         self.env = env
         self.mise_ls = mise_ls
         self._pacman = None
+        self.pacman_error = ""
 
     def pacman_line(self, name):
         if self._pacman is None:
             # A listing taken while pacman is busy can miss a package being
-            # replaced; ask per name then, row by row.
+            # replaced; ask per name then, row by row. When pacman is not
+            # busy and pacman -Q fails, record the inventory error instead of
+            # silently reporting every package as uninstalled.
             busy = self.env.pacman_busy()
             r = procs.run(["pacman", "-Q"])
-            if r.rc == 0 and not busy and not self.env.pacman_busy():
+            busy_after = self.env.pacman_busy()
+            if r.rc == 0 and not busy and not busy_after:
                 table = {}
                 for line in r.text.split("\n"):
                     first = line.split(" ", 1)[0]
                     if first and first not in table:
                         table[first] = line
                 self._pacman = table
-            else:
+            elif busy or busy_after:
                 self._pacman = False
+            else:
+                detail = r.eline.split("\n", 1)[0].strip()
+                self.pacman_error = f"pacman -Q failed (exit {r.rc}): {detail}" if detail else f"pacman -Q failed (exit {r.rc})"
+                self._pacman = {}
         if self._pacman is False:
             r = procs.run(["pacman", "-Q", "--", name])
             if r.rc != 0:

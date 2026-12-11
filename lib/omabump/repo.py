@@ -161,12 +161,15 @@ class Repo:
             self.error_parts = no_repo()
             self.error = english(self.error_parts)
             return 1
+        self.servers = []
         for line in servers.split("\n"):
             if line.endswith("/"):
                 line = line[:-1]
-            if _SERVER.fullmatch(line) and ".." not in line:
-                self.server = line
-                return 0
+            if _SERVER.fullmatch(line) and ".." not in line and line not in self.servers:
+                self.servers.append(line)
+        if self.servers:
+            self.server = self.servers[0]
+            return 0
         self.error_parts = no_https_server()
         self.error = english(self.error_parts)
         return 1
@@ -191,11 +194,19 @@ class Repo:
         if rc:
             self.state = "none"
             return False
-        args, max_size = self.db_request()
-        r = net.fetch(args, max_size=max_size)
-        if r.rc:
+        candidates = getattr(self, "servers", None) or ([self.server] if self.server else [])
+        r = None
+        last_err = ""
+        for srv in candidates:
+            self.server = srv
+            args, max_size = self.db_request()
+            r = net.fetch(args, max_size=max_size)
+            if r.rc == 0:
+                break
+            last_err = f"could not fetch Omarchy's repo database from {self.server} (curl exit {r.rc})"
+        if r is None or r.rc:
             self.state = "failed"
-            self.error = f"could not fetch Omarchy's repo database from {self.server} (curl exit {r.rc})"
+            self.error = last_err or f"could not fetch Omarchy's repo database from {self.server}"
             return False
         if self._by_path():
             t = procs.run([f"{self.env.tool_dir}/bsdtar", "-xOf", "-"], stdin=r.out, timeout=30, kill_after=5,

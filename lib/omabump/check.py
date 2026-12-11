@@ -290,13 +290,24 @@ class Checker:
         self.readings = Fresh(Here(env, net.arch), net, mise, self.recipes, self.build_ahead, int(time.time()))
         self.installed = Installed(env, mise.ls)
         found = [self.installed_now(app) for app in table + [SELF_APP] if self.with_cli or app.section != "cli"]
-        self.readings.prefetch([(app, got) for app, got, busy in found])
+        pacman_err = clean_text(self.installed.pacman_error[:200]) if self.installed.pacman_error else ""
+        if pacman_err:
+            # pacman -Q failed while pacman was not busy: keep previous pacman
+            # rows as stale and surface the inventory failure instead of wiping
+            # the list or reporting "all current".
+            for r in previous.apps:
+                if route(Stored.read(r).source).installed == "pacman":
+                    self.rows.append(kept_stale(r, pacman_err))
+        self.readings.prefetch([(app, got) for app, got, busy in found
+                                if not (pacman_err and route(app.source).installed == "pacman")])
         for app, got, busy in found:
+            if pacman_err and route(app.source).installed == "pacman":
+                continue
             self.check_row(app, got, busy)
         # status.json is written twice a check, at its start and here (or
         # once more by a run that stops early, main): every write makes
         # every row's view, and every bar's panel reads the file again.
-        self.write_status(state.DONE)
+        self.write_status(state.DONE, why=pacman_err)
         self.status_done = True
         self.lock.completed()
 

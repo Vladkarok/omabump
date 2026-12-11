@@ -59,6 +59,8 @@ def install(run):
         run.io.die(f"'{tool}' is not a mise tool name Omabump accepts")
     _mise(run, 900, True, "install", "--", f"{tool}@{target}")
     mise.load(False, [])
+    if mise.inventory_error:
+        run.io.die(f"{mise.inventory_error}; not running mise up")
     now = _active_version(run)
     # Installed but not the active one: a lockfile can keep the request on
     # the old version, which mise up rewrites. That is the slower way, as

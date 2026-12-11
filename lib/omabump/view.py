@@ -243,9 +243,10 @@ class _Row:
 def _short(p):
     """A build note's clause on the row's second line: a release-age hold
     by its end alone, so the date fits; the card keeps it whole."""
-    if p.get("key") == "build.hold":
-        args = p.get("args") or []
-        return {"key": "build.holdShort", "args": args[1:2]}
+    if isinstance(p, dict) and p.get("key") == "build.hold":
+        args = p.get("args")
+        if isinstance(args, list):
+            return {"key": "build.holdShort", "args": args[1:2]}
     return p
 
 

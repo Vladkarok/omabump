@@ -134,6 +134,11 @@ class Sudo:
             return
         if privileged.forget() == 0:
             self.cached = False
+        else:
+            try:
+                sys.stderr.write("omabump: warning: sudo -k failed; cached sudo credential may still be active\n")
+            except OSError:
+                pass
 
     def __enter__(self):
         return self
@@ -382,7 +387,11 @@ class Run:
     def check_again(self):
         """A full check, so the panel's row shows what is installed now.
         --wait: a check already running may have read the version from
-        before the install, so this one runs after it."""
+        before the install, so this one runs after it. Skipped if sudo -k
+        failed so post-install checks never run with a cached credential."""
+        if self.sudo.cached:
+            self.io.err("omabump: warning: skipping post-install check because sudo -k did not clear the cached credential")
+            return
         procs.fg([f"{self.env.plugin_dir}/bin/omabump-check", "--no-notify", "--wait"])
 
     def installed_new(self, version):

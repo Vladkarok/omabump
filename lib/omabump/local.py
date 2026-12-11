@@ -61,6 +61,9 @@ def refresh(env, settings, with_cli, err):
             if route(app.source).installed == "mise" and mise.inventory_error:
                 continue
             got = installed.of(app)
+            if installed.pacman_error:
+                err(f"omabump-check: {installed.pacman_error}; nothing changed")
+                return 1
             if got is None:
                 changes[app.pkg] = None
                 continue

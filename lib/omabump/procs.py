@@ -464,7 +464,7 @@ def flush():
             pass
 
 
-def fg(argv, *, stdin=None, stdout=None, stderr=None, env=None, cwd=None):
+def fg(argv, *, stdin=None, stdout=None, stderr=None, env=None, cwd=None, stop_on_signal=False):
     """Runs argv in the terminal's foreground, in this process group, with
     this process's stdin, stdout and stderr unless given (a file
     descriptor or DEVNULL), and returns its exit status as a
@@ -496,6 +496,7 @@ def fg(argv, *, stdin=None, stdout=None, stderr=None, env=None, cwd=None):
         try:
             proc = subprocess.Popen(argv, stdin=stdin, stdout=stdout, stderr=stderr,
                                     env=env if env is not None else base_env(), cwd=cwd, close_fds=True,
+                                    process_group=0 if stop_on_signal else None,
                                     preexec_fn=None if old_mask is None else _child_signals(old_mask))
         except FileNotFoundError:
             _say(f"omabump: {argv[0]}: command not found")
@@ -513,7 +514,20 @@ def fg(argv, *, stdin=None, stdout=None, stderr=None, env=None, cwd=None):
                 mask, old_mask = old_mask, None
                 signal.pthread_sigmask(signal.SIG_SETMASK, mask)
             _foreground = proc
-            rc = proc.wait()
+            try:
+                rc = proc.wait()
+            except BaseException:
+                if stop_on_signal and proc.poll() is None:
+                    _signal(proc, True, signal.SIGTERM)
+                    try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        _signal(proc, True, signal.SIGKILL)
+                        try:
+                            proc.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            pass
+                raise
         finally:
             _foreground = None
     finally:

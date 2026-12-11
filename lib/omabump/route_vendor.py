@@ -46,10 +46,10 @@ def _feed_sha512(body, url, name):
             line = line[:-1]
         f = line.split()
         if re.match(r"[ \t\n\v\f\r]*-[ \t\n\v\f\r]+url:", line):
-            u = f[-1] if f else ""
+            u = f[-1].strip("\"'") if f else ""
             continue
         if re.match(r"[ \t\n\v\f\r]+sha512:", line) and u != "":
-            v = f[1] if len(f) > 1 else ""
+            v = f[1].strip("\"'") if len(f) > 1 else ""
             if u == url:
                 exact = v
                 break

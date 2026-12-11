@@ -15,7 +15,7 @@ import shutil
 from . import procs
 from .env import PLUGIN_ID
 from .feeds import FeedError, feed_version
-from .pkgs import GIT_SAFE
+from .pkgs import GIT_ENV_DROP, GIT_SAFE
 from .text import term_safe_bytes, version_ok
 from .vercmp import newer
 
@@ -31,7 +31,7 @@ def self_git(run, *args, quiet=False, inherit=False):
     quiet), under a two-minute limit. Your git config applies (an
     insteadOf names the origin as git fetches it)."""
     return procs.run(["git", *GIT_SAFE, "-C", run.env.plugin_dir, *args], timeout=120, kill_after=10,
-                     env=procs.base_env(_GIT_ENV), capture_err=False if quiet else True,
+                     env=procs.base_env(_GIT_ENV, drop=GIT_ENV_DROP), capture_err=False if quiet else True,
                      pass_err=not quiet and not inherit, inherit=inherit)
 
 
@@ -137,8 +137,13 @@ def install(run):
     if _text(r):
         run.io.die("the plugin clone has local changes now; nothing changed")
     merge(run, before, target, standalone)
-    procs.run(["omarchy-shell", "shell", "rescanPlugins"], capture_err=False)
-    procs.fg([f"{env.plugin_dir}/bin/omabump-check", "--no-notify", "--wait"])
+    r_rescan = procs.run(["omarchy-shell", "shell", "rescanPlugins"], capture_err=False)
+    if r_rescan.rc != 0:
+        run.io.err(f"omabump: warning: omarchy-shell shell rescanPlugins failed (exit {r_rescan.rc}); "
+                   "restart the shell to load the new version")
+    r_check = procs.fg([f"{env.plugin_dir}/bin/omabump-check", "--no-notify", "--wait"])
+    if r_check != 0:
+        run.io.err(f"omabump: warning: post-update check exited {r_check}")
     # rescanPlugins finds the plugin again, but QML it already loaded can
     # stay cached, while the row already reads the new version.
     run.io.out(f"Omabump is now {latest}. Restart the shell to load its new panel: omarchy restart shell")
@@ -169,7 +174,7 @@ def _held_git(run, *args):
     """git for the merge and the rollback: under timeout alone, so that a
     Ctrl-C or a closing terminal does not cut it short."""
     return procs.run(["git", *GIT_SAFE, "-C", run.env.plugin_dir, *args], timeout=120, kill_after=10,
-                     env=procs.base_env(_GIT_ENV), inherit=True).rc
+                     env=procs.base_env(_GIT_ENV, drop=GIT_ENV_DROP), inherit=True).rc
 
 
 def merge(run, before, target, standalone):
@@ -181,7 +186,7 @@ def merge(run, before, target, standalone):
     no release names or one never validated."""
     with procs.signals_held() as stopped:
         try:
-            rc = _held_git(run, "merge", "-q", "--ff-only", target)
+            rc = _held_git(run, "merge", "-q", "--ff-only", "--no-overwrite-ignore", target)
             if stopped:
                 self_undo(run, before, "the update stopped part way")
             if rc != 0:

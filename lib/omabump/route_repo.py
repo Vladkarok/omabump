@@ -47,6 +47,13 @@ def install(run):
         if run.installed and not switch_target_ok(run.installed, version):
             run.io.refuse(f"{version} is older than the installed {run.installed_name} {run.installed}; nothing to do")
     elif run.installed and not newer(version, run.installed):
+        # Primary is already current, but an earlier partial split-package
+        # transaction may have left a companion package behind.
+        companions = _companions(run, repo, file)
+        if companions:
+            run.io.out(f"{run.pkg} {run.installed} is already current; updating pending companion(s).")
+            return _install_file(run, companions[0][2], companions[0][3], companions[0][4], companions[1:],
+                                 primary_override=companions[0])
         # The vendor ahead of the repo, which usually catches up soon; or a
         # repo version the last check saw that the repo no longer has.
         said, hint = "the vendor's feed shows", "It usually follows within the hour."
@@ -90,11 +97,12 @@ def _companions(run, repo, primary_file):
     return out
 
 
-def _install_file(run, version, name, sha, companions=()):
+def _install_file(run, version, name, sha, companions=(), *, primary_override=None):
     """Downloads and checks the repo's package file name (and any
     companions), which staging.stage_and_install installs together. With
     --prepare it says each step and stops before the download."""
-    primary = (run.pkg, run.installed, version, name, sha)
+    primary = primary_override if primary_override is not None else (run.pkg, run.installed, version, name, sha)
+    companion_only = primary_override is not None
     env = run.env
     pkgdest = f"{env.cache_dir}/packages"
     items = []
@@ -108,7 +116,7 @@ def _install_file(run, version, name, sha, companions=()):
     main_pkg = items[0][0]
     extra_pkgs = tuple(it[0] for it in items[1:])
     for i, (pkg, url, file, sig, fname, fsha, have) in enumerate(items):
-        if i == 0:
+        if i == 0 and not companion_only:
             run.io.out(f"Package: {url}", f"sha256 in the repo's database: {fsha}")
         else:
             run.io.out(f"Companion package ({pkg.name}): {url}", f"sha256 in the repo's database: {fsha}")
@@ -121,7 +129,7 @@ def _install_file(run, version, name, sha, companions=()):
                        f"Would check: pacman -Qp {file} is {pkg.name} {pkg.version}, newer than the installed "
                        f"{have or 'nothing'}",
                        f"Would check: every file in {file} is owned by root, in group root, tty, ftp or games")
-            if i == 0 and run.now.replaces_other:
+            if i == 0 and not companion_only and run.now.replaces_other:
                 run.io.out(f"Would check: {pkg.name} or {run.installed_name} declares a conflict with the other, and "
                            "show their install scripts")
         staging.would_stage(run, main_pkg, extras=extra_pkgs)
@@ -133,7 +141,7 @@ def _install_file(run, version, name, sha, companions=()):
         staging.stage_and_install(run, main_pkg, all_files,
                                   hint="if pacman stopped on a dependency, run omarchy update: it updates the rest of "
                                        "the system with Omarchy's repo",
-                                  extras=extra_pkgs)
+                                  extras=extra_pkgs, primary_is_companion=companion_only)
         files.done()
     return version
 
