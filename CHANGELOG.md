@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.7.1 (2026-12-11)
+
+Changed
+
+- Contrast inside the panel and row cards now meets WCAG AA (4.5:1) for urgent, warning and secondary text on light and dark themes alike, including under the cursor highlight; the bar icon keeps the theme's raw urgent and warning colours so it matches other bar widgets.
+- Single-letter shortcuts (`j`, `k`, `r`, `s`, `m`, `b`, `w`, `n` and `Shift+K`) now work on Russian and Ukrainian JCUKEN keyboard layouts without switching back to Latin, and ignore `Alt`/`Meta` chords.
+- Tapping a row without pointer motion now selects it on touchscreens. Only `Enter` triggers `Update` in the app list (a stray `Space` no longer starts an update).
+- When `Show CLI tools` is off and only CLI tools are installed, the panel shows a dedicated message pointing to Settings instead of "No agent desktop apps or CLIs installed", and the bar tooltip and IPC `status` no longer report "none installed".
+
+Fixed
+
+- A failed `pacman -Q` while pacman is not busy no longer wipes the panel to "All current": stale rows are kept with their error, and stale rows no longer keep `Build now` or `Switch` actions. A mid-transaction pacman race during `--local` no longer publishes removed rows.
+- Omabump's own Update now strips `GIT_DIR`/`GIT_WORK_TREE` and passes `--no-overwrite-ignore` to `git merge --ff-only` (and prints it in `--prepare`), and warns when `omarchy-shell shell rescanPlugins` or the post-update check fails.
+- Split-package repo updates now retry pending companion packages when the primary package is already current, take the "already installed" path if another pacman finished the sole pending companion meanwhile, and print the primary package's version in the restart notice.
+- `Build now` now refuses to upgrade an explicitly installed package (or one providing a virtual/soname alias) via `pacman -S --asdeps`, failing safe if `pacman -Qei` cannot be read.
+- Repo database loading now tries every HTTPS `Server` mirror in `pacman-conf` order and falls back when a mirror returns HTTP 200 with a corrupt archive.
+- `mise` updates no longer run `mise up` when `mise ls` fails after `mise install`. Vendor feeds with quoted `sha512` values now parse cleanly.
+- If `sudo -k` fails after an install, Omabump warns and skips the post-install check instead of running it with a cached credential.
+- Relative `XDG_STATE_HOME` / `XDG_CONFIG_HOME` values are ignored per the XDG Base Directory Specification in both Python and QML, and an unset `HOME` falls back to `passwd` instead of `/.local/state`.
+- A missing `notify-send` warns once on stderr instead of failing silently; a check process that cannot start (`exit -1`) shows a plain message in the panel; a malformed `build.hold` entry in `status.json` no longer crashes view rendering.
+- Fixed panel layout issues: wrapped the `Build now` off-note across the row width and guarded against double-clicks and held-key auto-repeat (`b`), kept the muted glyph outside elided names, prevented short app names from eliding prematurely, wrapped long localized footer hints to two lines, added a hover tooltip for truncated header errors, preserved the target version first on narrow rows, and fixed RTL version arrows and section header alignment.
+
 ## 0.7.0 (2026-12-10)
 
 Changed
