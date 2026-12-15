@@ -560,6 +560,10 @@ class Run:
                         updated_restart.append(lbl)
 
             for app, inst_name, inst_ver in repo_switch + vendor_apps + mise_apps:
+                if self.sudo.cached:
+                    self.io.die(
+                        "sudo -k did not clear the cached credential; stopping before the next route"
+                    )
                 self._select_app(app, inst_name, inst_ver)
                 self.io.out(f"\n--- {self.label} ---")
                 try:

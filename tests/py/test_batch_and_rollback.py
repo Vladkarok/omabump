@@ -270,6 +270,136 @@ class BatchRepoInstall(Scratch):
                 staging._ready(run, pkg, has_extras=True)
             self.assertEqual(ctx.exception.code, 1)
 
+    def _run_all_with(self, table, installed_map, *, mise_ls=None, forget_rc=0,
+                      repo_install_fn=None, vendor_install_fn=None, mise_install_fn=None):
+        e = env.Env(plugin_dir=ROOT)
+        e.cache_dir = self.path("cache")
+        e.state_dir = self.path("state")
+        os.makedirs(e.cache_dir, mode=0o700, exist_ok=True)
+        os.makedirs(e.state_dir, mode=0o700, exist_ok=True)
+        run = install.Run(e, Pins())
+        run.req = install.Request(pkg=table[0].pkg, pkgs=[a.pkg for a in table], all=True)
+        run.io = install.Output()
+        errs = []
+        outs = []
+        run.io.err = lambda *lines: errs.extend(lines)
+        run.io.out = lambda *lines: outs.extend(lines)
+
+        fake_asked = mock.MagicMock()
+        fake_asked.of.side_effect = lambda app: installed_map.get(app.pkg)
+
+        installers = dict(install.INSTALLERS)
+        if vendor_install_fn is not None:
+            installers[install.VENDOR] = vendor_install_fn
+        if mise_install_fn is not None:
+            installers[install.MISE] = mise_install_fn
+
+        with mock.patch("omabump.install.apps_table", return_value=table), \
+             mock.patch.object(run, "cache_ok"), \
+             mock.patch("omabump.install.AskedNow", return_value=fake_asked), \
+             mock.patch("omabump.install.Mise") as mock_mise_cls, \
+             mock.patch("omabump.install.staging.clear_staged_left"), \
+             mock.patch("omabump.install.route_repo.install_batch", side_effect=repo_install_fn) as mock_batch, \
+             mock.patch.dict("omabump.install.INSTALLERS", installers, clear=True), \
+             mock.patch("omabump.install.privileged.forget", return_value=forget_rc) as mock_forget, \
+             mock.patch("omabump.install.procs.fg") as mock_fg:
+            mock_mise_cls.return_value.ls = mise_ls or {}
+            exc = None
+            try:
+                run.run_all(["--all", *[a.pkg for a in table]])
+            except Stop as stop:
+                exc = stop
+        return run, exc, outs, errs, mock_batch, mock_forget, mock_fg
+
+    def test_run_all_stops_before_mise_when_sudo_forget_fails_after_repo_batch(self):
+        repo_app = make_app({"pkg": "claude-code", "label": "Claude Code", "source": "repo"})
+        mise_app = make_app({"pkg": "hermes", "label": "Hermes", "source": "mise", "tool": "npm:hermes"})
+        mise_called = mock.MagicMock(return_value="2.0.0")
+
+        def real_stage_repo_batch(run, batch):
+            pkg = staging.Package(self.put("claude-code-2.1.347-1-x86_64.pkg.tar.zst", b"x"),
+                                  "claude-code", "2.1.347-1", "sha256", "0" * 64, "", installed="2.1.346-1",
+                                  companion=True)
+
+            def fake_priv_install(r, p, expect, hint, extra_expects=()):
+                r.sudo.cached = True
+
+            with mock.patch("omabump.staging._ready", return_value="claude-code 2.1.347-1"), \
+                 mock.patch("omabump.staging._stage_and_install", side_effect=fake_priv_install), \
+                 mock.patch("omabump.staging.pkgcache.clean_after_install"):
+                ver = staging.stage_and_install(run, pkg)
+            return [("claude-code", ver)]
+
+        run, exc, outs, errs, _, mock_forget, mock_fg = self._run_all_with(
+            [repo_app, mise_app],
+            {"claude-code": ("claude-code", "2.1.346-1"), "hermes": ("npm:hermes", "1.0.0")},
+            mise_ls={"npm:hermes": "1.0.0"},
+            forget_rc=1,
+            repo_install_fn=real_stage_repo_batch,
+            mise_install_fn=mise_called,
+        )
+
+        self.assertIsNotNone(exc)
+        self.assertEqual(exc.code, 1)
+        self.assertTrue(run.sudo.cached)
+        mise_called.assert_not_called()
+        mock_fg.assert_not_called()
+        self.assertGreaterEqual(mock_forget.call_count, 1)
+        self.assertTrue(any("stopping before the next route" in line for line in errs), errs)
+        self.assertTrue(any("skipping post-install check" in line for line in errs), errs)
+
+    def test_run_all_stops_before_mise_when_sudo_forget_fails_after_vendor_route(self):
+        vendor_app = make_app({"pkg": "zcode", "label": "ZCode", "source": "vendor-pkg"})
+        mise_app = make_app({"pkg": "hermes", "label": "Hermes", "source": "mise", "tool": "npm:hermes"})
+        mise_called = mock.MagicMock(return_value="2.0.0")
+
+        def vendor_leaves_cached(run):
+            run.sudo.cached = True
+            run.sudo.forget()
+            return "4.3.0-1"
+
+        run, exc, _, errs, _, _, mock_fg = self._run_all_with(
+            [vendor_app, mise_app],
+            {"zcode": ("zcode", "4.2.0-1"), "hermes": ("npm:hermes", "1.0.0")},
+            mise_ls={"npm:hermes": "1.0.0"},
+            forget_rc=1,
+            vendor_install_fn=vendor_leaves_cached,
+            mise_install_fn=mise_called,
+        )
+
+        self.assertIsNotNone(exc)
+        self.assertEqual(exc.code, 1)
+        self.assertTrue(run.sudo.cached)
+        mise_called.assert_not_called()
+        mock_fg.assert_not_called()
+        self.assertTrue(any("stopping before the next route" in line for line in errs), errs)
+
+    def test_run_all_continues_to_mise_when_sudo_forget_succeeds(self):
+        repo_app = make_app({"pkg": "claude-code", "label": "Claude Code", "source": "repo"})
+        mise_app = make_app({"pkg": "hermes", "label": "Hermes", "source": "mise", "tool": "npm:hermes"})
+        mise_called = mock.MagicMock(return_value="2.0.0")
+
+        def repo_clears_cached(run, batch):
+            run.sudo.cached = True
+            run.sudo.forget()
+            return [("claude-code", "2.1.347-1")]
+
+        run, exc, _, errs, _, mock_forget, mock_fg = self._run_all_with(
+            [repo_app, mise_app],
+            {"claude-code": ("claude-code", "2.1.346-1"), "hermes": ("npm:hermes", "1.0.0")},
+            mise_ls={"npm:hermes": "1.0.0"},
+            forget_rc=0,
+            repo_install_fn=repo_clears_cached,
+            mise_install_fn=mise_called,
+        )
+
+        self.assertIsNone(exc)
+        self.assertFalse(run.sudo.cached)
+        mise_called.assert_called_once()
+        mock_forget.assert_called_once()
+        mock_fg.assert_called_once()
+        self.assertEqual(errs, [])
+
 
 class ShippedCatalogCursor(unittest.TestCase):
     def test_cursor_bin_in_shipped_apps_with_existing_icons(self):
