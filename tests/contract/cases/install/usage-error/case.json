@@ -4,7 +4,7 @@
   "world": {"settings": {"showCli": false}},
   "expect": {
     "exit": 2,
-    "stderr": [{"equals": "usage: omabump-install [--prepare] [--switch | --build] <pkg>\n"}],
+    "stderr": [{"equals": "usage: omabump-install [--prepare] [--switch | --build | --rollback | --all] <pkg>...\n"}],
     "stdout": [{"equals": ""}],
     "calls": [{"filter": "^(?!git config |pacman -Q -- )", "count": 0}]
   }

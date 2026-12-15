@@ -143,6 +143,7 @@ A row:
 | `selfUpdating` | the app updates itself (see [Self-updating apps](#self-updating-apps)); its `installedName` is the AppImage's or npm package's path as `apps.json` writes it |
 | `icon`, `iconLight` | the marks, from `apps.json` |
 | `releaseNotes`, `releaseNotesVersion`, `releaseNotesChangelog` | the link to the release notes of the version `releaseNotesVersion`, and whether it is a changelog page of every release rather than that version's notes; without one the first two are empty and `releaseNotesChangelog` is false (see [Release notes](#release-notes)) |
+| `rollbackVersion` | newest signed cached package version strictly older than `installed` in pacman's `CacheDir` (with matching cached versions for any installed companions), empty when none exists |
 | `view` | what the panel shows of the row, below |
 
 A row's `view`. A text is a string, or a part `{key, args}` the panel words in the user's language; a list of parts reads as its clauses joined by `; ` (see [Languages](#languages)). Which fields may hold a part is `view.VIEW_TYPES` (`tests/py/test_view.py` checks every view it makes against it). The panel reads a field missing, or of another kind than its default, as that default (`Model.emptyView`), takes a part only in a text field (`Model.textFields`, which it words with `partText`), and `tests/qml.sh` holds both to `VIEW_TYPES`.
@@ -159,9 +160,10 @@ A row's `view`. A text is a string, or a part `{key, args}` the panel words in t
 | `skippable` | the newest version is one a skip may hold (`skip_version_ok`, by which `load_quiet` reads the skips): K stores it, else says it cannot |
 | `line` | the row's second line, its exception, as parts: the check's failure, why Build now cannot run (a release-age hold by its end alone), the name it is installed as, the note's first clause, no install route, or the last known version; empty for none |
 | `actions` | the buttons, in order: `update`, `build`, `switch` |
-| `tips` | the cards of the Update, Switch and release notes buttons, each a part, for the buttons the row has |
+| `tips` | the cards of the Update, Switch, Rollback and release notes buttons, each a part, for the buttons the row has |
 | `notes` | the link to the newer version's release notes, one `notes_url_ok` takes, or empty |
-| `card` | the card beside the panel: `versions`, each `{label, value, tone, newest}` (label a catalog key, tone `dim`, `plain`, `urgent`, `warning`, or `latest` for the row's own colour of its newest version, `latestTone`, `newest` on the line of the newest version), and `lines`, each `{key, text}` (the key it names, `Enter`, `b`, `w`, `n` or none, and its text as parts) |
+| `rollback` | the cached previous signed version Rollback can install (`rollbackVersion`), or empty |
+| `card` | the card beside the panel: `versions`, each `{label, value, tone, newest}` (label a catalog key, tone `dim`, `plain`, `urgent`, `warning`, or `latest` for the row's own colour of its newest version, `latestTone`, `newest` on the line of the newest version), and `lines`, each `{key, text}` (the key it names, `Enter`, `b`, `w`, `n`, `u` or none, and its text as parts) |
 
 0.2.0 added `vendorVersion`, `ahead`, `buildable`, `buildNote` and `buildNoteFrom`, and no longer writes `muted`, `request` and `recipe`, which nothing read. The release after it added `noteParts`, `buildNoteParts` and `omarchyPkgs.noteParts`, the release after 0.3.1 `repoFailed`, and the release after 0.3.8 `releaseNotes`, `releaseNotesVersion` and `releaseNotesChangelog`, each within schema 1. Schema 2 (0.6.0) added `failures` and each row's `view`, and the release after it the view's `latestTone` and `skippable`, which a panel of 0.6.0 does not read (it words the card's `latest` tone itself). A row the local refresh carries over from an older file lacks the new facts until a check reads it, and a view an older checker wrote lacks the new fields until the next write (Omabump's own Update writes it at once): the panel reads them as `plain` and true, so K stores the newest version and the checker judges it.
 

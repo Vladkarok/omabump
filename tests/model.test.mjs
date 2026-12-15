@@ -1068,4 +1068,44 @@ test("buildPress: two-step warning, sliding hold guard, row switch, and immediat
   same(m.buildPress(rowA, true, "", 0, 4000), { action: "build", explainedPkg: "", explainedAt: 0 })
 })
 
+test("batchUpdatable: non-quiet updatable rows only, excluding plugin and ahead-only", () => {
+  const mk = (o) => Object.assign({}, m.emptyView, o)
+  const rows = [
+    mk({ pkg: "claude-desktop", section: "desktop", actions: ["update"], newer: "update", latest: "2.0" }),
+    mk({ pkg: "codex-muted", section: "desktop", actions: ["update"], newer: "update", latest: "2.0" }),
+    mk({ pkg: "opencode-skipped", section: "cli", actions: ["update"], newer: "update", latest: "2.5", skipped: true }),
+    mk({ pkg: "antigravity-ahead", section: "desktop", actions: ["build"], newer: "ahead", latest: "3.0" }),
+    mk({ pkg: "claude-code", section: "cli", actions: ["update"], newer: "update", latest: "2.1" }),
+    mk({ pkg: "self:omabump", section: "plugin", actions: ["update"], newer: "update", latest: "0.8.0" }),
+  ]
+  const batch = m.batchUpdatable(rows, ["codex-muted"], { "opencode-skipped": "2.5" })
+  same(batch.map(r => r.pkg), ["claude-desktop", "claude-code"])
+})
+
+test("rollbackable and card('rollback'): shows u tip only when cached rollback exists", () => {
+  const mk = (o) => Object.assign({}, m.emptyView, o)
+  const withRb = mk({
+    pkg: "antigravity", label: "Antigravity", rollback: "2.38.0-1",
+    tips: { rollback: { key: "row.rollbackTip", args: ["2.38.0-1"] } }
+  })
+  const withoutRb = mk({ pkg: "antigravity", label: "Antigravity", rollback: "" })
+  same(m.rollbackable(withRb), true)
+  same(m.rollbackable(withoutRb), false)
+  same(m.card(tr, withRb, "rollback", [], {}, ""),
+    { title: "", tag: "", versions: [], lines: [{ key: "u", text: "Roll back to 2.38.0-1 in a terminal; pacman asks first" }] })
+  same(m.card(tr, withoutRb, "rollback", [], {}, ""), null)
+})
+
+test("keyAction: updateAll (a/ф) and rollback (u/г)", () => {
+  same(m.keyAction("a", 0, false, false), "updateAll")
+  same(m.keyAction("A", 0, false, true), "updateAll")
+  same(m.keyAction("ф", 0, false, true), "updateAll")
+  same(m.keyAction("a", 0, true, true), "")
+  same(m.keyAction("u", 0, false, true), "rollback")
+  same(m.keyAction("U", 0, false, true), "rollback")
+  same(m.keyAction("г", 0, false, true), "rollback")
+  same(m.keyAction("u", 0, false, false), "")
+  same(m.keyAction("u", 0, true, true), "")
+})
+
 done()

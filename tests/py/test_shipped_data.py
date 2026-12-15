@@ -100,9 +100,9 @@ class AppsJson(unittest.TestCase):
     def test_a_section_only_for_the_cli_packages(self):
         self.assertEqual(self.pkgs(lambda a: "section" in a and (a["section"] != "cli" or a.get("source") == "mise")), [])
 
-    def test_every_cli_package_on_the_repo_route_with_the_12_desktop_apps_omarchy_packages(self):
+    def test_every_cli_package_on_the_repo_route_with_the_13_desktop_apps_omarchy_packages(self):
         self.assertEqual(len(self.pkgs(lambda a: a.get("section") == "cli" and a.get("source") == "repo")), 20)
-        self.assertEqual(len(self.pkgs(lambda a: a.get("source") == "repo")), 32)
+        self.assertEqual(len(self.pkgs(lambda a: a.get("source") == "repo")), 33)
 
     def test_the_entries_build_now_may_build(self):
         # Not opencode or opencode-desktop (one recipe builds both packages),

@@ -20,7 +20,7 @@ import re
 import shutil
 from typing import Protocol, runtime_checkable
 
-from . import procs
+from . import procs, rollback
 from .apps import App, route
 from .feeds import release_notes_url
 from .i18n import NOT_CHECKED, english, part, parts_cat
@@ -73,6 +73,7 @@ class Row:
     release_notes: str = ""
     release_notes_version: str = ""
     release_notes_changelog: bool = False
+    rollback_version: str = ""
     mise_update: bool = False
     feed_error: str = ""
     feed_read: bool = False
@@ -171,6 +172,7 @@ class Stored:
     icon_light: str = ""
     release_notes: str = ""
     release_notes_version: str = ""
+    rollback_version: str = ""
     note_parts: list = dataclasses.field(default_factory=list)
     build_note_parts: list = dataclasses.field(default_factory=list)
     switch_route: bool = False
@@ -244,6 +246,8 @@ class Here:
     def __init__(self, env, arch):
         self.env, self.arch = env, arch
         self._repo_tools = self._build_tools = None
+        self._cache_index = None
+        self._pkg_ver_cache = {}
 
     def has(self, tool):
         return shutil.which(tool) is not None
@@ -275,6 +279,32 @@ class Here:
         """The package is installed from no repo pacman syncs: the AUR's,
         which omarchy update updates."""
         return procs.run(["pacman", "-Qqm", "--", name], capture_err=False).rc == 0
+
+    def _installed_pkg_version(self, name):
+        if name not in self._pkg_ver_cache:
+            r = procs.run(["pacman", "-Q", "--", name], capture_err=False)
+            parts = r.line.split(" ", 1) if r.rc == 0 and r.line else []
+            self._pkg_ver_cache[name] = parts[1] if len(parts) == 2 and parts[0] == name else ""
+        return self._pkg_ver_cache[name]
+
+    def rollback_version(self, name, installed, companions=()):
+        """Newest signed cached package version strictly older than installed
+        in pacman's CacheDir (together with matching cached versions for any
+        installed companions), or "" when none exists."""
+        if not name or not installed:
+            return ""
+        if self._cache_index is None:
+            self._cache_index = rollback.scan_cache_dirs(self.env.pacman_cache_dirs(), self.arch)
+        if name not in self._cache_index:
+            return ""
+        comp_installed = []
+        for comp in companions:
+            if comp and comp != name:
+                ver = self._installed_pkg_version(comp)
+                if ver:
+                    comp_installed.append((comp, ver))
+        found = rollback.find_rollback_set(name, installed, comp_installed, self._cache_index)
+        return found[0] if found is not None else ""
 
 
 # --- the readings ----------------------------------------------------------------------
@@ -458,6 +488,8 @@ def derive(app, got, stored: Stored, readings: Readings, settings):
     target = row.repo_version if r.newest == "repo" else row.latest
     row.switchable = (r.switch and not row.self_updating and row.installed_name != row.pkg and row.route_ok
                       and not (row.update and row.installable) and switch_target_ok(row.installed, target))
+    if r.packaged and not row.self_updating and not row.blocked and row.installed_name and row.installed:
+        row.rollback_version = here.rollback_version(row.installed_name, row.installed, app.companions)
     row_quiet(row, settings, row.update, row.latest, row.installed)
     _release_notes(row, stored)
     row.error = error_text(app.table_error, row.route_error, row.feed_error)

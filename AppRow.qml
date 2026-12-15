@@ -45,7 +45,7 @@ CursorSurface {
   // The pointer is on one of the row's buttons: the pointer, not a key,
   // has the cursor now.
   signal buttonHovered()
-  // A button was pressed: update, build, switch, notes, skip or mute.
+  // A button was pressed: update, build, switch, rollback, notes, skip or mute.
   signal actionRequested(string action)
 
   readonly property bool hasUpdate: !!app && app.newer !== ""
@@ -53,6 +53,7 @@ CursorSurface {
   readonly property bool switchable: Model.switchable(app)
   readonly property string buildStep: Model.buildStep(app, buildAhead, buildExplained)
   readonly property bool hasNotes: Model.notesUrl(app) !== ""
+  readonly property bool rollbackable: Model.rollbackable(app)
   // The text buttons the row shows: Update, Build now, Switch.
   readonly property int textButtons: !showAction ? 0
     : (updatable ? 1 : 0) + (buildStep !== "" ? 1 : 0) + (switchable ? 1 : 0)
@@ -82,6 +83,7 @@ CursorSurface {
   onBuildStepChanged: hoveredButton = ""
   onHasUpdateChanged: hoveredButton = ""
   onHasNotesChanged: hoveredButton = ""
+  onRollbackableChanged: hoveredButton = ""
 
   function iconUrl(app) {
     var path = Model.iconPath(app, appRow.look.lightSurface)
@@ -108,7 +110,7 @@ CursorSurface {
     onClicked: appRow.actionRequested(textButton.action)
   }
 
-  // Release notes, Skip and Mute: an icon.
+  // Rollback, Release notes, Skip and Mute: an icon.
   component IconButton: PanelActionButton {
     id: iconButton
     property string action: ""
@@ -307,6 +309,16 @@ CursorSurface {
         action: "switch"
         text: appRow.look.t("row.switch")
         foreground: appRow.look.foreground
+      }
+
+      // Roll back to the previous signed package cached in pacman's CacheDir.
+      // Shown only when no Update/Build/Switch button occupies the row so the
+      // label stays readable; u and the row's card still offer it on update rows.
+      IconButton {
+        visible: appRow.hasCursor && appRow.rollbackable && appRow.textButtons === 0
+        action: "rollback"
+        iconText: "󰕌"
+        foreground: appRow.look.dim
       }
 
       // The release notes of the newer version, in the browser. Not beside

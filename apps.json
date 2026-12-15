@@ -212,6 +212,13 @@
     "iconLight": "assets/antigravity-light.svg"
   },
   {
+    "pkg": "cursor-bin",
+    "label": "Cursor",
+    "source": "repo",
+    "icon": "assets/cursor.svg",
+    "iconLight": "assets/cursor-light.svg"
+  },
+  {
     "pkg": "kimi-bin",
     "label": "Kimi",
     "source": "indicator",

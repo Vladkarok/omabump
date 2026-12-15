@@ -81,7 +81,7 @@ The panel has three sections: Desktop apps, CLI tools and Plugin (Omabump itself
 
 A row shows the installed version, or `installed → newest` when there is something newer. A second line appears only for an exception: a pin, a hold and until when, another package name, a failed check, no install route, the reason Build now is not available. On the row under the cursor (the pointer's, or the one picked with the arrow keys) the buttons take the right side, the second line shows the newer version in its colour, and the installed version and the row's exception move to the card.
 
-The card opens beside the panel when you hover a row or move to it with the arrow keys, on the side of the screen with room (below the row when neither side has any). It lists the versions Omabump knows (installed, Omarchy's repo, the vendor's or mise's), the row's note, and what each of its keys does (`Enter` Update, `b` Build now, `w` Switch, `n` release notes), or why there is no Update. A button's card says in a line or two what it does. A row with a newer version but no button has no action, and `Enter` does nothing there; its note and card say why, and how the app updates.
+The card opens beside the panel when you hover a row or move to it with the arrow keys, on the side of the screen with room (below the row when neither side has any). It lists the versions Omabump knows (installed, Omarchy's repo, the vendor's or mise's), the row's note, and what each of its keys does (`Enter` Update, `b` Build now, `w` Switch, `n` release notes, `u` Rollback), or why there is no Update. A button's card says in a line or two what it does. A row with a newer version but no button has no action, and `Enter` does nothing there; its note and card say why, and how the app updates.
 
 A row with a newer version links to that version's release notes when Omabump knows where they are, so you can see what changed before you press Update: `n`, or the 󰧮 button on the row under the cursor (not on a row with two of Update, Build now and Switch, which leave no room), opens them in your browser; the row's card names the key. For a GitHub release feed the link is the release's own page, by its exact tag; other apps have a `releaseNotes` link in `apps.json`, some to a changelog page of every release, which the card calls the changelog. The link is built from `apps.json` and the tag alone, never from what a feed says ([Release notes](docs/internals.md#release-notes)).
 
@@ -108,7 +108,8 @@ Signed sources, such as Claude Code's, are verified with a keyring made for the 
 
 - Arrows, or `j` and `k`: select a row (with CapsLock on, `j` and `k` still move)
 - `Enter`: Update; it never builds
-- `b`: Build now; `w`: switch the package
+- `a`: Update all (when two or more non-quiet updates are ready)
+- `b`: Build now; `w`: switch the package; `u`: roll back to the previous signed cached package
 - `m`: mute or unmute the row; `K` (Shift+k): skip or unskip its newest version
 - `n`: the release notes of its newer version
 - `r`: check now; `s`: settings; `Esc`: close

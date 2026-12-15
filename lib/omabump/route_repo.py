@@ -175,3 +175,99 @@ def _download(run, files, url, file, sig, name, sha, has_prior=False):
             files.done()
         run.io.die(f"the signature of {name} did not verify ({v.error}). Removed the download, not installing")
     run.io.out(f"Signature: good, by {v.signer}")
+
+
+def install_batch(run, specs):
+    """Updates multiple same-name repo packages (and any pending companions) in
+    a single repo DB read and a single staged pacman -U transaction. Each item
+    in specs is (app, installed_ver). Returns [(pkg_name, version), ...] of
+    packages installed (empty when every package is already current)."""
+    if not specs:
+        return []
+    require_tools(run, repo_missing(), "Update from Omarchy's repo")
+    run.io.out("Reading Omarchy's repo database...")
+    repo = run.repo
+    if not repo.load(run.net, run.net.arch):
+        if repo.state == "none":
+            run.io.refuse(f"{repo.error}, so there are no packages to update from Omarchy's repo")
+        run.io.die(repo.error)
+
+    seen_pkgs = set()
+    seen_files = set()
+    # (pkg_name, have, ver, fname, fsha)
+    selected = []
+    for app, have in specs:
+        found = repo.lookup(app.pkg)
+        if found is None:
+            run.io.out(f"{app.label}: Omarchy's repo has no {app.pkg} package; skipping.")
+            continue
+        ver, fname, fsha = found
+        if have and not newer(ver, have):
+            run.io.out(f"{app.label} {have} is already current; skipping.")
+        else:
+            if app.pkg not in seen_pkgs:
+                if fname in seen_files:
+                    run.io.refuse(f"Omarchy's repo lists the same file {fname} for more than one package; not installing")
+                seen_pkgs.add(app.pkg)
+                seen_files.add(fname)
+                run.io.out(f"{app.label}: {have or 'nothing'} -> {ver} ({repo.server})")
+                selected.append((app.pkg, have, ver, fname, fsha))
+        for comp in app.companions:
+            if comp in seen_pkgs:
+                continue
+            line = run.now.package(comp)
+            if line is None:
+                continue
+            c_have = line.split(" ", 1)[1]
+            c_found = repo.lookup(comp)
+            if c_found is None:
+                run.io.refuse(f"Omarchy's repo has no {comp} package, which updates with {app.pkg}")
+            c_ver, c_file, c_sha = c_found
+            if not newer(c_ver, c_have):
+                continue
+            if c_file in seen_files:
+                run.io.refuse(f"Omarchy's repo lists the same file {c_file} for more than one package; not installing")
+            seen_pkgs.add(comp)
+            seen_files.add(c_file)
+            run.io.out(f"Companion {comp}: {c_have} -> {c_ver} (updating together)")
+            selected.append((comp, c_have, c_ver, c_file, c_sha))
+
+    if not selected:
+        return []
+
+    env = run.env
+    pkgdest = f"{env.cache_dir}/packages"
+    items = []
+    for name_pkg, have, ver, fname, fsha in selected:
+        file, sig = f"{pkgdest}/{fname}", f"{pkgdest}/{fname}.sig"
+        url = f"{repo.server}/{fname.replace(':', '%3A')}"
+        pkg = staging.Package(file, name_pkg, ver, "sha256", fsha, sig, installed=have, companion=True)
+        items.append((pkg, url, file, sig, fname, fsha, have))
+
+    main_pkg = items[0][0]
+    extra_pkgs = tuple(it[0] for it in items[1:])
+    for pkg, url, _, _, _, fsha, _ in items:
+        run.io.out(f"Package ({pkg.name}): {url}", f"sha256 in the repo's database: {fsha}")
+
+    if run.req.prepare:
+        for pkg, url, file, sig, _, fsha, have in items:
+            run.io.out(f"Would download: {url} to {file}, and its signature {url}.sig to {sig}",
+                       f"Would check: sha256sum of {file} is {fsha}",
+                       f"Would check: gpg --verify {sig} {file} (pacman's keyring) finds a good signature by a key "
+                       "pacman trusts",
+                       f"Would check: pacman -Qp {file} is {pkg.name} {pkg.version}, newer than the installed "
+                       f"{have or 'nothing'}",
+                       f"Would check: every file in {file} is owned by root, in group root, tty, ftp or games")
+        staging.would_stage(run, main_pkg, extras=extra_pkgs)
+        return [(it[0].name, it[0].version) for it in items]
+
+    all_files = tuple(p for _, _, file, sig, _, _, _ in items for p in (file, sig))
+    with pkgcache.Leftovers(run.io, env.cache_dir) as files:
+        for i, (_, url, file, sig, fname, fsha, _) in enumerate(items):
+            _download(run, files, url, file, sig, fname, fsha, has_prior=i > 0)
+        staging.stage_and_install(run, main_pkg, all_files,
+                                  hint="if pacman stopped on a dependency, run omarchy update: it updates the rest of "
+                                       "the system with Omarchy's repo",
+                                  extras=extra_pkgs)
+        files.done()
+    return [(it[0].name, it[0].version) for it in items]

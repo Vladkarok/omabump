@@ -146,9 +146,10 @@ class FakeHere:
     or none (aur)."""
 
     def __init__(self, arch="x86_64", missing=(), repo_tools=(), build_tools=(), own_clone=True,
-                 sync=(), aur=()):
+                 sync=(), aur=(), rollback=None):
         self.arch, self.missing, self.own = arch, missing, own_clone
         self._repo_tools, self._build_tools, self.sync, self.aur = list(repo_tools), list(build_tools), sync, aur
+        self._rollback = dict(rollback or {})
 
     def has(self, tool):
         return tool not in self.missing
@@ -170,6 +171,9 @@ class FakeHere:
 
     def from_aur(self, name):
         return name in self.aur
+
+    def rollback_version(self, name, installed, companions=()):
+        return self._rollback.get(name, "")
 
 
 class Given:

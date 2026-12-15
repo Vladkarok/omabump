@@ -259,9 +259,25 @@ Panel {
     root.close()
   }
 
+  // Non-quiet, non-plugin rows eligible for Update all.
+  readonly property var batchApps: Model.batchUpdatable(orderedApps, checker.mutedApps, checker.skippedVersions)
+
   function updateApp(app) {
     if (!Model.updatable(app) || !root.bar) return
     runInstaller("", app)
+  }
+
+  function updateAllApps() {
+    if (checker.checking || batchApps.length < 2 || !root.bar) return
+    var parts = [Util.shellQuote(checker.installScript), "--all"]
+    for (var i = 0; i < batchApps.length; i++) parts.push(Util.shellQuote(batchApps[i].pkg))
+    root.bar.run("omarchy-launch-floating-terminal-with-presentation " + Util.shellQuote(parts.join(" ")))
+    root.close()
+  }
+
+  function rollbackApp(app) {
+    if (!Model.rollbackable(app) || !root.bar) return
+    runInstaller("--rollback", app)
   }
 
   // Installed under another package name at a version the canonical package
@@ -322,6 +338,7 @@ Panel {
     else if (action === "mute") toggleMute(app)
     else if (action === "skip") toggleSkip(app)
     else if (action === "notes") openNotes(app)
+    else if (action === "rollback") rollbackApp(app)
   }
 
   // Out of the bar until there is something to install, when the settings
@@ -464,12 +481,13 @@ Panel {
         var action = Model.keyAction(t, modifiers, root.settingsOpen, root.cursorActive)
         // A row's own action keeps the cursor on that row, though muting or
         // skipping it takes its action away (Model.cursorIndex).
-        var onRow = ["switch", "mute", "skip", "build", "notes"].indexOf(action) >= 0
+        var onRow = ["switch", "mute", "skip", "build", "notes", "rollback"].indexOf(action) >= 0
         if (onRow) root.cursorMoved = true
         if (action === "down" || action === "up") root.cursorKey(action === "down" ? 1 : -1)
         else if (action === "settings") root.showSettings(!root.settingsOpen, true)
         else if (action === "back") root.showSettings(false, false)
         else if (action === "refresh") root.refreshNow()
+        else if (action === "updateAll") root.updateAllApps()
         else if (onRow) root.rowAction(action, root.selectedApp())
       }
 
@@ -489,8 +507,10 @@ Panel {
           checking: checker.checking
           checkedText: root.checkedText
           note: checker.failureText !== "" ? checker.failureText : Model.partsText(root.tr, checker.pkgsNoteParts)
+          updateAllCount: root.batchApps.length
           onRefreshClicked: root.refreshNow()
           onSettingsClicked: root.showSettings(!root.settingsOpen, false)
+          onUpdateAllClicked: root.updateAllApps()
         }
 
         Flickable {

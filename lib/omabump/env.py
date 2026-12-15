@@ -11,7 +11,8 @@ from .text import root_path_ok, term_safe
 
 PLUGIN_ID = "io.github.vladkarok.omabump"
 PATHS_MAX_BYTES = 65536
-PATH_KEYS = ("stagingDir", "pacmanLock", "binDir", "pacmanLocalDir", "pacmanDbPath", "pacmanGpgDir", "toolDir")
+PATH_KEYS = ("stagingDir", "pacmanLock", "binDir", "pacmanLocalDir", "pacmanDbPath", "pacmanGpgDir", "pacmanCacheDir",
+             "toolDir")
 
 
 def _env(name, default):
@@ -76,6 +77,7 @@ class Env:
         self.pacman_local_dir = "/var/lib/pacman/local"
         self.pacman_db_path = "/var/lib/pacman/"
         self.pacman_gpg_dir = "/etc/pacman.d/gnupg"
+        self.pacman_cache_dir = "/var/cache/pacman/pkg"
         # Where pacman, pacman-conf, gpg and bsdtar are run from while a
         # sudo credential may be cached (staging to sudo -k), never PATH.
         # The installer sets tools_by_path; the checker, which runs no sudo,
@@ -86,7 +88,9 @@ class Env:
         self.paths_lock_given = False
         self.paths_local_given = False
         self.paths_gpg_given = False
+        self.paths_cache_given = False
         self._pacman_paths_read = False
+        self._pacman_cache_dirs = None
 
     # --- paths.json ---------------------------------------------------------
 
@@ -128,6 +132,9 @@ class Env:
             elif key == "pacmanGpgDir":
                 self.pacman_gpg_dir = value
                 self.paths_gpg_given = True
+            elif key == "pacmanCacheDir":
+                self.pacman_cache_dir = value[:-1] if value.endswith("/") else value
+                self.paths_cache_given = True
             elif key == "toolDir":
                 self.tool_dir = value[:-1] if value.endswith("/") else value
         return None
@@ -184,6 +191,32 @@ class Env:
         if os.path.islink(d) or not os.path.isdir(os.path.join(d, ".git")):
             return False
         return os.path.realpath(d) == os.path.realpath(self.plugin_dir)
+
+    def pacman_cache_dirs(self):
+        """Pacman's package cache directories: paths.json's pacmanCacheDir
+        when given, else CacheDir from pacman-conf (each held to root_path_ok),
+        else /var/cache/pacman/pkg."""
+        if self._pacman_cache_dirs is not None:
+            return self._pacman_cache_dirs
+        if self.paths_cache_given:
+            self._pacman_cache_dirs = (self.pacman_cache_dir,)
+            return self._pacman_cache_dirs
+        if self.tools_by_path:
+            r = procs.run([f"{self.tool_dir}/pacman-conf", "CacheDir"], timeout=10, kill_after=None,
+                          capture_err=False, env=procs.tool_env())
+        else:
+            r = procs.run(["pacman-conf", "CacheDir"], timeout=10, kill_after=None, capture_err=False)
+        dirs = []
+        if r.rc == 0:
+            for line in r.text.splitlines():
+                d = line.strip()
+                if not d or not root_path_ok(d):
+                    continue
+                d = d[:-1] if len(d) > 1 and d.endswith("/") else d
+                if d not in dirs:
+                    dirs.append(d)
+        self._pacman_cache_dirs = tuple(dirs) if dirs else (self.pacman_cache_dir,)
+        return self._pacman_cache_dirs
 
     def pacman_busy(self):
         self.pacman_paths()

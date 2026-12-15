@@ -17,7 +17,7 @@ from .apps import SELF_APP, apps_table, route
 from .installed import Installed
 from .mise import Mise
 from .row import Here, MiseNewest, Newest, RepoReading, Stored, derive, not_checked
-from .rules import row_past
+from .rules import row_past, update_blocked
 from .text import clean_text
 
 # Its exits: a check is needed to read what changed; no status.json of a
@@ -98,7 +98,15 @@ def refreshed(app, got, stored_row, readings, settings):
     if stored.source != app.source:
         return None, f"{pkg} has another source in the app table"
     if name == stored.installed_name and installed == stored.installed:
-        return None, ""
+        r = route(app.source)
+        blocked = bool(update_blocked(app, name.startswith("~/")))
+        rb = (readings.here.rollback_version(name, installed, app.companions)
+              if (r.packaged and not name.startswith("~/") and not blocked and name and installed) else "")
+        if rb == stored.rollback_version:
+            return None, ""
+        updated = dict(stored_row)
+        updated["rollbackVersion"] = rb
+        return updated, ""
     row = derive(app, got, stored, readings, settings)
     moved = name != stored.installed_name
     if row.self_updating != stored.self_updating:

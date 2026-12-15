@@ -62,7 +62,8 @@ QtObject {
   readonly property FontMetrics nameMetrics: FontMetrics { font.family: look.fontFamily; font.pixelSize: Style.font.body }
   readonly property FontMetrics lineMetrics: FontMetrics { font.family: look.fontFamily; font.pixelSize: Style.font.caption }
 
-  // A catalog string, filled (Model.say). A binding that calls it reads tr
-  // through it, and so words its text again when the language changes.
+  // A catalog string, filled (Model.say / Model.sayCount). A binding that calls
+  // it reads tr through it, and so words its text again when the language changes.
   function t(key, args) { return Model.say(look.tr, key, args) }
+  function tCount(key, n) { return Model.sayCount(look.tr, key, n) }
 }

@@ -3,7 +3,8 @@
 # terminal. It runs in Python, lib/omabump (lib/omabump/install.py says
 # what each route does).
 #
-#   omabump-install [--prepare] [--switch | --build] <pkg>
+#   omabump-install [--prepare] [--switch | --build | --rollback] <pkg>
+#   omabump-install [--prepare] --all <pkg> [<pkg> ...]
 #
 # This launcher only finds python3 and execs it, so that the installer is
 # the process the terminal and its signals reach. Without python3, or with

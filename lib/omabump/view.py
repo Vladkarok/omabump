@@ -45,6 +45,7 @@ class _Row:
         self.ahead_only = self.ahead and not self.updatable
         self.buildable = self.ahead and s.buildable
         self.switchable = s.switchable and not self.itself and not self.updatable
+        self.rollback = s.rollback_version if (not self.itself and s.rollback_version) else ""
         # The newest version is Omarchy's repo's: the card names the
         # repo's and the vendor's apart.
         self.repo_route = self.repo != "" or self.ahead
@@ -207,6 +208,8 @@ class _Row:
             add("w", part("tip.switch", self.name, self.pkg))
         if notes_tip:
             add("n", notes_tip)
+        if self.rollback:
+            add("u", part("tip.rollback", self.rollback))
         if self.ahead and not self.buildable:
             # A reason the note already gives, every clause of it, is not
             # given twice.
@@ -260,8 +263,8 @@ VIEW_TYPES = {
     "label": "string", "section": "string", "listed": "bool", "icon": "string", "iconLight": "string",
     "installed": "text", "latest": "string", "newer": "string", "checking": "bool", "stale": "bool",
     "unchecked": "bool", "error": "string", "skipped": "bool", "skipOver": "string", "line": "list",
-    "actions": "list", "tips": "object", "notes": "string", "card": "object", "latestTone": "string",
-    "skippable": "bool",
+    "actions": "list", "tips": "object", "notes": "string", "rollback": "string", "card": "object",
+    "latestTone": "string", "skippable": "bool",
 }
 
 
@@ -287,6 +290,8 @@ def row_view(row, pkgs_commit=""):
     if notes:
         tips["notes"] = (part("row.changelogTip") if s.release_notes_changelog
                          else part("row.notesTip", v.latest))[0]
+    if v.rollback:
+        tips["rollback"] = part("row.rollbackTip", v.rollback)[0]
     checking, stale, unchecked = s.checking, s.stale, s.unchecked
     # A skip the last check could judge: not while it failed, is stale, is
     # being checked, was not checked or has no newest version.
@@ -312,6 +317,7 @@ def row_view(row, pkgs_commit=""):
         "actions": actions,
         "tips": tips,
         "notes": notes,
+        "rollback": v.rollback,
         "card": {"versions": v.versions(), "lines": v.card_lines(pkgs_commit, [tips["notes"]] if notes else [])},
         # Added within schema 2, after 0.6.0: a panel of 0.6.0 ignores
         # them.

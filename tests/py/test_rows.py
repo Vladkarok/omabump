@@ -220,8 +220,8 @@ class Row(unittest.TestCase):
     WHOLE = ('{"pkg":"r-app","label":"R ‹App›","source":"vendor-pkg","section":"desktop","installedName":"r-app",'
              '"installed":"1.0-1","latest":"1.2","versionFrom":"feed","repoVersion":"","vendorVersion":"",'
              '"buildNote":"","buildNoteFrom":"","holdClause":"","note":"","error":"","skipEnded":"",'
-             '"icon":"assets/r.svg","iconLight":"","releaseNotes":"","releaseNotesVersion":"","noteParts":[],'
-             '"buildNoteParts":[],"switchRoute":true,"repoFailed":false,"updateAvailable":true,"installable":true,'
+             '"icon":"assets/r.svg","iconLight":"","releaseNotes":"","releaseNotesVersion":"","rollbackVersion":"",'
+             '"noteParts":[],"buildNoteParts":[],"switchRoute":true,"repoFailed":false,"updateAvailable":true,"installable":true,'
              '"ahead":false,"buildable":false,"held":false,"switchable":false,"stale":false,"unchecked":false,'
              '"unread":false,"skipped":false,"blocked":false,"omarchyUpdate":false,"selfUpdating":false,'
              '"releaseNotesChangelog":false}')

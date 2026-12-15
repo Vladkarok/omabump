@@ -21,9 +21,12 @@ Column {
   property string checkedText: ""
   // Why the hero says Check failed, or that the result is not fresh.
   property string note: ""
+  // Count of non-quiet updatable apps eligible for Update all (>= 2 shows button).
+  property int updateAllCount: 0
 
   signal refreshClicked()
   signal settingsClicked()
+  signal updateAllClicked()
 
   spacing: Style.space(12)
 
@@ -107,6 +110,30 @@ Column {
     PanelToolTip {
       visible: noteHover.hovered && headerNote.truncated
       text: header.note
+      fontFamily: header.look.fontFamily
+      width: Math.min(implicitWidth, header.look.cardMaxWidth)
+    }
+  }
+
+  Button {
+    id: updateAllButton
+    property bool tipHot: false
+    visible: !header.settingsOpen && header.updateAllCount >= 2
+    enabled: !header.checking
+    opacity: enabled ? 1 : 0.5
+    width: parent.width
+    bordered: true
+    text: header.look.t("panel.updateAll", [header.look.tr.num(header.updateAllCount)])
+    foreground: header.look.urgent
+    fontFamily: header.look.fontFamily
+    fontSize: Style.font.bodySmall
+    onHovered: function(isHovered) { updateAllButton.tipHot = isHovered }
+    onVisibleChanged: if (!visible) tipHot = false
+    onClicked: header.updateAllClicked()
+
+    PanelToolTip {
+      visible: updateAllButton.visible && updateAllButton.tipHot
+      text: header.look.tCount("panel.updateAllTip", header.updateAllCount)
       fontFamily: header.look.fontFamily
       width: Math.min(implicitWidth, header.look.cardMaxWidth)
     }

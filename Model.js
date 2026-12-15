@@ -417,7 +417,7 @@ var schemaVersion = 2
 var emptyView = {
   label: "", section: "desktop", listed: false, icon: "", iconLight: "", installed: "", latest: "", newer: "",
   checking: false, stale: false, unchecked: false, error: "", skipped: false, skipOver: "", line: [], actions: [],
-  tips: {}, notes: "", card: { versions: [], lines: [] }, latestTone: "plain", skippable: true
+  tips: {}, notes: "", rollback: "", card: { versions: [], lines: [] }, latestTone: "plain", skippable: true
 }
 // The fields that may hold a part where a string may be (VIEW_TYPES'
 // "text"), which the panel words by partText (installedText).
@@ -547,6 +547,20 @@ function offers(app, action) {
 
 function updatable(app) { return offers(app, "update") }
 function switchable(app) { return offers(app, "switch") }
+function rollbackable(app) { return !!app && String(app.rollback || "") !== "" }
+
+// Non-quiet, non-plugin rows that Update can install now (Update all).
+// Excludes muted/skipped rows, Build now (ahead-only), and Omabump's own row.
+function batchUpdatable(apps, muted, skipped) {
+  var out = []
+  if (!isList(apps)) return out
+  for (var i = 0; i < apps.length; i++) {
+    var app = apps[i]
+    if (!app || app.section === "plugin") continue
+    if (updatable(app) && !isQuiet(muted, skipped, app)) out.push(app)
+  }
+  return out
+}
 
 // What Enter does: "update" when the plugin can install the row, else
 // nothing.
@@ -687,6 +701,7 @@ function card(tr, app, button, muted, skipped, step) {
   if (button === "update") return tip("Enter", "update")
   if (button === "switch") return tip("w", "switch")
   if (button === "notes") return notesUrl(app) !== "" ? tip("n", "notes") : null
+  if (button === "rollback") return rollbackable(app) ? tip("u", "rollback") : null
   if (button === "build") {
     if (step === "") return null
     if (step === "enable") return one("b", say(tr, "build.tooltipEnable", [app.latest]))
@@ -883,7 +898,9 @@ var nonLatinKeys = {
   "ь": "m", "Ь": "M",
   "и": "b", "И": "B",
   "ц": "w", "Ц": "W",
-  "т": "n", "Т": "N"
+  "т": "n", "Т": "N",
+  "ф": "a", "Ф": "A",
+  "г": "u", "Г": "U"
 }
 
 // What a key the panel's catcher hands over as text does (Panel.qml's
@@ -904,11 +921,13 @@ function keyAction(text, modifiers, settingsOpen, cursorActive) {
   if (ch === "\b") return settingsOpen ? "back" : ""
   if (settingsOpen) return ""
   if (ch === "r" || ch === "R") return "refresh"
+  if (ch === "a" || ch === "A") return "updateAll"
   if (!cursorActive) return ""
   if (ch === "w" || ch === "W") return "switch"
   if (ch === "b" || ch === "B") return "build"
   if (ch === "m" || ch === "M") return "mute"
   if (ch === "n" || ch === "N") return "notes"
+  if (ch === "u" || ch === "U") return "rollback"
   return (ch === "K" || (ch === "k" && shifted)) ? "skip" : ""
 }
 
