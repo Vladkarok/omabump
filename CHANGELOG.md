@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.0 (2026-12-15)
+
+Added
+
+- **Update all (`a` / `omabump-install --all`)**: when two or more non-quiet updates are ready (excluding `Build now` and Omabump's own row), the panel header shows an `Update all (N)` button. All eligible `[omarchy]` repo packages and their split-package companions install in a single verified, staged `pacman -U` transaction with one password prompt, followed by any `vendor-pkg` or `mise` updates and one post-update refresh.
+- **Rollback (`u` / `omabump-install --rollback`)**: for installed pacman packages (except `updateBlocked` and self-updating copies), Omabump scans pacman's `CacheDir` offline for the newest signed previous archive strictly older than the installed version (keeping split-package companions aligned). Rows with a cached rollback show a rollback icon with a tooltip when no text action button occupies the row, plus the `u` shortcut and row-card entry on any eligible row. Cached archives are verified (root-owned directory chain and files, GPG signature against pacman's keyring, `pacman -Qp`, root-owned payload) and left in pacman's cache after rollback.
+- **Cursor (`cursor-bin`)**: added to the shipped desktop apps catalog on the signed `[omarchy]` repo route.
+- Added English, Russian and Ukrainian catalog strings (including plural forms for `Update all`), Russian/Ukrainian keyboard shortcuts for `a` (`ф`) and `u` (`г`), and documented `pacmanCacheDir` and `staging.install_rollback` in `docs/sudo-surface.md` and `docs/internals.md`.
+
 ## 0.7.1 (2026-12-11)
 
 Changed
