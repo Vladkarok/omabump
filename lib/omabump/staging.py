@@ -481,7 +481,7 @@ def staging_parent(run):
             return
         run.sudo.cached = True
         if privileged.make_staging_dir(d) != 0:
-            run.io.die(f"could not make {d}; nothing was staged")
+            run.io.declined(f"could not make {d}; nothing was staged")
     why = root_dir_why_not(d, env.staging_owner)
     if why is None:
         # The directories above it: root makes its run directories there.
@@ -688,7 +688,13 @@ class Package:
     vendor's feed knows no epoch or pkgrel; the file gives them). algo and
     digest: what the route verified it by, which the copy must have too;
     sig, on the repo route, the detached signature the copy must carry
-    (signature.package_signature)."""
+    (signature.package_signature). installed: the version of name the
+    install starts from. companion: guarded by its own name and installed
+    (_guard_companion), not by the row's (InstalledNow.guard): a package
+    installed beside the row's own, and each of Update all's and
+    Rollback's, where own says it is a row's own. downgrade: Rollback's
+    alone, version is older than installed; any other install refuses
+    that."""
     file: str
     name: str
     version: str
@@ -698,6 +704,8 @@ class Package:
     upstream: bool = False
     installed: str = ""
     companion: bool = False
+    own: bool = False
+    downgrade: bool = False
 
 
 def _locked(env):
@@ -783,27 +791,48 @@ def stage_and_install(run, pkg, files=(), hint="", then=None, extras=()):
 
 
 def _guard_companion(run, pkg, full, after, before=None, *, allow_already=False):
-    """Checks that companion pkg is still installed at pkg.installed and
-    older than full; removes staged copies (before) and refuses otherwise."""
+    """The guard of a package with companion set, asked once before sudo
+    and again right before pacman: pkg.name must still be installed at
+    pkg.installed exactly, and full must be newer than that, or with
+    pkg.downgrade older. Refuses otherwise, the staged copies removed first
+    (before)."""
+    who = "" if pkg.own else "companion "
+    was = f"{pkg.name} {pkg.installed}"
+    why = None
     if not pkg.installed:
-        why = f"companion {pkg.name} has no installed version to upgrade from"
+        why = f"{who}{pkg.name} has no installed version to {'roll back' if pkg.downgrade else 'upgrade'} from"
     else:
         now = run.now.package(pkg.name)
-        was = f"{pkg.name} {pkg.installed}"
-        why = None
         if allow_already and now == f"{pkg.name} {full}":
             if before is not None:
                 before()
             raise AlreadyInstalled(full)
         if now != was:
-            why = f"companion {was} changed to {now or 'nothing'} while this run worked"
-        elif not newer(full, pkg.installed):
-            why = f"companion {full} is not newer than the installed {was}"
+            why = f"{who}{was} changed to {now or 'nothing'} while this run worked"
+        elif pkg.downgrade and not newer(pkg.installed, full):
+            why = f"{who}{full} is not older than the installed {was}"
+        elif not pkg.downgrade and not newer(full, pkg.installed):
+            why = f"{who}{full} is not newer than the installed {was}"
     if why is None:
         return
     if before is not None:
         before()
     run.io.refuse(f"{why}; {after}")
+
+
+def check_package(run, pkg, *, allow_already=False):
+    """The checks before sudo of a package with companion set, on the file
+    in hand: what it is, its guard, who owns its files. Its "<name> <full
+    version>"."""
+    line = pkgcache.package_line(run.env, pkg.file)
+    if line is None:
+        run.io.die(f"cannot read {pkg.file}")
+    got, _, full = line.partition(" ")
+    if got != pkg.name or not full_version_ok(full) or full != pkg.version:
+        run.io.die(f"the package is '{line}', expected '{pkg.name} {pkg.version}'; not installing")
+    _guard_companion(run, pkg, full, "not installing", allow_already=allow_already)
+    require_root_owners(run, pkg.file, line, f"the package stays in {pkg.file}")
+    return line
 
 
 def _ready_companions(run, primary, extras):
@@ -820,14 +849,7 @@ def _ready_companions(run, primary, extras):
         if c.name in seen_pkgs:
             run.io.refuse(f"duplicate package {c.name} in one install; not installing")
         seen_pkgs.add(c.name)
-        line = pkgcache.package_line(run.env, c.file)
-        if line is None:
-            run.io.die(f"cannot read {c.file}")
-        got, _, full = line.partition(" ")
-        if got != c.name or not full_version_ok(full) or full != c.version:
-            run.io.die(f"the package is '{line}', expected '{c.name} {c.version}'; not installing")
-        _guard_companion(run, c, full, "not installing")
-        require_root_owners(run, c.file, line, f"the package stays in {c.file}")
+        line = check_package(run, c)
         run.io.out(f"Package file: {c.file} ({line})")
         out.append((c, line))
     return tuple(out)
@@ -890,13 +912,13 @@ def _stage_and_install(run, pkg, expect, hint, extra_expects=()):
                 if privileged.make_run_dir(rdir) != 0:
                     # A directory this run did not make is not its to remove.
                     copy.disown()
-                    run.io.die(f"could not make the staging directory {rdir}; nothing was staged")
+                    run.io.declined(f"could not make the staging directory {rdir}; nothing was staged")
                 for src, (p, _), staged in zip(srcs, all_pkgs, staged_paths):
                     if privileged.copy_to_stage(src, staged) != 0:
                         failed_copy = (p.file, staged)
                         break
             if failed_copy is not None:
-                run.io.die(f"could not copy {failed_copy[0]} to {failed_copy[1]}")
+                run.io.declined(f"could not copy {failed_copy[0]} to {failed_copy[1]}")
             for (p, p_expect), staged in zip(all_pkgs, staged_paths):
                 _check_copy(run, copy, staged, p.file, p_expect, p.algo, p.digest, p.sig)
             # A switch: the scripts pacman will run as root, read from the
@@ -936,10 +958,11 @@ def _stage_and_install(run, pkg, expect, hint, extra_expects=()):
         if hint:
             run.io.err(f"omabump: {hint}")
         if len(all_pkgs) == 1:
-            run.io.die(f"pacman did not install {expect} (you answered no, or it failed above). The verified package "
-                       f"stays in {file} for a retry")
-        run.io.die(f"pacman did not install {m_expect} (you answered no, or it failed above). The verified packages "
-                   f"stay in {env.cache_dir}/packages for a retry")
+            run.io.declined(f"pacman did not install {expect} (you answered no, or it failed above). The verified "
+                            f"package stays in {file} for a retry")
+        where = " and ".join(dict.fromkeys(_parent(p.file) for p, _ in all_pkgs))
+        run.io.declined(f"pacman did not install {m_expect} (you answered no, or it failed above). The verified "
+                        f"packages stay in {where} for a retry")
     if rc != 0:
         run.io.err(f"omabump: warning: pacman reported an error, but {expect} is installed; read pacman's output "
                    "above for the hook or install script that failed")
@@ -980,100 +1003,3 @@ def _check_copy(run, copy, staged, file, expect, algo, want, sig):
         run.io.die(f"the staged copy is '{line}', expected '{expect}'; not installing ({kept})")
     require_root_owners(run, staged, expect, f"the package stays in {file}", copy)
     run.io.out(f"Staged copy checked: {staged}")
-
-
-def _check_cached_regular(run, path, owner, what):
-    """Checks that path is a regular file owned by owner (not group/other
-    writable) inside a directory and ancestor chain owned by owner."""
-    parent = _parent(path)
-    why = root_dir_why_not(parent, owner) or ancestors_why_not(parent, owner)
-    if why:
-        run.io.refuse(f"{what} {path} is not in a safe cache directory ({why}); not installing")
-    try:
-        st = os.lstat(path)
-    except OSError as e:
-        run.io.refuse(f"cannot stat {what} {path} ({e.strerror}); not installing")
-    if not stat.S_ISREG(st.st_mode):
-        run.io.refuse(f"{what} {path} is not a regular file; not installing")
-    if st.st_uid != owner:
-        run.io.refuse(f"{what} {path} is owned by uid {st.st_uid}, expected {owner}; not installing")
-    if st.st_mode & 0o022:
-        run.io.refuse(f"{what} {path} is writable by group or others; not installing")
-
-
-def install_rollback(run, items):
-    """Installs verified cached package archive(s) strictly older than what is
-    currently installed, directly from root-owned pacman CacheDir without
-    removing them afterwards. Each item is (pkg_name, installed_ver, target_ver,
-    file_path, sig_path)."""
-    env = run.env
-    owner = int(env.staging_owner)
-    env.pacman_paths()
-    if not run.req.prepare and os.path.exists(env.pacman_lock):
-        run.io.die(f"{_locked(env)}. Not rolling back; run Rollback again once no pacman runs (if none does, the "
-                   f"lock file is stale: sudo rm {env.pacman_lock})")
-    seen_pkgs = set()
-    seen_paths = set()
-    checked = []
-    for pkg_name, installed_ver, target_ver, file_path, sig_path in items:
-        if pkg_name in seen_pkgs:
-            run.io.refuse(f"duplicate package {pkg_name} in rollback; not installing")
-        seen_pkgs.add(pkg_name)
-        if file_path in seen_paths:
-            run.io.refuse(f"duplicate archive {file_path} in rollback; not installing")
-        seen_paths.add(file_path)
-        _check_cached_regular(run, file_path, owner, "cached package")
-        _check_cached_regular(run, sig_path, owner, "cached signature")
-        line = pkgcache.package_line(env, file_path)
-        if line is None:
-            run.io.die(f"cannot read {file_path}")
-        got, _, full = line.partition(" ")
-        if got != pkg_name or not full_version_ok(full) or full != target_ver:
-            run.io.die(f"the cached package is '{line}', expected '{pkg_name} {target_ver}'; not installing")
-        now = run.now.package(pkg_name)
-        was = f"{pkg_name} {installed_ver}"
-        if now != was:
-            run.io.refuse(f"{was} changed to {now or 'nothing'} while this run worked; not installing")
-        if not newer(installed_ver, target_ver):
-            run.io.refuse(f"{target_ver} is not older than the installed {was}; not installing")
-        v = package_signature(sig_path, file_path, env)
-        if not v.ok:
-            run.io.die(f"the cached package signature of {file_path} did not verify ({v.error}); not installing")
-        run.io.out(f"Cached package: {file_path} ({line}), signature good by {v.signer}")
-        require_root_owners(run, file_path, line, f"the cached package stays in {file_path}")
-        checked.append((pkg_name, installed_ver, target_ver, file_path, line))
-
-    paths = tuple(it[3] for it in checked)
-    if run.req.prepare:
-        cmd = "sudo pacman -U -- " + " ".join(shell_quote(p) for p in paths)
-        run.io.out(f"Would run: {cmd}")
-        run.io.prepare_stop("Prepared: stopping before sudo.")
-
-    # Confirm installed versions once more right before sudo pacman -U.
-    for pkg_name, installed_ver, _, _, _ in checked:
-        now = run.now.package(pkg_name)
-        if now != f"{pkg_name} {installed_ver}":
-            run.io.refuse(f"{pkg_name} {installed_ver} changed to {now or 'nothing'}; not installing")
-    try:
-        run.sudo.cached = True
-        rc = privileged.pacman_install(paths)
-        run.sudo.forget()
-    except BaseException:
-        if run.sudo.cached:
-            procs.ending()
-            run.sudo.forget()
-        raise
-
-    nows = [(pkg_name, expect, run.now.package(pkg_name) or "") for pkg_name, _, _, _, expect in checked]
-    missing = [(pkg_name, expect, p_now) for pkg_name, expect, p_now in nows if p_now != expect]
-    if missing:
-        _, m_expect, m_now = missing[0]
-        if rc == 0:
-            run.io.die(f"pacman -Q says '{m_now or 'nothing'}' after the rollback, expected '{m_expect}'")
-        run.io.die(f"pacman did not roll back to {m_expect} (you answered no, or it failed above)")
-    if rc != 0:
-        run.io.err(f"omabump: warning: pacman reported an error, but {checked[0][4]} is installed; read pacman's "
-                   "output above for the hook or install script that failed")
-    for pkg_name, _, target_ver, _, _ in checked:
-        run.io.out(f"Rolled back {pkg_name} to {target_ver}.")
-    return checked[0][2]

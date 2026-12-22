@@ -431,12 +431,12 @@ class RepoRow(unittest.TestCase):
          "true|true|false|1.3|feed|false||||1.2-1|true|true||false"),
         ("current in both", ("1.2-1", "1.2", "", "ready", "1.2-1"),
          "false|false|false|1.2|feed|false||||1.2-1|false|false||false"),
-        ("the feed failed, the repo answered: its version, no error, not stale",
+        ("the feed failed, the repo answered: its version, no error, not stale, the note says why",
          ("1.0-1", "1.1", "could not fetch the feed", "ready", "1.2-1"),
-         "true|true|false|1.2-1|repo|false||||1.2-1|false|false||false"),
+         "true|true|false|1.2-1|repo|false||Check failed: could not fetch the feed||1.2-1|false|false||false"),
         ("the feed failed, its last version ahead of the repo: ahead, stale, no error",
          ("1.2-1", "1.3", "could not fetch the feed", "ready", "1.2-1"),
-         "true|false|true|1.3|feed|true||Not in Omarchy's repo yet|Not in Omarchy's repo yet|1.2-1|true|true||false"),
+         "true|false|true|1.3|feed|true||Not in Omarchy's repo yet; Check failed: could not fetch the feed|Not in Omarchy's repo yet|1.2-1|true|true||false"),
         ("the repo unreadable with a newer release: an error, no Update, not ahead nor buildable",
          ("1.0-1", "1.2", "", "failed", ""), f"true|false|false|1.2|feed|false|{REPO_ERROR}||||false|false||false"),
         ("the repo unreadable, no update: no error", ("1.2-1", "1.2", "", "failed", ""),
@@ -485,6 +485,52 @@ class RepoRow(unittest.TestCase):
                          ["false|entry|Not in Omarchy's repo yet", "false|off|Update off: x",
                           "false|tools|Missing: makepkg", "false|recipe|Repo recipe has no upstream watch yet|asked",
                           "true|||asked", "false||"])
+
+    def test_a_failed_repo_keeps_the_update_it_was_known_to_have(self):
+        # A feedless app (Cursor): one check that cannot read the repo, then
+        # another, and a local refresh, keep the update shown as last known.
+        app = make_app({"pkg": "r-app", "label": "R", "source": "repo"})
+
+        def check(stored, state, version="", installed="1.0-1"):
+            return row.derive(app, ("r-app", installed), row.Stored.read(stored),
+                              Given(repo_state=state, repo_version=version, repo_error=REPO_ERROR), Settings()).to_json()
+        first = check({}, "ready", "1.2-1")
+        want = f"true|false|false|1.2-1|repo|true|{REPO_ERROR}||||false|false||false"
+        down = check(first, "failed")
+        self.assertEqual(fields(down, *RD_ALL), want)
+        self.assertEqual(fields(check(down, "failed"), *RD_ALL), want)
+        # Installed since: nothing pending, no error.
+        self.assertEqual(fields(check(down, "failed", installed="1.2-1"), "updateAvailable", "stale"), "false|false")
+        # The repo answers again, without it: gone.
+        self.assertEqual(fields(check(down, "ready", "1.0-1"), "updateAvailable", "latest"), "false|1.0-1")
+        # Nothing known from the repo, or from another source: nothing made up.
+        self.assertFalse(check({}, "failed")["updateAvailable"])
+        self.assertFalse(check(first | {"source": "vendor-pkg"}, "failed")["updateAvailable"])
+
+    def test_a_dead_feeds_trace_outlives_a_local_refresh(self):
+        app = make_app({"pkg": "r-app", "label": "R", "source": "repo", "feed": {"type": "github", "repo": "a/b"}})
+        checked = row.derive(app, ("r-app", "1.0-1"), row.Stored.read({}),
+                             Given(latest="1.1", feed_error="feed down", repo_version="1.2-1"), Settings()).to_json()
+        self.assertEqual(fields(checked, "error", "note"), "|Check failed: feed down")
+        after, why = local.refreshed(app, ("r-app", "1.2-1"), checked, local.Kept(FakeHere()), Settings())
+        self.assertEqual(fields(after, "error", "note", "installed", "stale"), "|Check failed: feed down|1.2-1|false")
+        self.assertEqual(why, "")
+
+    def test_a_skip_is_held_against_what_update_installs(self):
+        def skipped(skip, repo_version, vendor="2.6.7", installed="2.6.5-1", **kw):
+            app = make_app({"pkg": "r-app", "label": "R", "source": "repo", "build": True,
+                            "feed": {"type": "github", "repo": "a/b"}, **kw})
+            r = row.derive(app, ("r-app", installed), row.Stored.read({}), Given(latest=vendor, repo_version=repo_version),
+                           Settings(skipped={"r-app": skip})).to_json()
+            return r["skipped"], r["skipEnded"]
+        # The bad 2.6.6-1 stays skipped though the vendor has 2.6.7.
+        self.assertEqual(skipped("2.6.6-1", "2.6.6-1"), (True, ""))
+        # Once the repo has 2.6.7 the skip is over.
+        self.assertEqual(skipped("2.6.6-1", "2.6.7-1"), (False, "2.6.6-1"))
+        # Update has nothing: the vendor's release counts, as before.
+        self.assertEqual(skipped("2.6.5-1", "2.6.5-1"), (False, "2.6.5-1"))
+        self.assertEqual(skipped("2.6.7", "2.6.5-1"), (True, ""))
+        self.assertEqual(skipped("2.6.6-1", "2.6.6-1", updateBlocked="off"), (False, "2.6.6-1"))
 
     def test_repo_failed_only_for_a_repo_that_could_not_be_read(self):
         self.assertTrue(repo_derived("1.0-1", "1.2", "", "failed", "")["repoFailed"])

@@ -1,0 +1,47 @@
+{
+  "about": "A companion's signature is not trusted: its split-package pair stays together at the old version, the rest updates",
+  "run": {"cmd": "install", "args": ["--all", "ct-a", "ct-desk"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {"pkg": "ct-a", "label": "CT A", "source": "repo"},
+      {"pkg": "ct-desk", "label": "CT Desk", "source": "repo", "companions": ["ct-cli"]},
+      {"pkg": "ct-cli", "label": "CT CLI", "source": "repo", "companions": ["ct-desk"]}
+    ],
+    "installed": {"ct-a": "1.0-1", "ct-desk": "1.0-1", "ct-cli": "1.0-1"},
+    "packages": {
+      "ct-a-1.2-1": {"pkginfo": {"pkgname": "ct-a", "pkgver": "1.2-1"}},
+      "ct-desk-1.2-1": {"pkginfo": {"pkgname": "ct-desk", "pkgver": "1.2-1"}},
+      "ct-cli-1.2-1": {"pkginfo": {"pkgname": "ct-cli", "pkgver": "1.2-1"}}
+    },
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [
+        {"name": "ct-a", "version": "1.2-1", "package": "ct-a-1.2-1"},
+        {"name": "ct-desk", "version": "1.2-1", "package": "ct-desk-1.2-1"},
+        {"name": "ct-cli", "version": "1.2-1", "package": "ct-cli-1.2-1", "sig": "untrusted"}
+      ]
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stdout": [{"contains": "Updated: CT A 1.2-1\n"}, {"contains": "Failed: CT Desk\n"}],
+    "calls": [
+      {
+        "filter": "^sudo ",
+        "equals": [
+          "sudo install -d -o root -g root -m 0755 -- $STAGING",
+          "sudo mkdir -m 0755 -- $STAGING/run.<RUN>",
+          "sudo install -o root -g root -m 0644 -- /dev/stdin $STAGING/run.<RUN>/ct-a-1.2-1-x86_64.pkg.tar.zst",
+          "sudo pacman -U -- $STAGING/run.<RUN>/ct-a-1.2-1-x86_64.pkg.tar.zst",
+          "sudo rm -f -d -- $STAGING/run.<RUN>/ct-a-1.2-1-x86_64.pkg.tar.zst $STAGING/run.<RUN>",
+          "sudo -k"
+        ]
+      }
+    ],
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-desk 1.0-1", "ct-cli 1.0-1", "ct-a 1.2-1"]},
+      {"path": "$STAGING", "entries": []}
+    ]
+  }
+}

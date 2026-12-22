@@ -1,0 +1,28 @@
+{
+  "about": "Everything is at the newest version already: nothing downloaded, no sudo, exit 0",
+  "run": {"cmd": "install", "args": ["--all", "ct-a", "ct-b"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {"pkg": "ct-a", "label": "CT A", "source": "repo"},
+      {"pkg": "ct-b", "label": "CT B", "source": "repo"}
+    ],
+    "installed": {"ct-a": "1.2-1", "ct-b": "1.2-1"},
+    "packages": {
+      "ct-a-1.2-1": {"pkginfo": {"pkgname": "ct-a", "pkgver": "1.2-1"}},
+      "ct-b-1.2-1": {"pkginfo": {"pkgname": "ct-b", "pkgver": "1.2-1"}}
+    },
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [
+        {"name": "ct-a", "version": "1.2-1", "package": "ct-a-1.2-1"},
+        {"name": "ct-b", "version": "1.2-1", "package": "ct-b-1.2-1"}
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [{"contains": "Everything is already up to date; nothing to do.\n"}, {"notContains": "Failed:"}],
+    "calls": [{"filter": "^sudo ", "count": 0}, {"filter": "^curl .*\\.pkg\\.tar", "count": 0}]
+  }
+}

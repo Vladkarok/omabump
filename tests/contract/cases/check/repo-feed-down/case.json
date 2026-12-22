@@ -1,0 +1,37 @@
+{
+  "about": "The vendor's feed cannot be read and the repo can: its Update stands without an error, and the note says the feed failed",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {
+        "pkg": "ct-repo",
+        "label": "CT Repo",
+        "source": "repo",
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/latest.yml"}
+      }
+    ],
+    "installed": {"ct-repo": "1.0-1"},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-repo", "version": "1.2-1", "package": "ct-repo-1.2-1"}]
+    },
+    "packages": {"ct-repo-1.2-1": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "1.2-1"}}}
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {
+        "row": "ct-repo",
+        "fields": {
+          "latest": "1.2-1",
+          "updateAvailable": true,
+          "installable": true,
+          "stale": false,
+          "error": ""
+        }
+      },
+      {"q": ".apps[] | select(.pkg == \"ct-repo\") | .noteParts[-1].key", "equals": "row.checkFailed"}
+    ]
+  }
+}

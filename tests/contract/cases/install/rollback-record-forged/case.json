@@ -1,0 +1,54 @@
+{
+  "about": "A record with paths, another package's file, no sha256, another architecture or no object at all: every entry is dropped, nothing fetched",
+  "run": {"cmd": "install", "args": ["--rollback", "ct-repo"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "installed": {"ct-repo": "2.0-1"},
+    "packages": {
+      "ct-repo-1.2-1": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "1.2-1"}},
+      "ct-repo-2.0-1": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "2.0-1"}}
+    },
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-repo", "version": "2.0-1", "package": "ct-repo-2.0-1"}]
+    },
+    "files": {
+      "$STATE/rollback/ct-repo.json": {
+        "json": [
+          {
+            "version": "1.2-1",
+            "file": "../../evil/ct-repo-1.2-1-x86_64.pkg.tar.zst",
+            "sha256": "$SHA256(ct-repo-1.2-1)"
+          },
+          {
+            "version": "1.2-1",
+            "file": "ct-other-1.2-1-x86_64.pkg.tar.zst",
+            "sha256": "$SHA256(ct-repo-1.2-1)"
+          },
+          {"version": "1.2-1", "file": "ct-repo-1.2-1-x86_64.pkg.tar.zst", "sha256": "nope"},
+          {
+            "version": "1.2-1",
+            "file": "ct-repo-1.2-1-aarch64.pkg.tar.zst",
+            "sha256": "$SHA256(ct-repo-1.2-1)"
+          },
+          {"version": 12, "file": null},
+          "text",
+          null
+        ]
+      }
+    },
+    "http": {
+      "https://pkgs.example/stable/x86_64/ct-repo-1.2-1-x86_64.pkg.tar.zst": {"package": "ct-repo-1.2-1"},
+      "https://pkgs.example/stable/x86_64/ct-repo-1.2-1-x86_64.pkg.tar.zst.sig": {
+        "signature": {"of": "ct-repo-1.2-1"}
+      }
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [{"contains": "No previous version of CT Repo (ct-repo)"}],
+    "calls": [{"filter": "^sudo ", "count": 0}, {"filter": "^curl .*\\.pkg\\.tar", "count": 0}],
+    "files": [{"path": "$ROOT/world/installed", "lines": ["ct-repo 2.0-1"]}]
+  }
+}

@@ -46,7 +46,7 @@ Nothing changes until you press a button on a row. Update, Build now and Switch 
 - **Omabump's own row**: a git fast-forward of the plugin's clone to the release tag, after you answer y (see [Updating Omabump](#updating-omabump)).
 - **indicator** rows, and apps that update themselves, have no Update; the row says how the app updates.
 
-Everything but the install runs as you. sudo runs only in that visible terminal, to install the package you asked for (plus any installed companion split package declared in `apps.json`, such as `opencode` beside `opencode-desktop`):
+Everything but the install runs as you. sudo runs only in that visible terminal, to install the package you asked for (plus any installed companion split package declared in `apps.json`, such as `opencode` beside `opencode-desktop`), whether you update, build or roll back:
 
 - `sudo install -d` makes `/var/cache/omabump`, root's and 0755, when it is not there. `sudo mkdir` makes the run's own directory in it, and `sudo install` copies each verified package there.
 - `sudo pacman -U` installs those copies in one transaction, after pacman asks.
@@ -56,7 +56,7 @@ Everything but the install runs as you. sudo runs only in that visible terminal,
 
 Once the install is done, or has failed or been declined, Omabump drops the cached sudo credential (`sudo -k`) before anything else runs, so nothing that runs after it can reuse it; that includes one you cached in that terminal before the run. What runs as root is pacman, the package's install script and pacman's hooks. Omabump never changes sudo configuration, and the background check runs as you and executes nothing it downloads. [docs/sudo-surface.md](docs/sudo-surface.md) lists every privileged call with its guard.
 
-Omabump itself writes to `~/.cache/omabump`, `~/.local/state/omarchy/plugins/io.github.vladkarok.omabump`, `/var/cache/omabump` (the staged package, through sudo), the plugin's own clone in `~/.config/omarchy/plugins/io.github.vladkarok.omabump` (its own Update, which refuses while the clone has local changes or untracked files, and rolls a failed update back with `git reset --hard` and `git clean -fd`) and, when you change a setting, Omarchy's `~/.config/omarchy/shell.json`. Beyond that, pacman installs packages, `mise install` (and `mise outdated`) may write under `~/.local/share/mise`, `mise up` rewrites a lockfile as above, and `bin/sync-upstream`, its hooks and your own `command` feeds can write wherever your user can. What runs at each step, and what each guarantee covers, is in the [security model](docs/internals.md#security-model).
+Omabump itself writes to `~/.cache/omabump`, `~/.local/state/omarchy/plugins/io.github.vladkarok.omabump`, `/var/cache/omabump` (the staged package, through sudo), the plugin's own clone in `~/.config/omarchy/plugins/io.github.vladkarok.omabump` (its own Update, which refuses while the clone has local changes or untracked files, and rolls a failed update back with `git reset --hard` and `git clean -fd`) and, when you change a setting or roll back, Omarchy's `~/.config/omarchy/shell.json`. Beyond that, pacman installs packages, `mise install` (and `mise outdated`) may write under `~/.local/share/mise`, `mise up` rewrites a lockfile as above, and `bin/sync-upstream`, its hooks and your own `command` feeds can write wherever your user can. What runs at each step, and what each guarantee covers, is in the [security model](docs/internals.md#security-model).
 
 A package built by Build now says `Packager: Unknown Packager` in `pacman -Qi`. pacman replaces it with the repo package once the repo's full version is higher, and `sudo pacman -S <pkg>` puts the repo package back at any time. Switching Omarchy's channel (`omarchy channel set`) runs `pacman -Syyuu --noconfirm`, which also puts the repo's older version back, without asking.
 
@@ -104,12 +104,24 @@ A row is buildable only when the vendor is ahead of the installed version and of
 
 Signed sources, such as Claude Code's, are verified with a keyring made for the build alone, holding only the keys the recipe ships at the pinned commit. Your own gpg keyring is not used, there is no keyserver lookup, and `--skippgpcheck` is never passed.
 
+### Update all
+
+`a`, or the Update all button in the panel header, updates every row that has an Update and is not muted or skipped, in one terminal. The packages from Omarchy's repo go first, in one `pacman -U`, then vendor packages, then mise tools. It never runs Build now and never updates Omabump itself.
+
+When one app fails (a download, a checksum, a vendor's feed), the others still update. An app and its companion package, such as OpenCode and its desktop app, stay together: if one cannot be updated, neither is. Answering `n` to pacman, giving no password or pressing Ctrl-C stops the whole run, and so does a pacman error, which Omabump cannot tell from an `n`. The run ends with a list of what was updated, what failed and what was not tried, and exits with an error if anything failed.
+
+### Rollback
+
+`u` puts back the newest older version of a pacman package, with its installed companions at that same version. Omabump looks in pacman's own cache and in its own record of the last three versions Update installed for each package. A version in the cache needs no network. One that is only in the record is downloaded again from the server in your `pacman.conf`; if the server no longer has it, Rollback says so and changes nothing. Either way the package must carry a signature pacman trusts, and pacman asks before it installs. Packages that came from a vendor or from Build now are not recorded, because no one signs them.
+
+After a rollback Omabump [skips](#skip-a-version) the version you left, so the row stays quiet until a newer one appears. The skip is Omabump's alone: `omarchy update` still installs that version again. To stop that too, add the package to `IgnorePkg` in `/etc/pacman.conf`, and take it out when a fixed version is there.
+
 ### Keys
 
 - Arrows, or `j` and `k`: select a row (with CapsLock on, `j` and `k` still move)
 - `Enter`: Update; it never builds
-- `a`: Update all (when two or more non-quiet updates are ready)
-- `b`: Build now; `w`: switch the package; `u`: roll back to the previous signed cached package
+- `a`: [Update all](#update-all) (when two or more non-quiet updates are ready)
+- `b`: Build now; `w`: switch the package; `u`: [roll back](#rollback) to the previous version
 - `m`: mute or unmute the row; `K` (Shift+k): skip or unskip its newest version
 - `n`: the release notes of its newer version
 - `r`: check now; `s`: settings; `Esc`: close
@@ -151,7 +163,7 @@ Mute again to undo, or Clear in the settings. The list is the widget setting `mu
 
 ### Skip a version
 
-On a row with something newer, Skip (`K`, Shift+k since `k` moves the cursor, or the 󰒭 button) silences that one version the same way: the row shows `installed → newest skipped`, dimmed, and the buttons still work. When a newer version than the skipped one appears, or that version or a later one is installed, the skip no longer applies, and the row counts and notifies again (once) for a newer release. Skip again to undo. The setting is `skippedVersions`, an object of row id to version: `omarchy bar set io.github.vladkarok.omabump skippedVersions '{"grok-bot": "0.66.0"}' --json`.
+On a row with something newer, Skip (`K`, Shift+k since `k` moves the cursor, or the 󰒭 button) silences that one version the same way: the row shows `installed → newest skipped`, dimmed, and the buttons still work. When a newer version than the skipped one appears (in Omarchy's repo, while Update installs from there), or that version or a later one is installed, the skip no longer applies, and the row counts and notifies again (once) for a newer release. Skip again to undo. The setting is `skippedVersions`, an object of row id to version: `omarchy bar set io.github.vladkarok.omabump skippedVersions '{"grok-bot": "0.66.0"}' --json`.
 
 Omarchy's settings schema has no array or object type, so `mutedApps` and `skippedVersions` appear only in the panel's own settings (one line, with Clear), not in the bar's widget settings.
 
@@ -273,7 +285,7 @@ Every field, and every kind of feed, is in the [apps.json reference](docs/intern
 omarchy plugin remove io.github.vladkarok.omabump
 ```
 
-That leaves the cache (the omarchy-pkgs clone, downloaded recipe sources, any failed build) and the state directory (the last check, which versions were announced). Remove them with:
+That leaves the cache (the omarchy-pkgs clone, downloaded recipe sources, any failed build) and the state directory (the last check, which versions were announced, which versions Rollback can go back to). Remove them with:
 
 ```sh
 rm -rf ~/.cache/omabump

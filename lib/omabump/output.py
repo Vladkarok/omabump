@@ -21,6 +21,19 @@ class Stop(BaseException):
         super().__init__(code)
         self.code = code
 
+    @property
+    def cancelled(self):
+        """The status is a stopped command's (128 and HUP, INT, QUIT or
+        TERM): mise's, say, when Ctrl-C ended it."""
+        return self.code in (129, 130, 131, 143)
+
+
+class Declined(Stop):
+    """A Stop because sudo or pacman did not do what the run asked of it:
+    you answered n, gave no password, or it failed (their exit status is
+    the same). Update all, which goes on past a route that fails, stops at
+    this one: it does not ask again for what you may just have refused."""
+
 
 class AlreadyInstalled(BaseException):
     """The version the panel showed is installed already (something else
@@ -81,6 +94,12 @@ class Output:
     def die(self, msg):
         self.err(f"omabump: {msg}")
         self.exit(1)
+
+    def declined(self, msg):
+        """die, when sudo or pacman was asked and did not do it (Declined)."""
+        self.err(f"omabump: {msg}")
+        procs.ending()
+        raise Declined(1)
 
     def prepare_stop(self, *lines):
         """Where --prepare stops: prints what the run would do or say from

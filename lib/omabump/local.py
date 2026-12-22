@@ -16,7 +16,7 @@ from . import procs, repo, state
 from .apps import SELF_APP, apps_table, route
 from .installed import Installed
 from .mise import Mise
-from .row import Here, MiseNewest, Newest, RepoReading, Stored, derive, not_checked
+from .row import Here, MiseNewest, Newest, RepoReading, Stored, derive, feed_failed_error, not_checked
 from .rules import row_past, update_blocked
 from .text import clean_text
 
@@ -160,7 +160,9 @@ class Kept:
         why = []
         if not stored.repo_version and not stored.repo_failed:
             why = repo.why_again(stored.note_parts, row.pkg)
-        return RepoReading(stored.vendor, stored.repo_version, stored.repo_failed, why, stored.stale, stored.error)
+        # A feed the repo answered for left its error in the note.
+        error = stored.error or (feed_failed_error(stored.note_parts) if stored.repo_version else "")
+        return RepoReading(stored.vendor, stored.repo_version, stored.repo_failed, why, stored.stale, error)
 
     def recipe(self, row, stored):
         if stored.build_note_from == "recipe":

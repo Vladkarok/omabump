@@ -2,7 +2,8 @@
 a visible terminal: makepkg and pacman talk to you, sudo may ask for the
 password, and pacman always asks before it installs.
 
-    omabump-install [--prepare] [--switch | --build] <pkg>
+    omabump-install [--prepare] [--switch | --build | --rollback] <pkg>
+    omabump-install [--prepare] --all <pkg> [<pkg> ...]
 
 Every route runs install knowledge someone else maintains:
 
@@ -34,6 +35,15 @@ is installed succeeds when the app has reached the version the panel showed
 (something else updated it since the last check) and fails when the route
 is behind that version (installed_now.InstalledNow.nothing_newer).
 
+--rollback goes back to the newest older version of a pacman package that
+pacman's cache or Omabump's own record has (Run.install_rollback), through
+the same staging, and then skips the version it left.
+
+--all updates several rows in one terminal (Run.run_all). It goes on past a
+route that fails, stops when you answer n or stop it, and ends by saying
+what was updated, what failed and what was not tried; it fails when
+anything did.
+
 --prepare goes as far as it can without root and without installing: on the
 repo route it reads the repo's database and stops before the download; on
 the vendor route it downloads and checks the package and stops before sudo;
@@ -60,6 +70,7 @@ the self route replaces the plugin's files under the running process.
 
 import dataclasses
 import fcntl
+import json
 import os
 import signal
 import stat
@@ -72,11 +83,11 @@ from .env import PLUGIN_ID, Env
 from .feeds import Net
 from .installed_now import AskedNow, InstalledNow
 from .mise import Mise
-from .output import AlreadyInstalled, Output, Stop, one_line
+from .output import AlreadyInstalled, Declined, Output, Stop, one_line
 from .pkgs import Clone
 from .repo import Repo
 from .rules import update_blocked
-from .settings import load_pins, load_quiet
+from .settings import load_pins, load_quiet, skips_with
 from .text import SELF_PKG, app_id_ok
 
 USAGE = "usage: omabump-install [--prepare] [--switch | --build | --rollback | --all] <pkg>..."
@@ -160,6 +171,51 @@ class Sudo:
         self.forget()
 
 
+class Tally:
+    """What became of each app of an Update all: updated, failed, skipped,
+    current (nothing newer), or nothing yet, which at the end is not
+    tried."""
+
+    def __init__(self, apps):
+        self.apps = list(apps)
+        self.outcome = {}
+        # The labels of the apps to restart.
+        self.restart = []
+
+    def settle(self, app, outcome, version="", restart=False):
+        """The app's outcome, once: a later one changes nothing."""
+        if app.pkg in self.outcome:
+            return
+        label = one_line(app.label)
+        self.outcome[app.pkg] = (outcome, f"{label} {version}" if version else label)
+        if restart:
+            self.restart.append(label)
+
+    def _of(self, outcome):
+        return [self.outcome[a.pkg][1] for a in self.apps if self.outcome.get(a.pkg, ("",))[0] == outcome]
+
+    @property
+    def updated(self):
+        return self._of("updated")
+
+    @property
+    def failed(self):
+        return self._of("failed")
+
+    @property
+    def not_tried(self):
+        return [one_line(a.label) for a in self.apps if a.pkg not in self.outcome]
+
+    def open_or_failed(self):
+        return bool(self.failed or self.not_tried)
+
+    def lines(self):
+        """The summary, a line for each kind there is any of."""
+        kinds = (("Updated", self.updated), ("Failed", self.failed), ("Not tried", self.not_tried),
+                 ("Skipped", self._of("skipped")))
+        return [f"{kind}: {', '.join(labels)}" for kind, labels in kinds if labels]
+
+
 # Each route's installer; Build now (route_build) is the repo route's too.
 INSTALLERS = {OWN: route_self.install, REPO: route_repo.install, VENDOR: route_vendor.install,
               MISE: route_mise.install}
@@ -176,6 +232,7 @@ class Run:
         self.sudo = Sudo()
         self.req = Request()
         self.app = None
+        self.table = []
         self.pkg = self.label = self.staged_left = ""
         self.settings = None
         self.net = Net()
@@ -189,6 +246,12 @@ class Run:
 
     # --- the setup -------------------------------------------------------------
 
+    def _app_named(self, name):
+        """The table's entry for name, as find_app finds it, or None."""
+        return (next((a for a in self.table if a.pkg == name), None)
+                or next((a for a in self.table if name in (a.installed or ())), None)
+                or next((a for a in self.table if route(a.source) is MISE and name in a.tools), None))
+
     def find_app(self):
         """The app's entry: Omabump's own row, or the table's, found by its
         pkg, an installed name (z-code-bin finds ZCode), or else a mise
@@ -199,12 +262,8 @@ class Run:
         if pkg == SELF_PKG:
             app = SELF_APP
         else:
-            table = apps_table(self.env.shipped_apps, self.env.user_apps, self.io.err)
-            app = next((a for a in table if a.pkg == pkg), None)
-            if app is None:
-                app = next((a for a in table if pkg in (a.installed or ())), None)
-            if app is None:
-                app = next((a for a in table if route(a.source) is MISE and pkg in a.tools), None)
+            self.table = apps_table(self.env.shipped_apps, self.env.user_apps, self.io.err)
+            app = self._app_named(pkg)
             if app is None:
                 self.io.die(f"{pkg} is not in the app table")
         self.app = app
@@ -401,23 +460,66 @@ class Run:
     # --- the route, and the end ------------------------------------------------
 
     def install_rollback(self):
-        """Rolls back a packaged app (and any installed companions of newer
-        version) to the newest signed cached archive strictly older than what
-        is installed."""
-        cache_dirs = self.env.pacman_cache_dirs()
-        cache_index = rollback.scan_cache_dirs(cache_dirs, self.net.arch)
-        comp_installed = []
-        for comp in self.app.companions:
-            if comp and comp != self.installed_name:
-                line = self.now.package(comp)
-                if line:
-                    comp_installed.append((comp, line.split(" ", 1)[1]))
-        found = rollback.find_rollback_set(self.installed_name, self.installed, comp_installed, cache_index)
+        """Rolls back a packaged app, and its installed companions with it,
+        to the newest version strictly older than what is installed that
+        pacman's cache or the record of what Omabump installed has for all
+        of them; then skips the versions it left. Returns the version."""
+        env = self.env
+        companions = [c for c in self.app.companions if c and c != self.installed_name]
+        installed = []
+        for comp in companions:
+            line = self.now.package(comp)
+            if line:
+                installed.append((comp, line.split(" ", 1)[1]))
+        records = {n: rollback.record_read(env.state_dir, n, self.net.arch)
+                   for n in (self.installed_name, *companions)}
+        found = rollback.find_rollback_set(self.installed_name, self.installed, installed,
+                                           rollback.scan_cache_dirs(env.pacman_cache_dirs(), self.net.arch), records)
         if found is None:
-            self.io.refuse(f"No signed cached previous version of {self.label} ({self.installed_name}) in pacman's cache")
-        target_ver, group = found
-        items = [(name, inst_ver, target_ver, path, sig) for name, inst_ver, path, sig in group]
-        return staging.install_rollback(self, items)
+            self.io.refuse(f"No previous version of {self.label} ({self.installed_name}) to roll back to: pacman's "
+                           "cache has no signed older package, and Omabump's record of what it installed names none"
+                           + (" that its installed companions have too" if installed else ""))
+        version, items = found
+        route_repo.install_rollback(self, version, items)
+        self.skip_left(items)
+        return version
+
+    def skip_left(self, items):
+        """Skips the version each rolled-back package left (rollback.Item),
+        on its row when it has one, as K in the panel does: else the row
+        would offer at once the version you went back from. The shell
+        writes its own settings; when it does not, the rollback stands."""
+        left, shown = {}, []
+        for it in items:
+            app = self.app if it.name == self.installed_name else self._app_named(it.name)
+            if app is not None and app.pkg not in left:
+                left[app.pkg] = it.installed
+                shown.append(f"{one_line(app.label)} {it.installed}")
+        shown = ", ".join(shown)
+        if self.sudo.cached:
+            why = "sudo -k did not clear the cached credential, so nothing else runs"
+        else:
+            why = self._save_skips(left)
+        if why:
+            self.io.err(f"omabump: warning: could not save the skip of {shown} ({why}); press K on the row to skip it")
+        else:
+            self.io.out(f"Skipped {shown}: Omabump offers the next version, not this one (K on the row undoes it).")
+        if self.route is REPO:
+            self.io.out(f"omarchy update will still install {shown} again: a skip is Omabump's own and leaves pacman's "
+                        "IgnorePkg as it is.")
+
+    def _save_skips(self, left):
+        """Why the shell did not save the skips (left: {row id: version})
+        among those there are, "" when it did. This is what `omarchy bar set
+        <id> skippedVersions <json> --json` asks of the shell."""
+        skips, why = skips_with(self.env.shell_json, left)
+        if skips is None:
+            return why
+        r = procs.run(["omarchy-shell", "shell", "setBarWidget", PLUGIN_ID, "skippedVersions",
+                       json.dumps(skips, separators=(",", ":")), "{}"], timeout=10)
+        if r.rc == 0 and r.line == "ok":
+            return ""
+        return one_line(r.line or r.eline or f"omarchy-shell exited {r.rc}")[:200]
 
     def install(self):
         """The app's route (Build now with --build, Rollback with --rollback):
@@ -448,7 +550,13 @@ class Run:
         """Updates multiple non-quiet apps in one terminal: all same-name
         [omarchy] repo packages (plus companions) in a single staged pacman -U
         transaction, then any package-switching repo apps, vendor-pkg apps,
-        and mise tools. Never builds unsigned recipes or updates Omabump itself."""
+        and mise tools. Never builds unsigned recipes or updates Omabump itself.
+
+        One that fails leaves the others going. What ends the run at once:
+        n at pacman's prompt, no password for sudo (Declined), a signal, and
+        a sudo -k that failed, for nothing may run beside a credential that
+        may still be cached. However it ends, it says what became of each
+        app (Tally), and it fails when any failed."""
         msg = self.env.paths_load()
         if msg:
             self.io.err(msg)
@@ -458,26 +566,19 @@ class Run:
             self.io.refuse("--all does not go with --switch, --build or --rollback")
         self.io.prepare = self.req.prepare
         self.settings = load_quiet(self.env.shell_json, lambda line: None)
-        table = apps_table(self.env.shipped_apps, self.env.user_apps, self.io.err)
+        self.table = apps_table(self.env.shipped_apps, self.env.user_apps, self.io.err)
 
         resolved = []
-        seen = set()
         for raw_pkg in self.req.pkgs:
             if raw_pkg == SELF_PKG:
                 self.io.refuse("Update all skips Omabump itself; update Omabump on its own row")
-            app = next((a for a in table if a.pkg == raw_pkg), None)
-            if app is None:
-                app = next((a for a in table if raw_pkg in (a.installed or ())), None)
-            if app is None:
-                app = next((a for a in table if route(a.source) is MISE and raw_pkg in a.tools), None)
+            app = self._app_named(raw_pkg)
             if app is None:
                 self.io.die(f"{raw_pkg} is not in the app table")
             if not app_id_ok(app.pkg):
                 self.io.die(f"'{app.pkg}' is not a package name Omabump accepts")
-            if app.pkg in seen:
-                continue
-            seen.add(app.pkg)
-            resolved.append(app)
+            if app not in resolved:
+                resolved.append(app)
 
         self.cache_ok()
         lock_names = set()
@@ -496,107 +597,124 @@ class Run:
         for key in ("PKGDEST", "SRCDEST", "BUILDDIR"):
             os.makedirs(os.environ[key], exist_ok=True)
 
-        need_mise = any(route(a.source).installed == "mise" for a in resolved)
+        tally = Tally(resolved)
+        repo_batch, others = self._sort_out(resolved, tally)
+        try:
+            if repo_batch:
+                self._select_app(repo_batch[0][0], repo_batch[0][0].pkg, repo_batch[0][1])
+                self._attempt(tally, [a for a, _ in repo_batch], lambda: self._install_batch(repo_batch, tally))
+            for app, inst_name, inst_ver in others:
+                if self.sudo.cached:
+                    self.io.die("sudo -k did not clear the cached credential; stopping before the next route")
+                self._select_app(app, inst_name, inst_ver)
+                self.io.out(f"\n--- {self.label} ---")
+                self._attempt(tally, [app], lambda: self._install_one(tally))
+        except BaseException:
+            if not self.req.prepare:
+                self._all_done(tally)
+            raise
+        if self.req.prepare:
+            if tally.failed:
+                self.io.out(*tally.lines())
+                self.io.exit(1)
+            self.io.prepare_stop("Prepared: stopping before installing.")
+        self._all_done(tally)
+        if tally.failed:
+            self.io.exit(1)
+
+    def _sort_out(self, resolved, tally):
+        """What Update all runs: the repo batch, (app, installed version)
+        each, then the rest in its order, (app, installed name, version)
+        each. An app with nothing to run is skipped, and says why."""
         ls = {}
-        if need_mise:
+        if any(route(a.source).installed == "mise" for a in resolved):
             self.mise = Mise(self.env, self.net)
             self.mise.load(False, [])
             ls = self.mise.ls
         asked = AskedNow(self.env, ls)
-
-        repo_batch = []
-        repo_switch = []
-        vendor_apps = []
-        mise_apps = []
+        repo_batch, switches, vendors, tools = [], [], [], []
         for app in resolved:
             r = route(app.source)
+            if r is MISE and self.mise.inventory_error:
+                self.io.err(f"omabump: {self.mise.inventory_error}; not updating {one_line(app.label)}")
+                tally.settle(app, "failed")
+                continue
             got = asked.of(app)
             inst_name, inst_ver = got if got is not None else ("", "")
             self._select_app(app, inst_name, inst_ver)
             if not inst_name or not inst_ver:
-                self.io.out(f"Skipping {self.label}: not installed.")
-                continue
-            why = self.refusal_copy()
+                why = "not installed."
+            else:
+                why = self.refusal_copy()
+                if not why:
+                    staging.clear_staged_left(self)
+                    blocked = update_blocked(app, False)
+                    if blocked:
+                        why = f"Update is off ({one_line(blocked + chr(10))})"
+                    elif r.no_update:
+                        why = "no Update route"
             if why:
                 self.io.out(f"Skipping {self.label}: {why}")
-                continue
-            staging.clear_staged_left(self)
-            blocked = update_blocked(app, False)
-            if blocked:
-                self.io.out(f"Skipping {self.label}: Update is off ({one_line(blocked + chr(10))})")
-                continue
-            if r.no_update:
-                self.io.out(f"Skipping {self.label}: no Update route")
-                continue
-            if r is REPO:
-                if inst_name != app.pkg:
-                    repo_switch.append((app, inst_name, inst_ver))
-                else:
-                    repo_batch.append((app, inst_ver))
-            elif r is VENDOR:
-                vendor_apps.append((app, inst_name, inst_ver))
-            elif r is MISE:
-                mise_apps.append((app, inst_name, inst_ver))
+                tally.settle(app, "skipped")
+            elif r is REPO and inst_name == app.pkg:
+                repo_batch.append((app, inst_ver))
+            else:
+                {REPO: switches, VENDOR: vendors, MISE: tools}[r].append((app, inst_name, inst_ver))
+        return repo_batch, switches + vendors + tools
 
-        updated_restart = []
-        updated_count = 0
-
+    def _attempt(self, tally, apps, step):
+        """One route of Update all, for apps: step() settles each it can in
+        tally. An ordinary failure is settled here and the run goes on, its
+        signals armed again (an end ignores them for its cleanup); what must
+        stop the run goes on up, the apps it left open failed."""
+        rest = "failed"
         try:
-            if repo_batch:
-                first_app, first_ver = repo_batch[0]
-                self._select_app(first_app, first_app.pkg, first_ver)
-                try:
-                    done = route_repo.install_batch(self, repo_batch)
-                except AlreadyInstalled as e:
-                    # Only raised for a single-package batch when something else
-                    # installed it meanwhile; keep going for remaining routes.
-                    self.io.out(f"{self.label} {e.have} is already installed; skipping.")
-                    done = []
-                updated_count += len(done)
-                by_pkg = {a.pkg: one_line(a.label) for a, _ in repo_batch}
-                for pkg_name, _ in done:
-                    lbl = by_pkg.get(pkg_name)
-                    if lbl and lbl not in updated_restart:
-                        updated_restart.append(lbl)
+            step()
+        except AlreadyInstalled as e:
+            procs.go_on()
+            rest = "current"
+            self.io.out(f"{self.label} {e.have} is already installed; skipping.")
+        except Stop as e:
+            if isinstance(e, Declined) or e.cancelled:
+                raise
+            procs.go_on()
+            if self.req.prepare and e.code == 0:
+                rest = "current"
+        finally:
+            for app in apps:
+                tally.settle(app, rest)
 
-            for app, inst_name, inst_ver in repo_switch + vendor_apps + mise_apps:
-                if self.sudo.cached:
-                    self.io.die(
-                        "sudo -k did not clear the cached credential; stopping before the next route"
-                    )
-                self._select_app(app, inst_name, inst_ver)
-                self.io.out(f"\n--- {self.label} ---")
-                try:
-                    ver = self.install()
-                    updated_count += 1
-                    if self.route.restart and self.label not in updated_restart:
-                        updated_restart.append(self.label)
-                    if not self.req.prepare:
-                        self.io.out(f"Updated {self.label} to {ver}.")
-                except AlreadyInstalled as e:
-                    self.io.out(f"{self.label} {e.have} is already installed; skipping.")
-                except Stop as e:
-                    if self.req.prepare and e.code == 0:
-                        # prepare_stop() called procs.ending(); restore signals
-                        # so --prepare --all stays cancellable across routes.
-                        procs.stop_on_signals()
-                        continue
-                    raise
-        except BaseException:
-            if updated_count > 0 and not self.req.prepare:
-                self.sudo.forget()
-                self.check_again()
-                if updated_restart:
-                    self.io.out(f"Restart {', '.join(updated_restart)} to use the new versions.")
-            raise
+    def _install_batch(self, repo_batch, tally):
+        """The repo batch, each app's outcome into tally."""
+        outcome = {}
+        try:
+            done = dict(route_repo.install_batch(self, repo_batch, outcome))
+            for app, have in repo_batch:
+                if outcome.get(app.pkg) == "updated":
+                    tally.settle(app, "updated", done.get(app.pkg, have), restart=app.pkg in done)
+        finally:
+            for app, _ in repo_batch:
+                if outcome.get(app.pkg) in ("failed", "current"):
+                    tally.settle(app, outcome[app.pkg])
 
-        if self.req.prepare:
-            self.io.prepare_stop("Prepared: stopping before installing.")
-        if updated_count == 0:
-            self.io.out("Everything is already up to date; nothing to do.")
-        self.check_again()
-        if updated_restart:
-            self.io.out(f"Restart {', '.join(updated_restart)} to use the new versions.")
+    def _install_one(self, tally):
+        """The selected app's own route."""
+        version = self.install()
+        if not self.req.prepare:
+            self.io.out(f"Updated {self.label} to {version}.")
+        tally.settle(self.app, "updated", version, restart=self.route.restart)
+
+    def _all_done(self, tally):
+        """The end of Update all: a check when anything was installed or
+        everything is as it was, then what became of each app."""
+        if tally.updated or not tally.open_or_failed():
+            self.sudo.forget()
+            if not tally.updated:
+                self.io.out("Everything is already up to date; nothing to do.")
+            self.check_again()
+        self.io.out(*tally.lines())
+        if tally.restart:
+            self.io.out(f"Restart {', '.join(tally.restart)} to use the new versions.")
 
     def check_again(self):
         """A full check, so the panel's row shows what is installed now.

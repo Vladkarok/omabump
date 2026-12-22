@@ -1,0 +1,106 @@
+{
+  "about": "A split-package pair: the newest version both have (1.3-1 lacks ct-cli), one file from pacman's cache and one from the server, one pacman -U, and both rows skip what they left",
+  "run": {"cmd": "install", "args": ["--rollback", "ct-desk"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {"pkg": "ct-desk", "label": "CT Desk", "source": "repo", "companions": ["ct-cli"]},
+      {"pkg": "ct-cli", "label": "CT CLI", "source": "repo", "companions": ["ct-desk"]}
+    ],
+    "installed": {"ct-desk": "2.0-1", "ct-cli": "2.0-1"},
+    "packages": {
+      "ct-desk-1.2-1": {"pkginfo": {"pkgname": "ct-desk", "pkgver": "1.2-1"}},
+      "ct-desk-1.3-1": {"pkginfo": {"pkgname": "ct-desk", "pkgver": "1.3-1"}},
+      "ct-desk-2.0-1": {"pkginfo": {"pkgname": "ct-desk", "pkgver": "2.0-1"}},
+      "ct-cli-1.2-1": {"pkginfo": {"pkgname": "ct-cli", "pkgver": "1.2-1"}},
+      "ct-cli-2.0-1": {"pkginfo": {"pkgname": "ct-cli", "pkgver": "2.0-1"}}
+    },
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [
+        {"name": "ct-desk", "version": "2.0-1", "package": "ct-desk-2.0-1"},
+        {"name": "ct-cli", "version": "2.0-1", "package": "ct-cli-2.0-1"}
+      ]
+    },
+    "files": {
+      "$SYS/var/cache/pacman/pkg/ct-desk-1.3-1-x86_64.pkg.tar.zst": {"package": "ct-desk-1.3-1"},
+      "$SYS/var/cache/pacman/pkg/ct-desk-1.3-1-x86_64.pkg.tar.zst.sig": {
+        "signature": {"of": "ct-desk-1.3-1", "trust": "signed"}
+      },
+      "$SYS/var/cache/pacman/pkg/ct-desk-1.2-1-x86_64.pkg.tar.zst": {"package": "ct-desk-1.2-1"},
+      "$SYS/var/cache/pacman/pkg/ct-desk-1.2-1-x86_64.pkg.tar.zst.sig": {
+        "signature": {"of": "ct-desk-1.2-1", "trust": "signed"}
+      },
+      "$STATE/rollback/ct-cli.json": {
+        "json": [
+          {"version": "1.2-1", "file": "ct-cli-1.2-1-x86_64.pkg.tar.zst", "sha256": "$SHA256(ct-cli-1.2-1)"}
+        ]
+      }
+    },
+    "http": {
+      "https://pkgs.example/stable/x86_64/ct-cli-1.2-1-x86_64.pkg.tar.zst": {"package": "ct-cli-1.2-1"},
+      "https://pkgs.example/stable/x86_64/ct-cli-1.2-1-x86_64.pkg.tar.zst.sig": {
+        "signature": {"of": "ct-cli-1.2-1"}
+      }
+    },
+    "commands": {
+      "omarchy-shell": [
+        {
+          "glob": "shell setBarWidget *",
+          "stdout": "ok\n",
+          "writes": {
+            "$CONFIG/omarchy/shell.json": {
+              "plugins": [
+                {
+                  "id": "io.github.vladkarok.omabump",
+                  "showCli": false,
+                  "skippedVersions": {"ct-desk": "2.0-1", "ct-cli": "2.0-1"}
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {"contains": "Rolled back ct-desk to 1.2-1.\n"},
+      {"contains": "Rolled back ct-cli to 1.2-1.\n"},
+      {"contains": "Skipped CT Desk 2.0-1"},
+      {"contains": "CT CLI 2.0-1"},
+      {"contains": "omarchy update will still install"}
+    ],
+    "calls": [
+      {
+        "filter": "^sudo ",
+        "equals": [
+          "sudo install -d -o root -g root -m 0755 -- $STAGING",
+          "sudo mkdir -m 0755 -- $STAGING/run.<RUN>",
+          "sudo install -o root -g root -m 0644 -- /dev/stdin $STAGING/run.<RUN>/ct-desk-1.2-1-x86_64.pkg.tar.zst",
+          "sudo install -o root -g root -m 0644 -- /dev/stdin $STAGING/run.<RUN>/ct-cli-1.2-1-x86_64.pkg.tar.zst",
+          "sudo pacman -U -- $STAGING/run.<RUN>/ct-desk-1.2-1-x86_64.pkg.tar.zst $STAGING/run.<RUN>/ct-cli-1.2-1-x86_64.pkg.tar.zst",
+          "sudo rm -f -d -- $STAGING/run.<RUN>/ct-desk-1.2-1-x86_64.pkg.tar.zst $STAGING/run.<RUN>/ct-cli-1.2-1-x86_64.pkg.tar.zst $STAGING/run.<RUN>",
+          "sudo -k"
+        ]
+      },
+      {
+        "filter": "^omarchy-shell ",
+        "equals": [
+          "omarchy-shell shell setBarWidget io.github.vladkarok.omabump skippedVersions {\"ct-desk\":\"2.0-1\",\"ct-cli\":\"2.0-1\"} {}"
+        ]
+      }
+    ],
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-desk 1.2-1", "ct-cli 1.2-1"]},
+      {"path": "$STAGING", "entries": []},
+      {"path": "$SYS/var/cache/pacman/pkg/ct-desk-1.2-1-x86_64.pkg.tar.zst", "exists": true},
+      {"path": "$SYS/var/cache/pacman/pkg/ct-desk-1.2-1-x86_64.pkg.tar.zst.sig", "exists": true},
+      {"path": "$SYS/var/cache/pacman/pkg/ct-desk-1.3-1-x86_64.pkg.tar.zst", "exists": true},
+      {"path": "$SYS/var/cache/pacman/pkg/ct-desk-1.3-1-x86_64.pkg.tar.zst.sig", "exists": true},
+      {"path": "$CACHE/packages/ct-cli-1.2-1-x86_64.pkg.tar.zst", "exists": false},
+      {"path": "$CACHE/packages/ct-cli-1.2-1-x86_64.pkg.tar.zst.sig", "exists": false}
+    ]
+  }
+}

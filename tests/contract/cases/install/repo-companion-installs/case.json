@@ -50,7 +50,19 @@
       {"path": "$CACHE/packages/ct-desk-1.2-1-x86_64.pkg.tar.zst", "exists": false},
       {"path": "$CACHE/packages/ct-desk-1.2-1-x86_64.pkg.tar.zst.sig", "exists": false},
       {"path": "$CACHE/packages/ct-cli-1.2-1-x86_64.pkg.tar.zst", "exists": false},
-      {"path": "$CACHE/packages/ct-cli-1.2-1-x86_64.pkg.tar.zst.sig", "exists": false}
+      {"path": "$CACHE/packages/ct-cli-1.2-1-x86_64.pkg.tar.zst.sig", "exists": false},
+      {
+        "path": "$STATE/rollback/ct-desk.json",
+        "json": [
+          {"q": ".", "equals": [{"version": "1.2-1", "file": "ct-desk-1.2-1-x86_64.pkg.tar.zst", "sha256": "$SHA256(ct-desk-1.2)"}]}
+        ]
+      },
+      {
+        "path": "$STATE/rollback/ct-cli.json",
+        "json": [
+          {"q": ".", "equals": [{"version": "1.2-1", "file": "ct-cli-1.2-1-x86_64.pkg.tar.zst", "sha256": "$SHA256(ct-cli-1.2)"}]}
+        ]
+      }
     ],
     "status": [{"row": "ct-desk", "fields": {"installed": "1.2-1", "updateAvailable": false}}]
   }

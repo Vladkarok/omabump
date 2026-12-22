@@ -1,0 +1,91 @@
+{
+  "about": "y, then n at the vendor's prompt: the repo's update stands and is checked, mise is not tried",
+  "run": {"cmd": "install", "args": ["--all", "ct-a", "ct-vendor", "mise:ct-tool"], "stdin": "y\nn\n"},
+  "world": {
+    "apps": [
+      {"pkg": "ct-a", "label": "CT A", "source": "repo"},
+      {
+        "pkg": "ct-vendor",
+        "label": "CT Vendor",
+        "source": "vendor-pkg",
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/latest.yml"},
+        "vendorPkg": "https://vendor.example/ct-vendor-{version}-1-x86_64.pkg.tar",
+        "checksum": "feed"
+      },
+      {"pkg": "mise:ct-tool", "label": "CT Tool", "source": "mise", "tool": "ct-tool"}
+    ],
+    "installed": {"ct-a": "1.0-1", "ct-vendor": "1.0.0-1"},
+    "packages": {
+      "ct-a-1.2-1": {"pkginfo": {"pkgname": "ct-a", "pkgver": "1.2-1"}},
+      "ct-vendor-2": {"pkginfo": {"pkgname": "ct-vendor", "pkgver": "2.0.0-1"}}
+    },
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-a", "version": "1.2-1", "package": "ct-a-1.2-1"}]
+    },
+    "http": {
+      "https://vendor.example/latest.yml": {
+        "latestYml": {
+          "package": "ct-vendor-2",
+          "version": "2.0.0",
+          "url": "https://vendor.example/ct-vendor-2.0.0-1-x86_64.pkg.tar"
+        }
+      },
+      "https://vendor.example/ct-vendor-2.0.0-1-x86_64.pkg.tar": {"package": "ct-vendor-2"}
+    },
+    "files": {
+      "$ROOT/mise-ls.json": {"json": {"ct-tool": [{"version": "1.0.0", "active": true, "installed": true}]}}
+    },
+    "commands": {
+      "mise": [
+        {
+          "args": "settings ls --all --json",
+          "stdoutJson": {"disable_backends": [], "disable_tools": ["mine"], "use_versions_host": true}
+        },
+        {"args": "ls --json --backend aqua --backend github --backend ubi", "stdoutJson": {}},
+        {"glob": "ls --json*", "stdoutFrom": "$ROOT/mise-ls.json"},
+        {
+          "args": "outdated --json -- ct-tool",
+          "stdoutJson": {
+            "ct-tool": {
+              "name": "ct-tool",
+              "requested": "latest",
+              "current": "1.0.0",
+              "latest": "1.1.0",
+              "bump": "1.1.0"
+            }
+          }
+        },
+        {
+          "args": "outdated --bump --json -- ct-tool",
+          "stdoutJson": {
+            "ct-tool": {
+              "name": "ct-tool",
+              "requested": "latest",
+              "current": "1.0.0",
+              "latest": "1.1.0",
+              "bump": "1.1.0"
+            }
+          }
+        },
+        {
+          "args": "install -- ct-tool@1.1.0",
+          "writes": {
+            "$ROOT/mise-ls.json": {"ct-tool": [{"version": "1.1.0", "active": true, "installed": true}]}
+          }
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stdout": [
+      {"contains": "Updated: CT A 1.2-1\n"},
+      {"contains": "Failed: CT Vendor\n"},
+      {"contains": "Not tried: CT Tool\n"}
+    ],
+    "calls": [{"filter": "^mise install", "count": 0}],
+    "files": [{"path": "$ROOT/world/installed", "lines": ["ct-vendor 1.0.0-1", "ct-a 1.2-1"]}],
+    "status": [{"row": "ct-a", "fields": {"installed": "1.2-1"}}]
+  }
+}

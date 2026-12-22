@@ -1,0 +1,46 @@
+{
+  "about": "A CacheDir that is a link to another disk: its package is staged as any other and rolls back",
+  "run": {"cmd": "install", "args": ["--rollback", "ct-repo"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "installed": {"ct-repo": "2.0-1"},
+    "packages": {
+      "ct-repo-1.2-1": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "1.2-1"}},
+      "ct-repo-2.0-1": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "2.0-1"}}
+    },
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-repo", "version": "2.0-1", "package": "ct-repo-2.0-1"}]
+    },
+    "files": {
+      "$SYS/disk/pkg": {"dir": true},
+      "$SYS/disk/pkg/ct-repo-1.2-1-x86_64.pkg.tar.zst": {"package": "ct-repo-1.2-1"},
+      "$SYS/disk/pkg/ct-repo-1.2-1-x86_64.pkg.tar.zst.sig": {"signature": {"of": "ct-repo-1.2-1"}},
+      "$SYS/var/cache/pacman/pkg": {"symlink": "$SYS/disk/pkg"}
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [{"contains": "Rolled back ct-repo to 1.2-1.\n"}],
+    "calls": [
+      {
+        "filter": "^sudo ",
+        "equals": [
+          "sudo install -d -o root -g root -m 0755 -- $STAGING",
+          "sudo mkdir -m 0755 -- $STAGING/run.<RUN>",
+          "sudo install -o root -g root -m 0644 -- /dev/stdin $STAGING/run.<RUN>/ct-repo-1.2-1-x86_64.pkg.tar.zst",
+          "sudo pacman -U -- $STAGING/run.<RUN>/ct-repo-1.2-1-x86_64.pkg.tar.zst",
+          "sudo rm -f -d -- $STAGING/run.<RUN>/ct-repo-1.2-1-x86_64.pkg.tar.zst $STAGING/run.<RUN>",
+          "sudo -k"
+        ]
+      }
+    ],
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-repo 1.2-1"]},
+      {"path": "$STAGING", "entries": []},
+      {"path": "$SYS/disk/pkg/ct-repo-1.2-1-x86_64.pkg.tar.zst", "exists": true},
+      {"path": "$SYS/disk/pkg/ct-repo-1.2-1-x86_64.pkg.tar.zst.sig", "exists": true}
+    ]
+  }
+}

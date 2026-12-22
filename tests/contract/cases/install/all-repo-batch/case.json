@@ -1,0 +1,95 @@
+{
+  "about": "Update all on repo rows, one with a companion: one staging, one pacman -U, each package recorded for Rollback, a summary",
+  "run": {"cmd": "install", "args": ["--all", "ct-a", "ct-desk"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {"pkg": "ct-a", "label": "CT A", "source": "repo"},
+      {"pkg": "ct-desk", "label": "CT Desk", "source": "repo", "companions": ["ct-cli"]},
+      {"pkg": "ct-cli", "label": "CT CLI", "source": "repo", "companions": ["ct-desk"]}
+    ],
+    "installed": {"ct-a": "1.0-1", "ct-desk": "1.0-1", "ct-cli": "1.0-1"},
+    "packages": {
+      "ct-a-1.2-1": {"pkginfo": {"pkgname": "ct-a", "pkgver": "1.2-1"}},
+      "ct-desk-1.2-1": {"pkginfo": {"pkgname": "ct-desk", "pkgver": "1.2-1"}},
+      "ct-cli-1.2-1": {"pkginfo": {"pkgname": "ct-cli", "pkgver": "1.2-1"}}
+    },
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [
+        {"name": "ct-a", "version": "1.2-1", "package": "ct-a-1.2-1"},
+        {"name": "ct-desk", "version": "1.2-1", "package": "ct-desk-1.2-1"},
+        {"name": "ct-cli", "version": "1.2-1", "package": "ct-cli-1.2-1"}
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {"contains": "Updated: CT A 1.2-1, CT Desk 1.2-1\n"},
+      {"notContains": "Failed:"},
+      {"notContains": "Not tried:"},
+      {"contains": "Restart CT A, CT Desk to use the new versions.\n"}
+    ],
+    "calls": [
+      {
+        "filter": "^sudo ",
+        "equals": [
+          "sudo install -d -o root -g root -m 0755 -- $STAGING",
+          "sudo mkdir -m 0755 -- $STAGING/run.<RUN>",
+          "sudo install -o root -g root -m 0644 -- /dev/stdin $STAGING/run.<RUN>/ct-a-1.2-1-x86_64.pkg.tar.zst",
+          "sudo install -o root -g root -m 0644 -- /dev/stdin $STAGING/run.<RUN>/ct-desk-1.2-1-x86_64.pkg.tar.zst",
+          "sudo install -o root -g root -m 0644 -- /dev/stdin $STAGING/run.<RUN>/ct-cli-1.2-1-x86_64.pkg.tar.zst",
+          "sudo pacman -U -- $STAGING/run.<RUN>/ct-a-1.2-1-x86_64.pkg.tar.zst $STAGING/run.<RUN>/ct-desk-1.2-1-x86_64.pkg.tar.zst $STAGING/run.<RUN>/ct-cli-1.2-1-x86_64.pkg.tar.zst",
+          "sudo rm -f -d -- $STAGING/run.<RUN>/ct-a-1.2-1-x86_64.pkg.tar.zst $STAGING/run.<RUN>/ct-desk-1.2-1-x86_64.pkg.tar.zst $STAGING/run.<RUN>/ct-cli-1.2-1-x86_64.pkg.tar.zst $STAGING/run.<RUN>",
+          "sudo -k"
+        ]
+      }
+    ],
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-a 1.2-1", "ct-desk 1.2-1", "ct-cli 1.2-1"]},
+      {"path": "$STAGING", "entries": []},
+      {
+        "path": "$STATE/rollback/ct-a.json",
+        "json": [
+          {
+            "q": ".",
+            "equals": [
+              {"version": "1.2-1", "file": "ct-a-1.2-1-x86_64.pkg.tar.zst", "sha256": "$SHA256(ct-a-1.2-1)"}
+            ]
+          }
+        ]
+      },
+      {
+        "path": "$STATE/rollback/ct-desk.json",
+        "json": [
+          {
+            "q": ".",
+            "equals": [
+              {
+                "version": "1.2-1",
+                "file": "ct-desk-1.2-1-x86_64.pkg.tar.zst",
+                "sha256": "$SHA256(ct-desk-1.2-1)"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "path": "$STATE/rollback/ct-cli.json",
+        "json": [
+          {
+            "q": ".",
+            "equals": [
+              {
+                "version": "1.2-1",
+                "file": "ct-cli-1.2-1-x86_64.pkg.tar.zst",
+                "sha256": "$SHA256(ct-cli-1.2-1)"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

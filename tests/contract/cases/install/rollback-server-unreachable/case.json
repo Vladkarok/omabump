@@ -1,0 +1,30 @@
+{
+  "about": "The server cannot be reached: the run says that, not that the version is gone",
+  "run": {"cmd": "install", "args": ["--rollback", "ct-repo"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "installed": {"ct-repo": "2.0-1"},
+    "packages": {
+      "ct-repo-1.2-1": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "1.2-1"}},
+      "ct-repo-2.0-1": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "2.0-1"}}
+    },
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-repo", "version": "2.0-1", "package": "ct-repo-2.0-1"}]
+    },
+    "files": {
+      "$STATE/rollback/ct-repo.json": {
+        "json": [
+          {"version": "1.2-1", "file": "ct-repo-1.2-1-x86_64.pkg.tar.zst", "sha256": "$SHA256(ct-repo-1.2-1)"}
+        ]
+      }
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [{"contains": "could not"}, {"notContains": "no longer available"}],
+    "calls": [{"filter": "^sudo ", "count": 0}, {"filter": "^omarchy-shell ", "count": 0}],
+    "files": [{"path": "$ROOT/world/installed", "lines": ["ct-repo 2.0-1"]}]
+  }
+}

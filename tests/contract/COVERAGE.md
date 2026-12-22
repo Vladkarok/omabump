@@ -107,6 +107,16 @@ The checker's groups of the unit part are in `tests/py`, in a file per group or 
 | say: the notifications' language | `check/notify` | `test_say.Say`, `Catalogs`, `Parts` | | |
 | clean_text | | `test_versions_notes.CleanText`, `test_text.Text` | The locale counting characters, not bytes: bash's `LC_ALL`; a Python string is characters. | |
 
+### Rollback and Update all
+
+| Group | Contract cases | Unit tests |
+|---|---|---|
+| Rollback: pacman's cache, the record, the server | `install/rollback-*` | `test_batch_and_rollback.RollbackGuards` (one test per guard, on a world where every other guard passes), `RollbackRecord`, `CacheScanAndSelection`, `CleanAfterInstall` |
+| the skip a rollback leaves | `install/rollback-installs`, `rollback-companion`, `rollback-skip-fails`, `rollback-sudo-k-fails` | `test_batch_and_rollback.SkipAfterRollback` |
+| Update all: what it goes on past, what stops it, its summary | `install/all-*` | `test_batch_and_rollback.UpdateAllResilience`, `BatchIsolation`, `BatchRepoInstall` |
+| what Update records for Rollback | `install/repo-installs`, `repo-companion-installs`, `all-repo-batch` | `test_batch_and_rollback.RollbackRecord` |
+| a skip against the repo's version, a repo or feed that is down | `check/skip-repo-version`, `repo-outage-feedless`, `repo-feed-down` | `test_rows.RepoRow` |
+
 ## Bugs the cases turned up
 
 - `install/vendor-bad-file-name`: a refused vendor file name left the feed's scratch copy, `~/.cache/omabump/.feed.XXXXXX`, behind. Fixed; the case asserts it is gone.

@@ -1,13 +1,15 @@
 #!/bin/bash
 # pacman-conf from the case's world: the [omarchy] repo's Server lines are
 # world/repo-server (no such repo without that file; "broken" for a
-# pacman.conf it cannot read), GPGDir and DBPath the scratch system's.
+# pacman.conf it cannot read), GPGDir, DBPath and CacheDir the scratch
+# system's.
 # shellcheck source=_lib.sh
 source "$(dirname "$0")/_lib.sh"
 log pacman-conf "$@"
 case "$*" in
   GPGDir) cat -- "$W/gpgdir" ;;
   DBPath) cat -- "$W/dbpath" ;;
+  CacheDir) cat -- "$W/cachedir" ;;
   "--repo omarchy Server")
     if [[ ! -f $W/repo-server ]]; then
       echo "error: repo 'omarchy' not configured" >&2

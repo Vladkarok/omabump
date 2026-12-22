@@ -1,0 +1,39 @@
+{
+  "about": "TERM as sudo removes the staged copy after n at the prompt: the run dies of it, the copy goes with sudo -n, pacman's cached files stay",
+  "run": {"cmd": "install", "args": ["--rollback", "ct-repo"], "stdin": "n\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "installed": {"ct-repo": "2.0-1"},
+    "packages": {
+      "ct-repo-1.2-1": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "1.2-1"}},
+      "ct-repo-2.0-1": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "2.0-1"}}
+    },
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-repo", "version": "2.0-1", "package": "ct-repo-2.0-1"}]
+    },
+    "files": {
+      "$SYS/var/cache/pacman/pkg/ct-repo-1.2-1-x86_64.pkg.tar.zst": {"package": "ct-repo-1.2-1"},
+      "$SYS/var/cache/pacman/pkg/ct-repo-1.2-1-x86_64.pkg.tar.zst.sig": {
+        "signature": {"of": "ct-repo-1.2-1", "trust": "signed"}
+      }
+    },
+    "stop": [{"at": "sudo rm -f -d -- *", "when": "before", "signal": "TERM"}]
+  },
+  "expect": {
+    "exit": 143,
+    "calls": [
+      {"has": "sudo -n rm -f -d -- $STAGING/run.<RUN>/ct-repo-1.2-1-x86_64.pkg.tar.zst $STAGING/run.<RUN>"},
+      {"has": "sudo -k"},
+      {"filter": "^omarchy-shell ", "count": 0}
+    ],
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-repo 2.0-1"]},
+      {"path": "$STAGING", "entries": []},
+      {"path": "$CACHE/staged-left/ct-repo", "exists": false},
+      {"path": "$SYS/var/cache/pacman/pkg/ct-repo-1.2-1-x86_64.pkg.tar.zst", "exists": true},
+      {"path": "$SYS/var/cache/pacman/pkg/ct-repo-1.2-1-x86_64.pkg.tar.zst.sig", "exists": true}
+    ]
+  }
+}
