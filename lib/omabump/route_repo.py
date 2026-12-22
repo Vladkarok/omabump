@@ -227,9 +227,13 @@ def _rollback_server(run, items):
             if r.rc != 0:
                 unsure = unsure or f"could not reach {server} (curl exit {r.rc})"
                 break
+            if r.line == "200":
+                continue
             if r.line == "404":
                 gone = gone or it
                 break
+            unsure = unsure or f"{server} returned HTTP {r.line or 'error'} for {it.file}"
+            break
         else:
             return server
     if unsure is None:
@@ -421,6 +425,8 @@ def install_batch(run, specs, outcome=None):
                        f"Would check: every file in {pkg.file} is owned by root, in group root, tty, ftp or games")
         pkgs = [it[0] for it in items.values()]
         staging.would_stage(run, pkgs[0], extras=tuple(pkgs[1:]))
+        for n in batch.needs:
+            outcome.setdefault(n, "current")
         return [(p.name, p.version) for p in pkgs]
 
     labels = {app.pkg: app.label for app, _ in specs}

@@ -609,9 +609,10 @@ class Run:
                 self._select_app(app, inst_name, inst_ver)
                 self.io.out(f"\n--- {self.label} ---")
                 self._attempt(tally, [app], lambda: self._install_one(tally))
-        except BaseException:
+        except BaseException as e:
             if not self.req.prepare:
-                self._all_done(tally)
+                stopped = isinstance(e, procs.Signalled) or (isinstance(e, Stop) and e.cancelled)
+                self._all_done(tally, refresh=not stopped)
             raise
         if self.req.prepare:
             if tally.failed:
@@ -670,13 +671,19 @@ class Run:
         rest = "failed"
         try:
             step()
+            if procs.interrupted():
+                raise Stop(130)
         except AlreadyInstalled as e:
+            if procs.interrupted():
+                raise Stop(130)
             procs.go_on()
             rest = "current"
             self.io.out(f"{self.label} {e.have} is already installed; skipping.")
         except Stop as e:
             if isinstance(e, Declined) or e.cancelled:
                 raise
+            if procs.interrupted():
+                raise Stop(130)
             procs.go_on()
             if self.req.prepare and e.code == 0:
                 rest = "current"
@@ -704,13 +711,16 @@ class Run:
             self.io.out(f"Updated {self.label} to {version}.")
         tally.settle(self.app, "updated", version, restart=self.route.restart)
 
-    def _all_done(self, tally):
+    def _all_done(self, tally, *, refresh=True):
         """The end of Update all: a check when anything was installed or
-        everything is as it was, then what became of each app."""
-        if tally.updated or not tally.open_or_failed():
+        everything is as it was (skipped when interrupted by a signal or
+        cancel so nothing runs beside a live sudo or pacman), then what
+        became of each app."""
+        if refresh and (tally.updated or not tally.open_or_failed()):
             self.sudo.forget()
             if not tally.updated:
                 self.io.out("Everything is already up to date; nothing to do.")
+            procs.go_on()
             self.check_again()
         self.io.out(*tally.lines())
         if tally.restart:

@@ -476,11 +476,15 @@ test("latestTone: the colour the checker gave the row's newest version, a quiet 
   same([m.latestTone(update, true), m.latestTone(null, true)], ["dim", "dim"])
 })
 
-test("offeredVersion: the version Update installs, though the vendor is ahead of it; K and Build now name the vendor's", () => {
+test("offeredVersion: the version Update installs, though the vendor is ahead of it; K skips the repo's, Build now names the vendor's", () => {
   same([both, codex, update, plain, null].map(m.offeredVersion), ["26.1130.90210", "26.1201.41126", "1.1.0", "1.0.0", ""])
   same([m.latestTone(both, false), m.updatable(both), m.buildStep(both, true, "")], ["urgent", true, "build"])
-  same([m.skipToggled({}, both), cardText(cardOf(tr, both, "build", [], {}, "build"))],
-    [{ skips: { "openai-codex-desktop": "26.1201.41126" } },
+  same([m.skipToggled({}, both), m.isSkipped({ "openai-codex-desktop": "26.1130.90210-1" }, both),
+    m.isSkipped({ "openai-codex-desktop": "26.1201.41126" }, both),
+    cardText(cardOf(tr, both, "skip", [], {}, "")),
+    cardText(cardOf(tr, both, "build", [], {}, "build"))],
+    [{ skips: { "openai-codex-desktop": "26.1130.90210-1" } }, true, false,
+      ["K Skip 26.1130.90210-1: quiet until a newer version"],
       ["b Build 26.1201.41126 from Omarchy's recipe in a terminal. Not signed by Omarchy"]])
   same([tr, uk, ru].map(t => m.extraLine(t, both, null)), Array(3).fill("Vendor: 26.1201.41126"))
   // A view 0.8.0 wrote, which has no offered.

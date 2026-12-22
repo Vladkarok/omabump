@@ -59,7 +59,8 @@ PY_SPAWNERS = {"run", "start", "fg", "become"}
 # What else of procs.py another module may use: none starts a command, and
 # a new name is one more for a reviewer to vouch for here.
 PROCS_API = PY_SPAWNERS | {"DEVNULL", "Result", "Signalled", "base_env", "collect", "die_of", "ending", "flush",
-                           "go_on", "ignore_signals", "signals_held", "stop", "stop_all", "stop_on_signals", "tool_env"}
+                           "go_on", "ignore_signals", "interrupted", "signals_held", "stop", "stop_all",
+                           "stop_on_signals", "tool_env"}
 # The standard modules a module of lib/omabump may import: a new one is
 # one more for a reviewer to vouch for here.
 IMPORTS = {
@@ -368,6 +369,16 @@ def rule_omarchy(m, items):
     return None if [_w(m, items, 1), _w(m, items, 2)] == ["plugin", "validate"] else "omarchy other than plugin validate"
 
 
+def rule_omarchy_shell(m, items):
+    if _w(m, items, 1) == "shell" and _w(m, items, 2) == "rescanPlugins" and len(items) == 3:
+        return None
+    if (_w(m, items, 1) == "shell" and _w(m, items, 2) == "setBarWidget"
+            and _w(m, items, 4) == "skippedVersions" and _w(m, items, 6) == "{}" and len(items) == 7
+            and CALLER not in items and REST not in items):
+        return None
+    return "omarchy-shell other than shell rescanPlugins or shell setBarWidget ... skippedVersions"
+
+
 def _git_runs(m, e):
     """Whether a word known at the call, or an f-string's constant start,
     is an option of git that runs a command."""
@@ -419,8 +430,8 @@ def rule_git(m, items):
     return "git with an option that runs a command" if any(_git_runs(m, e) for e in rest) else None
 
 
-RULES = {"pacman": rule_pacman, "makepkg": rule_makepkg, "mise": rule_mise, "omarchy": rule_omarchy, "omabump-install": rule_installer,
-         "git": rule_git}
+RULES = {"pacman": rule_pacman, "makepkg": rule_makepkg, "mise": rule_mise, "omarchy": rule_omarchy,
+         "omarchy-shell": rule_omarchy_shell, "omabump-install": rule_installer, "git": rule_git}
 
 
 def judge(m, items, is_priv):

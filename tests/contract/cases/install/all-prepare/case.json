@@ -1,0 +1,42 @@
+{
+  "about": "Update all with --prepare prints every repo package's plan, runs no sudo, and exits 0 without reporting failures",
+  "run": {"cmd": "install", "args": ["--prepare", "--all", "ct-a", "ct-desk"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {"pkg": "ct-a", "label": "CT A", "source": "repo"},
+      {"pkg": "ct-desk", "label": "CT Desk", "source": "repo", "companions": ["ct-cli"]},
+      {"pkg": "ct-cli", "label": "CT CLI", "source": "repo", "companions": ["ct-desk"]}
+    ],
+    "installed": {"ct-a": "1.0-1", "ct-desk": "1.0-1", "ct-cli": "1.0-1"},
+    "packages": {
+      "ct-a-1.2-1": {"pkginfo": {"pkgname": "ct-a", "pkgver": "1.2-1"}},
+      "ct-desk-1.2-1": {"pkginfo": {"pkgname": "ct-desk", "pkgver": "1.2-1"}},
+      "ct-cli-1.2-1": {"pkginfo": {"pkgname": "ct-cli", "pkgver": "1.2-1"}}
+    },
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [
+        {"name": "ct-a", "version": "1.2-1", "package": "ct-a-1.2-1"},
+        {"name": "ct-desk", "version": "1.2-1", "package": "ct-desk-1.2-1"},
+        {"name": "ct-cli", "version": "1.2-1", "package": "ct-cli-1.2-1"}
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {"contains": "Would download: https://pkgs.example/stable/x86_64/ct-a-1.2-1-x86_64.pkg.tar.zst"},
+      {"contains": "Would download: https://pkgs.example/stable/x86_64/ct-desk-1.2-1-x86_64.pkg.tar.zst"},
+      {"contains": "Would run: sudo pacman -U --"},
+      {"contains": "Prepared: stopping before installing.\n"},
+      {"notContains": "Failed:"}
+    ],
+    "calls": [
+      {"filter": "^sudo ", "count": 0}
+    ],
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-a 1.0-1", "ct-desk 1.0-1", "ct-cli 1.0-1"]}
+    ]
+  }
+}

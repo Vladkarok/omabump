@@ -943,9 +943,16 @@ class UpdateAllResilience(Scratch):
                 self.assertEqual([signal.getsignal(s) for s in procs._SIGNALS], old)
             with mock.patch.object(procs, "_armed", True):
                 procs.ending()
-                self.assertEqual({signal.getsignal(s) for s in procs._SIGNALS}, {signal.SIG_IGN})
+                self.assertEqual({signal.getsignal(s) for s in procs._SIGNALS}, {procs._on_ending_signal})
                 procs.go_on()
                 self.assertEqual({signal.getsignal(s) for s in procs._SIGNALS}, {procs._on_signal})
+                # A signal arriving while ending() holds cleanup must raise on go_on(), not be discarded.
+                procs.ending()
+                os.kill(os.getpid(), signal.SIGTERM)
+                with self.assertRaises(procs.Signalled) as cm:
+                    procs.go_on()
+                self.assertEqual(cm.exception.signum, signal.SIGTERM)
+                procs.stop_on_signals()
         finally:
             for sig, handler in zip(procs._SIGNALS, old):
                 signal.signal(sig, handler)
@@ -1024,6 +1031,76 @@ class BatchIsolation(Scratch):
     def test_what_was_installed_is_recorded(self):
         self.go({"aa": Stop(1)})
         self.assertEqual(sorted(os.listdir(self.path("state/rollback"))), ["bb.json", "cli.json", "desk.json"])
+
+    def test_survived_ctrl_c_stops_update_all_and_skips_check_again(self):
+        from omabump import procs as _procs
+        w = World(self)
+        w.installed = {"aa": "1.0-1", "zcode": "4.2.0-1"}
+        table = [make_app({"pkg": "aa", "label": "AA", "source": "repo"}),
+                 make_app({"pkg": "zcode", "label": "ZCode", "source": "vendor-pkg"})]
+        vendor_called = []
+
+        def fake_batch(run, specs, outcome):
+            outcome["aa"] = "updated"
+            _procs._int_survived = True
+            return [("aa", "1.2-1")]
+
+        w.run.req = install.Request(pkg="aa", pkgs=["aa", "zcode"], all=True)
+        w.run.io = install.Output()
+        outs = []
+        w.run.io.out = lambda *lines: outs.extend(lines)
+        w.run.io.err = lambda *lines: None
+        asked = mock.MagicMock()
+        asked.of.side_effect = lambda a: (a.pkg, w.installed[a.pkg])
+        with mock.patch("omabump.install.apps_table", return_value=table), \
+             mock.patch.object(w.run, "cache_ok"), \
+             mock.patch("omabump.install.AskedNow", return_value=asked), \
+             mock.patch("omabump.install.staging.clear_staged_left"), \
+             mock.patch("omabump.install.route_repo.install_batch", side_effect=fake_batch), \
+             mock.patch.dict("omabump.install.INSTALLERS", {install.VENDOR: lambda r: vendor_called.append(1)}), \
+             mock.patch.object(w.run, "check_again") as check_again:
+            with self.assertRaises(Stop) as cm:
+                w.run.run_all(["--all", "aa", "zcode"])
+        self.assertEqual(cm.exception.code, 130)
+        self.assertTrue(cm.exception.cancelled)
+        self.assertEqual(vendor_called, [])
+        check_again.assert_not_called()
+        self.assertTrue(any("Not tried: ZCode" in line for line in outs), outs)
+
+    def test_signature_file_rejects_symlink_and_fifo(self):
+        from omabump import signature
+        real = self.put("real.sig", b"sig")
+        link = self.path("link.sig")
+        os.symlink(real, link)
+        self.assertIn("cannot read signature file", signature._check_sig_file(link))
+        fifo = self.path("pipe.sig")
+        os.mkfifo(fifo)
+        self.assertIn("not a regular file", signature._check_sig_file(fifo))
+
+    def test_rollback_server_falls_back_from_503_to_second_mirror(self):
+        w = World(self)
+        w.run.repo = mock.MagicMock()
+        w.run.repo.server_find.return_value = 0
+        w.run.repo.servers = ["https://m1.example/x86_64", "https://m2.example/x86_64"]
+        w.run.net = mock.MagicMock()
+        r503 = mock.MagicMock(rc=0, line="503")
+        r200 = mock.MagicMock(rc=0, line="200")
+        w.run.net.fetch.side_effect = [r503, r200]
+        it = rollback.Item(name="aa", version="1.0-1", file="aa-1.0-1-x86_64.pkg.tar.zst",
+                           sha256="a" * 64, installed="1.2-1")
+        self.assertEqual(route_repo._rollback_server(w.run, [it]), "https://m2.example/x86_64")
+
+    def test_view_skip_version_uses_repo_when_update_and_build_both_apply(self):
+        r = {
+            "pkg": "opencode", "label": "OpenCode", "source": "repo", "section": "cli",
+            "installedName": "opencode", "installed": "2.6.5-1", "latest": "2.6.7",
+            "repoVersion": "2.6.6-1", "vendorVersion": "2.6.7", "versionFrom": "feed",
+            "updateAvailable": True, "installable": True, "ahead": True, "buildable": True,
+        }
+        v = view.row_view(r)
+        self.assertEqual(v["offered"], "2.6.6")
+        self.assertEqual(v["skip"], "2.6.6-1")
+        self.assertEqual(v["latest"], "2.6.7")
 
 
 class ShippedCatalogCursor(unittest.TestCase):

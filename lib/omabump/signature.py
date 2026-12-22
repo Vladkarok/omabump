@@ -10,6 +10,7 @@ of its human output.
 import os
 import re
 import shutil
+import stat
 
 from . import procs
 from .text import term_safe, term_safe_bytes
@@ -20,6 +21,7 @@ _GOODSIG = re.compile(r"\[GNUPG:\] GOODSIG [^ ]* ?")
 _FPR = re.compile(r"[0-9A-F]{40}")
 _FPR_ANY = re.compile(r"[0-9A-Fa-f]{40}")
 _ARMOR = b"BEGIN PGP SIGNATURE"
+_SIG_MAX = 8 * 1024 * 1024
 
 
 class Verdict:
@@ -30,19 +32,39 @@ class Verdict:
         self.ok, self.signer, self.error = ok, signer, error
 
 
-def _armored(path):
+def _check_sig_file(path):
+    """Reads path without following a link or blocking on a FIFO, enforcing
+    regular-file type and size cap; returns an error string or ''."""
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY | getattr(os, "O_CLOEXEC", 0)
     try:
-        with open(path, "rb") as f:
-            tail = b""
+        fd = os.open(path, flags)
+    except OSError as e:
+        return f"cannot read signature file {path} ({e.strerror or e})"
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return f"signature file {path} is not a regular file"
+        if st.st_size > _SIG_MAX:
+            return f"signature file {path} exceeds {_SIG_MAX} bytes"
+        tail = b""
+        seen = 0
+        with os.fdopen(fd, "rb") as f:
+            fd = -1
             while True:
                 chunk = f.read(65536)
                 if not chunk:
-                    return False
+                    return ""
+                seen += len(chunk)
+                if seen > _SIG_MAX:
+                    return f"signature file {path} exceeds {_SIG_MAX} bytes"
                 if _ARMOR in tail + chunk:
-                    return True
+                    return "the signature is armored; pacman takes only a binary one"
                 tail = chunk[-len(_ARMOR):]
-    except OSError:
-        return False
+    except OSError as e:
+        return f"cannot read signature file {path} ({e.strerror or e})"
+    finally:
+        if fd >= 0:
+            os.close(fd)
 
 
 def status_verdict(text):
@@ -120,8 +142,9 @@ def package_signature(sig, file, env):
     home, said = env.gpg_home()
     if home is None:
         return Verdict(False, error=said)
-    if _armored(sig):
-        return Verdict(False, error="the signature is armored; pacman takes only a binary one")
+    sig_err = _check_sig_file(sig)
+    if sig_err:
+        return Verdict(False, error=sig_err)
     r = procs.run([f"{env.tool_dir}/gpg", "--homedir", home, "--batch", "--no-tty", "--no-permission-warning",
                    "--status-fd", "1", "--verify", "--", sig, file], timeout=60, kill_after=5, env=procs.tool_env())
     verdict = status_verdict(r.text)

@@ -420,13 +420,13 @@ class Signals(SavedSignals):
             os.kill(os.getpid(), signal.SIGTERM)
         self.assertEqual(cm.exception.signum, signal.SIGTERM)
         self.assertEqual([signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)],
-                         [signal.SIG_IGN] * 3)
+                         [procs._on_ending_signal] * 3)
 
     def test_an_exit_sets_the_end_too(self):
         procs.stop_on_signals()
         with self.assertRaises(output.Stop), contextlib.redirect_stderr(io.StringIO()):
             output.Output().die("no")
-        self.assertEqual(signal.getsignal(signal.SIGHUP), signal.SIG_IGN)
+        self.assertEqual(signal.getsignal(signal.SIGHUP), procs._on_ending_signal)
 
     def test_held_signals_are_noted_and_raise_again_once_the_step_completes(self):
         procs.stop_on_signals()

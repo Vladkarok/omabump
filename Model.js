@@ -245,10 +245,13 @@ function skippedVersion(skipped, app) {
 // newest version, and an install of the skipped one with no newer version,
 // so either ends the skip. There is a skip only while the settings as they
 // are now hold one, so an unskip shows at once too.
+function skipTarget(app) { return app ? String(app.skip || app.latest || "") : "" }
+
 function isSkipped(skipped, app) {
   var version = skippedVersion(skipped, app)
+  var target = skipTarget(app)
   return !!app && app.newer !== "" && version !== ""
-    && (app.skipped === true || version === app.latest && app.skippable === true)
+    && (app.skipped === true || version === target && app.skippable === true)
 }
 
 // A row that signals nothing: muted, or at a skipped version.
@@ -278,9 +281,10 @@ function skipToggled(skipped, app) {
   var skips = {}
   for (var pkg in skipped) if (pkg !== app.pkg) skips[pkg] = skipped[pkg]
   if (!isSkipped(skipped, app)) {
-    if (app.newer === "" || app.latest === "") return null
-    if (app.skippable !== true) return { note: { key: "row.skipRefused", args: [app.latest] } }
-    skips[app.pkg] = app.latest
+    var target = skipTarget(app)
+    if (app.newer === "" || target === "") return null
+    if (app.skippable !== true) return { note: { key: "row.skipRefused", args: [target] } }
+    skips[app.pkg] = target
   }
   return { skips: skips }
 }
@@ -419,7 +423,7 @@ var emptyView = {
   label: "", section: "desktop", listed: false, icon: "", iconLight: "", installed: "", latest: "", newer: "",
   checking: false, stale: false, unchecked: false, error: "", skipped: false, skipOver: "", line: [], actions: [],
   tips: {}, notes: "", rollback: "", card: { versions: [], lines: [] }, latestTone: "plain", skippable: true,
-  offered: ""
+  offered: "", skip: ""
 }
 // The fields that may hold a part where a string may be (VIEW_TYPES'
 // "text"), which the panel words by partText (installedText).
@@ -721,7 +725,7 @@ function card(tr, app, button, muted, skipped, step) {
   }
   if (button === "skip")
     return one("K", isSkipped(skipped, app) ? say(tr, "row.unskipTip", [skippedVersion(skipped, app)])
-      : say(tr, "row.skipTip", [app.latest]))
+      : say(tr, "row.skipTip", [skipTarget(app)]))
   if (button === "mute") return one("m", say(tr, isMuted(muted, app) ? "row.unmuteTip" : "row.muteTip"))
   var quiet = isQuiet(muted, skipped, app)
   var tags = []

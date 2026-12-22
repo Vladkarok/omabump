@@ -451,7 +451,10 @@ class Signalled(BaseException):
 
 _foreground = None
 _int_pending = False
+_int_survived = False
 _armed = False
+_in_ending = False
+_held_ending = None
 
 
 def flush():
@@ -536,16 +539,25 @@ def fg(argv, *, stdin=None, stdout=None, stderr=None, env=None, cwd=None, stop_o
         _int_pending = False
         if rc == -signal.SIGINT:
             _stop(signal.SIGINT)
+        # Command caught Ctrl-C and exited on its own (for example pacman
+        # finishing hooks and returning 130): remember it so callers like
+        # Update all stop after cleanup instead of starting another route.
+        _int_survived = True
     return 128 - rc if rc < 0 else rc
 
 
 def _child_signals(mask):
-    """What fg's command does between fork and exec: TERM, INT and HUP at
-    their default where this process handles them (an ignored one stays
-    ignored), then the signal mask fg found."""
+    """What fg's command does between fork and exec: during ending(),
+    TERM, INT and HUP are ignored so cleanup commands (sudo -k, sudo -n rm)
+    cannot be cut short by a signal; otherwise callable handlers reset to
+    SIG_DFL, then the signal mask fg found."""
+    in_ending = _in_ending
+
     def reset():
         for sig in _SIGNALS:
-            if callable(signal.getsignal(sig)):
+            if in_ending:
+                signal.signal(sig, signal.SIG_IGN)
+            elif callable(signal.getsignal(sig)):
                 signal.signal(sig, signal.SIG_DFL)
         signal.pthread_sigmask(signal.SIG_SETMASK, mask)
     return reset
@@ -584,6 +596,21 @@ def _on_signal(signum, frame):
     _stop(signum)
 
 
+def _on_ending_signal(signum, frame):
+    global _held_ending
+    if _held_ending is None:
+        _held_ending = signum
+
+
+def interrupted():
+    """Whether a foreground command survived a Ctrl-C since the last check;
+    clears the flag."""
+    global _int_survived
+    got = _int_survived
+    _int_survived = False
+    return got
+
+
 def stop_on_signals():
     """TERM and HUP raise Signalled at once, as they end a bash script
     that traps only EXIT: a command running in the foreground is not
@@ -592,31 +619,45 @@ def stop_on_signals():
     as bash does: the terminal sent the command the same Ctrl-C, and the
     run ends only when the command died of it, not when it handled it and
     ended on its own. Raising sets the run's end (ending)."""
-    global _armed
+    global _armed, _in_ending, _held_ending, _int_survived
     _armed = True
+    _in_ending = False
+    _held_ending = None
+    _int_survived = False
     for sig in _SIGNALS:
         signal.signal(sig, _on_signal)
 
 
 def ignore_signals():
+    global _in_ending
+    _in_ending = True
     for sig in _SIGNALS:
         signal.signal(sig, signal.SIG_IGN)
 
 
 def ending():
     """The run's end is set (a signal, or an exit): from here TERM, INT
-    and HUP are ignored, so that the cleanup on its way out runs whole.
-    Only after stop_on_signals: a process that never armed them keeps its
-    own."""
+    and HUP do not interrupt cleanup, and child commands run with them
+    ignored, while the first signal received is noted so go_on() cannot
+    discard it. Only after stop_on_signals: a process that never armed
+    them keeps its own."""
+    global _in_ending
     if _armed:
-        ignore_signals()
+        _in_ending = True
+        for sig in _SIGNALS:
+            signal.signal(sig, _on_ending_signal)
 
 
 def go_on():
     """The run goes on past an end it caught (Update all, once a route
-    failed): TERM, INT and HUP, which ending() ignored for that end's
-    cleanup, end the run again."""
+    failed): if a signal arrived while ending() held cleanup, raise
+    Signalled now instead of continuing; otherwise arm TERM, INT and HUP
+    again."""
+    global _held_ending
     if _armed:
+        if _held_ending is not None:
+            sig, _held_ending = _held_ending, None
+            raise Signalled(sig)
         stop_on_signals()
 
 
