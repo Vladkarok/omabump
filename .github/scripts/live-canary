@@ -82,7 +82,7 @@ case $cmd in
     if (( EUID == 0 )); then
       case $cmd in
         mise) as_user mise "" mise python ;;
-        feeds) as_user feeds "" python curl ;;
+        feeds) as_user feeds "" python curl libarchive ;;
         build) as_user build "$commit" base-devel git jq python curl libarchive ;;
       esac
     fi

@@ -12,7 +12,11 @@ does, and the row must be an update to a newer version, read with no
 error, on a backend Omabump asks about.
 feeds: feed_version of every apps.json entry with a feed, and Omabump's
 own; one that fails is asked again once, after LIVE_CANARY_FEED_PAUSE
-seconds (30).
+seconds (30). Omarchy's repo database too, read as a check reads it, from
+the Server Omarchy's pacman.conf names (the container has no [omarchy]):
+one that cannot be read is repo:omarchy, and a feed that sorts below the
+package the repo has is feed-below:<pkg>, as such a feed can never show a
+newer release.
 build: bin/omabump-install --build crush-bin, the real run: the pinned
 omarchy-pkgs commit, bin/sync-upstream and the recipe's hook, makepkg.
 sudo is a stub that refuses all but the mkdir of the run's own staging
@@ -24,8 +28,9 @@ through the user's pins.json the plugin merges over its own (a pin
 candidate). Either way the clone must end at the commit asked for.
 
 Each prints what it did, a problem as "FAIL <id>: <text>" (the id the
-check's name, or feed:<pkg> for one feed), and "END <check>" as its last
-line once it ran to its end; exits 1 when something failed, 0 otherwise.
+check's name, or feed:<pkg>, feed-below:<pkg> or repo:omarchy), and
+"END <check>" as its last line once it ran to its end; exits 1 when
+something failed, 0 otherwise.
 """
 
 import dataclasses
@@ -44,6 +49,8 @@ from omabump.env import Env  # noqa: E402
 from omabump.feeds import FeedError, Net, feed_version  # noqa: E402
 from omabump.i18n import english  # noqa: E402
 from omabump.mise import SAFE_BACKENDS, Mise, active  # noqa: E402
+from omabump.repo import Repo  # noqa: E402
+from omabump.rules import feed_below_repo  # noqa: E402
 from omabump.staging import foreign_owners  # noqa: E402
 from omabump.vercmp import newer  # noqa: E402
 
@@ -55,6 +62,8 @@ MISE_APP, MISE_TOOL, MISE_OLD = "mise:crush", "crush", "0.50.0"
 # (about 30 MB, crush's release tarball), and makepkg only unpacks it.
 BUILD_PKG = "crush-bin"
 HOME = os.path.expanduser("~")
+# The [omarchy] Server as Omarchy's pacman.conf has it, $arch filled in.
+OMARCHY_SERVER = "https://pkgs.omarchy.org/stable/{arch}"
 # The run's own staging directory, the one sudo call the stub lets through.
 STAGING_MKDIR = re.compile(r"mkdir -m 0755 -- /var/cache/omabump/run\.[A-Za-z0-9]{10}")
 # The boundary: every sudo call is recorded and refused, but the mkdir of
@@ -194,24 +203,46 @@ def feed_json(feed):
     return json.dumps(given, separators=(",", ":"))
 
 
+def read_repo(net, pause):
+    """Omarchy's repo with its database loaded, or None once a second try
+    failed too."""
+    repo = Repo()
+    repo.server = OMARCHY_SERVER.format(arch=net.arch)
+    repo.servers = [repo.server]
+    for left in (1, 0):
+        if repo.load(net, net.arch, server_rc=0):
+            say(f"ok [omarchy] {repo.server}: {len(repo.entries)} packages")
+            return repo
+        if left:
+            say(f"retry [omarchy] in {pause}s: {repo.error}")
+            time.sleep(pause)
+    fail("repo:omarchy", f"{repo.error}; no feed compared with the repo")
+    return None
+
+
 def check_feeds():
     pause = int(os.environ.get("LIVE_CANARY_FEED_PAUSE") or 30)
     env = Env(plugin_dir)
     net = Net()
+    repo = read_repo(net, pause)
     apps = [a for a in table(env) if a.has_feed] + [SELF_APP]
     for app in apps:
         pkg = app.pkg
         v, why = read_feed(app, net)
-        if v is not None:
-            say(f"ok {pkg} {v}")
-            continue
-        say(f"retry {pkg} in {pause}s: {why}")
-        time.sleep(pause)
-        v, why = read_feed(app, net)
-        if v is not None:
-            say(f"ok {pkg} {v} (second try)")
-        else:
+        second = ""
+        if v is None:
+            say(f"retry {pkg} in {pause}s: {why}")
+            time.sleep(pause)
+            v, why = read_feed(app, net)
+            second = " (second try)"
+        if v is None:
             fail(f"feed:{pkg}", f"{feed_json(app.feed)}: {why}")
+            continue
+        say(f"ok {pkg} {v}{second}")
+        packaged = repo.lookup(pkg) if repo else None
+        if packaged and feed_below_repo(packaged[0], v):
+            fail(f"feed-below:{pkg}", f"{feed_json(app.feed)}: gives {v}, which sorts below the {packaged[0]} the "
+                                      "[omarchy] repo has: the row can never show a newer release")
     say(f"{len(apps)} feeds read.")
 
 

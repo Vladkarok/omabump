@@ -56,6 +56,10 @@ RATE_LIMIT = {"https://api.github.com/rate_limit": {
     "bodyJson": {"resources": {"core": {"remaining": 4999, "limit": 5000}}}}}
 
 
+# Where the probe reads Omarchy's repo; the world's machine is x86_64.
+SERVER = "https://pkgs.omarchy.org/stable/x86_64"
+
+
 class Case:
     def __init__(self, cid, world):
         self.id, self.dir, self.spec = cid, ROOT, {"world": world}
@@ -139,8 +143,14 @@ class Probe(Checks):
             "status": 302, "redirect": f"https://github.com/{r}/releases/tag/v9.1.{i}"}
             for i, r in enumerate(repos + ["vladkarok/omabump"])}
         http["https://registry.npmjs.org/openclaw/latest"] = {"bodyJson": {"version": "2026.12.3"}}
+        # crush's feed is below what the repo has, a vendor that numbers its
+        # releases anew; openclaw's is the repo's own version, t3code's ahead.
+        repo = {"server": SERVER, "packages": [{"name": "crush-bin", "version": "2026.9.7-7"},
+                                               {"name": "openclaw", "version": "2026.12.3-1"},
+                                               {"name": "t3code-bin", "version": "0.1.17-1"}]}
         # A user entry whose feed is no object has no feed to read.
-        w = self.world("feeds", {"http": http, "apps": [{"pkg": "ct-nofeed", "source": "repo", "feed": "x"}]})
+        w = self.world("feeds", {"http": http, "repo": repo,
+                                 "apps": [{"pkg": "ct-nofeed", "source": "repo", "feed": "x"}]})
         rc, out = self.probe(w, "feeds")
         lines = out.split("\n")
         self.ran_through("feeds", out)
@@ -160,6 +170,26 @@ class Probe(Checks):
         self.check("probe feeds: a per-architecture url too", any(line.startswith(
             'FAIL feed:zcode: {"type":"zcode-manifest","url":{"x86_64":') for line in lines), out)
         self.refuse("probe feeds: a feed that is no object is not read", "ct-nofeed" in out, out)
+        self.check("probe feeds: Omarchy's repo database is read", f"ok [omarchy] {SERVER}: 3 packages" in lines, out)
+        self.same("probe feeds: a feed below the version Omarchy's repo has fails, and no other",
+                  ['FAIL feed-below:crush-bin: {"type":"github-release","repo":"charmbracelet/crush"}: gives 9.1.'
+                   f"{repos.index('charmbracelet/crush')}, which sorts below the 2026.9.7-7 the [omarchy] repo has: the "
+                   "row can never show a newer release"],
+                  [line for line in lines if line.startswith("FAIL feed-below:")])
+        self.refuse("probe feeds: the repo that was read fails nothing", "FAIL repo:omarchy" in out, out)
+
+    def test_repo_unreachable(self):
+        w = self.world("no-repo", {"http": {}})
+        rc, out = self.probe(w, "feeds")
+        lines = out.split("\n")
+        self.ran_through("feeds", out)
+        self.same("probe feeds: Omarchy's repo unreachable: exit 1", 1, rc)
+        self.check("probe feeds: the repo is asked again", any(
+            line.startswith(f"retry [omarchy] in 0s: could not fetch Omarchy's repo database from {SERVER} ")
+            for line in lines), out)
+        self.check("probe feeds: then fails under its own name", any(
+            line.startswith("FAIL repo:omarchy: could not fetch Omarchy's repo database from ") for line in lines), out)
+        self.refuse("probe feeds: and no feed counts as below it", "FAIL feed-below:" in out, out)
 
     # --- build ---------------------------------------------------------------------
 

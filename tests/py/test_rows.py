@@ -175,6 +175,16 @@ class SwitchTarget(unittest.TestCase):
 
 
 class VendorAhead(unittest.TestCase):
+    def test_feed_below_repo(self):
+        below = rules.feed_below_repo
+        self.assertTrue(below("2026.9.7-7", "1.0.8"))
+        self.assertFalse(below("1.0.8-7", "1.0.8"))
+        self.assertFalse(below("1.0.7-1", "1.0.8"))
+        # An epoch is the package's own, never the vendor's.
+        self.assertFalse(below("1:1.0.8-1", "1.0.8"))
+        self.assertFalse(below("", "1.0.8"))
+        self.assertFalse(below("1.0.8-1", ""))
+
     def test_vendor_ahead(self):
         va = rules.vendor_ahead
         self.assertTrue(va("1.0-1", "1.1-1", "1.2"))
