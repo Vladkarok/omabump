@@ -1,6 +1,7 @@
 """The places Omabump runs something as root, for tests/test_sudo_surface.py.
 
-  python3 -I tests/sudo-surface.py pycalls <python file>...
+  python3 -I tests/sudo-surface.py pycalls <python file or package directory>...
+      a directory's modules are all those under it, subpackages included;
       one line per privileged call of lib/omabump: file, enclosing function,
       command shape and line, tab-separated. The line is for the reader; the
       first three fields are the call's identity. Each command a function
@@ -20,7 +21,12 @@ whole. Python cannot be closed off by a deny list, and code running as you
 is out of scope (docs/sudo-surface.md), so no rule here follows a value
 through variables or chases a way around itself.
 
-  - Only procs.py starts a process. Another module imports only the
+  - Only procs.py starts a process, and names no way to root itself: no
+    string of its code (its docstrings aside) has a word of ROOT_WORDS, and
+    another module uses only what PROCS_API lists of it. A new function
+    there is one more way to start a command, whose callers this reader
+    would not read. procs.py and privileged.py are the package's own two: a
+    module of that name in a subpackage is held to the rules. Another module imports only the
     standard modules of IMPORTS and its own package's, reads none of os's
     spawning functions (SPAWN_ATTR), uses no eval, exec, compile or
     __import__, and imports procs and privileged as themselves, calling
@@ -41,6 +47,8 @@ through variables or chases a way around itself.
 
 import ast
 import collections
+import glob
+import os
 import re
 import sys
 
@@ -48,6 +56,10 @@ ROOT_WORDS = {"sudo", "sudo-rs", "sudoedit", "doas", "pkexec", "run0", "su", "sy
 ROOT_RE = re.compile(r"(?<![\w-])(" + "|".join(sorted(ROOT_WORDS)) + r")(?![\w-])")
 MAKEPKG_PRIV = re.compile(r"^(-[A-Za-z]*[sir][A-Za-z]*|--syncdeps|--install|--rmdeps)$")
 PY_SPAWNERS = {"run", "start", "fg", "become"}
+# What else of procs.py another module may use: none starts a command, and
+# a new name is one more for a reviewer to vouch for here.
+PROCS_API = PY_SPAWNERS | {"DEVNULL", "Result", "Signalled", "base_env", "collect", "die_of", "ending", "flush",
+                           "ignore_signals", "signals_held", "stop", "stop_all", "stop_on_signals", "tool_env"}
 # The standard modules a module of lib/omabump may import: a new one is
 # one more for a reviewer to vouch for here.
 IMPORTS = {
@@ -75,6 +87,7 @@ ALLOWED = {
     "mise",                     # lists the CLI tools, installs one (MISE_SUBCOMMANDS, rule)
     "notify-send",              # the desktop notification
     "omabump-check",            # this plugin's own checker (bin/)
+    "omabump-install",          # only `omabump-install --help`, whether a new release starts (rule)
     "omarchy",                  # only `omarchy plugin validate` (rule)
     "omarchy-plugin-validate",  # Omarchy's plugin validator
     "omarchy-shell",            # `omarchy-shell shell rescanPlugins` after a self-update
@@ -133,8 +146,11 @@ CALLER, REST = "{*args}", "{*...}"
 
 
 class Module:
+    """A module by its path in the package (name): "pkgs.py" for one of the
+    package itself, "sub/pkgs.py" for a subpackage's."""
+
     def __init__(self, path, src, name=None):
-        self.path, self.name = path, (name or path).rsplit("/", 1)[-1]
+        self.path, self.name = path, name or path.rsplit("/", 1)[-1]
         self.tree = ast.parse(src, path)
         self.parents = {c: n for n in ast.walk(self.tree) for c in ast.iter_child_nodes(n)}
         self.project = {self.name: self}
@@ -179,16 +195,25 @@ class Module:
             fn = self.enclosing(fn)
         return False
 
+    def relative(self, level, module):
+        """The name in the package, without .py, of what a relative import
+        reads: ("pkgs" for from .pkgs, "pkgs" for from ..pkgs in sub/x.py)."""
+        at = self.name.split("/")[:-1]
+        at = at[:max(len(at) - (level - 1), 0)]
+        return "/".join(at + module.split("."))
+
     def modules(self):
         """The module-level names bound once, to a module, as the module's
-        last name: {"rb": "route_build"} for from . import route_build as rb."""
+        name in the package: {"rb": "route_build"} for from . import
+        route_build as rb."""
         out = {}
         for n in self.tree.body:
             if isinstance(n, ast.Import) or isinstance(n, ast.ImportFrom) and n.level and not n.module:
                 for a in n.names:
                     name = a.asname or a.name.split(".")[0]
                     if self.binds[name] == 1:
-                        out[name] = (a.name if a.asname else name).rsplit(".", 1)[-1]
+                        out[name] = (self.relative(n.level, a.name) if isinstance(n, ast.ImportFrom)
+                                     else (a.name if a.asname else name).rsplit(".", 1)[-1])
         return out
 
     def enclosing(self, node):
@@ -221,8 +246,8 @@ class Module:
         if name in self.consts:
             return self.consts[name]
         for node in self.tree.body:
-            if isinstance(node, ast.ImportFrom) and node.level == 1 and node.module:
-                other = self.project.get(node.module + ".py")
+            if isinstance(node, ast.ImportFrom) and node.level and node.module:
+                other = self.project.get(self.relative(node.level, node.module) + ".py")
                 for a in node.names:
                     if (a.asname or a.name) == name and other is not None and a.name in other.consts:
                         return other.consts[a.name]
@@ -335,6 +360,10 @@ def rule_mise(m, items):
     return None
 
 
+def rule_installer(m, items):
+    return None if len(items) == 2 and _w(m, items, 1) == "--help" else "omabump-install other than --help"
+
+
 def rule_omarchy(m, items):
     return None if [_w(m, items, 1), _w(m, items, 2)] == ["plugin", "validate"] else "omarchy other than plugin validate"
 
@@ -390,7 +419,7 @@ def rule_git(m, items):
     return "git with an option that runs a command" if any(_git_runs(m, e) for e in rest) else None
 
 
-RULES = {"pacman": rule_pacman, "makepkg": rule_makepkg, "mise": rule_mise, "omarchy": rule_omarchy,
+RULES = {"pacman": rule_pacman, "makepkg": rule_makepkg, "mise": rule_mise, "omarchy": rule_omarchy, "omabump-install": rule_installer,
          "git": rule_git}
 
 
@@ -453,6 +482,13 @@ def spawn_rule(m):
     return out
 
 
+def docstrings(tree):
+    """The nodes of the module's docstrings, its classes' and functions'."""
+    return {n.body[0].value for n in ast.walk(tree)
+            if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and n.body
+            and isinstance(n.body[0], ast.Expr) and isinstance(n.body[0].value, ast.Constant)}
+
+
 def pycalls(m):
     """The privileged calls and OUTSIDE lines of one module (see above)."""
     found = []
@@ -494,7 +530,12 @@ def pycalls(m):
         if isinstance(v, ast.Name) and v.id == "self" and "." in w[1] and m.cls(node) != w[1].split(".")[0]:
             return None
         return w
+    said = docstrings(m.tree) if is_procs else ()
     for node in ast.walk(m.tree):
+        if is_procs and isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)) and node not in said:
+            text = node.value if isinstance(node.value, str) else node.value.decode("latin-1")
+            if ROOT_RE.search(text):
+                outside(node, f"procs.py names a way to root: {ast.unparse(node)}")
         # procs and privileged as themselves, their commands called as
         # written: else a call goes unread.
         if isinstance(node, ast.ImportFrom) and (
@@ -521,6 +562,9 @@ def pycalls(m):
             elif not called and (node.id == "privileged" or not isinstance(parent, ast.Attribute)
                                  or parent.attr in PY_SPAWNERS):
                 outside(node, f"{node.id} used other than by calling it: " + ast.unparse(parent or node))
+            elif node.id == "procs" and parent.attr not in PROCS_API:
+                outside(node, "a function of procs this reader has not vouched for (PROCS_API): "
+                        + ast.unparse(grand if called else parent))
         if not isinstance(node, ast.Call) or is_procs:
             continue
         f, fn = node.func, m.enclosing(node)
@@ -642,14 +686,30 @@ def inventory(md):
     return rows
 
 
+def package_modules(args):
+    """(path, name in its package) of each module of args: a file's name is
+    its own; a directory is a package, and its modules are every .py under
+    it, by their path in it."""
+    out = []
+    for path in args:
+        if not os.path.isdir(path):
+            out.append((path, os.path.basename(path)))
+            continue
+        found = sorted(glob.glob("**/*.py", root_dir=path, recursive=True, include_hidden=True))
+        if not found:
+            sys.exit(f"sudo-surface.py: no Python module in {path}")
+        out += [(os.path.join(path, name), name) for name in found]
+    return out
+
+
 def main():
     mode, args = sys.argv[1], sys.argv[2:]
     out = []
     if mode == "pycalls":
         modules = []
-        for path in args:
+        for path, name in package_modules(args):
             with open(path, encoding="utf-8") as f:
-                modules.append(Module(path, f.read()))
+                modules.append(Module(path, f.read(), name))
         project = {m.name: m for m in modules}
         for m in modules:
             m.project = project

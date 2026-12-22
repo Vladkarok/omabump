@@ -70,6 +70,8 @@ def a(x):
     procs.run(["pacman", "-T", "--", x])
     procs.run(["timeout", "-k", str(K), "60", os.path.join(x, "bin", "omabump-check"), "--wait"])
     procs.fg([f"{x}/bin/omabump-check", "--wait"])
+    procs.run([f"{x}/bin/omabump-install", "--help"])
+    procs.run([f"{x}/bin/omabump-install", x])
     procs.run(["sudo", "id"])
     procs.run(["/usr/bin/doas", "id"])
     procs.run([shutil.which("git"), "status"])
@@ -224,6 +226,51 @@ makepkg	OUTSIDE: makepkg with a --config or -p this reader cannot know: makepkg 
 makepkg	OUTSIDE: makepkg with a --config or -p this reader cannot know: makepkg -p {*...}
 makepkg	OUTSIDE: makepkg with a --config or -p this reader cannot know: makepkg --config {x} -fC
 makepkg	OUTSIDE: makepkg with a --config or -p this reader cannot know: makepkg -p {x.y}'''
+# procs.py with functions it does not have now, and a module that calls
+# them: one that adds sudo itself, two that run what they are handed.
+PROCS_HELPER = '''\
+"""Runs sudo, says this docstring."""
+
+
+def fg(argv):
+    """A sudo in the foreground is never signalled."""
+    return argv
+
+
+def as_root(argv):
+    return fg(["sudo", *argv])
+
+
+def as_bytes(argv):
+    return fg([b"/usr/bin/doas", *argv])
+
+
+def quietly(argv):
+    return fg(argv)
+'''
+PROCS_CALLER = '''\
+from . import procs
+
+
+def f():
+    procs.as_root(["pacman", "-Syu"])
+    procs.quietly(["sudo", "id"])
+    procs.fg(["pacman", "-Q"])
+    g = procs.quietly
+    return g, procs.base_env()
+'''
+# A module two packages down.
+SUBPACKAGE = '''\
+from ... import procs
+from ...pkgs import GIT_SAFE
+
+
+def h(clone):
+    procs.run(["sudo", "id"])
+    procs.run(["git", *GIT_SAFE, "status"])
+    clone.git("status")
+    clone.git("submodule", "update")
+'''
 PKGS = '''\
 from . import procs
 
@@ -247,6 +294,7 @@ FOUND = '''\
 (top level)	OUTSIDE: procs and privileged are imported as themselves: from .procs import fg
 (top level)	OUTSIDE: only procs.py starts processes; this imports a way to start processes by name: from os import system
 (top level)	OUTSIDE: a wrapper imported under another name, whose calls go unread: from .route_build import mkpkg_read as mk
+a	OUTSIDE: omabump-install other than --help: {f'{x}/bin/omabump-install'} {x}
 a	OUTSIDE: sudo id
 a	OUTSIDE: /usr/bin/doas id
 a	OUTSIDE: a program that is neither a literal nor a module-level constant: {shutil.which('git')} status
@@ -402,6 +450,53 @@ class SudoSurface(Checks):
         self.refuse("sudo surface: the Python reader fails on a module it cannot parse",
                     surface("pycalls", os.path.join(self.dir, "py", "lost.py")).rc == 0)
 
+    def pycalls(self, *paths):
+        r = surface("pycalls", *paths)
+        return "\n".join("\t".join(line.split("\t")[1:3]) for line in r.out.split("\n"))
+
+    def test_procs_helper(self):
+        """sudo behind a function procs.py gains: named in procs.py, and at
+        its calls, whoever hands it the word."""
+        d = os.path.join(self.dir, "helper")
+        write(os.path.join(d, "procs.py"), PROCS_HELPER)
+        write(os.path.join(d, "caller.py"), PROCS_CALLER)
+        self.same("sudo surface: a way to root in procs.py's own code fails, its docstrings aside, and so does a "
+                  "function of procs the reader has not vouched for",
+                  "as_root\tOUTSIDE: procs.py names a way to root: 'sudo'\n"
+                  "as_bytes\tOUTSIDE: procs.py names a way to root: b'/usr/bin/doas'\n"
+                  "f\tOUTSIDE: a function of procs this reader has not vouched for (PROCS_API): "
+                  "procs.as_root(['pacman', '-Syu'])\n"
+                  "f\tOUTSIDE: a function of procs this reader has not vouched for (PROCS_API): "
+                  "procs.quietly(['sudo', 'id'])\n"
+                  "f\tOUTSIDE: a function of procs this reader has not vouched for (PROCS_API): procs.quietly",
+                  self.pycalls(os.path.join(d, "procs.py"), os.path.join(d, "caller.py")))
+
+    def test_subpackages(self):
+        """A package is read whole: a subpackage's modules are held to the
+        rules, under whatever name, its wrapper calls and constants found
+        through the imports that reach out of it."""
+        d = os.path.join(self.dir, "package")
+        shutil.rmtree(d, ignore_errors=True)
+        write(os.path.join(d, "procs.py"), "")
+        write(os.path.join(d, "pkgs.py"), PKGS)
+        write(os.path.join(d, "sub", "__init__.py"), "")
+        write(os.path.join(d, "sub", "deep", "routes.py"), SUBPACKAGE)
+        # Named as the two modules the rules make room for, and not them.
+        write(os.path.join(d, "sub", "procs.py"), "import subprocess\n\n\ndef f():\n    subprocess.run(['sudo', 'id'])\n")
+        write(os.path.join(d, "sub", "privileged.py"),
+              "from .. import procs\n\n\ndef g():\n    procs.fg(['sudo', 'id'])\n")
+        self.same("sudo surface: a directory's subpackages are read, and none of their modules is procs.py or "
+                  "privileged.py",
+                  "h\tOUTSIDE: sudo id\n"
+                  "h\tOUTSIDE: git with a subcommand other than those it runs (GIT_SUBCOMMANDS): "
+                  "clone.git('submodule', 'update')\n"
+                  "g\tOUTSIDE: sudo id\n"
+                  "(top level)\tOUTSIDE: only procs.py starts processes; this imports a module this reader has not "
+                  "vouched for (IMPORTS): import subprocess", self.pycalls(d))
+        os.makedirs(os.path.join(d, "none"))
+        self.refuse("sudo surface: a directory with no module in it is an error, not a clean read",
+                    surface("pycalls", os.path.join(d, "none")).rc == 0)
+
     def test_inventory(self):
         """The inventory's rows, and the code's calls, as
         file<TAB>function<TAB>command."""
@@ -420,8 +515,7 @@ class SudoSurface(Checks):
         r = surface("launchers", *sorted(glob.glob("bin/*", root_dir=ROOT)), cwd=ROOT)
         self.same("sudo surface: the Python each launcher hands python3 starts no process", "0|", f"{r.rc}|{r.out}")
 
-        modules = sorted(glob.glob("lib/omabump/*.py", root_dir=ROOT))
-        r = surface("pycalls", *modules, cwd=ROOT)
+        r = surface("pycalls", "lib/omabump", cwd=ROOT)
         self.check("sudo surface: every module in lib/omabump parses", r.rc == 0, r.err)
         found = [line.split("\t") for line in r.out.split("\n") if line]
         outside = [row for row in found if len(row) > 2 and row[2].startswith("OUTSIDE: ")]

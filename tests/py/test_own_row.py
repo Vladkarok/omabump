@@ -17,7 +17,7 @@ import unittest
 from unittest import mock
 
 from omabump import apps, env as envmod, feeds, installed, output, pkgs, procs, route_self
-from unit_helpers import ROOT, Scratch, ServedNet, git_env, quiet_stderr, tgit
+from unit_helpers import ROOT, Scratch, ServedNet, git_env, quiet_stderr, tgit, write
 
 REPO = "vladkarok/omabump"
 WEB = f"https://github.com/{REPO}/releases/latest"
@@ -273,6 +273,80 @@ class Plan(Scratch):
     def test_no_origin(self):
         tgit("-C", self.clone, "remote", "remove", "origin")
         self.assertFalse(route_self.origin_ok(self.run))
+
+
+class NewReleaseStarts(Scratch):
+    """route_self.merge: the release it merged is started once, its checker
+    and its installer through their launchers, before the clone is left at
+    it. The clone holds this checkout's bin/ and lib/, the release one
+    commit more; git and the launchers are the real ones."""
+
+    def setUp(self):
+        super().setUp()
+        self.clone = self.path("clone")
+        tgit("init", "-q", "-b", "main", self.clone)
+        for d in ("bin", "lib"):
+            shutil.copytree(os.path.join(ROOT, d), os.path.join(self.clone, d), ignore=shutil.ignore_patterns("__pycache__"))
+        self.put("clone/.gitignore", "__pycache__/\n")
+        self.before = self.commit("the installed release")
+
+    def commit(self, message):
+        tgit("-C", self.clone, "add", "-A")
+        tgit("-C", self.clone, "commit", "-q", "-m", message)
+        return self.head()
+
+    def head(self):
+        return tgit("-C", self.clone, "rev-parse", "HEAD").strip()
+
+    def merge(self, **files):
+        """merge() of a release that changes files (None: removed): the
+        error it died with, or None, and where the clone ends."""
+        for name, text in files.items():
+            path = os.path.join(self.clone, name)
+            if text is None:
+                os.unlink(path)
+            else:
+                write(path, text)
+        target = self.commit("the new release")
+        tgit("-C", self.clone, "reset", "-q", "--hard", self.before)
+
+        # As output.Stop is one: merge's own except must not take it.
+        class Died(BaseException):
+            pass
+
+        def die(msg):
+            raise Died(msg)
+        run = types.SimpleNamespace(env=types.SimpleNamespace(plugin_dir=self.clone), io=types.SimpleNamespace(die=die))
+        saved = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+        try:
+            with mock.patch.object(procs, "fg", return_value=0), \
+                    mock.patch.dict(os.environ, {"HOME": self.dir}):
+                route_self.merge(run, self.before, target, True)
+            said = None
+        except Died as e:
+            said = str(e)
+        finally:
+            for s, h in saved.items():
+                signal.signal(s, h)
+            procs._armed = False
+        return said, "new" if self.head() == target else "old" if self.head() == self.before else "?"
+
+    def test_a_release_that_starts_stays(self):
+        self.assertEqual(self.merge(**{"new.txt": "new\n"}), (None, "new"))
+
+    def test_a_module_that_does_not_import_rolls_back(self):
+        for name, files, why in (
+                ("missing", {"lib/omabump/mise.py": None}, "omabump-check --help exited 1: ModuleNotFoundError: "),
+                # One only the installer imports.
+                ("syntax", {"lib/omabump/route_build.py": "def f(:\n"},
+                 "omabump-install --help exited 1: SyntaxError: "),
+                ("launcher", {"bin/omabump-install": "#!/bin/bash\nif then\n"}, "omabump-install --help exited 2: ")):
+            with self.subTest(name):
+                said, at = self.merge(**files)
+                self.assertEqual(at, "old")
+                self.assertTrue(said.startswith(f"the new version does not start ({why}"), said)
+                self.assertTrue(said.endswith(f"; rolled back to {self.before[:12]}, the old version is still installed"),
+                                said)
 
 
 class SelfGit(unittest.TestCase):
