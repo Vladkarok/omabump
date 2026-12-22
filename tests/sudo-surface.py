@@ -90,7 +90,7 @@ ALLOWED = {
     "omabump-install",          # only `omabump-install --help`, whether a new release starts (rule)
     "omarchy",                  # only `omarchy plugin validate` (rule)
     "omarchy-plugin-validate",  # Omarchy's plugin validator
-    "omarchy-shell",            # `omarchy-shell shell rescanPlugins` after a self-update
+    "omarchy-shell",            # `rescanPlugins` after a self-update and `setBarWidget` to save a rollback skip
     "pacman",                   # queries only, -Q... and -T (rule): as you, pacman changes nothing anyway
     "pacman-conf",              # pacman's own paths
     "sync-upstream",            # omarchy-pkgs' bin/sync-upstream at the pinned commit, Build now

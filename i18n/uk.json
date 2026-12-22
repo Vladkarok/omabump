@@ -138,7 +138,7 @@
   "tip.build": "Build now: збирає її за рецептом Omarchy. Без підпису Omarchy",
   "tip.buildAt": "Build now: збирає її за рецептом Omarchy (%1). Без підпису Omarchy",
   "tip.switch": "Замінити: ставить %2 замість %1; pacman спершу спитає",
-  "tip.rollback": "Відкат: ставить %1 з кешу; pacman спершу спитає",
+  "tip.rollback": "Відкат: ставить %1; pacman спершу спитає",
   "tip.noBuild": "Build now недоступний",
   "tip.noBuildWhy": "Build now недоступний: %1",
   "tip.noUpdate": "Тут без оновлення",

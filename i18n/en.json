@@ -138,7 +138,7 @@
   "tip.build": "Build now: builds it from Omarchy's recipe. Not signed by Omarchy",
   "tip.buildAt": "Build now: builds it from Omarchy's recipe (%1). Not signed by Omarchy",
   "tip.switch": "Switch: puts %2 in place of %1; pacman asks first",
-  "tip.rollback": "Rollback: installs cached %1; pacman asks first",
+  "tip.rollback": "Rollback: installs %1; pacman asks first",
   "tip.noBuild": "No Build now",
   "tip.noBuildWhy": "No Build now: %1",
   "tip.noUpdate": "No Update here",

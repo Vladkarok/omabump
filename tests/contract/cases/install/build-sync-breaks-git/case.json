@@ -48,7 +48,7 @@
     ],
     "calls": [
       {"filter": "^sudo ", "count": 0},
-      {"hasNot": "makepkg --config $CACHE/makepkg.conf -fC"},
+      {"hasNot": "makepkg --config $CACHE/makepkg.conf --nosign -fC"},
       {"filter": "^git ", "hasNot": "* add -A *"}
     ],
     "files": [

@@ -73,7 +73,7 @@
     "calls": [
       {
         "filter": "^makepkg ",
-        "has": "makepkg --config $CACHE/makepkg.conf -fC"
+        "has": "makepkg --config $CACHE/makepkg.conf --nosign -fC"
       },
       {
         "filter": "pacman -U",

@@ -87,7 +87,7 @@
         "inOrder": [
           "pacman -T -- ct-dep glibc libCT.so=1-64 ct-mk>=1.0",
           "sudo -k pacman -S --asdeps --needed -- ct-dep libCT.so=1-64 ct-mk>=1.0",
-          "makepkg --config $CACHE/makepkg.conf -fC",
+          "makepkg --config $CACHE/makepkg.conf --nosign -fC",
           "sudo pacman -U -- $STAGING/run.<RUN>/ct-build-2.0.0-1-x86_64.pkg.tar"
         ]
       },

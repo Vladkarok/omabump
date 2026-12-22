@@ -54,7 +54,7 @@
       {
         "inOrder": [
           "git * -C $CACHE/omarchy-pkgs checkout -q -f --detach *",
-          "makepkg --config $CACHE/makepkg.conf -fC",
+          "makepkg --config $CACHE/makepkg.conf --nosign -fC",
           "sudo pacman -U -- $STAGING/run.<RUN>/ct-build-2.0.0-1-x86_64.pkg.tar",
           "sudo -k",
           "git * -C $CACHE/omarchy-pkgs checkout -q -f --detach *"
