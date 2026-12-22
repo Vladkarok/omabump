@@ -268,7 +268,7 @@ Panel {
   }
 
   function updateAllApps() {
-    if (checker.checking || batchApps.length < 2 || !root.bar) return
+    if (checker.checking || !Model.updateAllShown(batchApps.length) || !root.bar) return
     var parts = [Util.shellQuote(checker.installScript), "--all"]
     for (var i = 0; i < batchApps.length; i++) parts.push(Util.shellQuote(batchApps[i].pkg))
     root.bar.run("omarchy-launch-floating-terminal-with-presentation " + Util.shellQuote(parts.join(" ")))
@@ -539,9 +539,8 @@ Panel {
               width: parent.width
               look: root.look
               layout: root.layout
-              hiddenCliCount: checker.hiddenCliCount
+              emptyText: Model.emptyText(root.tr, checker.summary, checker.hiddenCliCount)
               rowsShown: root.rowsShown
-              checking: checker.checking
               cursorActive: root.cursorActive
               cursorIndex: root.rowIndex
               keyCursor: root.keyCursor
@@ -598,7 +597,8 @@ Panel {
           look: root.look
           hint: Model.hintText(root.tr, root.settingsOpen, root.cursorActive ? root.selectedApp() : null, root.orderedApps.length,
             checker.mutedApps, checker.skippedVersions,
-            root.cursorActive ? Model.buildStep(root.selectedApp(), checker.buildAhead, root.buildExplained) : "")
+            root.cursorActive ? Model.buildStep(root.selectedApp(), checker.buildAhead, root.buildExplained) : "",
+            root.batchApps.length)
           following: Model.followingText(root.tr, checker.summary)
         }
       }

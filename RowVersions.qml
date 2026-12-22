@@ -4,8 +4,9 @@ import qs.Commons
 import "Model.js" as Model
 import "." as Omabump
 
-// The installed version, and the newer one in the colour of what it is
-// (Model.latestTone), as the row shows them on the right; under the
+// The installed version, and the newer one the row offers
+// (Model.offeredVersion) in the colour of what it is (Model.latestTone),
+// as the row shows them on the right; under the
 // name while the row's buttons hold the right. The installed one gives
 // way first when they do not fit.
 RowLayout {
@@ -71,7 +72,7 @@ RowLayout {
     Layout.preferredWidth: Math.ceil(latestMetrics.advanceWidth) + 2
     Layout.maximumWidth: Math.ceil(latestMetrics.advanceWidth) + 2
     elide: Text.ElideRight
-    text: versions.app ? versions.app.latest : ""
+    text: Model.offeredVersion(versions.app)
     color: versions.latestColor
     font.family: versions.look.fontFamily
     font.pixelSize: Style.font.caption

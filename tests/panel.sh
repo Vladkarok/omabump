@@ -7,6 +7,8 @@
 # real timers, processes and file watches through Main.qml, so it catches
 # wiring the scheduler cannot see: an event not forwarded, a process not
 # started, a binding that throws. Skipped without quickshell (CI has none).
+# Then the header and the footer drawn by Omarchy's own shell, when it is
+# here: none of their text is cut, in any language.
 
 qs_bin=$(command -v quickshell || command -v qs || true)
 if [[ -z $qs_bin ]]; then
@@ -133,4 +135,23 @@ STUB
   same "panel: the shell logged no warning or error of the widget" "" \
     "$(sed 's/\x1b\[[0-9;]*m//g' "$panel/qs.log" | grep -iE 'warn|error|crit|fatal' \
       | grep -vE 'qt\.qpa|dbus|portal|outside of the config folder' | head -5)"
+
+  # tests/layout/shell.qml, with the shell's qs.Commons and qs.Ui.
+  shell_dir=${OMARCHY_PATH:-/usr/share/omarchy}/shell
+  if [[ ! -f $shell_dir/Ui/qmldir || ! -f $shell_dir/Commons/Translations.qml ]]; then
+    echo "SKIP - the header and the footer drawn: no Omarchy shell at $shell_dir"
+  else
+    layout=$panel/layout
+    mkdir -p "$layout/plugin"
+    ln -s "$shell_dir/Commons" "$shell_dir/Ui" "$layout/"
+    cp "$root/tests/layout/shell.qml" "$layout/"
+    cp -r "$root"/*.qml "$root"/*.js "$root/i18n" "$layout/plugin/"
+    env -i "${qs_env[@]}" XDG_CONFIG_HOME="$panel/layout-config" OMARCHY_PATH="${shell_dir%/shell}" QT_QUICK_BACKEND=software \
+      timeout -k 5 60 "$qs_bin" -p "$layout/shell.qml" </dev/null 2>&1 | sed 's/\x1b\[[0-9;]*m//g' >"$layout/log"
+    same "panel: the header's state and the footer's keys are cut in no language, narrow or mirrored" "" \
+      "$(grep -o 'CUT .*' "$layout/log" | head -5)"
+    # Every case was drawn, and no binding of the widget's threw.
+    check "panel: every state and row was drawn" grep -qE 'DRAWN ([0-9]{3,}) of \1$' "$layout/log"
+    same "panel: drawing them logged no error of the widget" "" "$(grep -E 'plugin/|shell\.qml|ERROR' "$layout/log" | grep -v 'INFO' | head -5)"
+  fi
 fi

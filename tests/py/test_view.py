@@ -89,6 +89,10 @@ APPIMAGE = dict(pkg="t3code-bin", label="T3 Code", installedName="~/.local/share
                 noteParts=[P("note.updatesItselfOpen", "T3 Code")])
 RENAMED = dict(pkg="chatgpt", installedName="chatgpt-desktop", latest="1.1.0", updateAvailable=True,
                noteParts=[P("note.missing", "curl")])
+# The vendor ahead of a repo that is itself ahead of the installed version:
+# Update and Build now both.
+BOTH = {**AHEAD, "installable": True, "held": False, "latest": "3.0", "vendorVersion": "3.0", "repoVersion": "2.0-1",
+        "noteParts": []}
 SAME_VERSION = dict(pkg="z-code", source="vendor-pkg", installedName="z-code-bin", installed="2.0-1", latest="2.0",
                     switchable=True)
 PINNED = dict(pkg="mise:codex", source="mise", installed="1.0", latest="1.2", installable=False)
@@ -133,6 +137,32 @@ class Newer(unittest.TestCase):
     def test_the_newest_versions_colour_follows_it(self):
         self.assertEqual([v(f)["latestTone"] for f in (UPDATE, AHEAD, INDICATOR, APPIMAGE, {})],
                          ["urgent", "warning", "plain", "plain", "plain"])
+
+
+class Offered(unittest.TestCase):
+    """The version after the row's arrow, which latestTone colours."""
+
+    def test_the_repos_version_while_update_installs_it_and_the_vendor_is_ahead(self):
+        both = v(BOTH)
+        self.assertEqual([both[k] for k in ("installed", "offered", "latest", "newer", "latestTone", "actions")],
+                         ["1.0.0", "2.0", "3.0", "update", "urgent", ["update", "build"]])
+
+    def test_else_the_newest(self):
+        self.assertEqual([v(f)["offered"] for f in (
+            UPDATE, AHEAD, {**BOTH, "installable": False}, {**AHEAD, "installable": True}, {**BOTH, "selfUpdating": True},
+            INDICATOR, SAME_VERSION, {}, {"latest": ""})],
+            ["1.1.0", "2.0", "3.0", "2.0", "3.0", "2.0", "2.0", "1.0.0", ""])
+
+    def test_pkgrels_only_when_they_are_the_only_difference(self):
+        self.assertEqual([[v(BOTH, installed=i, repoVersion=r)[k] for k in ("installed", "offered")] for i, r in (
+            ("2.0-1", "2.0-2"), ("1:1.0-3", "1:2.0-1"))], [["2.0-1", "2.0-2"], ["1:1.0", "1:2.0"]])
+
+    def test_as_a_check_derives_the_row(self):
+        both, ahead, level = (Installed.repo_row("1.0.0-1", vendor, repo) for vendor, repo in (
+            ("3.0.0", "2.0.0-1"), ("3.0.0", "1.0.0-1"), ("2.0.0", "2.0.0-1")))
+        self.assertEqual([(r["installed"], r["offered"], r["latest"], r["latestTone"]) for r in (both, ahead, level)],
+                         [("1.0.0", "2.0.0", "3.0.0", "urgent"), ("1.0.0", "3.0.0", "3.0.0", "warning"),
+                          ("1.0.0", "2.0.0", "2.0.0", "urgent")])
 
 
 class Actions(unittest.TestCase):
@@ -216,6 +246,12 @@ class Line(unittest.TestCase):
                               ["Vendor 2.0 (warning) *", "Not in Omarchy's repo yet",
                                "No Build now: omarchy-pkgs holds new releases for 24 h, Build now from Nov 13 14:05"]])
 
+    def test_the_vendor_ahead_of_what_update_installs(self):
+        self.assertEqual([self.line(**BOTH), self.line(**BOTH, error="e"), self.line(**{**BOTH, "buildable": False}),
+                          self.line(**{**BOTH, "noteParts": [P("note.pkgsBusy")]}) == EN.say("note.pkgsBusy")],
+                         ["Vendor: 3.0", "Check failed: e",
+                          "Vendor: 3.0", True])
+
     def test_a_switch_says_the_name_it_is_installed_as(self):
         self.assertEqual([self.line(**SAME_VERSION), self.line(**SAME_VERSION, switchRoute=False)],
                          ["Installed as z-code-bin", ""])
@@ -250,6 +286,11 @@ class Card(unittest.TestCase):
         self.assertEqual(card(v(self.FEED_FAILED)),
                          ["Installed 4.1.2-1 (dim)", "Vendor 4.1.3 (latest) *", "Check failed: feed answered 503",
                           "Enter Update: installs the vendor's Arch package of 4.1.3"])
+
+    def test_update_and_build_now_each_name_their_version(self):
+        self.assertEqual(card(v(BOTH)), ["Installed 1.0.0-1 (dim)", "Omarchy's repo 2.0-1 (urgent)", "Vendor 3.0 (warning) *",
+                                         "Enter Update: installs 2.0-1 from Omarchy's repo",
+                                         "b Build now: builds it from Omarchy's recipe. Not signed by Omarchy"])
 
     def test_not_one_note_twice(self):
         self.assertEqual(sum("Not in Omarchy's repo yet" in line for line in card(v(self.CODEX))), 1)

@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import qs.Commons
 import qs.Ui
+import "Model.js" as Model
 import "." as Omabump
 
 // The panel's head, which stays put while the rows scroll: the hero with
@@ -13,6 +14,16 @@ Column {
   property Omabump.PanelLook look: null
   // The hero's state line (Model.heroMeta).
   property string meta: ""
+  // PanelHero keeps the state to one line and cuts what does not fit
+  // beside the buttons (two counts in Ukrainian or Russian, or with what
+  // is muted): such a state wraps under the title instead. The widths are
+  // PanelHero's: the icon, the title's inset from it, the buttons.
+  property real iconWidth: 0
+  property real buttonsWidth: 0
+  readonly property real titleInset: iconWidth
+    + (typeof Style.heroTitleInset === "function" ? Style.heroTitleInset(iconWidth) : Style.space(14))
+  readonly property bool metaFits: Math.ceil(metaMetrics.advanceWidth) + 2
+    <= width - titleInset - buttonsWidth - Style.space(12)
   // The hero icon's colour: the bar icon's while it signals something.
   property color glyphColor: "transparent"
   property bool settingsOpen: false
@@ -21,7 +32,7 @@ Column {
   property string checkedText: ""
   // Why the hero says Check failed, or that the result is not fresh.
   property string note: ""
-  // Count of non-quiet updatable apps eligible for Update all (>= 2 shows button).
+  // Count of non-quiet updatable apps eligible for Update all (Model.updateAllShown).
   property int updateAllCount: 0
 
   signal refreshClicked()
@@ -53,42 +64,80 @@ Column {
     }
   }
 
-  PanelHero {
+  TextMetrics {
+    id: metaMetrics
+    font: wrappedMeta.font
+    text: wrappedMeta.text
+  }
+
+  // An Item, not a Column: its height is right before a layout pass, which
+  // Panel.qml's ensureCursorVisible counts on.
+  Item {
     width: parent.width
-    title: "Omabump"
-    meta: header.meta
-    foreground: header.look.foreground
-    fontFamily: header.look.fontFamily
+    implicitHeight: hero.implicitHeight + (wrappedMeta.visible ? Style.space(2) + wrappedMeta.implicitHeight : 0)
 
-    trailingControl: Component {
-      Row {
-        spacing: Style.spacing.xs
+    PanelHero {
+      id: hero
+      width: parent.width
+      title: "Omabump"
+      meta: header.metaFits ? header.meta : ""
+      foreground: header.look.foreground
+      fontFamily: header.look.fontFamily
 
-        HeaderButton {
-          visible: !header.settingsOpen
-          enabled: !header.checking
-          iconText: "󰑐"
-          tipText: header.look.t("panel.refreshTip", [header.checkedText])
-          onClicked: header.refreshClicked()
+      trailingControl: Component {
+        Row {
+          spacing: Style.spacing.xs
+          onImplicitWidthChanged: header.buttonsWidth = implicitWidth
+          Component.onCompleted: header.buttonsWidth = implicitWidth
+
+          HeaderButton {
+            visible: !header.settingsOpen
+            enabled: !header.checking
+            iconText: "󰑐"
+            tipText: header.look.t("panel.refreshTip", [header.checkedText])
+            onClicked: header.refreshClicked()
+          }
+
+          HeaderButton {
+            iconText: "󰒓"
+            bordered: header.settingsOpen
+            tipText: header.look.t(header.settingsOpen ? "panel.backTip" : "panel.settingsTip")
+            onClicked: header.settingsClicked()
+          }
         }
+      }
 
-        HeaderButton {
-          iconText: "󰒓"
-          bordered: header.settingsOpen
-          tipText: header.look.t(header.settingsOpen ? "panel.backTip" : "panel.settingsTip")
-          onClicked: header.settingsClicked()
+      iconComponent: Component {
+        Text {
+          textFormat: Text.PlainText
+          text: header.look.glyph
+          color: header.glyphColor
+          font.family: header.look.fontFamily
+          font.pixelSize: Style.font.display
+          onImplicitWidthChanged: header.iconWidth = implicitWidth
+          Component.onCompleted: header.iconWidth = implicitWidth
         }
       }
     }
 
-    iconComponent: Component {
-      Text {
-        textFormat: Text.PlainText
-        text: header.look.glyph
-        color: header.glyphColor
-        font.family: header.look.fontFamily
-        font.pixelSize: Style.font.display
-      }
+    // The state PanelHero would cut, in its lettering, from the title's edge.
+    Text {
+      id: wrappedMeta
+      textFormat: Text.PlainText
+      visible: !header.metaFits
+      anchors.top: hero.bottom
+      anchors.topMargin: Style.space(2)
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.leftMargin: header.titleInset
+      horizontalAlignment: Text.AlignLeft
+      text: header.meta.toUpperCase()
+      color: header.look.dim
+      font.family: header.look.fontFamily
+      font.pixelSize: Style.font.caption
+      font.bold: true
+      font.letterSpacing: 1.2
+      wrapMode: Text.WordWrap
     }
   }
 
@@ -118,7 +167,7 @@ Column {
   Button {
     id: updateAllButton
     property bool tipHot: false
-    visible: !header.settingsOpen && header.updateAllCount >= 2
+    visible: !header.settingsOpen && Model.updateAllShown(header.updateAllCount)
     enabled: !header.checking
     opacity: enabled ? 1 : 0.5
     width: parent.width

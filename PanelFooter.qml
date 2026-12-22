@@ -1,5 +1,6 @@
 import QtQuick
 import qs.Commons
+import "Model.js" as Model
 import "." as Omabump
 
 // The panel's foot, which stays put while the rows scroll: what the keys
@@ -14,7 +15,7 @@ Column {
   Text {
     textFormat: Text.PlainText
     width: parent.width
-    text: footer.hint
+    text: Model.hintWrapped(footer.hint)
     color: footer.look.dim
     font.family: footer.look.fontFamily
     font.pixelSize: Style.font.caption

@@ -46,12 +46,25 @@ class _Row:
         self.buildable = self.ahead and s.buildable
         self.switchable = s.switchable and not self.itself and not self.updatable
         self.rollback = s.rollback_version if (not self.itself and s.rollback_version) else ""
+        # Update and Build now both: Update installs the repo's version,
+        # older than the row's newest, the vendor's.
+        self.both = self.updatable and self.ahead and self.repo != ""
+        self.offered = self._offered()
         # The newest version is Omarchy's repo's: the card names the
         # repo's and the vendor's apart.
         self.repo_route = self.repo != "" or self.ahead
         self.note = s.note_parts
         self.build_note = s.build_note_parts
         self.switch_clause = self._switch_clause()
+
+    def _offered(self):
+        """The newer version the row shows, the one latest_tone colours:
+        the row's newest, or, with the vendor ahead of the repo Update
+        installs from, the repo's, with no pkgrel unless it is the only
+        difference from the installed one."""
+        if not self.both:
+            return self.latest
+        return self.repo if _short_version(self.repo) == _short_version(self.installed) else _short_version(self.repo)
 
     def _switch_clause(self):
         """Installed under another package name that the route installs by
@@ -76,8 +89,9 @@ class _Row:
 
     @property
     def latest_tone(self):
-        """The colour of the row's newest version: urgent for one Update
-        installs, warning for one only the vendor has, else plain."""
+        """The colour of the newer version the row shows (offered): urgent
+        for one Update installs, warning for one only the vendor has, else
+        plain."""
         return {"update": "urgent", "ahead": "warning"}.get(self.newer, "plain")
 
     @property
@@ -109,10 +123,8 @@ class _Row:
             return self.installed if self.installed else part("row.versionUnknown")[0]
         if not self.route.packaged:
             return self.installed
-
-        def short(version):
-            return re.sub(r"-[0-9.]+\Z", "", version)
-        return self.installed if self.update and short(self.installed) == short(self.latest) else short(self.installed)
+        short = _short_version(self.installed)
+        return self.installed if self.update and short == _short_version(self.offered) else short
 
     def full_note(self):
         """The row's whole note: the switch clause, then the checker's."""
@@ -122,7 +134,8 @@ class _Row:
         """The row's second line: its exception, if any. A release only
         the vendor has says why Build now cannot run for it (a release-age
         hold by its end alone), else the note's first clause, of a switch
-        only the name it is installed as."""
+        only the name it is installed as, else that the vendor is ahead of
+        the version Update installs."""
         if self.error:
             return part("row.checkFailed", self.error)
         if self.ahead_only and not self.buildable and self.build_note:
@@ -131,6 +144,8 @@ class _Row:
             return part("row.installedAs", self.name)
         if self.note:
             return self.note[:1]
+        if self.both:
+            return part("row.vendorAhead", self.latest)
         if self.no_route:
             return part("row.noRoute")
         if self.s.stale:
@@ -243,6 +258,11 @@ class _Row:
         return url
 
 
+def _short_version(version):
+    """A package's version with no pkgrel."""
+    return re.sub(r"-[0-9.]+\Z", "", version)
+
+
 def _short(p):
     """A build note's clause on the row's second line: a release-age hold
     by its end alone, so the date fits; the card keeps it whole."""
@@ -264,7 +284,7 @@ VIEW_TYPES = {
     "installed": "text", "latest": "string", "newer": "string", "checking": "bool", "stale": "bool",
     "unchecked": "bool", "error": "string", "skipped": "bool", "skipOver": "string", "line": "list",
     "actions": "list", "tips": "object", "notes": "string", "rollback": "string", "card": "object",
-    "latestTone": "string", "skippable": "bool",
+    "latestTone": "string", "skippable": "bool", "offered": "string",
 }
 
 
@@ -324,4 +344,7 @@ def row_view(row, pkgs_commit=""):
         "latestTone": v.latest_tone,
         # K may store the newest version as a skip: one load_quiet reads.
         "skippable": skip_version_ok(v.latest),
+        # Added within schema 2, after 0.8.0: latest stays the row's
+        # newest, which K skips and Build now builds.
+        "offered": v.offered,
     }
