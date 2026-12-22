@@ -94,6 +94,10 @@ const R = rowsOf({
     vendorVersion: "18.35363.2", latest: "18.35363.2" },
   repoUpdate: { pkg: "claude-desktop", label: "Claude Desktop", installed: "18.35363.1-1", repoVersion: "18.35363.2-1",
     vendorVersion: "18.35363.2", latest: "18.35363.2", updateAvailable: true },
+  both: { pkg: "openai-codex-desktop", label: "Codex", installed: "26.1123.101703-1", repoVersion: "26.1130.90210-1",
+    vendorVersion: "26.1201.41126", latest: "26.1201.41126", ahead: true, buildable: true, updateAvailable: true,
+    rollbackVersion: "26.1120.1-1" },
+  rollback: { pkg: "app", rollbackVersion: "0.9.0-1" },
   feedFailed: { pkg: "zcode", label: "ZCode", source: "vendor-pkg", installed: "4.1.2-1", latest: "4.1.3",
     updateAvailable: true, stale: true, error: "feed answered 503" },
   noted: { pkg: "crush-bin", label: "Crush", installed: "0.104.0-1", latest: "0.105.0", updateAvailable: true,
@@ -107,7 +111,7 @@ const R = rowsOf({
     buildNoteParts: [P("build.hold", "48", { date: new Date(2026, 10, 13, 14, 5).getTime() / 1000 })] }
 })
 const { update, miseUpdate, indicator, ahead, sameVersion, appImage, plain, codex, current, repoUpdate, feedFailed,
-  noted } = R
+  noted, both } = R
 
 // --- the checker's words -----------------------------------------------------------
 
@@ -472,6 +476,19 @@ test("latestTone: the colour the checker gave the row's newest version, a quiet 
   same([m.latestTone(update, true), m.latestTone(null, true)], ["dim", "dim"])
 })
 
+test("offeredVersion: the version Update installs, though the vendor is ahead of it; K and Build now name the vendor's", () => {
+  same([both, codex, update, plain, null].map(m.offeredVersion), ["26.1130.90210", "26.1201.41126", "1.1.0", "1.0.0", ""])
+  same([m.latestTone(both, false), m.updatable(both), m.buildStep(both, true, "")], ["urgent", true, "build"])
+  same([m.skipToggled({}, both), cardText(cardOf(tr, both, "build", [], {}, "build"))],
+    [{ skips: { "openai-codex-desktop": "26.1201.41126" } },
+      ["b Build 26.1201.41126 from Omarchy's recipe in a terminal. Not signed by Omarchy"]])
+  same([tr, uk, ru].map(t => m.extraLine(t, both, null)), Array(3).fill("Vendor: 26.1201.41126"))
+  // A view 0.8.0 wrote, which has no offered.
+  const view = JSON.parse(JSON.stringify(both))
+  delete view.offered
+  same(m.offeredVersion(m.parseStatus(handFile([{ pkg: "a", view: view }]), true).apps[0]), "26.1201.41126")
+})
+
 test("installedText: the checker's text, a version or a part", () => {
   same([m.installedText(tr, update), m.installedText(tr, R.unknown), m.installedText(uk, R.unknown), m.installedText(tr, null)],
     ["1.0.0", "version unknown", "версія невідома", ""])
@@ -714,6 +731,22 @@ test("hintText: b only on a row that offers Build now, by its step", () => {
     "↑↓ select · r refresh · s settings · K skip · m mute", "Enter update · K skip · m mute · Esc close"])
 })
 
+test("hintText: a while the header has Update all, u on a row with a version to roll back to", () => {
+  const hint = (app, count, step = "") => m.hintText(tr, false, app, 3, [], {}, step, count)
+  same([hint(update, 1), hint(update, 2), hint(both, 2, "build"), hint(R.rollback, 0), hint(R.rollback, 2), hint(null, 2),
+    hint(sameVersion, 2), hint(codex, 2, "build"), m.hintText(tr, true, both, 3, [], {}, "build", 2)], [
+    "Enter update · K skip · m mute · Esc close", "Enter update · a update all · K skip · m mute · Esc close",
+    // Six keys at most: Esc is the one left out.
+    "Enter update · b build now · a update all · u roll back · K skip · m mute",
+    "↑↓ select · u roll back · r refresh · s settings · m mute",
+    "↑↓ select · a update all · u roll back · r refresh · s settings · m mute",
+    "↑↓ select · a update all · r refresh · s settings",
+    "w switch package · a update all · m mute · Esc close",
+    "b build now · a update all · K skip · m mute · Esc close", "Space change · Esc back"])
+  same([0, 1, 2, 3].map(m.updateAllShown), [false, false, true, true])
+  same(m.hintWrapped("w switch package · Esc close"), "w\u00a0switch\u00a0package\u00a0· Esc\u00a0close")
+})
+
 test("keyAction: CapsLock J and K move the cursor, Shift+K skips", () => {
   const shift = m.shiftModifier
   same(shift, 0x02000000)
@@ -824,6 +857,26 @@ test("tooltipText: the bar icon's tooltip and IPC status", () => {
     summary({ pkgsFollowing: true })].map(s => m.tooltipText(tr, s)), [
     "Omabump up to date", "Omabump up to date (+1 muted/skipped)", "Omabump: 1 update", "Omabump: not checked yet",
     "Omabump: none installed", "Omabump up to date\nomarchy-pkgs: following master (unpinned)"])
+})
+
+test("emptyText: none installed only once a check said so, not before one or after a failed one", () => {
+  const empty = (fields, hidden = 0, t = tr) => Object.values(m.emptyText(t, summary(Object.assign({ appCount: 0 }, fields)), hidden))
+  const none = ["No agent desktop apps or CLIs installed", "Install from the Omarchy menu, AI"]
+  const never = ["Not checked yet", "Press r to look for installed apps"]
+  const failed = ["Could not check what is installed", "Press r to check again"]
+  const hidden = ["CLI tools are hidden", "Turn on Show CLI tools in Settings (s)"]
+  same([empty({}), empty({ checkedAt: "" }), empty({ checkedAt: "", checkFailed: true }), empty({ checkFailed: true }),
+    empty({ checkedAt: "", checking: true, checkFailed: true }), empty({}, 2), empty({ checkFailed: true }, 2)],
+  [none, never, failed, failed, ["Checking for new versions…", ""], hidden, hidden])
+  same([uk, ru].map(t => [empty({ checkedAt: "" }, 0, t)[0], empty({ checkFailed: true }, 0, t)[0]]),
+    [["Ще не перевірено", "Не вдалося перевірити, що встановлено"], ["Ещё не проверено", "Не удалось проверить, что установлено"]])
+})
+
+test("emptyText: a first check that could not read what is installed, as the checker writes it", () => {
+  const status = m.parseStatus(checkerFile([], { checkedAt: "2026-12-22T10:00:00Z", runError: "pacman -Q failed" }), true)
+  const failure = m.failureText("", status.failures, status.apps, [])
+  const s = m.summary({ checking: false, checkFailed: failure !== "", checkedAt: status.checkedAt }, status.apps, [], {})
+  same([failure, m.emptyText(tr, s, 0).title], ["pacman -Q failed", "Could not check what is installed"])
 })
 
 test("heroMeta and tooltipText: updates, then ahead of the repo", () => {

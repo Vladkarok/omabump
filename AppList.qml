@@ -16,11 +16,10 @@ Column {
   // Model.panelLayout's answer: the rows by section, and where each
   // section starts in the cursor's order.
   property var layout: ({ desktop: [], cli: [], plugin: [], rows: [], offsets: { desktop: 0, cli: 0, plugin: 0 } })
-  // Number of installed CLI rows currently hidden by Show CLI tools = false.
-  property int hiddenCliCount: 0
+  // What to say while there are no apps (Model.emptyText).
+  property var emptyText: ({ title: "", hint: "" })
   // The rows are built only while this is true (Panel.qml's rowsShown).
   property bool rowsShown: false
-  property bool checking: false
   // What every row reads (AppRow's properties of the same names).
   property bool cursorActive: false
   property int cursorIndex: 0
@@ -136,8 +135,7 @@ Column {
     Text {
       textFormat: Text.PlainText
       width: parent.width
-      text: list.look.t(list.checking ? "panel.checkingEmpty"
-        : list.hiddenCliCount > 0 ? "panel.cliHidden" : "panel.empty")
+      text: list.emptyText.title
       color: list.look.dim
       font.family: list.look.fontFamily
       font.pixelSize: Style.font.body
@@ -147,9 +145,9 @@ Column {
 
     Text {
       textFormat: Text.PlainText
-      visible: !list.checking
+      visible: text !== ""
       width: parent.width
-      text: list.look.t(list.hiddenCliCount > 0 ? "panel.cliHiddenHint" : "panel.emptyHint")
+      text: list.emptyText.hint
       color: list.look.dim
       font.family: list.look.fontFamily
       font.pixelSize: Style.font.caption

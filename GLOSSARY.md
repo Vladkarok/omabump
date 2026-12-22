@@ -40,7 +40,7 @@ A package kept installed only so Omarchy can set up a self-updating copy from it
 What pacman, mise, Omabump's `manifest.json` or the copy's own files report, and the package name it is installed under. `installed` is empty when the version is unknown. Owner: `installed.py`.
 
 **Newest version**:
-The version a row shows after `→` (`latest`). On a repo row it is the vendor's while the row is ahead, else the repo's. `versionFrom` says where it came from (`feed`, `repo`, `mise`). Owner: `row.py` (`derive`), from its readings.
+The newest release known of a row's app (`latest`). On a repo row it is the vendor's while the row is ahead, else the repo's. The row shows it after `→`, except where Update installs an older one: there the view's `offered`, the repo's version, shows instead. `versionFrom` says where it came from (`feed`, `repo`, `mise`). Owner: `row.py` (`derive`), from its readings.
 _Avoid_: latest version, target
 
 **Feed**:
@@ -69,7 +69,7 @@ _Avoid_: waiting, hold (see ambiguities)
 A recipe's `min_release_age`: Build now is not offered for a release until it has been known that long. Owner: `pkgs.py` (`build_hold`).
 
 **Newer**:
-What kind of newer version a row has, in its view: `update` (Update installs it), `ahead` (only the vendor has it), `waiting` (no install path here) or empty. Counts, the bar icon and the colour of the newest version (the view's `latestTone`) follow it. Owner: `view.py` (`_Row.newer`).
+What kind of newer version a row has, in its view: `update` (Update installs it), `ahead` (only the vendor has it), `waiting` (no install path here) or empty. Counts, the bar icon and the colour of the version after `→` (the view's `latestTone`) follow it. Owner: `view.py` (`_Row.newer`).
 
 **Stale**, **unchecked**, **unread**:
 A row's version is the last known one because this check could not read it; its newest version is not known (a skipped mise check, a self-updating app's pre-release or unknown version); a local refresh wrote it and no check has read it since. None of them may read as current.

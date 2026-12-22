@@ -7,7 +7,7 @@
 // The checker decides what each row shows and offers, and writes it into
 // status.json as the row's view (lib/omabump/view.py, docs/internals.md's
 // status.json): its section, its actions, its second line, its card, the
-// colour of its newest version, the release notes link and whether K may
+// newer version it shows and its colour, the release notes link and whether K may
 // skip that version. What is left here is the panel's own: the words, in
 // the user's language;
 // what the user's settings change between checks (mute, skip, Show CLI
@@ -413,11 +413,13 @@ var schemaVersion = 2
 // a row with nothing to say, never an update or a failure it does not
 // have. A view an older checker wrote (0.6.0's, within schema 2) lacks
 // the fields added since, until the next write: its newest version reads
-// plain, and K stores it, for the checker to judge.
+// plain, and K stores it, for the checker to judge; without offered (up to
+// 0.8.0), the row shows its newest (offeredVersion).
 var emptyView = {
   label: "", section: "desktop", listed: false, icon: "", iconLight: "", installed: "", latest: "", newer: "",
   checking: false, stale: false, unchecked: false, error: "", skipped: false, skipOver: "", line: [], actions: [],
-  tips: {}, notes: "", rollback: "", card: { versions: [], lines: [] }, latestTone: "plain", skippable: true
+  tips: {}, notes: "", rollback: "", card: { versions: [], lines: [] }, latestTone: "plain", skippable: true,
+  offered: ""
 }
 // The fields that may hold a part where a string may be (VIEW_TYPES'
 // "text"), which the panel words by partText (installedText).
@@ -562,6 +564,10 @@ function batchUpdatable(apps, muted, skipped) {
   return out
 }
 
+// Whether the panel offers Update all for count rows (batchUpdatable's):
+// for one row, its own Update does.
+function updateAllShown(count) { return count >= 2 }
+
 // What Enter does: "update" when the plugin can install the row, else
 // nothing.
 function primaryAction(app) {
@@ -611,7 +617,12 @@ function buildOffNote(app) {
 // The Build now button's text, by buildStep.
 function buildButtonText(tr, step) { return say(tr, step === "enable" ? "build.buttonEnable" : "build.button") }
 
-// How the row's "→ newest" reads: "dim" on a quiet row, else the
+// The newer version the row shows after its arrow, in latestTone's colour:
+// the one Update installs, though the vendor has a newer one (the row's
+// latest) that only Build now makes.
+function offeredVersion(app) { return app ? String(app.offered || app.latest) : "" }
+
+// How the version after the row's arrow reads: "dim" on a quiet row, else the
 // checker's colour for it (the row's latestTone): "urgent" for an update
 // Update installs, "warning" for a release only the vendor has, else
 // "plain". RowVersions.qml and RowCard.qml map it to the theme's colours.
@@ -934,22 +945,35 @@ function keyAction(text, modifiers, settingsOpen, cursorActive) {
 // What the footer's key hints are joined with: each is whole on its own.
 var hintJoin = " · "
 
+// The most keys the footer's two lines hold in every language
+// (tests/layout draws them): a row with one more leaves out Esc, which
+// closes every panel.
+var hintMax = 6
+
+// The footer's hint as it wraps: between two keys, never inside one's.
+function hintWrapped(hint) {
+  return hint.split(hintJoin).map(function(one) { return one.replace(/ /g, "\u00a0") }).join("\u00a0· ")
+}
+
 // The footer's keys for the cursor's row. buildStepNow is buildStep's
-// answer for it: b is listed only on a row that offers Build now. Not n:
-// the footer is full on a row with an update, and the row's card, which
-// follows the cursor, names it.
-function hintText(tr, settingsOpen, app, rowCount, muted, skipped, buildStepNow) {
+// answer for it: b is listed only on a row that offers Build now. a is
+// listed while the header has its Update all button (updateAllCount, the
+// rows it updates), u on a row with a version to roll back to. Not n: the
+// footer has no room for it on a row with every other key, and the row's
+// card, which follows the cursor, names it.
+function hintText(tr, settingsOpen, app, rowCount, muted, skipped, buildStepNow, updateAllCount) {
   if (settingsOpen) return say(tr, "hint.settings")
   var quiet = []
   if (app && app.newer !== "") quiet.push(say(tr, isSkipped(skipped, app) ? "hint.unskip" : "hint.skip"))
   if (app) quiet.push(say(tr, isMuted(muted, app) ? "hint.unmute" : "hint.mute"))
   var build = !buildStepNow ? [] : [say(tr, buildStepNow === "enable" ? "hint.buildEnable" : "hint.build")]
-  var close = [say(tr, "hint.close")]
-  if (updatable(app)) return [say(tr, "hint.update")].concat(build, quiet, close).join(hintJoin)
-  if (switchable(app)) return [say(tr, "hint.switch")].concat(build, quiet, close).join(hintJoin)
-  if (build.length > 0) return build.concat(quiet, close).join(hintJoin)
-  return (rowCount > 0 ? [say(tr, "hint.select")] : []).concat([say(tr, "hint.refresh"), say(tr, "hint.openSettings")], quiet)
-    .join(hintJoin)
+  var all = updateAllShown(updateAllCount) ? [say(tr, "hint.updateAll")] : []
+  var back = rollbackable(app) ? [say(tr, "hint.rollback")] : []
+  var first = updatable(app) ? [say(tr, "hint.update")] : switchable(app) ? [say(tr, "hint.switch")] : []
+  if (first.length + build.length > 0)
+    return first.concat(build, all, back, quiet, [say(tr, "hint.close")]).slice(0, hintMax).join(hintJoin)
+  return (rowCount > 0 ? [say(tr, "hint.select")] : [])
+    .concat(all, back, [say(tr, "hint.refresh"), say(tr, "hint.openSettings")], quiet).join(hintJoin)
 }
 
 function checkedText(tr, checking, checkedAt, nowMs) {
@@ -1039,6 +1063,20 @@ function heroState(tr, s, checked) {
   if (s.checkedAt === "") return { kind: "notChecked", text: say(tr, "hero.notChecked") }
   if (s.uncheckedCount > 0) return state(sayCount(tr, "summary.allCheckedCurrent", s.uncheckedCount))
   return s.appCount > 0 ? state(say(tr, "summary.allCurrent")) : { kind: "", text: "" }
+}
+
+// What the panel says in place of its app rows while there are none, as
+// { title, hint } (hint "" for none): that none is installed only once a
+// check has said so. Before the first one ended, or once the last one
+// failed, nothing is known to be missing. hiddenCliCount: the CLI tools
+// Show CLI tools hides.
+function emptyText(tr, s, hiddenCliCount) {
+  function text(title, hint) { return { title: say(tr, title), hint: hint !== "" ? say(tr, hint) : "" } }
+  if (s.checking) return text("panel.checkingEmpty", "")
+  if (hiddenCliCount > 0) return text("panel.cliHidden", "panel.cliHiddenHint")
+  if (s.checkFailed) return text("panel.emptyFailed", "panel.emptyFailedHint")
+  if (s.checkedAt === "") return text("panel.emptyNotChecked", "panel.emptyNotCheckedHint")
+  return text("panel.empty", "panel.emptyHint")
 }
 
 function followingText(tr, s) { return s.pkgsFollowing ? say(tr, "bar.following") : "" }
