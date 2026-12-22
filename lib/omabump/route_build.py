@@ -184,10 +184,67 @@ def mkpkg_read(run, recipe_dir, keyring, *args, quiet=False):
 def makepkg_build(run, recipe_dir, keyring):
     """makepkg -fC under the configuration written just before: no -s, so
     makepkg only checks (pacman -T) that the build dependencies
-    install_build_deps installed are there, and runs nothing as root."""
+    install_build_deps installed are there, and runs nothing as root.
+    --nosign, whatever your BUILDENV says: GNUPGHOME is the recipe's own
+    keyring, which has no key of yours to sign with, and makepkg would
+    refuse to start (exit 16)."""
     write_makepkg_conf(run)
-    return procs.fg(["makepkg", "--config", f"{run.env.cache_dir}/makepkg.conf", "-fC"], env=_makepkg_env(keyring),
-                    cwd=recipe_dir, stop_on_signal=True)
+    return procs.fg(["makepkg", "--config", f"{run.env.cache_dir}/makepkg.conf", "--nosign", "-fC"],
+                    env=_makepkg_env(keyring), cwd=recipe_dir, stop_on_signal=True)
+
+
+def _source_file(entry):
+    """The file name makepkg keeps a source= entry's download under."""
+    return entry.split("::", 1)[0] if "::" in entry else entry.rsplit("/", 1)[-1]
+
+
+# makepkg's checksum arrays, as hashlib names them (cksums are no digest).
+_SUMS = {"md5sums": "md5", "sha1sums": "sha1", "sha224sums": "sha224", "sha256sums": "sha256", "sha384sums": "sha384",
+         "sha512sums": "sha512", "b2sums": "blake2b"}
+
+
+def srcinfo_downloads(srcinfo):
+    """The files the recipe downloads, as --printsrcinfo lists them: (file
+    name, [(algorithm, digest)]), without the digests that are SKIP."""
+    fields = {}
+    for line in srcinfo.split("\n"):
+        m = re.fullmatch(r"\t([a-z0-9]+)(_[a-z0-9_]+)? = (.*)", line)
+        if m:
+            fields.setdefault((m.group(1), m.group(2)), []).append(m.group(3))
+    out = []
+    for (name, arch), entries in fields.items():
+        if name != "source":
+            continue
+        for i, entry in enumerate(entries):
+            if "://" not in entry:
+                continue
+            sums = [(algo, fields[key, arch][i].lower()) for key, algo in _SUMS.items()
+                    if i < len(fields.get((key, arch), [])) and fields[key, arch][i] != "SKIP"]
+            out.append((_source_file(entry), sums))
+    return out
+
+
+def drop_stale_sources(run, srcinfo):
+    """Before makepkg runs: what an earlier run that failed left in SRCDEST
+    under the name of a source goes, unless it has the recipe's checksum.
+    makepkg takes a file that is there for the download and never fetches
+    it again, so a stale one (a release published again, a download cut
+    short, a name without the version) would fail every retry. A source
+    without a checksum (SKIP) cannot be told from a stale one."""
+    srcdest = os.environ["SRCDEST"]
+    for name, sums in srcinfo_downloads(srcinfo):
+        path = f"{srcdest}/{name}"
+        if not _SOURCE_NAME.fullmatch(name) or not os.path.isfile(path):
+            continue
+        if sums and all(pkgcache.digest_or_empty(algo, path) == want for algo, want in sums):
+            continue
+        try:
+            os.unlink(path)
+        except OSError as e:
+            run.io.err(f"omabump: could not remove {path}, left by an earlier run: {e.strerror}")
+            continue
+        run.io.out(f"Removed {name}, left by an earlier run and not known to be the recipe's: makepkg downloads it "
+                   "again.")
 
 
 def makepkg_conf_files():
@@ -740,6 +797,7 @@ def build_and_install(run, recipe_dir, want, target, keyring):
     if missing:
         install_deps(run, missing)
     with pkgcache.Leftovers(run.io, run.env.cache_dir) as left:
+        drop_stale_sources(run, srcinfo)
         # Signed sources are verified against the recipe's own keys alone.
         rc = makepkg_build(run, recipe_dir, keyring)
         if rc != 0:
@@ -800,8 +858,7 @@ def clean_sources(run, recipe_dir, keyring):
         m = re.fullmatch(r"\tsource(_[a-z0-9_]*)? = (.*)", line)
         if not m:
             continue
-        used = m.group(2)
-        f = used.split("::", 1)[0] if "::" in used else used.rsplit("/", 1)[-1]
+        f = _source_file(m.group(2))
         p = f"{srcdest}/{f}"
         if _SOURCE_NAME.fullmatch(f) and os.path.isfile(p):
             try:

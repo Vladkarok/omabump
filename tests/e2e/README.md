@@ -109,7 +109,7 @@ Every run also makes `preview.png` in the same directory: the shipped list in it
 
 ### shell-check
 
-`shell-check` loads the `repo-update` state and checks that the panel still works on the guest's shell. It prints TAP and writes `.tests/e2e/shell-check.json` with each check's result and the Omarchy, quickshell, Hyprland and kernel versions; the screenshots of each step are in `.tests/e2e/shell-check/`. It exits non-zero when any check fails.
+`shell-check` loads the `repo-update` state and checks that the panel still works on the guest's shell. It prints TAP and writes `.tests/e2e/shell-check.json` with each check's result and the Omarchy, quickshell, Hyprland and kernel versions, with a failed update marked apart from the panel's checks (`updateFailed`); the screenshots of each step are in `.tests/e2e/shell-check/`. It exits non-zero when any check fails.
 
 1. `omarchy update -y` succeeded (only with `--update`).
 2. `omarchy-shell io.github.vladkarok.omabump status` answers.
@@ -123,7 +123,7 @@ With `--update`, the guest first runs `omarchy update -y`, Omarchy's own update:
 
 ### Weekly
 
-`tests/e2e/weekly` runs `lab shell-check --update` and then `lab shots --lang en`. While shell-check fails, it keeps one issue open in Vladkarok/omabump titled "Lab: the panel fails on current Omarchy", with the TAP output, the versions before and after the update, and where the screenshots are on the lab's host (they are not uploaded). A run that passes closes that issue. When the lab does not get as far as the checks (the VM is busy, it does not boot), or `gh` cannot list or change the issues, the run exits 2 and leaves the issue alone. Each run's TAP, logs and issue text are kept in `.tests/e2e/weekly/`.
+`tests/e2e/weekly` runs `lab shell-check --update` and then `lab shots --lang en`. While checks of the panel fail, it keeps one issue open in Vladkarok/omabump titled "Lab: the panel fails on current Omarchy"; while the guest's own `omarchy update` fails, another, "Lab: omarchy update fails on the lab's guest", which says whether the panel's checks passed all the same. Each has the TAP output, the versions before and after the update, and where the screenshots are on the lab's host (they are not uploaded). A run in which it passes closes each, but a panel that passes on a guest that did not update leaves the panel's issue open, as it did not run on current Omarchy. When the lab does not get as far as the checks (the VM is busy, it does not boot), or `gh` cannot list or change the issues, the run exits 2 and leaves the issues alone. Each run's TAP, logs and issue text are kept in `.tests/e2e/weekly/`.
 
 `tests/e2e/weekly --dry-run` (or `OMABUMP_WEEKLY_DRY_RUN=1`) does everything but change the issue: it prints the `gh` command it would run and the issue's body. `OMABUMP_WEEKLY_REPO` points it at another repository, and `OMABUMP_WEEKLY_LAB` at a stand-in for `lab` (one that writes a `shell-check.json`), to try the issue handling without the VM.
 

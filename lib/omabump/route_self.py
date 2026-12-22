@@ -1,7 +1,8 @@
 """Omabump's own update: the plugin's clone fast-forwarded to the commit
 the release tag names, once you have read its log and answered y, then
-validated as Omarchy's updater does; rolled back if the merge or the
-validation fails, or the run is stopped before the validation passed.
+validated as Omarchy's updater does and started once; rolled back if the
+merge, the validation or the start fails, or the run is stopped before
+they passed.
 `omarchy plugin update` would install the repository's HEAD instead.
 
 git runs hardened, HTTPS only, never asking for a credential, and bounded.
@@ -16,7 +17,7 @@ from . import procs
 from .env import PLUGIN_ID
 from .feeds import FeedError, feed_version
 from .pkgs import GIT_ENV_DROP, GIT_SAFE
-from .text import term_safe_bytes, version_ok
+from .text import term_safe, term_safe_bytes, version_ok
 from .vercmp import newer
 
 SELF_REPO = "https://github.com/vladkarok/omabump"
@@ -116,8 +117,9 @@ def install(run):
     run.io.out("")
     run.io.prepare_stop(f"Would ask: Update Omabump to {latest}? [y/N]",
                         f"Would run: git merge --ff-only --no-overwrite-ignore {target} in {env.plugin_dir}, "
-                        f"{' '.join(validate)} {env.plugin_dir} (if either fails or the run is stopped before the "
-                        "validation passed: git reset --hard to the installed commit and git clean -fd), "
+                        f"{' '.join(validate)} {env.plugin_dir}, the new checker and installer with --help (if any "
+                        "fails or the run is stopped before they passed: git reset --hard to the installed commit "
+                        "and git clean -fd), "
                         "omarchy-shell shell rescanPlugins")
     r = self_git(run, "rev-parse", "HEAD")
     if r.rc != 0:
@@ -178,13 +180,29 @@ def _held_git(run, *args):
                      env=procs.base_env(_GIT_ENV, drop=GIT_ENV_DROP), inherit=True).rc
 
 
+def start_error(run):
+    """Why the checker or the installer now in the clone does not start,
+    "" when both do. Each runs with --help through its own launcher, in a
+    Python of its own, which imports every module it has before it prints
+    its usage (the installer's as a usage error, exit 2): the validator
+    does not run these. Only --help, which a later release answers too."""
+    d = run.env.plugin_dir
+    for name, r in (("omabump-check", procs.run([f"{d}/bin/omabump-check", "--help"], timeout=60)),
+                    ("omabump-install", procs.run([f"{d}/bin/omabump-install", "--help"], timeout=60))):
+        if r.rc == 0 or r.rc == 2 and "usage: " in r.text + r.etext:
+            continue
+        said = term_safe(r.eline.split("\n")[-1][:300])
+        return f"{name} --help exited {r.rc}" + (f": {said}" if said else "")
+    return ""
+
+
 def merge(run, before, target, standalone):
-    """Fast-forwards the clone from before to target and validates the
-    result; if either fails, or the run is stopped or fails meanwhile,
-    self_undo puts the clone back. A signal waits for the step it comes in
-    (procs.signals_held): rolling back at once would race a merge that
-    carries on and lands, and either step cut short would leave a plugin
-    no release names or one never validated."""
+    """Fast-forwards the clone from before to target, validates the result
+    and starts it (start_error); if one fails, or the run is stopped or
+    fails meanwhile, self_undo puts the clone back. A signal waits for the
+    step it comes in (procs.signals_held): rolling back at once would race
+    a merge that carries on and lands, and a step cut short would leave a
+    plugin no release names or one never validated."""
     with procs.signals_held() as stopped:
         try:
             rc = _held_git(run, "merge", "-q", "--ff-only", "--no-overwrite-ignore", target)
@@ -198,6 +216,11 @@ def merge(run, before, target, standalone):
                 self_undo(run, before, "the update stopped part way")
             if rc != 0:
                 self_undo(run, before, "the new version failed validation")
+            why = start_error(run)
+            if stopped:
+                self_undo(run, before, "the update stopped part way")
+            if why:
+                self_undo(run, before, f"the new version does not start ({why})")
         except Exception:
             self_undo(run, before, "the update stopped part way")
 

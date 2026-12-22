@@ -8,8 +8,9 @@ import types
 import unittest
 from unittest import mock
 
-from omabump import mise, procs
+from omabump import mise, procs, route_mise
 from omabump.i18n import english
+from omabump.output import Stop
 from unit_helpers import Scratch, ServedNet, make_app
 
 TABLE = [make_app(e) for e in [{"pkg": "mise:a", "source": "mise", "tool": ["a", "npm:a"]},
@@ -25,6 +26,22 @@ INVENTORY = ('{"a":[{"version":"1.0","installed":true,"active":true}],'
              '"asdf:c":[{"version":"3.0","installed":true,"active":true}],'
              '"d":[{"version":"4.0","installed":false,"active":true}],'
              '"e":[{"version":"5.0","installed":true,"active":true}]}')
+
+
+# What mise 2026.12.14 prints on stderr, with {} on stdout and exit 0, when
+# npm's registry does not answer (captured with npm_config_registry at a
+# dead port; gemini 0.20.0 is npm's, crush 0.50.0 aqua's), and when nothing
+# is reachable, asked with --bump.
+NPM_DEAD = ("mise WARN  Error getting latest version for npm:@google/gemini-cli@0.20.0: timed out after 20.00s\n"
+            "mise WARN  Could not check 1 tool for updates: npm:@google/gemini-cli@0.20.0\n")
+ALL_DEAD = ("mise WARN  Remote versions cannot be fetched for charmbracelet/crush: error sending request: client error "
+            "(Connect): tunnel error: failed to create underlying connection: tcp connect error: Connection refused "
+            "(os error 111)\n"
+            "mise WARN  Error getting latest version for aqua:charmbracelet/crush@0.50.0: no latest version found\n"
+            "mise WARN  Error getting latest version for npm:cowsay@1.5.0: timed out after 20.00s\n"
+            "mise WARN  Error getting latest version for npm:@google/gemini-cli@0.20.0: timed out after 20.00s\n"
+            "mise WARN  Could not check 3 tools for updates: npm:@google/gemini-cli@0.20.0, "
+            "aqua:charmbracelet/crush@0.50.0, npm:cowsay@1.5.0\n")
 
 
 class StubMise(mise.Mise):
@@ -66,8 +83,9 @@ class StubMise(mise.Mise):
             if k.get("fail_silent"):
                 return fail(124)
             if k.get("fail_fetch"):
-                return procs.Result(0, b"{}", b"mise WARN  Error getting latest version for e: unable to fetch "
-                                               b"versions for e: offline\n")
+                return procs.Result(0, b"{}", b"mise WARN  Error getting latest version for http:e@5.0: unable to "
+                                               b"fetch versions for e: offline\n"
+                                               b"mise WARN  Could not check 1 tool for updates: http:e@5.0\n")
             return ok('{"e":{"latest":"5.1","requested":"latest"}}')
         if a.startswith("outdated --bump --json -- "):
             if k.get("fail_bump"):
@@ -148,7 +166,14 @@ class Load(Scratch):
     def test_a_silent_outdated_failure_is_a_mise_error(self):
         self.assertEqual(self.load(fail_silent=True).error, "mise outdated failed: no error message")
 
+    def record(self, key, full):
+        """The tool's backend as mise records it at install."""
+        os.makedirs(self.path("mise-data", "installs", key), exist_ok=True)
+        self.put(f"mise-data/installs/{key}/.mise.backend.toml",
+                 f'short = "{key}"\nfull = "{full}"\nexplicit_backend = false')
+
     def test_versions_mise_could_not_fetch_are_a_check_failure(self):
+        self.record("e", "http:e")
         m = self.load(fail_fetch=True)
         self.assertEqual(self.row(m, "e", "5.0"),
                          "|true|false||mise could not fetch the versions of e: unable to fetch versions for e: offline")
@@ -194,7 +219,7 @@ class Load(Scratch):
     def test_note_fetch_failures_on_a_large_stderr(self):
         m = StubMise(self.env, None)
         m.query = ["e"]
-        m.note_fetch_failures("mise WARN  Error getting latest version for e: offline\n" + 3000 * (
+        m.note_fetch_failures("mise WARN  Error getting latest version for e@5.0: offline\n" + 3000 * (
             "mise WARN  HTTP GET https://example.invalid/x attempt 1 failed (transient): error sending request; "
             "retrying\n"))
         self.assertEqual(m.fetch_failed, {"e": "offline"})
@@ -210,11 +235,72 @@ class Load(Scratch):
         self.assertEqual(m.fetch_failed, {"e": "HTTP status server error (504 Gateway Timeout)",
                                           "aqua:org/f": "403 rate limit exceeded"})
 
+    def failed(self, errtext, *query, table=None):
+        m = StubMise(self.env, None)
+        m.query = list(query)
+        m.note_fetch_failures(errtext, table)
+        return m.fetch_failed
+
+    def test_a_bare_key_with_npm_unreachable(self):
+        # The row was read as current: mise names gemini by its package.
+        self.record("gemini", "npm:@google/gemini-cli")
+        self.record("crush", "aqua:charmbracelet/crush")
+        self.assertEqual(self.failed(NPM_DEAD, "crush", "gemini", table={"crush": {"latest": "1.1.0"}}),
+                         {"gemini": "timed out after 20.00s"})
+
+    def test_each_key_with_nothing_reachable(self):
+        self.record("gemini", "npm:@google/gemini-cli")
+        self.record("crush", "aqua:charmbracelet/crush")
+        self.assertEqual(self.failed(ALL_DEAD, "crush", "gemini", "npm:cowsay", table={}),
+                         {"crush": "no latest version found", "gemini": "timed out after 20.00s",
+                          "npm:cowsay": "timed out after 20.00s"})
+
+    def test_a_key_mises_warning_does_not_tell(self):
+        # No install record, so nothing says that gemini is npm's: every
+        # tool the answer leaves out is unknown, and none reads as current.
+        why = "Could not check 1 tool for updates: npm:@google/gemini-cli@0.20.0"
+        self.assertEqual(self.failed(NPM_DEAD, "crush", "gemini", "npm:cowsay", table={"crush": {"latest": "1.1.0"}}),
+                         {"gemini": why, "npm:cowsay": why})
+        self.assertEqual(self.failed("mise WARN  Could not check 2 tools\n", "gemini", table={}),
+                         {"gemini": "Could not check 2 tools"})
+
+    def test_the_summary_alone_is_a_failure_of_the_tool_it_names(self):
+        self.record("gemini", "npm:@google/gemini-cli")
+        self.assertEqual(self.failed(NPM_DEAD.split("\n")[1], "crush", "gemini", table={}),
+                         {"gemini": "mise could not check it for updates"})
+
+    def test_a_name_that_only_starts_or_ends_as_the_key_is_another_tool(self):
+        self.record("e", "aqua:org/e")
+        for name in ("e-cli@1.0", "npm:e2@1.0", "org/e/x@1.0", "aqua:other/org/e@1.0"):
+            self.assertEqual(self.failed(f"mise WARN  Error getting latest version for {name}: offline\n", "e"), {}, name)
+
+    def test_a_failed_bump_takes_no_update_away(self):
+        m = StubMise(self.env, ServedNet(api_left="60 60"))
+        run, dead = m.run, "mise WARN  Could not check 1 tool for updates: http:e@5.0\n"
+        m.run = lambda *a, **k: procs.Result(0, b"{}", dead.encode()) if a[:2] == ("outdated", "--bump") else run(*a, **k)
+        m.load(True, TABLE)
+        self.assertEqual(m.row("e", "5.0")["state"], "update")
+        # a, which mise outdated said nothing of, is not known to be current.
+        self.assertEqual(m.row("a", "1.0")["state"], "error")
+
+    def test_an_update_with_the_registry_unreachable_never_says_nothing_newer(self):
+        self.record("e", "http:e")
+        m = StubMise(self.env, ServedNet(api_left="60 60"), fail_fetch=True)
+        run = mock.Mock(mise=m, installed_name="e", installed="5.0", label="E", app=TABLE[4])
+        run.io.die.side_effect = Stop(1)
+        with self.assertRaises(Stop):
+            route_mise.install(run)
+        run.io.die.assert_called_once_with("mise could not fetch the versions of e: unable to fetch versions for e: "
+                                           "offline")
+        run.now.nothing_newer.assert_not_called()
+
     def test_backend_name_none_without_a_record_nor_for_a_key_with_a_path(self):
         os.makedirs(self.path("mise-data", "installs", "e"))
         self.put("mise-data/installs/e/.mise.backend.toml", 'full = "aqua:org/e-cli"\n')
         m = StubMise(self.env, None)
-        self.assertEqual(m.backend_name("e"), "org/e-cli")
+        self.assertEqual(m.backend_name("e"), "aqua:org/e-cli")
+        self.assertEqual(m.names("e"), ["e", "aqua:org/e-cli", "org/e-cli"])
+        self.assertEqual(m.names("npm:@s/x"), ["npm:@s/x", "@s/x"])
         self.assertIsNone(m.backend_name("other"))
         self.assertIsNone(m.backend_name("../e"))
 
@@ -265,6 +351,13 @@ class Environment(Scratch):
     def test_no_release_age_cooldown(self):
         with mock.patch.dict(os.environ, {"MISE_MINIMUM_RELEASE_AGE": "7d"}):
             self.assertEqual(self.mise('echo "${MISE_MINIMUM_RELEASE_AGE-unset}"\n', "ls"), "0")
+
+    def test_your_quiet_never_hides_a_failed_lookup(self):
+        # mise exits 0 and says it in a warning alone.
+        script = 'echo "$MISE_QUIET $MISE_SILENT $MISE_LOG_LEVEL"\n'
+        with mock.patch.dict(os.environ, {"MISE_QUIET": "1", "MISE_SILENT": "1", "MISE_LOG_LEVEL": "error"}):
+            self.assertEqual(self.mise(script, "outdated", "--json"), "0 0 warn")
+            self.assertEqual(self.mise(script, "install", "--", "x@1"), "1 1 error")
 
     HOST = 'echo "${MISE_USE_VERSIONS_HOST-unset} ${MISE_USE_VERSIONS_HOST_TRACK-unset} ${MISE_DISABLE_TOOLS-unset}"\n'
 

@@ -22,6 +22,12 @@ _TOOL_NAME = re.compile(r"[A-Za-z0-9._:@/-]+")
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 _BAD_BACKEND = re.compile(r"^.*invalid value '([a-z0-9_-]*)' for '--backend.*$")
 _KEY_PLAIN = re.compile(r"[A-Za-z0-9._-]+")
+# mise outdated's last warning when it could not look a tool up, though it
+# exits 0 and leaves the tool out of its answer: "Could not check 2 tools
+# for updates: npm:@google/gemini-cli@0.20.0, aqua:charmbracelet/crush@0.50.0".
+_UNCHECKED = re.compile(r"Could not check [0-9]+ tools?\b(?: for updates)?(?:: (.*))?")
+# What follows a tool's name in mise's warnings: its options, its version.
+_AFTER_NAME = r"(?:\[[^\]]*\])?(?:@[^\s,]+)?"
 _FULL = re.compile(r'^[ \t\r\v\f]*full[ \t\r\v\f]*=[ \t\r\v\f]*"([^"]*)".*$')
 
 
@@ -171,6 +177,10 @@ class Mise:
             extra["MISE_DISABLE_BACKENDS"] = self.disabled_backends()
             extra["MISE_DISABLE_TOOLS"] = self.disabled_tools(unused)
             extra["MISE_USE_VERSIONS_HOST"] = host
+        if args[0] == "outdated":
+            # mise tells a lookup that failed from a tool that is current
+            # by a warning alone: your quiet or log_level must not hide it.
+            extra.update(MISE_QUIET="0", MISE_SILENT="0", MISE_LOG_LEVEL="warn")
         if offline:
             extra["MISE_OFFLINE"] = "1"
         if not os.path.isdir(self.env.home or "/"):
@@ -291,6 +301,8 @@ class Mise:
         return True
 
     def backend_name(self, key):
+        """The tool's full name as mise recorded it at install, its backend
+        first (npm:@google/gemini-cli for gemini); None without a record."""
         if not (_KEY_PLAIN.fullmatch(key) and not key.startswith(".")):
             return None
         try:
@@ -304,31 +316,54 @@ class Mise:
             if m:
                 full = m.group(1)
                 break
-        if ":" not in full[:-1]:
-            return None
-        return full.split(":", 1)[1]
+        return full if ":" in full[:-1] else None
 
-    def note_fetch_failures(self, errtext):
-        text = _ANSI.sub("", errtext)
-        lines = text.split("\n")
+    def names(self, key):
+        """The names mise's warnings may give key: itself, and with its
+        backend and without, as a bare key goes by its backend's name."""
+        out = [key]
+        for full in (key, self.backend_name(key)):
+            if full and ":" in full:
+                out += [full, full.split(":", 1)[1]]
+        return list(dict.fromkeys(out))
+
+    def note_fetch_failures(self, errtext, table=None):
+        """The asked keys whose versions mise could not fetch, from the
+        warnings of a mise outdated that exits 0 all the same, each with
+        mise's reason. mise names a tool <backend>:<name>@<version>, older
+        ones by its key or its backend's name alone. When mise says that it
+        could not check a tool this cannot tell the key of, every asked key
+        missing from its answer (table) counts as failed: none of them is
+        known to be current."""
+        lines = _ANSI.sub("", errtext).split("\n")
+        unchecked = [m for m in map(_UNCHECKED.search, lines) if m]
+        listed = [t for m in unchecked for t in (m.group(1) or "").split(", ") if t]
+        told = set()
         for key in self.query:
+            name = "(?:" + "|".join(re.escape(n) for n in self.names(key)) + ")" + _AFTER_NAME
+            mine = [t for t in listed if re.fullmatch(name, t)]
+            told.update(mine)
             if self.fetch_failed.get(key):
                 continue
-            needle = f"Error getting latest version for {key}: "
-            line = next((x for x in lines if needle in x), None)
-            if line is not None:
-                self.fetch_failed[key] = line.split(needle, 1)[1]
-                continue
-            names = [key, key.split(":", 1)[1] if ":" in key else key]
-            b = self.backend_name(key)
-            if b is not None:
-                names.append(b)
-            for name in names:
-                needle = f"Remote versions cannot be fetched for {name}: "
-                line = next((x for x in lines if needle in x), None)
-                if line is not None:
-                    self.fetch_failed[key] = line.split(needle, 1)[1]
-                    break
+            why = self._fetch_error(name, lines)
+            if why is None and mine:
+                why = "mise could not check it for updates"
+            if why is not None:
+                self.fetch_failed[key] = why
+        if unchecked and (not listed or told != set(listed)):
+            for key in self.query:
+                if key not in (table or {}) and not self.fetch_failed.get(key):
+                    self.fetch_failed[key] = unchecked[0].group(0)
+
+    def _fetch_error(self, name, lines):
+        """mise's reason in its warning about name (a pattern), or None."""
+        for what in ("Error getting latest version for", "Remote versions cannot be fetched for",
+                     "Failed to resolve tool version list for"):
+            warning = re.compile(f"{what} {name}: (.*)")
+            m = next((m for m in map(warning.search, lines) if m), None)
+            if m:
+                return m.group(1)
+        return None
 
     def github_reserve(self):
         if self.github_token():
@@ -390,7 +425,7 @@ class Mise:
             self.outdated = t
         else:
             self.error = f"mise outdated failed: {err_line(r.etext)}"
-        self.note_fetch_failures(r.etext)
+        self.note_fetch_failures(r.etext, self.outdated)
         if self.error:
             # Every row says that error: --bump's answer would go unread.
             return
@@ -400,7 +435,12 @@ class Mise:
             self.bump = t
         else:
             self.bump_error = f"mise outdated --bump failed: {err_line(r.etext)}"
-        self.note_fetch_failures(r.etext)
+        # --bump is asked for the tools the first answer says nothing of:
+        # its failure takes no update away that mise outdated just gave.
+        failed = dict(self.fetch_failed)
+        self.note_fetch_failures(r.etext, self.bump)
+        self.fetch_failed = {k: why for k, why in self.fetch_failed.items()
+                             if k in failed or not field(self.outdated, k, "latest")}
 
     # --- a row ----------------------------------------------------------------
 

@@ -86,7 +86,7 @@ class AuditBackendFixes(unittest.TestCase):
                     mock.patch.object(procs, "run", return_value=Result(0, b"", b"")) as prun, \
                     mock.patch.object(procs, "fg", return_value=0):
                 route_self.merge(run, "abc123", "def456", standalone=True)
-                argv = prun.call_args.args[0]
+                argv = prun.call_args_list[0].args[0]
                 self.assertIn("--no-overwrite-ignore", argv)
 
     def test_route_repo_retries_pending_companion_when_primary_current(self):

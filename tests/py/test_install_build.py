@@ -8,6 +8,7 @@ it."""
 
 import contextlib
 import errno
+import hashlib
 import io
 import os
 import shutil
@@ -338,6 +339,128 @@ class MakepkgConfWritten(unittest.TestCase):
             with mock.patch.object(procs, "run", fake):
                 route_build.mkpkg_read(run, d, "/k", "--packagelist")
             self.assertEqual(seen, [(route_build.MAKEPKG_CONF, 0o600)])
+
+
+class MakepkgBuild(unittest.TestCase):
+    def test_nosign_whatever_your_buildenv_says(self):
+        # BUILDENV=(... sign) with the recipe's keyring, which has no key
+        # of yours, ends makepkg with exit 16.
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(procs, "fg", return_value=0) as fg:
+            run = types.SimpleNamespace(env=types.SimpleNamespace(cache_dir=d))
+            self.assertEqual(route_build.makepkg_build(run, d, "/k"), 0)
+        self.assertEqual(fg.call_args.args[0], ["makepkg", "--config", f"{d}/makepkg.conf", "--nosign", "-fC"])
+        self.assertEqual(fg.call_args.kwargs["env"]["GNUPGHOME"], "/k")
+
+    @unittest.skipUnless(os.path.isfile("/usr/bin/makepkg") and os.path.isfile("/etc/makepkg.conf"),
+                         "makepkg is not installed")
+    @unittest.skipIf(os.geteuid() == 0, "makepkg refuses to run as root")
+    def test_the_systems_makepkg_builds_with_sign_in_buildenv(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name in ("recipe", "home/.config/pacman", "gnupg", "out"):
+                os.makedirs(os.path.join(d, name), mode=0o700)
+            with open(os.path.join(d, "recipe", "PKGBUILD"), "w") as f:
+                f.write("pkgname=app\npkgver=1.0\npkgrel=1\narch=(any)\npackage() { :; }\n")
+            with open(os.path.join(d, "home", ".config", "pacman", "makepkg.conf"), "w") as f:
+                f.write("BUILDENV=(!distcc !color !ccache !check sign)\n")
+            env = {"HOME": f"{d}/home", "XDG_CONFIG_HOME": f"{d}/home/.config", "PKGEXT": ".pkg.tar",
+                   **{k: f"{d}/out" for k in ("PKGDEST", "SRCDEST", "BUILDDIR", "LOGDEST")}}
+            run = types.SimpleNamespace(env=types.SimpleNamespace(cache_dir=d))
+            real = procs.fg
+            with mock.patch.dict(os.environ, env), open(os.devnull, "w") as null, \
+                    mock.patch.object(procs, "fg", lambda argv, **kw: real(argv, stdout=null, stderr=null, **kw)):
+                self.assertEqual(route_build.makepkg_build(run, f"{d}/recipe", f"{d}/gnupg"), 0)
+            self.assertEqual(sorted(n for n in os.listdir(f"{d}/out") if n.startswith("app-")), ["app-1.0-1-any.pkg.tar"])
+
+
+class StaleSources(unittest.TestCase):
+    """What an earlier run left in SRCDEST: a file under a source's name
+    without the recipe's checksum goes before makepkg, which would take it
+    for the download on every retry."""
+
+    GOOD, STALE = b"the release\n", b"the release before it\n"
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+        p = mock.patch.dict(os.environ, {"SRCDEST": self.dir})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def srcinfo(self, *fields):
+        return "pkgbase = app\n" + "".join(f"\t{f}\n" for f in fields) + "\npkgname = app\n"
+
+    def left(self, **files):
+        for name, data in files.items():
+            with open(os.path.join(self.dir, name), "wb") as f:
+                f.write(data)
+
+    def drop(self, srcinfo):
+        said = []
+        io_ = types.SimpleNamespace(out=said.append, err=said.append)
+        route_build.drop_stale_sources(types.SimpleNamespace(io=io_), srcinfo)
+        return sorted(os.listdir(self.dir)), said
+
+    def sha(self, data, algo="sha256"):
+        return hashlib.new(algo, data).hexdigest()
+
+    def test_only_a_source_with_its_checksum_stays(self):
+        self.left(app=self.GOOD, stale=self.STALE, sig=self.GOOD, arm=self.STALE, both=self.GOOD, mine=self.STALE,
+                  local=self.STALE)
+        srcinfo = self.srcinfo(
+            "source = https://x.example/v1/app", "source = stale::https://x.example/dl?v=1",
+            "source = https://x.example/sig", "source = local", "source = https://x.example/both",
+            *(f"sha256sums = {v}" for v in (self.sha(self.GOOD), self.sha(self.GOOD), "SKIP", "SKIP", self.sha(self.GOOD))),
+            *(f"b2sums = {v}" for v in ("SKIP", "SKIP", "SKIP", "SKIP", self.sha(self.GOOD, "blake2b"))),
+            "source_aarch64 = https://x.example/arm", f"sha256sums_aarch64 = {self.sha(self.GOOD)}")
+        left, said = self.drop(srcinfo)
+        # local is a file of the recipe's own, mine no source of it.
+        self.assertEqual(left, ["app", "both", "local", "mine"])
+        self.assertEqual([line.split(",")[0] for line in said], ["Removed stale", "Removed sig", "Removed arm"])
+
+    def test_every_checksum_must_hold(self):
+        self.left(app=self.GOOD)
+        left, _ = self.drop(self.srcinfo("source = https://x.example/app", f"md5sums = {self.sha(self.GOOD, 'md5')}",
+                                         f"sha512sums = {self.sha(self.STALE, 'sha512')}"))
+        self.assertEqual(left, [])
+
+    def test_a_source_name_never_leaves_srcdest(self):
+        outside = os.path.join(self.dir, "victim")
+        self.left(victim=self.STALE)
+        os.makedirs(os.path.join(self.dir, "src"))
+        with mock.patch.dict(os.environ, {"SRCDEST": os.path.join(self.dir, "src")}):
+            self.drop(self.srcinfo("source = ../victim::https://x.example/a", "sha256sums = SKIP"))
+        self.assertTrue(os.path.isfile(outside))
+
+    def test_a_retry_after_a_checksum_failure_downloads_again(self):
+        # The run that failed left what the vendor served then; makepkg
+        # takes what is there, else downloads, and compares.
+        srcinfo = self.srcinfo("source = https://x.example/app", f"sha256sums = {self.sha(self.GOOD)}")
+        path, ran = os.path.join(self.dir, "app"), []
+
+        def makepkg(run, recipe_dir, keyring):
+            if not os.path.exists(path):
+                self.left(app=self.served)
+            with open(path, "rb") as f:
+                ran.append(f.read())
+            return 0 if ran[-1] == self.GOOD else 1
+
+        def build():
+            stop = mock.Mock(side_effect=lambda rc: (_ for _ in ()).throw(Stop(rc)))
+            run = types.SimpleNamespace(
+                pkg="app", io=mock.Mock(exit=stop, die=mock.Mock(side_effect=Stop(1))), req=mock.Mock(prepare=False),
+                now=mock.Mock(replaces_other=False), env=types.SimpleNamespace(cache_dir=self.dir))
+            with mock.patch.multiple(route_build, makepkg_build=makepkg, build_deps=lambda *a: [],
+                                     _runs_check=lambda *a: False,
+                                     mkpkg_read=lambda run, d, k, what, quiet=False:
+                                     srcinfo if what == "--printsrcinfo" else "/none/app-1-1-any.pkg.tar\n"), \
+                    mock.patch.object(staging, "pkg_file_ok"), self.assertRaises(Stop) as cm:
+                route_build.build_and_install(run, self.dir, "app", "1-1", "/k")
+            return cm.exception.code
+        self.served = self.STALE
+        build()
+        self.served = self.GOOD
+        build()
+        self.assertEqual(ran, [self.STALE, self.GOOD])
 
 
 class BuildDeps(unittest.TestCase):

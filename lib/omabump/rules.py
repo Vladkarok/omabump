@@ -39,6 +39,14 @@ def vendor_ahead(installed, repo_version, vendor_version, repo_failed=False):
             and (repo_version == "" or newer(vendor_version, upstream_part(repo_version))))
 
 
+def feed_below_repo(repo_version, vendor_version):
+    """Whether the vendor's feed sorts below the release Omarchy's repo has
+    already: a feed that stays so (a vendor that went from dates to 1.0)
+    can never show a newer release. The live canary's check of the shipped
+    feeds."""
+    return repo_version != "" and vendor_version != "" and newer(upstream_part(repo_version), vendor_version)
+
+
 def self_update_parts(app, label):
     if app.self_update:
         return part("note.updatesItself", app.self_update)

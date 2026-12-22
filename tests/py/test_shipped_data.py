@@ -7,7 +7,7 @@ import re
 import stat
 import unittest
 
-from omabump import apps, feeds, mise, text
+from omabump import apps, feeds, mise, rules, text
 from unit_helpers import ROOT, make_app
 
 # Since Omarchy's migration 1795441383 each agent is a package of the
@@ -88,7 +88,7 @@ class AppsJson(unittest.TestCase):
     def test_the_entries_with_a_link_to_their_release_notes(self):
         self.assertEqual(self.pkgs(lambda a: "releaseNotes" in a or feed(a).get("type") == "github-release"),
                          ["antigravity", "antigravity-cli", "claude-code", "claude-desktop", "crush-bin",
-                          "github-copilot-cli", "hermes-desktop", "kilocode-cli", "kimi-code", "lmstudio-bin",
+                          "github-copilot-cli", "kilocode-cli", "kimi-code", "lmstudio-bin",
                           "oh-my-pi", "openai-codex", "openai-codex-desktop", "openclaw", "opencode",
                           "opencode-desktop", "pi-coding-agent", "qwen-code", "t3code-bin"])
 
@@ -104,6 +104,23 @@ class AppsJson(unittest.TestCase):
         self.assertEqual(len(self.pkgs(lambda a: a.get("section") == "cli" and a.get("source") == "repo")), 20)
         self.assertEqual(len(self.pkgs(lambda a: a.get("source") == "repo")), 33)
 
+    def test_hermes_has_no_vendor_feed(self):
+        # Its releases went from dates (2026.9.7, what Omarchy packages) to
+        # 1.0.8, which sorts below: its feed could never show an update,
+        # and Build now has nothing to be ahead with.
+        hermes = next(a for a in self.apps if a["pkg"] == "hermes-desktop")
+        self.assertEqual([k for k in ("feed", "build") if k in hermes], [])
+        self.assertTrue(rules.feed_below_repo("2026.9.7-7", "1.0.8"))
+
+    def test_the_npm_names_of_renamed_packages_new_and_old(self):
+        for pkg, names in (("mise:pi", ["npm:@earendil-works/pi-coding-agent", "npm:@mariozechner/pi-coding-agent"]),
+                           ("mise:opencode", ["npm:@opencode/cli", "npm:opencode-ai"]),
+                           ("mise:amp", ["npm:@ampcode/cli", "npm:@sourcegraph/amp"])):
+            entry = next(a for a in self.apps if a["pkg"] == pkg)
+            self.assertEqual(entry["tool"][1:], names)
+            for name in names:
+                self.assertEqual(mise.active(make_app(entry), {name: [{"version": "1.0", "active": True}]}), (name, "1.0"))
+
     def test_the_entries_build_now_may_build(self):
         # Not opencode or opencode-desktop (one recipe builds both packages),
         # herdr-app (builds Rust and Zig from git and cargo in prepare()),
@@ -113,7 +130,7 @@ class AppsJson(unittest.TestCase):
         self.assertEqual(self.pkgs(lambda a: a.get("build") is True),
                          ["amp-cli", "amp-desktop-bin", "antigravity", "antigravity-cli", "claude-code",
                           "claude-desktop", "crush-bin", "devin-cli", "freebuff", "github-copilot-cli", "grok-bot",
-                          "grok-cli", "hermes-desktop", "kimi-code", "lmstudio-bin", "oh-my-pi", "openai-codex",
+                          "grok-cli", "kimi-code", "lmstudio-bin", "oh-my-pi", "openai-codex",
                           "openai-codex-desktop", "openclaw", "openrouter-ori", "perplexity", "pi-coding-agent",
                           "qwen-code", "t3code-bin"])
         self.assertEqual(self.pkgs(lambda a: a.get("build") is True and a.get("source") != "repo"), [])

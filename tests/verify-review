@@ -134,8 +134,7 @@ def privileged_modules(sha, tree):
     it to the reviewer), and the lines the sudo-surface part fails on (an
     OUTSIDE line: a way to root outside privileged.py, or a command or
     API the reader cannot vouch for) as "file: what"."""
-    modules = sorted(glob.glob("lib/omabump/*.py", root_dir=tree))
-    r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tests", "sudo-surface.py"), "pycalls", *modules],
+    r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tests", "sudo-surface.py"), "pycalls", "lib/omabump"],
                        cwd=tree, stdin=subprocess.DEVNULL, capture_output=True, text=True)
     if r.returncode != 0:
         raise Die(f"tests/sudo-surface.py could not read lib/omabump at {sha[:12]}")

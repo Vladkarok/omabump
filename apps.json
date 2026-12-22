@@ -48,11 +48,6 @@
     "pkg": "hermes-desktop",
     "label": "Hermes",
     "source": "repo",
-    "build": true,
-    "feed": {
-      "type": "github-release",
-      "repo": "NousResearch/hermes-agent"
-    },
     "icon": "assets/hermes.svg",
     "iconLight": "assets/hermes-light.svg"
   },
@@ -592,6 +587,7 @@
     "source": "mise",
     "tool": [
       "opencode",
+      "npm:@opencode/cli",
       "npm:opencode-ai"
     ],
     "icon": "assets/opencode.svg",
@@ -603,6 +599,7 @@
     "source": "mise",
     "tool": [
       "amp",
+      "npm:@ampcode/cli",
       "npm:@sourcegraph/amp"
     ],
     "icon": "assets/amp.svg",
@@ -652,6 +649,7 @@
     "source": "mise",
     "tool": [
       "pi",
+      "npm:@earendil-works/pi-coding-agent",
       "npm:@mariozechner/pi-coding-agent"
     ],
     "icon": "assets/pi.svg",

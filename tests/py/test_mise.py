@@ -1,5 +1,6 @@
 """omabump.mise: how mise's answers are read."""
 
+import types
 import unittest
 
 from omabump import mise
@@ -29,7 +30,7 @@ class Readers(unittest.TestCase):
 class Rows(unittest.TestCase):
     def mise(self, **kw):
         m = mise.Mise.__new__(mise.Mise)
-        mise.Mise.__init__(m, None, None)
+        mise.Mise.__init__(m, types.SimpleNamespace(mise_data_dir="/nonexistent"), None)
         m.safe = {"x": True}
         for k, v in kw.items():
             setattr(m, k, v)
@@ -62,6 +63,13 @@ class Rows(unittest.TestCase):
         self.assertEqual(r["feed_error"], "held")
 
     def test_fetch_failures(self):
+        m = self.mise(query=["x", "aqua:o/y"])
+        m.note_fetch_failures("mise WARN  Error getting latest version for x@1.0: 403\n"
+                              "mise WARN  Error getting latest version for aqua:o/y@2.0: 504\n"
+                              "mise WARN  Could not check 2 tools for updates: x@1.0, aqua:o/y@2.0\n")
+        self.assertEqual(m.fetch_failed, {"x": "403", "aqua:o/y": "504"})
+
+    def test_fetch_failures_as_mise_worded_them_before(self):
         m = self.mise(query=["x", "aqua:o/y"])
         m.note_fetch_failures("WARN Error getting latest version for x: 403\n"
                               "WARN Remote versions cannot be fetched for o/y: 504\n")

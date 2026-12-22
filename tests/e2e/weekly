@@ -1,18 +1,22 @@
 #!/usr/bin/env -S python3 -I
 """The lab's weekly look at the panel on current Omarchy: `lab shell-check
 --update` (the guest brought to current Omarchy, then the panel driven
-on its shell) and `lab shots` in English. While shell-check fails, one
-GitHub issue says so; a later run that passes closes it. Screenshots stay
-on this machine; the issue names where.
+on its shell) and `lab shots` in English. While checks of the panel fail,
+one GitHub issue says so; while the guest's own `omarchy update` fails,
+another one does, so that a system that would not update is never told as
+a panel that broke. A later run in which it passes closes each; a panel
+that passes on a guest that did not update leaves its issue as it is, as
+current Omarchy was not reached. Screenshots stay on this machine; the
+issue names where.
 
-  tests/e2e/weekly              run, and open, update or close the issue
+  tests/e2e/weekly              run, and open, update or close the issues
   tests/e2e/weekly --dry-run    run, and print the gh commands that would
-                                change the issue instead of running them
+                                change the issues instead of running them
                                 (also OMABUMP_WEEKLY_DRY_RUN=1)
 
-Exit 0 when shell-check passed, 1 when it failed (the issue says why),
+Exit 0 when shell-check passed, 1 when it failed (an issue says why),
 2 when the lab itself did not get as far as the checks, or gh could not
-read or change the issue (it is left as it is). tests/e2e/systemd has a
+read or change an issue (it is left as it is). tests/e2e/systemd has a
 user timer that runs this."""
 
 import datetime
@@ -31,7 +35,9 @@ REPORT = os.path.join(OUT_DIR, "shell-check.json")
 REPO = os.environ.get("OMABUMP_WEEKLY_REPO") or "Vladkarok/omabump"
 # The lab to run: a stand-in that writes shell-check.json tests this script.
 LAB = os.environ.get("OMABUMP_WEEKLY_LAB") or os.path.join(HERE, "lab")
-TITLE = "Lab: the panel fails on current Omarchy"
+# The issues, by what fails: the panel, or the guest under it.
+TITLES = {"panel": "Lab: the panel fails on current Omarchy",
+          "guest": "Lab: omarchy update fails on the lab's guest"}
 
 
 def say(msg):
@@ -56,9 +62,9 @@ def jq_str(v):
     return "null" if v is None else str(v)
 
 
-def open_issue():
-    """The number of the open issue this run keeps, "" for none, or None when
-    gh could not list the issues."""
+def open_issues():
+    """The number of each open issue this run keeps, by the keys of TITLES,
+    "" for none; None when gh could not list the issues."""
     listed = gh("issue", "list", "--repo", REPO, "--state", "open", "--limit", "100", "--json", "number,title")
     try:
         issues = json.loads(listed.stdout) if listed.returncode == 0 else None
@@ -66,12 +72,37 @@ def open_issue():
         issues = None
     if issues is None:
         return None
-    return next((str(i["number"]) for i in issues if i.get("title") == TITLE), "")
+    return {of: next((str(i["number"]) for i in issues if i.get("title") == title), "")
+            for of, title in TITLES.items()}
 
 
-def body(report, tap, log):
-    """The issue's text: the versions before and after the update, the TAP
-    output, and where the screenshots and the log are."""
+def what_failed(report):
+    """(checks of the panel that failed, whether the guest's omarchy update
+    did), from shell-check's report, where failed counts both."""
+    update = report.get("updateFailed") is True
+    return int(report["failed"]) - update, update
+
+
+def summary(of, report):
+    """The issue's first paragraph: what failed, and what did not."""
+    panel, update = what_failed(report)
+    commit = report.get("pluginCommit", "")[:12]
+    if of == "guest":
+        said = (f"{panel} of the panel's checks failed too, which the issue \"{TITLES['panel']}\" is for." if panel else
+                "Every check of the panel passed on the guest as the update left it, so this is not the panel's failure.")
+        return (f"The lab's weekly run (`tests/e2e/weekly`) could not bring its guest to current Omarchy: `omarchy "
+                f"update -y` failed there (the first check below; `.tests/e2e/shell-check/update.log` has all of its "
+                f"output). It then installed Omabump at {commit} and drove the panel. {said}")
+    brought = ("ran `omarchy update -y` on its guest, which failed, so the panel ran on the guest as that left it, not "
+               "on current Omarchy;" if update else "brought its guest to current Omarchy with `omarchy update -y`,")
+    return (f"The lab's weekly run (`tests/e2e/weekly`) {brought} installed Omabump at {commit} and drove the panel. "
+            f"{panel} of the panel's checks failed.")
+
+
+def body(of, report, tap, log):
+    """The text of the issue of (TITLES): what failed, the versions before
+    and after the update, the TAP output, and where the screenshots and the
+    log are."""
     before, after = report.get("versionsBefore") or {}, report.get("versions") or {}
     rows = [("Omarchy", "omarchy", f"{jq_str(after.get('omarchy'))} ({jq_str(after.get('omarchyPackage'))})"),
             ("quickshell", "quickshell", jq_str(after.get("quickshell"))),
@@ -80,9 +111,7 @@ def body(report, tap, log):
     with open(tap, "rb") as f:
         tap_text = f.read(50000).decode(errors="replace")
     text = "\n".join([
-        f"The lab's weekly run (`tests/e2e/weekly`) brought its guest to current Omarchy with `omarchy update -y`, "
-        f"installed Omabump at {report.get('pluginCommit', '')[:12]} and drove the panel. "
-        f"{report['failed']} of its checks failed.",
+        summary(of, report),
         "",
         "| | before | after |",
         "|---|---|---|",
@@ -95,7 +124,8 @@ def body(report, tap, log):
         f"Ran at {report.get('ranAt')}. The screenshots of each step stay on the lab's host, in "
         f"`{report.get('screenshots')}`; the run's log is `{log}`.",
         "",
-        "This issue is updated while the run fails and closed by the first run that passes.",
+        "This issue is updated while " + ("the update" if of == "guest" else "the panel") + " fails, and closed by the "
+        "first run in which " + ("it passes." if of == "guest" else "it passes on current Omarchy."),
     ]) + "\n"
     # The issue is public: paths in it are the checkout's, not this machine's.
     return text.replace(f"{ROOT}/", "").replace(HOME, "~")
@@ -141,7 +171,7 @@ def main(argv):
     try:
         with open(REPORT) as f:
             report = json.load(f)
-        failed = int(report["failed"])
+        panel_failed, update_failed = what_failed(report)
     except (OSError, ValueError, KeyError, TypeError):
         say(f"shell-check did not reach its checks (exit {rc}); see {log}")
         return 2
@@ -152,36 +182,46 @@ def main(argv):
         if lab(["shots", "--lang", "en"], 3600, f, subprocess.STDOUT):
             say(f"lab shots failed; see {shots_log}")
 
-    issue = open_issue()
-    if issue is None:
+    issues = open_issues()
+    if issues is None:
         say(f"could not list the issues of {REPO}")
         return 2
 
-    if failed == 0:
+    if not panel_failed and not update_failed:
         say("shell-check passed")
-        v = report.get("versions") or {}
-        if issue and not change("issue", "close", issue, "--repo", REPO, "--comment",
-                                f"The lab's weekly run passes again on Omarchy {jq_str(v.get('omarchy'))}, "
-                                f"quickshell {jq_str(v.get('quickshell'))}, Hyprland {jq_str(v.get('hyprland'))}."):
-            return 2
-        return 0
-
-    say(f"shell-check: {failed} checks failed")
-    text = body(report, tap, log)
-    # Kept with the run's TAP and logs.
-    body_file = os.path.join(LOG_DIR, f"issue-{stamp}.md")
-    with open(body_file, "w") as f:
-        f.write(text)
-    if issue:
-        changed = change("issue", "edit", issue, "--repo", REPO, "--body-file", body_file)
-    else:
-        changed = change("issue", "create", "--repo", REPO, "--title", TITLE, "--body-file", body_file)
-    if not changed:
+    if panel_failed:
+        say(f"shell-check: {panel_failed} checks of the panel failed")
+    if update_failed:
+        say("shell-check: omarchy update failed on the guest" + ("" if panel_failed else "; the panel's checks passed"))
+    v = report.get("versions") or {}
+    now = (f"Omarchy {jq_str(v.get('omarchy'))}, quickshell {jq_str(v.get('quickshell'))}, "
+           f"Hyprland {jq_str(v.get('hyprland'))}")
+    well = True
+    for of, failed in (("guest", update_failed), ("panel", panel_failed)):
+        issue = issues[of]
+        if failed:
+            text = body(of, report, tap, log)
+            # Kept with the run's TAP and logs.
+            body_file = os.path.join(LOG_DIR, f"issue-{of}-{stamp}.md")
+            with open(body_file, "w") as f:
+                f.write(text)
+            if issue:
+                well &= change("issue", "edit", issue, "--repo", REPO, "--body-file", body_file)
+            else:
+                well &= change("issue", "create", "--repo", REPO, "--title", TITLES[of], "--body-file", body_file)
+            if dry:
+                say("dry run: the issue body would be:")
+                sys.stdout.write(text)
+                sys.stdout.flush()
+        elif issue and of == "panel" and update_failed:
+            say(f"issue {issue} stays open: the panel passed, but not on current Omarchy")
+        elif issue:
+            passes = "`omarchy update` works again in the lab's weekly run: now" if of == "guest" else \
+                "The lab's weekly run passes again on"
+            well &= change("issue", "close", issue, "--repo", REPO, "--comment", f"{passes} {now}.")
+    if not well:
         return 2
-    if dry:
-        say("dry run: the issue body would be:")
-        sys.stdout.write(text)
-    return 1
+    return 1 if panel_failed or update_failed else 0
 
 
 if __name__ == "__main__":
