@@ -5,7 +5,9 @@ Omarchy, quickshell, Hyprland and the kernel; the screenshots of each step
 in .tests/e2e/shell-check.
 
 Once the guest is up, a failing step is a failing check, not the harness's
-failure: a shell that will not load the plugin is what this is for.
+failure: a shell that will not load the plugin is what this is for. The
+guest's own `omarchy update` failing is one too, and says nothing of the
+panel: the report counts it apart (updateFailed), for tests/e2e/weekly.
 """
 
 import json
@@ -28,13 +30,18 @@ class Checks:
         self.tap = Tap()
         self.results = []
 
-    def __call__(self, ok, what, detail=""):
+    def __call__(self, ok, what, detail="", of="panel"):
+        """One check, of the panel or of the guest it runs on ("guest")."""
         self.tap.line(ok, what, detail)
-        self.results.append({"check": what, "result": "pass" if ok else "fail", "detail": detail})
+        self.results.append({"check": what, "of": of, "result": "pass" if ok else "fail", "detail": detail})
 
     @property
     def failed(self):
         return sum(r["result"] == "fail" for r in self.results)
+
+    @property
+    def guest_failed(self):
+        return any(r["result"] == "fail" and r["of"] == "guest" for r in self.results)
 
 
 def attempt(step, *args):
@@ -62,7 +69,7 @@ def update(check):
     rc, out = vm.ssh(vm.desk_cmd("update"), timeout=3700, merge=True)
     with open(os.path.join(OUT, "update.log"), "w") as f:
         f.write(out + "\n")
-    check(rc == 0, f"omarchy update -y brings the guest to current Omarchy (exit {rc})", tail(out, 15))
+    check(rc == 0, f"omarchy update -y brings the guest to current Omarchy (exit {rc})", tail(out, 15), of="guest")
     note("shell-check: rebooting the guest onto the updated system")
     vm.reboot()
     return before
@@ -169,6 +176,7 @@ def cmd(args):
         write_json(REPORT, {
             "ranAt": now(), "pluginCommit": plugin_commit(), "updated": updated, "versionsBefore": before,
             "versions": now_versions, "passed": len(check.results) - check.failed, "failed": check.failed,
+            "updateFailed": check.guest_failed,
             "checks": check.results, "screenshots": OUT})
     finally:
         desk.down()
