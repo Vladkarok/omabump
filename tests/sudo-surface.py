@@ -59,7 +59,7 @@ PY_SPAWNERS = {"run", "start", "fg", "become"}
 # What else of procs.py another module may use: none starts a command, and
 # a new name is one more for a reviewer to vouch for here.
 PROCS_API = PY_SPAWNERS | {"DEVNULL", "Result", "Signalled", "base_env", "collect", "die_of", "ending", "flush",
-                           "ignore_signals", "signals_held", "stop", "stop_all", "stop_on_signals", "tool_env"}
+                           "go_on", "ignore_signals", "signals_held", "stop", "stop_all", "stop_on_signals", "tool_env"}
 # The standard modules a module of lib/omabump may import: a new one is
 # one more for a reviewer to vouch for here.
 IMPORTS = {
