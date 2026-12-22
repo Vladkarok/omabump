@@ -1,0 +1,88 @@
+{
+  "about": "The previous version is not in pacman's cache: the one the record names comes from pacman's own configured server, checked against its sha256 and signature; the download goes once installed",
+  "run": {"cmd": "install", "args": ["--rollback", "ct-repo"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "installed": {"ct-repo": "2.0-1"},
+    "packages": {
+      "ct-repo-1.1-1": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "1.1-1"}},
+      "ct-repo-1.2-1": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "1.2-1"}},
+      "ct-repo-2.0-1": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "2.0-1"}}
+    },
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-repo", "version": "2.0-1", "package": "ct-repo-2.0-1"}]
+    },
+    "files": {
+      "$STATE/rollback/ct-repo.json": {
+        "json": [
+          {"version": "2.0-1", "file": "ct-repo-2.0-1-x86_64.pkg.tar.zst", "sha256": "$SHA256(ct-repo-2.0-1)"},
+          {"version": "1.2-1", "file": "ct-repo-1.2-1-x86_64.pkg.tar.zst", "sha256": "$SHA256(ct-repo-1.2-1)"},
+          {"version": "1.1-1", "file": "ct-repo-1.1-1-x86_64.pkg.tar.zst", "sha256": "$SHA256(ct-repo-1.1-1)"}
+        ]
+      }
+    },
+    "http": {
+      "https://pkgs.example/stable/x86_64/ct-repo-1.2-1-x86_64.pkg.tar.zst": {"package": "ct-repo-1.2-1"},
+      "https://pkgs.example/stable/x86_64/ct-repo-1.2-1-x86_64.pkg.tar.zst.sig": {
+        "signature": {"of": "ct-repo-1.2-1"}
+      }
+    },
+    "commands": {
+      "omarchy-shell": [
+        {
+          "glob": "shell setBarWidget *",
+          "stdout": "ok\n",
+          "writes": {
+            "$CONFIG/omarchy/shell.json": {
+              "plugins": [
+                {
+                  "id": "io.github.vladkarok.omabump",
+                  "showCli": false,
+                  "skippedVersions": {"ct-repo": "2.0-1"}
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {"contains": "Package: https://pkgs.example/stable/x86_64/ct-repo-1.2-1-x86_64.pkg.tar.zst\n"},
+      {"contains": "sha256 matches.\n"},
+      {"contains": "Rolled back ct-repo to 1.2-1.\n"},
+      {"contains": "Removed the installed package file from $CACHE/packages.\n"},
+      {"contains": "Skipped CT Repo 2.0-1"},
+      {"contains": "omarchy update will still install"}
+    ],
+    "calls": [
+      {
+        "filter": "^sudo ",
+        "equals": [
+          "sudo install -d -o root -g root -m 0755 -- $STAGING",
+          "sudo mkdir -m 0755 -- $STAGING/run.<RUN>",
+          "sudo install -o root -g root -m 0644 -- /dev/stdin $STAGING/run.<RUN>/ct-repo-1.2-1-x86_64.pkg.tar.zst",
+          "sudo pacman -U -- $STAGING/run.<RUN>/ct-repo-1.2-1-x86_64.pkg.tar.zst",
+          "sudo rm -f -d -- $STAGING/run.<RUN>/ct-repo-1.2-1-x86_64.pkg.tar.zst $STAGING/run.<RUN>",
+          "sudo -k"
+        ]
+      },
+      {
+        "filter": "^omarchy-shell ",
+        "equals": [
+          "omarchy-shell shell setBarWidget io.github.vladkarok.omabump skippedVersions {\"ct-repo\":\"2.0-1\"} {}"
+        ]
+      }
+    ],
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-repo 1.2-1"]},
+      {"path": "$STAGING", "entries": []},
+      {"path": "$CACHE/packages/ct-repo-1.2-1-x86_64.pkg.tar.zst", "exists": false},
+      {"path": "$CACHE/packages/ct-repo-1.2-1-x86_64.pkg.tar.zst.sig", "exists": false}
+    ]
+  }
+}

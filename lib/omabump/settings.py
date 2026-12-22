@@ -8,9 +8,13 @@ import re
 from . import jsonio
 from .env import PLUGIN_ID
 from .text import app_id_ok, ref_ok, skip_version_ok
+from .vercmp import newer
 
 QUIET_MAX = 200
 SHELL_MAX = 1048576
+# The most characters of skippedVersions handed to the shell: it goes as one
+# argument, which Linux keeps under 128 KiB, escapes included.
+SKIPS_MAX = 20000
 _HEX40 = re.compile(r"[0-9a-f]{40}")
 # The shell bar's sections, in the order they run along it, and tray.
 BAR_SECTIONS = ("left", "centerBegin", "center", "centerEnd", "right", "tray")
@@ -58,6 +62,38 @@ def _entry(doc):
     if isinstance(plugins, list):
         found.extend(plugins)
     return next((e for e in found if isinstance(e, dict) and e.get("id") == PLUGIN_ID), {})
+
+
+def skips_with(shell_json, left):
+    """(skippedVersions, why): the setting as shell.json has it now, whole,
+    with each {row id: version} of left merged in, for the shell to save;
+    None and why when it cannot be read or holds no entry of the widget. A
+    skip that is there of a version newer than left's stays."""
+    try:
+        with open(shell_json, "rb") as f:
+            data = f.read(SHELL_MAX + 1)
+    except OSError as e:
+        return None, f"cannot read {shell_json}: {e.strerror}"
+    if len(data) > SHELL_MAX:
+        return None, f"{shell_json} is larger than 1 MiB"
+    try:
+        doc = jsonio.loads(jsonio.decode(data))
+    except jsonio.JsonError:
+        return None, f"{shell_json} is not JSON"
+    entry = _entry(doc) if isinstance(doc, dict) else {}
+    if not entry:
+        return None, f"{shell_json} has no Omabump widget"
+    skips = entry.get("skippedVersions")
+    skips = dict(skips) if isinstance(skips, dict) else {}
+    for row, version in left.items():
+        have = skips.get(row)
+        if not (skip_version_ok(have) and newer(have, version)):
+            skips[row] = version
+    if len(jsonio.compact(skips)) > SKIPS_MAX:
+        return None, f"skippedVersions in {shell_json} is too large"
+    if len(skips) > QUIET_MAX:
+        return None, f"{shell_json} would skip more than {QUIET_MAX} versions"
+    return skips, ""
 
 
 def load_quiet(shell_json, err):

@@ -612,6 +612,14 @@ def ending():
         ignore_signals()
 
 
+def go_on():
+    """The run goes on past an end it caught (Update all, once a route
+    failed): TERM, INT and HUP, which ending() ignored for that end's
+    cleanup, end the run again."""
+    if _armed:
+        stop_on_signals()
+
+
 @contextlib.contextmanager
 def signals_held():
     """For a step that must not be cut short (Omabump's own merge and its

@@ -102,13 +102,16 @@ def package_line(env, path):
 
 
 def clean_after_install(io, *files):
-    """After pacman -U succeeded: the package files go, and any an
-    earlier run kept for a retry that no run came back for in a week."""
+    """After pacman -U succeeded: the package files the run downloaded or
+    built go, and any an earlier run kept for a retry that no run came back
+    for in a week. Only files in Omabump's own PKGDEST: a package that
+    Rollback took from pacman's CacheDir is pacman's, never removed here,
+    and never said to be."""
     pkgdest = os.environ["PKGDEST"]
-    for f in files:
-        if os.path.isfile(f):
-            rm_f(f)
-    io.out(f"Removed the installed package file from {pkgdest}.")
+    ours = [f for f in files if os.path.dirname(f) == pkgdest and os.path.isfile(f)]
+    rm_f(*ours)
+    if ours:
+        io.out(f"Removed the installed package file from {pkgdest}.")
     n = remove_old_files(pkgdest)
     if n:
         io.out(f"Removed {n} package file(s) older than a week from {pkgdest}.")

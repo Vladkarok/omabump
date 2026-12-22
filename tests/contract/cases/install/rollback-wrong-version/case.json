@@ -1,0 +1,33 @@
+{
+  "about": "A cached file named 1.2-1 that holds 3.0-1: refused before sudo",
+  "run": {"cmd": "install", "args": ["--rollback", "ct-repo"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "installed": {"ct-repo": "2.0-1"},
+    "packages": {
+      "ct-repo-1.2-1": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "3.0-1"}},
+      "ct-repo-2.0-1": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "2.0-1"}}
+    },
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-repo", "version": "2.0-1", "package": "ct-repo-2.0-1"}]
+    },
+    "files": {
+      "$SYS/var/cache/pacman/pkg/ct-repo-1.2-1-x86_64.pkg.tar.zst": {"package": "ct-repo-1.2-1"},
+      "$SYS/var/cache/pacman/pkg/ct-repo-1.2-1-x86_64.pkg.tar.zst.sig": {
+        "signature": {"of": "ct-repo-1.2-1", "trust": "signed"}
+      }
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [{"contains": "the package is 'ct-repo 3.0-1', expected 'ct-repo 1.2-1'; not installing"}],
+    "calls": [{"filter": "^sudo ", "count": 0}],
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-repo 2.0-1"]},
+      {"path": "$SYS/var/cache/pacman/pkg/ct-repo-1.2-1-x86_64.pkg.tar.zst", "exists": true},
+      {"path": "$SYS/var/cache/pacman/pkg/ct-repo-1.2-1-x86_64.pkg.tar.zst.sig", "exists": true}
+    ]
+  }
+}

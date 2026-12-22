@@ -1,0 +1,37 @@
+{
+  "about": "pacman's lock file is there: Rollback stops before sudo and names it",
+  "run": {"cmd": "install", "args": ["--rollback", "ct-repo"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "installed": {"ct-repo": "2.0-1"},
+    "packages": {
+      "ct-repo-1.2-1": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "1.2-1"}},
+      "ct-repo-2.0-1": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "2.0-1"}}
+    },
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-repo", "version": "2.0-1", "package": "ct-repo-2.0-1"}]
+    },
+    "files": {
+      "$SYS/var/cache/pacman/pkg/ct-repo-1.2-1-x86_64.pkg.tar.zst": {"package": "ct-repo-1.2-1"},
+      "$SYS/var/cache/pacman/pkg/ct-repo-1.2-1-x86_64.pkg.tar.zst.sig": {
+        "signature": {"of": "ct-repo-1.2-1", "trust": "signed"}
+      }
+    },
+    "pacmanBusy": true
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {"contains": "pacman's lock file $PKGDB/db.lck is there"},
+      {"contains": "run Rollback again once no pacman runs"}
+    ],
+    "calls": [{"filter": "^sudo ", "count": 0}],
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-repo 2.0-1"]},
+      {"path": "$SYS/var/cache/pacman/pkg/ct-repo-1.2-1-x86_64.pkg.tar.zst", "exists": true},
+      {"path": "$SYS/var/cache/pacman/pkg/ct-repo-1.2-1-x86_64.pkg.tar.zst.sig", "exists": true}
+    ]
+  }
+}

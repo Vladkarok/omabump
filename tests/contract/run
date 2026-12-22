@@ -189,6 +189,7 @@ class World:
             ph = self.ph()
             value = re.sub(r"\$NOW(?:-(\d+))?\b", lambda m: time.strftime(
                 "%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(self.now - int(m.group(1) or 0))), value)
+            value = self.expand_sha256(value)
             return re.sub(r"\$(STAGING|PKGDB|BIN|TOOLS|SYS|PLUGIN|STATE|CACHE|CONFIG|HOME|ROOT|UID|SELFVER|BOOTID)\b",
                           lambda m: ph[m.group(1)], value)
         if isinstance(value, list):
@@ -197,13 +198,19 @@ class World:
             return {self.expand(k): self.expand(v) for k, v in value.items()}
         return value
 
+    def expand_sha256(self, text):
+        """$SHA256(<package fixture id>): that package's sha256."""
+        return re.sub(r"\$SHA256\(([^)]*)\)",
+                      lambda m: hashlib.sha256(self.package_bytes(m.group(1))).hexdigest(), text)
+
     def expand_values(self, value):
-        """$NOW, $NOW-<secs>, $SELFVER and $UID alone: the placeholders of
-        values, not of paths, for expectations on values read back."""
+        """$NOW, $NOW-<secs>, $SELFVER, $UID and $SHA256(...) alone: the
+        placeholders of values, not of paths, for expectations on values
+        read back."""
         if isinstance(value, str):
             value = re.sub(r"\$NOW(?:-(\d+))?\b", lambda m: time.strftime(
                 "%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(self.now - int(m.group(1) or 0))), value)
-            return re.sub(r"\$(SELFVER|UID)\b", lambda m: self.ph()[m.group(1)], value)
+            return re.sub(r"\$(SELFVER|UID)\b", lambda m: self.ph()[m.group(1)], self.expand_sha256(value))
         if isinstance(value, list):
             return [self.expand_values(v) for v in value]
         if isinstance(value, dict):
@@ -437,6 +444,7 @@ class World:
         self.wfile("arch", w.get("arch", "x86_64") + "\n")
         self.wfile("gpgdir", os.path.join(self.sys, "etc", "pacman.d", "gnupg") + "/\n")
         self.wfile("dbpath", self.expand(w.get("dbPath", self.pkgdb + "/")) + "\n")
+        self.wfile("cachedir", "".join(d + "\n" for d in self.expand(w.get("cacheDirs", ["$SYS/var/cache/pacman/pkg/"]))))
         self.wfile("installed", "".join(f"{n} {v}\n" for n, v in w.get("installed", {}).items()))
         self.wfile("native", "".join(n + "\n" for n in w.get("native", [])))
         self.wfile("foreign", "".join(n + "\n" for n in w.get("foreign", [])))
@@ -452,6 +460,8 @@ class World:
         sudo = w.get("sudo", {})
         if sudo.get("n"):
             self.wfile("sudo-n", sudo["n"])
+        if sudo.get("k"):
+            self.wfile("sudo-k", sudo["k"])
         if sudo.get("install"):
             self.wfile("sudo-install", sudo["install"])
         if sudo.get("tamper"):
@@ -523,6 +533,12 @@ class World:
         if repo.get("db", True):
             http.setdefault(base.rstrip("/") + "/omarchy.db", {"bytes": buf.getvalue()})
 
+    def signature_text(self, sig):
+        """The text of a detached signature the gpg stub reads."""
+        sha = hashlib.sha256(self.package_bytes(sig["of"])).hexdigest()
+        trust = sig.get("trust", "signed")
+        return f"{trust}:{sha}" if trust in ("signed", "untrusted", "text") else "bad"
+
     def write_http(self, url, spec):
         d = os.path.join("http", hashlib.sha256(url.encode()).hexdigest())
         body = None
@@ -538,10 +554,7 @@ class World:
         elif "package" in spec:
             body = self.package_bytes(spec["package"])
         elif "signature" in spec:
-            sig = spec["signature"]
-            sha = hashlib.sha256(self.package_bytes(sig["of"])).hexdigest()
-            trust = sig.get("trust", "signed")
-            body = (f"{trust}:{sha}" if trust in ("signed", "untrusted", "text") else "bad").encode()
+            body = self.signature_text(spec["signature"]).encode()
         elif "latestYml" in spec:
             y = spec["latestYml"]
             data = self.package_bytes(y["package"])
@@ -640,6 +653,8 @@ class World:
                 os.symlink(self.expand(spec["symlink"]), path)
             elif "package" in spec:
                 self.put(path, self.package_bytes(spec["package"]), mode)
+            elif "signature" in spec:
+                self.put(path, self.signature_text(spec["signature"]), mode)
             elif "json" in spec:
                 self.put(path, json.dumps(self.expand(spec["json"]), indent=1) + "\n", mode)
             else:

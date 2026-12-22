@@ -1,0 +1,48 @@
+{
+  "about": "Omarchy's repo cannot be fetched and the app has no feed: the update the last check saw stays, as last known, with the error and no Update",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "installed": {"ct-repo": "1.0-1"},
+    "status": {
+      "schemaVersion": 2,
+      "checkedAt": "$NOW-3600",
+      "checking": false,
+      "startedAt": "$NOW-3600",
+      "apps": [
+        {
+          "pkg": "ct-repo",
+          "label": "CT Repo",
+          "source": "repo",
+          "section": "desktop",
+          "installedName": "ct-repo",
+          "installed": "1.0-1",
+          "latest": "1.2-1",
+          "versionFrom": "repo",
+          "repoVersion": "1.2-1",
+          "updateAvailable": true,
+          "installable": true
+        }
+      ]
+    },
+    "repo": {"server": "https://pkgs.example/stable/x86_64", "db": false}
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {
+        "row": "ct-repo",
+        "fields": {
+          "latest": "1.2-1",
+          "versionFrom": "repo",
+          "updateAvailable": true,
+          "installable": false,
+          "stale": true,
+          "repoFailed": true,
+          "error": "could not fetch Omarchy's repo database from https://pkgs.example/stable/x86_64 (curl exit 7)"
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,38 @@
+{
+  "about": "sudo -k fails after the rollback: no skip and no check run beside a credential that may be cached",
+  "run": {"cmd": "install", "args": ["--rollback", "ct-repo"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "installed": {"ct-repo": "2.0-1"},
+    "packages": {
+      "ct-repo-1.2-1": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "1.2-1"}},
+      "ct-repo-2.0-1": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "2.0-1"}}
+    },
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-repo", "version": "2.0-1", "package": "ct-repo-2.0-1"}]
+    },
+    "files": {
+      "$SYS/var/cache/pacman/pkg/ct-repo-1.2-1-x86_64.pkg.tar.zst": {"package": "ct-repo-1.2-1"},
+      "$SYS/var/cache/pacman/pkg/ct-repo-1.2-1-x86_64.pkg.tar.zst.sig": {
+        "signature": {"of": "ct-repo-1.2-1", "trust": "signed"}
+      }
+    },
+    "sudo": {"k": "fail"}
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [{"contains": "Rolled back ct-repo to 1.2-1.\n"}],
+    "stderr": [
+      {"contains": "sudo -k failed"},
+      {"regex": "could not save the skip.*\\bK\\b"},
+      {"contains": "skipping post-install check"}
+    ],
+    "calls": [{"filter": "^omarchy-shell ", "count": 0}],
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-repo 1.2-1"]},
+      {"path": "$STAGING", "entries": []}
+    ]
+  }
+}

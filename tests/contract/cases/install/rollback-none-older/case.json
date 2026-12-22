@@ -1,0 +1,39 @@
+{
+  "about": "Only the installed version and a newer one are cached and recorded: nothing to roll back to",
+  "run": {"cmd": "install", "args": ["--rollback", "ct-repo"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "installed": {"ct-repo": "2.0-1"},
+    "packages": {
+      "ct-repo-2.0-1": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "2.0-1"}},
+      "ct-repo-2.1-1": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "2.1-1"}}
+    },
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-repo", "version": "2.0-1", "package": "ct-repo-2.0-1"}]
+    },
+    "files": {
+      "$SYS/var/cache/pacman/pkg/ct-repo-2.0-1-x86_64.pkg.tar.zst": {"package": "ct-repo-2.0-1"},
+      "$SYS/var/cache/pacman/pkg/ct-repo-2.0-1-x86_64.pkg.tar.zst.sig": {
+        "signature": {"of": "ct-repo-2.0-1", "trust": "signed"}
+      },
+      "$SYS/var/cache/pacman/pkg/ct-repo-2.1-1-x86_64.pkg.tar.zst": {"package": "ct-repo-2.1-1"},
+      "$SYS/var/cache/pacman/pkg/ct-repo-2.1-1-x86_64.pkg.tar.zst.sig": {
+        "signature": {"of": "ct-repo-2.1-1", "trust": "signed"}
+      },
+      "$STATE/rollback/ct-repo.json": {
+        "json": [
+          {"version": "2.1-1", "file": "ct-repo-2.1-1-x86_64.pkg.tar.zst", "sha256": "$SHA256(ct-repo-2.1-1)"},
+          {"version": "2.0-1", "file": "ct-repo-2.0-1-x86_64.pkg.tar.zst", "sha256": "$SHA256(ct-repo-2.0-1)"}
+        ]
+      }
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [{"contains": "No previous version of CT Repo (ct-repo)"}],
+    "calls": [{"filter": "^sudo ", "count": 0}, {"filter": "^curl .*\\.pkg\\.tar", "count": 0}],
+    "files": [{"path": "$ROOT/world/installed", "lines": ["ct-repo 2.0-1"]}]
+  }
+}

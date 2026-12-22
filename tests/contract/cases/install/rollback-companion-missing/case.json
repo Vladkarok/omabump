@@ -1,0 +1,42 @@
+{
+  "about": "The companion has no package at the version: the pair is not split, nothing is rolled back",
+  "run": {"cmd": "install", "args": ["--rollback", "ct-desk"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [
+      {"pkg": "ct-desk", "label": "CT Desk", "source": "repo", "companions": ["ct-cli"]},
+      {"pkg": "ct-cli", "label": "CT CLI", "source": "repo", "companions": ["ct-desk"]}
+    ],
+    "installed": {"ct-desk": "2.0-1", "ct-cli": "2.0-1"},
+    "packages": {
+      "ct-desk-1.2-1": {"pkginfo": {"pkgname": "ct-desk", "pkgver": "1.2-1"}},
+      "ct-desk-1.3-1": {"pkginfo": {"pkgname": "ct-desk", "pkgver": "1.3-1"}},
+      "ct-desk-2.0-1": {"pkginfo": {"pkgname": "ct-desk", "pkgver": "2.0-1"}},
+      "ct-cli-1.2-1": {"pkginfo": {"pkgname": "ct-cli", "pkgver": "1.2-1"}},
+      "ct-cli-2.0-1": {"pkginfo": {"pkgname": "ct-cli", "pkgver": "2.0-1"}}
+    },
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [
+        {"name": "ct-desk", "version": "2.0-1", "package": "ct-desk-2.0-1"},
+        {"name": "ct-cli", "version": "2.0-1", "package": "ct-cli-2.0-1"}
+      ]
+    },
+    "files": {
+      "$SYS/var/cache/pacman/pkg/ct-desk-1.3-1-x86_64.pkg.tar.zst": {"package": "ct-desk-1.3-1"},
+      "$SYS/var/cache/pacman/pkg/ct-desk-1.3-1-x86_64.pkg.tar.zst.sig": {
+        "signature": {"of": "ct-desk-1.3-1", "trust": "signed"}
+      }
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [{"contains": "No previous version of CT Desk (ct-desk)"}],
+    "calls": [{"filter": "^sudo ", "count": 0}],
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-desk 2.0-1", "ct-cli 2.0-1"]},
+      {"path": "$SYS/var/cache/pacman/pkg/ct-desk-1.3-1-x86_64.pkg.tar.zst", "exists": true},
+      {"path": "$SYS/var/cache/pacman/pkg/ct-desk-1.3-1-x86_64.pkg.tar.zst.sig", "exists": true}
+    ]
+  }
+}

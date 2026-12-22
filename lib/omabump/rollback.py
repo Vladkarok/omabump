@@ -1,17 +1,31 @@
-"""Previous signed package archives in pacman's CacheDir, for Rollback.
+"""The version Rollback goes back to, and where its package comes from:
+pacman's CacheDir, or the record of what Omabump installed from Omarchy's
+repo, whose packages are downloaded again (route_repo.install_rollback).
 
-Only regular files with a sibling regular .sig file count: pacman -U on a
-local archive does not require a signature under LocalFileSigLevel = Optional,
-so Omabump offers and runs Rollback only for cached packages signed by a key
-pacman trusts.
+In a CacheDir only regular files with a sibling regular .sig file count:
+pacman -U on a local archive does not require a signature under
+LocalFileSigLevel = Optional, so Omabump offers and runs Rollback only for
+packages signed by a key pacman trusts.
+
+The record is a file of yours, one per package, that anything running as
+you can write, so nothing in it is trusted: it names a version, a file and
+a sha256, held to the rules of the repo's own database (repo.entry_ok), and
+never a URL. What it names is downloaded from the server pacman is
+configured with, and must carry a signature pacman trusts.
 """
 
 import os
 import re
 import stat
+from typing import NamedTuple
 
+from . import jsonio, repo
 from .text import full_version_ok, pkg_name_ok
 from .vercmp import newer, vercmp
+
+# The entries a package's record keeps, and the most bytes read of one.
+RECORD_KEEP = 3
+RECORD_MAX = 65536
 
 _PKG_SUFFIX = re.compile(r"\.pkg\.tar(?:\.(?:zst|xz|gz|bz2|lz4|lzo|lz))?\Z")
 
@@ -98,37 +112,96 @@ class _VerKey:
         return vercmp(self.v, other.v) == 0
 
 
-def find_rollback_set(pkg_name, installed_version, companions_installed, cache_index):
-    """Finds the newest cached version strictly older than installed_version
-    for pkg_name, together with matching cached archives for any installed
-    companion package whose installed version is newer than that candidate
-    (split packages such as opencode and opencode-desktop).
+class Entry(NamedTuple):
+    """One package of the record: what the repo's database said of it when
+    Omabump installed it."""
+    version: str
+    file: str
+    sha256: str
 
-    Returns (target_version, [(name, installed_ver, path, sig), ...]) or None."""
+
+class Item(NamedTuple):
+    """One package of a rollback: name, installed at installed, goes back
+    to version. path and sig are pacman's cached files, "" when the package
+    has to be downloaded: then file and sha256 are the record's."""
+    name: str
+    installed: str
+    version: str
+    path: str = ""
+    sig: str = ""
+    file: str = ""
+    sha256: str = ""
+
+
+def record_file(state_dir, name):
+    """The record of the package name (one pkg_name_ok takes: no "/")."""
+    return f"{state_dir}/rollback/{name}.json"
+
+
+def record_read(state_dir, name, arch):
+    """The record's entries, the last installed first: those a repo's
+    database could hold for name on arch. Anything else in the file, and a
+    file that is no such list, counts as nothing."""
+    if not pkg_name_ok(name):
+        return []
+    path = record_file(state_dir, name)
+    if not os.path.isfile(path):
+        return []
+    try:
+        doc = jsonio.read(path, RECORD_MAX)
+    except jsonio.JsonError:
+        return []
+    out = []
+    for e in doc if isinstance(doc, list) else ():
+        got = [e.get(k) for k in Entry._fields] if isinstance(e, dict) else [None]
+        if (all(isinstance(v, str) for v in got) and repo.entry_ok(name, *got, arch)
+                and all(got[0] != kept.version for kept in out)):
+            out.append(Entry(*got))
+    return out[:RECORD_KEEP]
+
+
+def record_with(entries, entry):
+    """The record, as its file holds it, once entry is installed: it comes
+    first, in place of an earlier one of its version."""
+    kept = [entry, *(e for e in entries if e.version != entry.version)]
+    return [e._asdict() for e in kept[:RECORD_KEEP]]
+
+
+def _older(name, installed, cache_index, records):
+    """The Items of name older than installed, newest first; a version both
+    in pacman's cache and in the record comes from the cache, offline."""
+    have = [Item(name, installed, ver, path, sig) for ver, path, sig in cache_index.get(name, ())]
+    cached = {it.version for it in have}
+    have += [Item(name, installed, e.version, file=e.file, sha256=e.sha256) for e in records.get(name, ())
+             if e.version not in cached]
+    return sorted((it for it in have if newer(installed, it.version)), key=lambda it: _VerKey(it.version),
+                  reverse=True)
+
+
+def find_rollback_set(pkg_name, installed_version, companions_installed, cache_index, records=None):
+    """The newest version strictly older than installed_version for pkg_name
+    in pacman's cache (cache_index, scan_cache_dirs' answer) or the record
+    (records, {name: record_read's answer}), together with each installed
+    companion at exactly that version (split packages such as opencode and
+    opencode-desktop), found the same way.
+
+    Returns (version, [Item, ...]), pkg_name's first, or None."""
     if not pkg_name or not installed_version:
         return None
-    candidates = [it for it in cache_index.get(pkg_name, ()) if newer(installed_version, it[0])]
-    if not candidates:
-        return None
-    for ver, path, sig in candidates:
-        group = [(pkg_name, installed_version, path, sig)]
-        ok = True
+    records = records or {}
+    for item in _older(pkg_name, installed_version, cache_index, records):
+        group = [item]
         for comp_name, comp_ver in companions_installed:
-            if not comp_name or comp_name == pkg_name or not comp_ver:
+            if not comp_name or comp_name == pkg_name or not comp_ver or comp_ver == item.version:
                 continue
-            if comp_ver == ver:
-                continue
-            if not newer(comp_ver, ver):
-                # Companion is already older than this candidate: rolling primary
-                # to ver would leave split packages mismatched or require upgrading
-                # the companion.
-                ok = False
-                break
-            match = next((it for it in cache_index.get(comp_name, ()) if it[0] == ver), None)
+            # None when the companion is older than this version already:
+            # going back to it would leave the split packages apart, or
+            # need the companion updated.
+            match = next((it for it in _older(comp_name, comp_ver, cache_index, records)
+                          if it.version == item.version), None)
             if match is None:
-                ok = False
                 break
-            group.append((comp_name, comp_ver, match[1], match[2]))
-        if ok:
-            return ver, group
+            group.append(match)
+        else:
+            return item.version, group
     return None

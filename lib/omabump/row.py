@@ -288,14 +288,17 @@ class Here:
         return self._pkg_ver_cache[name]
 
     def rollback_version(self, name, installed, companions=()):
-        """Newest signed cached package version strictly older than installed
-        in pacman's CacheDir (together with matching cached versions for any
-        installed companions), or "" when none exists."""
+        """The newest version strictly older than installed that Rollback
+        can install (rollback.find_rollback_set: signed in pacman's CacheDir,
+        or in Omabump's record, with each installed companion at the same
+        version), or "" when there is none. Read offline: whether the server
+        still has a recorded version, the run finds out."""
         if not name or not installed:
             return ""
         if self._cache_index is None:
             self._cache_index = rollback.scan_cache_dirs(self.env.pacman_cache_dirs(), self.arch)
-        if name not in self._cache_index:
+        records = {n: rollback.record_read(self.env.state_dir, n, self.arch) for n in (name, *companions) if n}
+        if name not in self._cache_index and not records[name]:
             return ""
         comp_installed = []
         for comp in companions:
@@ -303,7 +306,7 @@ class Here:
                 ver = self._installed_pkg_version(comp)
                 if ver:
                     comp_installed.append((comp, ver))
-        found = rollback.find_rollback_set(name, installed, comp_installed, self._cache_index)
+        found = rollback.find_rollback_set(name, installed, comp_installed, self._cache_index, records)
         return found[0] if found is not None else ""
 
 
@@ -454,8 +457,16 @@ def derive(app, got, stored: Stored, readings: Readings, settings):
         # may have the vendor's.
         row.update = row.repo_new or row.ahead or (row.repo_failed and vendor_ahead(installed, "", vendor))
         row.installable = row.route_ok and row.repo_new
+        # What the last check knew the repo to have, a pending update still,
+        # stays offered while the repo cannot be read and no feed names a
+        # newer one: shown as last known, with the error and no Update.
+        known = stored.repo_version or (stored.latest if stored.version_from == "repo" else "")
+        if row.repo_failed and not row.update and stored.source == row.source and newer(known, installed):
+            row.latest, row.from_, row.update, row.stale = known, "repo", True, True
+        # The repo answered for the feed: no error, but the note keeps why.
+        feed_failed = []
         if row.feed_error and repo_version:
-            # The repo answered for the feed.
+            feed_failed = feed_failed_note(row.feed_error)
             row.feed_error = ""
             if not row.ahead:
                 row.stale = False
@@ -464,6 +475,7 @@ def derive(app, got, stored: Stored, readings: Readings, settings):
             row.note_parts = parts_cat(HOLD_CLAUSE, row.note_parts)
         if not repo_version and row.repo_why_parts:
             row.note_parts = parts_cat(row.note_parts, row.repo_why_parts)
+        row.note_parts = parts_cat(row.note_parts, feed_failed)
         if row.repo_failed and (row.update or row.feed_error or not vendor):
             row.route_error = readings.repo_error
         # Build now builds a release ahead, unless a reason is in the way:
@@ -490,10 +502,30 @@ def derive(app, got, stored: Stored, readings: Readings, settings):
                       and not (row.update and row.installable) and switch_target_ok(row.installed, target))
     if r.packaged and not row.self_updating and not row.blocked and row.installed_name and row.installed:
         row.rollback_version = here.rollback_version(row.installed_name, row.installed, app.companions)
-    row_quiet(row, settings, row.update, row.latest, row.installed)
+    _quiet(row, settings)
     _release_notes(row, stored)
     row.error = error_text(app.table_error, row.route_error, row.feed_error)
     return row
+
+
+def _quiet(row, settings):
+    """The row's mute and skip. A skip is held against what Update would
+    install: the repo's version wherever Update can install that, whatever
+    newer one the vendor has, else the newest."""
+    newest = row.repo_version if row.repo_route and row.installable else row.latest
+    row_quiet(row, settings, row.update, newest, row.installed)
+
+
+def feed_failed_note(error):
+    """The note of a repo row whose feed could not be read while the repo
+    answered for it."""
+    return part("row.checkFailed", error_text(error))
+
+
+def feed_failed_error(note_parts):
+    """The feed's error in such a note, as a check left it, "" for none."""
+    return next((p["args"][0] for p in note_parts if p["key"] == "row.checkFailed" and isinstance(p.get("args"), list)
+                 and p["args"] and isinstance(p["args"][0], str)), "")
 
 
 def self_updating_name(installed_name):
@@ -548,4 +580,4 @@ def not_checked(row, settings):
     row.note_parts = NOT_CHECKED
     row.build_note_from = ""
     row.build_note_parts = []
-    row_quiet(row, settings, row.update, row.latest, row.installed)
+    _quiet(row, settings)

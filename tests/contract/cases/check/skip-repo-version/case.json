@@ -1,0 +1,37 @@
+{
+  "about": "A skip of the repo's bad 2.6.6-1 holds while Update would install that, though the vendor has 2.6.7",
+  "run": {"cmd": "check", "args": ["--no-notify"]},
+  "world": {
+    "settings": {"showCli": false, "skippedVersions": {"ct-repo": "2.6.6-1"}},
+    "apps": [
+      {
+        "pkg": "ct-repo",
+        "label": "CT Repo",
+        "source": "repo",
+        "feed": {"type": "latest-yml", "url": "https://vendor.example/latest.yml"}
+      }
+    ],
+    "installed": {"ct-repo": "2.6.5-1"},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-repo", "version": "2.6.6-1", "package": "ct-repo-2.6.6-1"}]
+    },
+    "packages": {"ct-repo-2.6.6-1": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "2.6.6-1"}}},
+    "http": {"https://vendor.example/latest.yml": {"body": "version: 2.6.7\n"}}
+  },
+  "expect": {
+    "exit": 0,
+    "status": [
+      {
+        "row": "ct-repo",
+        "fields": {
+          "latest": "2.6.7",
+          "updateAvailable": true,
+          "installable": true,
+          "skipped": true,
+          "skipEnded": ""
+        }
+      }
+    ]
+  }
+}

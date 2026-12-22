@@ -1,0 +1,101 @@
+{
+  "about": "Rollback to the signed package in pacman's cache: no download though the record names it too, staged as root's copy, pacman -U after y, pacman's own files kept, the version left skipped beside the skips there were",
+  "run": {"cmd": "install", "args": ["--rollback", "ct-repo"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false, "skippedVersions": {"ct-other": "3.0"}},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "installed": {"ct-repo": "2.0-1"},
+    "packages": {
+      "ct-repo-1.2-1": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "1.2-1"}},
+      "ct-repo-2.0-1": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "2.0-1"}}
+    },
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-repo", "version": "2.0-1", "package": "ct-repo-2.0-1"}]
+    },
+    "files": {
+      "$SYS/var/cache/pacman/pkg/ct-repo-1.2-1-x86_64.pkg.tar.zst": {"package": "ct-repo-1.2-1"},
+      "$SYS/var/cache/pacman/pkg/ct-repo-1.2-1-x86_64.pkg.tar.zst.sig": {
+        "signature": {"of": "ct-repo-1.2-1", "trust": "signed"}
+      },
+      "$STATE/rollback/ct-repo.json": {
+        "json": [
+          {"version": "1.2-1", "file": "ct-repo-1.2-1-x86_64.pkg.tar.zst", "sha256": "$SHA256(ct-repo-1.2-1)"}
+        ]
+      }
+    },
+    "commands": {
+      "omarchy-shell": [
+        {
+          "glob": "shell setBarWidget *",
+          "stdout": "ok\n",
+          "writes": {
+            "$CONFIG/omarchy/shell.json": {
+              "plugins": [
+                {
+                  "id": "io.github.vladkarok.omabump",
+                  "showCli": false,
+                  "skippedVersions": {"ct-other": "3.0", "ct-repo": "2.0-1"}
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  },
+  "expect": {
+    "exit": 0,
+    "stdout": [
+      {"contains": "Package: $SYS/var/cache/pacman/pkg/ct-repo-1.2-1-x86_64.pkg.tar.zst (pacman's cache)\n"},
+      {"contains": "Staged copy checked: $STAGING/run.<RUN>/ct-repo-1.2-1-x86_64.pkg.tar.zst\n"},
+      {"contains": "Rolled back ct-repo to 1.2-1.\n"},
+      {"contains": "Skipped CT Repo 2.0-1"},
+      {"contains": "omarchy update will still install"},
+      {"notContains": "Removed the installed package file"},
+      {"lastLine": "Restart CT Repo to use 1.2-1."}
+    ],
+    "stderr": [{"equals": ""}],
+    "calls": [
+      {
+        "filter": "^sudo ",
+        "equals": [
+          "sudo install -d -o root -g root -m 0755 -- $STAGING",
+          "sudo mkdir -m 0755 -- $STAGING/run.<RUN>",
+          "sudo install -o root -g root -m 0644 -- /dev/stdin $STAGING/run.<RUN>/ct-repo-1.2-1-x86_64.pkg.tar.zst",
+          "sudo pacman -U -- $STAGING/run.<RUN>/ct-repo-1.2-1-x86_64.pkg.tar.zst",
+          "sudo rm -f -d -- $STAGING/run.<RUN>/ct-repo-1.2-1-x86_64.pkg.tar.zst $STAGING/run.<RUN>",
+          "sudo -k"
+        ]
+      },
+      {"filter": "^curl .*\\.pkg\\.tar", "count": 0},
+      {
+        "filter": "^omarchy-shell ",
+        "equals": [
+          "omarchy-shell shell setBarWidget io.github.vladkarok.omabump skippedVersions {\"ct-other\":\"3.0\",\"ct-repo\":\"2.0-1\"} {}"
+        ]
+      },
+      {
+        "inOrder": [
+          "gpg * --verify -- $SYS/var/cache/pacman/pkg/ct-repo-1.2-1-x86_64.pkg.tar.zst.sig $SYS/var/cache/pacman/pkg/ct-repo-1.2-1-x86_64.pkg.tar.zst",
+          "gpg * --verify -- $SYS/var/cache/pacman/pkg/ct-repo-1.2-1-x86_64.pkg.tar.zst.sig $STAGING/run.<RUN>/ct-repo-1.2-1-x86_64.pkg.tar.zst",
+          "sudo pacman -U *",
+          "sudo -k",
+          "omarchy-shell *"
+        ]
+      }
+    ],
+    "files": [
+      {"path": "$ROOT/world/installed", "lines": ["ct-repo 1.2-1"]},
+      {"path": "$STAGING", "entries": []},
+      {"path": "$SYS/var/cache/pacman/pkg/ct-repo-1.2-1-x86_64.pkg.tar.zst", "exists": true},
+      {"path": "$SYS/var/cache/pacman/pkg/ct-repo-1.2-1-x86_64.pkg.tar.zst.sig", "exists": true}
+    ],
+    "status": [
+      {
+        "row": "ct-repo",
+        "fields": {"installed": "1.2-1", "repoVersion": "2.0-1", "updateAvailable": true, "skipped": true}
+      }
+    ]
+  }
+}

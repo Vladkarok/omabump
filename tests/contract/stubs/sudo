@@ -3,7 +3,8 @@
 # inner command included), then runs, as you, only the commands the
 # installer's privileged calls are, and only on paths inside the case's
 # scratch directory:
-#   -k                                       drops nothing, never asks
+#   -k                                       drops nothing, never asks (fails
+#                                            when world/sudo-k says fail)
 #   -k|-n <command>                          the command; -n fails as with
 #                                            no cached password when
 #                                            world/sudo-n says fail
@@ -29,7 +30,10 @@ source "$(dirname "$0")/_lib.sh"
 log sudo "$@"
 stop_point before sudo "$@"
 refuse() { echo "sudo stub: refusing $*" >&2; exit 97; }
-[[ $* != "-k" ]] || exit 0
+if [[ $* == "-k" ]]; then
+  [[ $(cat "$W/sudo-k" 2>/dev/null) != fail ]] || exit 1
+  exit 0
+fi
 case ${1:-} in
   -n)
     shift

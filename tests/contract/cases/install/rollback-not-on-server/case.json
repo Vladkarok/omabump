@@ -1,0 +1,46 @@
+{
+  "about": "The server no longer has the version the record names (404): said so, with no older version in its place, no download and no sudo",
+  "run": {"cmd": "install", "args": ["--rollback", "ct-repo"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-repo", "label": "CT Repo", "source": "repo"}],
+    "installed": {"ct-repo": "2.0-1"},
+    "packages": {
+      "ct-repo-1.1-1": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "1.1-1"}},
+      "ct-repo-1.2-1": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "1.2-1"}},
+      "ct-repo-2.0-1": {"pkginfo": {"pkgname": "ct-repo", "pkgver": "2.0-1"}}
+    },
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-repo", "version": "2.0-1", "package": "ct-repo-2.0-1"}]
+    },
+    "files": {
+      "$STATE/rollback/ct-repo.json": {
+        "json": [
+          {"version": "1.2-1", "file": "ct-repo-1.2-1-x86_64.pkg.tar.zst", "sha256": "$SHA256(ct-repo-1.2-1)"},
+          {"version": "1.1-1", "file": "ct-repo-1.1-1-x86_64.pkg.tar.zst", "sha256": "$SHA256(ct-repo-1.1-1)"}
+        ]
+      }
+    },
+    "http": {
+      "https://pkgs.example/stable/x86_64/ct-repo-1.2-1-x86_64.pkg.tar.zst": {"status": 404},
+      "https://pkgs.example/stable/x86_64/ct-repo-1.1-1-x86_64.pkg.tar.zst": {"package": "ct-repo-1.1-1"},
+      "https://pkgs.example/stable/x86_64/ct-repo-1.1-1-x86_64.pkg.tar.zst.sig": {
+        "signature": {"of": "ct-repo-1.1-1"}
+      }
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {"contains": "ct-repo 1.2-1 is no longer available on the server (https://pkgs.example/stable/x86_64)"}
+    ],
+    "output": [{"notContains": "1.1-1"}],
+    "calls": [
+      {"filter": "^sudo ", "count": 0},
+      {"filter": "^omarchy-shell ", "count": 0},
+      {"hasNot": "curl *ct-repo-1.1-1-x86_64.pkg.tar.zst*"}
+    ],
+    "files": [{"path": "$ROOT/world/installed", "lines": ["ct-repo 2.0-1"]}]
+  }
+}
