@@ -12,16 +12,12 @@ Every module the installer needs is imported before the merge replaces the
 plugin's files under it.
 """
 
-import contextlib
 import os
-import re
 import shutil
 
-from . import jsonio, procs
-from .env import PLUGIN_ID
+from . import procs, release_tag
 from .feeds import FeedError, feed_version
-from .pkgs import GIT_ENV_DROP, GIT_SAFE
-from .state import temp_name
+from .release_tag import OID, SIGNERS, NotVerified
 from .text import term_safe, term_safe_bytes, version_ok
 from .vercmp import newer
 
@@ -29,24 +25,11 @@ SELF_REPO = "https://github.com/vladkarok/omabump"
 # The validator, Omarchy's own (standalone) or through omarchy.
 VALIDATE = ["omarchy-plugin-validate"]
 OMARCHY_VALIDATE = ["omarchy", "plugin", "validate"]
-# Who may sign a release tag, as ssh-keygen's allowed signers: the file in
-# the installed commit, never the work tree's or the fetched release's.
-SIGNERS = "keys/release-signers"
-SSH_KEYGEN = "/usr/bin/ssh-keygen"
-# The most either file read from a commit (SIGNERS, manifest.json) may hold.
-BLOB_MAX = 65536
-_OID = re.compile(r"[0-9a-f]{40}")
-_BLOB = re.compile(r"(?:100644|100755) blob ([0-9a-f]{40}) +([0-9]{1,10})\t([^\n]*)\n")
-_GIT_ENV = {"GIT_NO_REPLACE_OBJECTS": "1", "GIT_ALLOW_PROTOCOL": "https", "GIT_TERMINAL_PROMPT": "0"}
 
 
-def self_git(run, *args, quiet=False, inherit=False):
-    """git in the plugin's clone, its stderr on the terminal (none when
-    quiet), under a two-minute limit. Your git config applies (an
-    insteadOf names the origin as git fetches it)."""
-    return procs.run(["git", *GIT_SAFE, "-C", run.env.plugin_dir, *args], timeout=120, kill_after=10,
-                     env=procs.base_env(_GIT_ENV, drop=GIT_ENV_DROP), capture_err=False if quiet else True,
-                     pass_err=not quiet and not inherit, inherit=inherit)
+def self_git(run, *args, quiet=False):
+    """git in the plugin's clone (release_tag.repo_git)."""
+    return release_tag.repo_git(run.env.plugin_dir, *args, quiet=quiet)
 
 
 def _text(r):
@@ -67,82 +50,7 @@ def head_commit(run):
     """The commit the clone is at, "" when git names none."""
     r = self_git(run, "rev-parse", "--verify", "-q", "HEAD")
     oid = _text(r)
-    return oid if r.rc == 0 and _OID.fullmatch(oid) else ""
-
-
-def _read_blob(run, commit, relpath, max_bytes):
-    """The bytes of the file relpath in the commit, None unless it is a
-    regular file there (no link, nor under one) of 1 to max_bytes bytes.
-    From git's objects: the work tree's file can differ with git status
-    silent (assume-unchanged, skip-worktree)."""
-    r = self_git(run, "ls-tree", "-l", commit, "--", relpath, quiet=True)
-    m = _BLOB.fullmatch(r.text) if r.rc == 0 else None
-    if not m or m.group(3) != relpath or not 0 < int(m.group(2)) <= max_bytes:
-        return None
-    r = self_git(run, "cat-file", "blob", m.group(1), quiet=True)
-    return r.out if r.rc == 0 and len(r.out) == int(m.group(2)) else None
-
-
-@contextlib.contextmanager
-def signers_file(run, data):
-    """data in a private file of the cache directory, for as long as the
-    block runs: ssh-keygen takes the signers by path only."""
-    os.makedirs(run.env.cache_dir, mode=0o700, exist_ok=True)
-    path = os.path.join(run.env.cache_dir, temp_name("release-signers."))
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-        yield path
-    finally:
-        with contextlib.suppress(OSError):
-            os.unlink(path)
-
-
-def signed_commit(run, tag, oid, signers):
-    """The commit the tag object oid names, once its signature is by a key
-    of the file signers; None with the reason on stderr. The commit and
-    the tag's name are read from the signed object: an older release's tag
-    served under this name still verifies, but names itself."""
-    # Every setting that chooses who verifies or whom to trust is given
-    # here, over your own git config: ssh-keygen and the pinned keys alone.
-    # The other backends fail, so a key in your PGP or X.509 keyring never
-    # counts. %(type) and %(object) are the tag's own, one step down;
-    # %(*objecttype) would follow a tag of a tag to its commit.
-    r = self_git(run,
-                 "-c", "gpg.ssh.program=/usr/bin/ssh-keygen",
-                 "-c", f"gpg.ssh.allowedSignersFile={signers}",
-                 "-c", "gpg.program=/bin/false",
-                 "-c", "gpg.openpgp.program=/bin/false",
-                 "-c", "gpg.x509.program=/bin/false",
-                 "-c", "gpg.minTrustLevel=fully",
-                 "verify-tag", "--format=%(tag)%00%(type)%00%(object)", oid)
-    if r.rc != 0:
-        run.io.err(f"the tag {tag} is not signed by a release key in {SIGNERS}")
-        return None
-    fields = r.out.decode("utf-8", "surrogateescape").rstrip("\r\n").split("\x00")
-    if len(fields) != 3:
-        run.io.err(f"git verify-tag gave no readable answer for the tag {tag}")
-        return None
-    signed_tag, obj_type, target = fields
-    if signed_tag != tag:
-        run.io.err(f"the tag fetched as {tag} was signed as {term_safe(signed_tag)}")
-        return None
-    if obj_type != "commit" or not _OID.fullmatch(target):
-        run.io.err(f"the tag {tag} does not name a commit")
-        return None
-    return target
-
-
-def manifest_ok(run, target, latest):
-    """The commit's own manifest.json says it is this plugin at version
-    latest."""
-    data = _read_blob(run, target, "manifest.json", BLOB_MAX)
-    try:
-        doc = jsonio.loads_strict(data) if data is not None else None
-    except jsonio.JsonError:
-        return False
-    return isinstance(doc, dict) and doc.get("id") == PLUGIN_ID and doc.get("version") == latest
+    return oid if r.rc == 0 and OID.fullmatch(oid) else ""
 
 
 def plan(run, latest, before):
@@ -165,13 +73,10 @@ def plan(run, latest, before):
     if _text(r):
         run.io.err(f"the plugin clone {run.env.plugin_dir} has local changes")
         return None
-    signers = _read_blob(run, before, SIGNERS, BLOB_MAX)
-    if signers is None:
-        run.io.err(f"cannot verify the release: the installed commit {before[:12]} has no regular file {SIGNERS} "
-                   "of at most 64 KiB")
-        return None
-    if not os.access(SSH_KEYGEN, os.X_OK):
-        run.io.err(f"cannot verify the release: {SSH_KEYGEN} is missing (install openssh)")
+    try:
+        signers = release_tag.trusted_signers(run.env.plugin_dir, before, "the installed commit")
+    except NotVerified as e:
+        run.io.err(f"cannot verify the release: {e}")
         return None
     r = self_git(run, "fetch", "-q", "--no-tags", "origin", "--", f"refs/tags/{tag}")
     if r.out:
@@ -180,23 +85,10 @@ def plan(run, latest, before):
     if r.rc != 0:
         run.io.err(f"could not fetch the tag {tag}")
         return None
-    # Read once: from here on the tag is this object, whatever becomes of
-    # FETCH_HEAD.
-    r = self_git(run, "rev-parse", "--verify", "-q", "FETCH_HEAD")
-    oid = _text(r)
-    if r.rc != 0 or not _OID.fullmatch(oid):
-        run.io.err(f"could not read the fetched tag {tag}")
-        return None
     try:
-        with signers_file(run, signers) as path:
-            target = signed_commit(run, tag, oid, path)
-    except OSError as e:
-        run.io.err(f"cannot verify the release: {run.env.cache_dir}: {e.strerror or e}")
-        return None
-    if target is None:
-        return None
-    if not manifest_ok(run, target, latest):
-        run.io.err(f"manifest.json in the tag {tag} ({target[:12]}) is not {PLUGIN_ID} {latest}")
+        target = release_tag.verify(run.env.plugin_dir, "FETCH_HEAD", latest, signers, run.env.cache_dir)
+    except NotVerified as e:
+        run.io.err(str(e))
         return None
     if self_git(run, "merge-base", "--is-ancestor", before, target).rc != 0:
         run.io.err(f"the tag {tag} ({target[:12]}) does not contain the installed commit, so it is not a fast-forward")
@@ -295,8 +187,7 @@ def ask(run, prompt):
 def _held_git(run, *args):
     """git for the merge and the rollback: under timeout alone, so that a
     Ctrl-C or a closing terminal does not cut it short."""
-    return procs.run(["git", *GIT_SAFE, "-C", run.env.plugin_dir, *args], timeout=120, kill_after=10,
-                     env=procs.base_env(_GIT_ENV, drop=GIT_ENV_DROP), inherit=True).rc
+    return release_tag.repo_git(run.env.plugin_dir, *args, inherit=True).rc
 
 
 def start_error(run, check=None):

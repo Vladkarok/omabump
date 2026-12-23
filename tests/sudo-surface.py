@@ -136,6 +136,7 @@ GIT_RUNS = re.compile(r"--(upload-pack|receive-pack|exec|ext-diff|textconv|confi
 # call of a method's name anywhere, but procs's), is read as that command.
 WRAPPERS = {
     ("pkgs.py", "Clone.git"): "git",
+    ("release_tag.py", "repo_git"): "git",
     ("route_self.py", "self_git"): "git",
     ("route_self.py", "_held_git"): "git",
     ("mise.py", "Mise.run"): "mise",

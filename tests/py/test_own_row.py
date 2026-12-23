@@ -1,7 +1,8 @@
 """Omabump's own row: its version from manifest.json, its newest release
 from GitHub (feeds.Net.latest_tag through a github-release feed), and
 its Update (env.self_git_managed, route_self.plan with the release tag's
-signature, origin_ok and self_git)."""
+signature, origin_ok and self_git). test_release_tag.py has the check of
+the tag on its own."""
 
 import contextlib
 import errno
@@ -17,7 +18,7 @@ import types
 import unittest
 from unittest import mock
 
-from omabump import apps, env as envmod, feeds, installed, output, pkgs, procs, route_self
+from omabump import apps, env as envmod, feeds, installed, output, pkgs, procs, release_tag, route_self
 from unit_helpers import ROOT, Scratch, ServedNet, git_env, quiet_stderr, ssh_key, tgit, write
 
 REPO = "vladkarok/omabump"
@@ -231,9 +232,9 @@ class Plan(Scratch):
         p = mock.patch.dict(os.environ, git_env(self.dir), clear=True)
         p.start()
         self.addCleanup(p.stop)
-        for target, value in ((route_self, "GIT_SAFE"), (route_self, "_GIT_ENV")):
-            q = mock.patch.object(target, value, dict(route_self._GIT_ENV, GIT_ALLOW_PROTOCOL="https:file")
-                                  if value == "_GIT_ENV" else pkgs.GIT_SAFE + ["-c", "protocol.file.allow=always"])
+        for name, value in (("_GIT_ENV", dict(release_tag._GIT_ENV, GIT_ALLOW_PROTOCOL="https:file")),
+                            ("GIT_SAFE", pkgs.GIT_SAFE + ["-c", "protocol.file.allow=always"])):
+            q = mock.patch.object(release_tag, name, value)
             q.start()
             self.addCleanup(q.stop)
         bare, work, self.clone = self.path("self.git"), self.path("self-work"), self.path("self-clone")
@@ -269,15 +270,15 @@ class Plan(Scratch):
         self.assertEqual(os.listdir(self.cache), [], "the signers' copy is gone")
 
     def test_the_signers_reach_ssh_keygen_in_a_private_file(self):
-        seen, real = [], route_self.self_git
+        seen, real = [], release_tag.repo_git
 
-        def git(run, *args, **kw):
+        def git(repo, *args, **kw):
             if "verify-tag" in args:
                 path = next(a for a in args if a.startswith("gpg.ssh.allowedSignersFile=")).split("=", 1)[1]
                 with open(path) as f:
                     seen.append((os.path.dirname(path), os.stat(path).st_mode & 0o777, f.read()))
-            return real(run, *args, **kw)
-        with mock.patch.object(route_self, "self_git", git):
+            return real(repo, *args, **kw)
+        with mock.patch.object(release_tag, "repo_git", git):
             self.assertIsNotNone(self.plan("0.2.0"))
         self.assertEqual(seen, [(self.cache, 0o600, self.signers("release", "recovery"))])
         self.assertEqual(os.stat(self.cache).st_mode & 0o777, 0o700)
@@ -443,7 +444,7 @@ class Plan(Scratch):
                 tgit("-C", self.clone, "checkout", "-q", "--", "keys/release-signers")
 
     def test_no_signers_file_a_link_in_its_place_or_above_it(self):
-        why = "has no regular file keys/release-signers of at most 64 KiB"
+        why = " has no regular file keys/release-signers of at most 64 KiB"
         keys = os.path.join(self.clone, "keys")
         signers = os.path.join(keys, "release-signers")
 
@@ -454,9 +455,11 @@ class Plan(Scratch):
         write(signers, self.signers("release") + "#" * 65536)
         commit("over 64 KiB")
         self.refused(why)
+        self.assertFalse(os.path.exists(os.path.join(self.clone, ".git", "FETCH_HEAD")), "nothing was fetched")
         os.unlink(signers)
         commit("no signers")
         self.refused(why)
+        self.assertIn("cannot verify the release: the installed commit ", self.errs[-1])
         os.makedirs(keys, exist_ok=True)
         os.symlink(self.path("elsewhere", "release-signers"), signers)
         commit("a link")
@@ -468,7 +471,7 @@ class Plan(Scratch):
         self.refused(why)
 
     def test_no_ssh_keygen(self):
-        with mock.patch.object(route_self.os, "access", return_value=False) as access:
+        with mock.patch.object(release_tag.os, "access", return_value=False) as access:
             self.refused("cannot verify the release: /usr/bin/ssh-keygen is missing (install openssh)")
         access.assert_called_with("/usr/bin/ssh-keygen", os.X_OK)
 
@@ -510,7 +513,7 @@ class Plan(Scratch):
         plan.assert_not_called()
 
     def test_an_odd_version_never_reaches_git(self):
-        with mock.patch.object(route_self, "self_git") as git:
+        with mock.patch.object(release_tag, "repo_git") as git:
             self.assertIsNone(route_self.plan(self.run, "0.2.0:refs/heads/x", "a" * 40))
         git.assert_not_called()
         self.assertEqual(self.errs[-1], "'0.2.0:refs/heads/x' is not a release version")
@@ -781,7 +784,7 @@ class NewReleaseStarts(Scratch):
 class SelfGit(unittest.TestCase):
     def test_hardened_like_the_clones_git_https_only_bounded_no_replace_refs(self):
         run = types.SimpleNamespace(env=types.SimpleNamespace(plugin_dir="/p"))
-        with mock.patch.object(route_self.procs, "run") as r:
+        with mock.patch.object(procs, "run") as r:
             route_self.self_git(run, "status")
         argv, kw = r.call_args[0][0], r.call_args[1]
         self.assertEqual(argv, ["git", *pkgs.GIT_SAFE, "-C", "/p", "status"])
