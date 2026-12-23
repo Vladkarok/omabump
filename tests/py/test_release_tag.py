@@ -114,6 +114,15 @@ class ReleaseTag(Scratch):
         # A run again, with later releases there, checks as the first did.
         self.passes("v0.8.10")
 
+    def test_a_rejected_intermediate_tag_cannot_authorize_a_new_key(self):
+        # R2-F3: a valid v0.8.2 followed by a rejected v0.8.3 introducing a
+        # new key must not advance trust for v0.8.4.
+        self.release("0.8.2")
+        self.release("0.8.3", key="new", pins=("new",))
+        self.fails("v0.8.3", "v0.8.3 is not signed by a key in v0.8.2's keys/release-signers")
+        self.release("0.8.4", key="new", pins=("new",))
+        self.fails("v0.8.4", "v0.8.4 is not signed by a key in v0.8.2's keys/release-signers")
+
     def test_a_release_before_it_whose_signers_file_is_a_link_is_passed_over(self):
         self.release("0.8.2")
         self.release("0.8.3", **{SIGNERS: ("../elsewhere",)})
@@ -133,10 +142,18 @@ class ReleaseTag(Scratch):
         good = {"id": envmod.PLUGIN_ID, "version": "0.8.3"}
         for name, doc in (("id", dict(good, id="io.github.evil.omabump")), ("version", dict(good, version="0.8.2")),
                           ("number", dict(good, version=0.8)), ("not JSON", "{"),
-                          ("two documents", 2 * json.dumps(good))):
+                          ("two documents", 2 * json.dumps(good)),
+                          ("NaN", '{"id":"io.github.vladkarok.omabump","version":"0.8.3","x":NaN}')):
             with self.subTest(name):
                 self.release("0.8.3", **{"manifest.json": doc})
                 self.fails("v0.8.3", f"manifest.json is not {envmod.PLUGIN_ID} 0.8.3")
+        with self.subTest("invalid utf-8"):
+            self.release("0.8.3")
+            with open(os.path.join(self.work, "manifest.json"), "wb") as f:
+                f.write(b'{"id":"io.github.vladkarok.omabump","version":"0.8.3","x":"\xff"}')
+            tgit("-C", self.work, "commit", "-q", "-a", "-m", "bad utf-8")
+            self.tag("v0.8.3", "old")
+            self.fails("v0.8.3", f"manifest.json is not {envmod.PLUGIN_ID} 0.8.3")
         for name, doc in (("link", ("other.json",)), ("over 64 KiB", dict(good, x="x" * 65536)), ("none", None)):
             with self.subTest(name):
                 self.release("0.8.3", **{"manifest.json": doc, "other.json": good})

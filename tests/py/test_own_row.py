@@ -554,7 +554,10 @@ class NewReleaseStarts(Scratch):
         return self.head()
 
     def head(self):
-        return tgit("-C", self.clone, "rev-parse", "HEAD").strip()
+        try:
+            return tgit("-C", self.clone, "rev-parse", "--verify", "-q", "HEAD").strip()
+        except subprocess.CalledProcessError:
+            return ""
 
     def merge(self, held=None, **files):
         """merge() of a release that changes files (None: removed), its git
@@ -646,6 +649,56 @@ class NewReleaseStarts(Scratch):
         self.assertEqual((calls, at, self.head()), (["merge"], "?", later[0]))
         self.assertIn(f"; the plugin clone moved to {later[0][:12]} meanwhile, so it was not rolled back; see git -C ", said)
         self.nothing_ran()
+
+    def test_an_orphan_branch_checked_out_meanwhile_is_not_rolled_back(self):
+        # R2-F1: unborn HEAD (head_commit == "") must never be reset or cleaned.
+        real = route_self._held_git
+
+        def held(run, *args):
+            rc = real(run, *args)
+            if args[0] == "merge":
+                tgit("-C", self.clone, "checkout", "-q", "--orphan", "draft")
+                tgit("-C", self.clone, "rm", "-rfq", ".")
+                self.put("clone/draft.txt", "keep me\n")
+            return rc
+        said, _ = self.merge(held, **{"new.txt": "new\n"})
+        self.assertIn("moved to an unreadable or unborn commit meanwhile, so it was not rolled back", said)
+        self.assertTrue(os.path.isfile(os.path.join(self.clone, "draft.txt")))
+        self.nothing_ran()
+
+    def test_a_checkout_during_validation_stops_before_running_launchers(self):
+        # R2-F2: a concurrent checkout during omarchy-plugin-validate must not
+        # run the moved commit's launchers or report success.
+        later = []
+
+        def validate_and_move(*_a, **_kw):
+            self.put("clone/bin/omabump-check", "#!/bin/bash\ntouch ran\n")
+            later.append(self.commit("not a release"))
+            return 0
+        target_text = {"new.txt": "new\n"}
+        for name, text in target_text.items():
+            write(os.path.join(self.clone, name), text)
+        target = self.commit("the new release")
+        tgit("-C", self.clone, "reset", "-q", "--hard", self.before)
+
+        class Died(BaseException):
+            pass
+        run = types.SimpleNamespace(env=types.SimpleNamespace(plugin_dir=self.clone),
+                                    io=types.SimpleNamespace(die=lambda m: (_ for _ in ()).throw(Died(m))))
+        saved = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+        try:
+            with mock.patch.object(procs, "fg", side_effect=validate_and_move), \
+                    mock.patch.object(route_self, "start_error", wraps=route_self.start_error) as started, \
+                    mock.patch.dict(os.environ, {"HOME": self.dir}):
+                with self.assertRaises(Died) as got:
+                    route_self.merge(run, self.before, target, True)
+        finally:
+            for s, h in saved.items():
+                signal.signal(s, h)
+            procs._armed = False
+        self.assertIn("so it was not rolled back", str(got.exception))
+        started.assert_not_called()
+        self.assertFalse(os.path.exists(os.path.join(self.clone, "ran")))
 
     def test_a_module_that_does_not_import_rolls_back(self):
         for name, files, why in (

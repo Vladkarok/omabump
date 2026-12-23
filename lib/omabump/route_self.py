@@ -299,15 +299,23 @@ def _held_git(run, *args):
                      env=procs.base_env(_GIT_ENV, drop=GIT_ENV_DROP), inherit=True).rc
 
 
-def start_error(run):
+def start_error(run, target=""):
     """Why the checker or the installer now in the clone does not start,
     "" when both do. Each runs with --help through its own launcher, in a
     Python of its own, which imports every module it has before it prints
     its usage (the installer's as a usage error, exit 2): the validator
-    does not run these. Only --help, which a later release answers too."""
+    does not run these. Only --help, which a later release answers too.
+    With target, not_landed is checked before each launcher so a checkout
+    meanwhile cannot run an unverified one."""
     d = run.env.plugin_dir
-    for name, r in (("omabump-check", procs.run([f"{d}/bin/omabump-check", "--help"], timeout=60)),
-                    ("omabump-install", procs.run([f"{d}/bin/omabump-install", "--help"], timeout=60))):
+    for name, call in (
+            ("omabump-check", lambda: procs.run([f"{d}/bin/omabump-check", "--help"], timeout=60)),
+            ("omabump-install", lambda: procs.run([f"{d}/bin/omabump-install", "--help"], timeout=60))):
+        if target:
+            moved = not_landed(run, target)
+            if moved:
+                return moved
+        r = call()
         if r.rc == 0 or r.rc == 2 and "usage: " in r.text + r.etext:
             continue
         said = term_safe(r.eline.split("\n")[-1][:300])
@@ -349,24 +357,28 @@ def merge(run, before, target, standalone):
             rc = procs.fg([*VALIDATE, run.env.plugin_dir] if standalone else [*OMARCHY_VALIDATE, run.env.plugin_dir],
                           stdin=procs.DEVNULL)
             undo_if(rc != 0 and "the new version failed validation")
-            why = start_error(run)
+            undo_if(not_landed(run, target))
+            why = start_error(run, target)
             undo_if(why and f"the new version does not start ({why})")
+            undo_if(not_landed(run, target))
         except Exception:
             self_undo(run, before, target, "the update stopped part way")
 
 
 def self_undo(run, before, target, why):
     """Puts the clone back at the commit before the merge and ends the run
-    with why. A clone at neither before nor target was moved by something
-    else meanwhile: that is left as it is, since a reset would discard it.
+    with why. A clone not positively at before or target (moved to another
+    commit, or an unborn/unreadable HEAD) is left as it is, since a reset
+    would discard it.
     git clean -fd removes the new files a failed merge left untracked; not
     -x, which would delete ignored files of yours too. Signals are ignored
     from here on: a reset cut short would leave the release in place."""
     procs.ignore_signals()
     d = run.env.plugin_dir
     head = head_commit(run)
-    if head and head not in (before, target):
-        run.io.die(f"{why}; the plugin clone moved to {head[:12]} meanwhile, so it was not rolled back; "
+    if head not in (before, target):
+        where = head[:12] if head else "an unreadable or unborn commit"
+        run.io.die(f"{why}; the plugin clone moved to {where} meanwhile, so it was not rolled back; "
                    f"see git -C {d} status")
     if _held_git(run, "reset", "-q", "--hard", before) == 0 and _held_git(run, "clean", "-qfd") == 0:
         run.io.die(f"{why}; rolled back to {before[:12]}, the old version is still installed")
