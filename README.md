@@ -17,6 +17,7 @@ How it works inside, from the check's schedule to the security model, is in [doc
 - sudo rights: Update runs `pacman -U` and a few file commands as root ([which](#what-update-and-build-now-do-to-your-machine))
 - `python` (`python3`) 3.11 or newer and `timeout` (`coreutils`): the check and the installer are Python, and the panel bounds background checks with `timeout`. Without `python3` the check fails with a line in the shell log saying so, and the panel shows the check as failed
 - For Update: `sudo`, `curl`, `gpg` (`gnupg`), `bsdtar` (`libarchive`) and `vercmp` (`pacman`)
+- For Omabump's own Update: `git` and `ssh-keygen` (`openssh`), which verifies the release's signature
 - For Build now, also: `base-devel` (makepkg), `git`, `jq`, `python` 3.11 or newer (what omarchy-pkgs' `bin/sync-upstream` needs), and `gpgconf` (`gnupg`)
 - `notify-send` (`libnotify`), optional, for desktop notifications when "Notify on new releases" is on
 - `mise`, optional, for the agent CLIs your own mise config still asks for
@@ -43,7 +44,7 @@ Nothing changes until you press a button on a row. Update, Build now and Switch 
 - **vendor** rows (ZCode): download the vendor's own Arch package over HTTPS, check it against the checksum the vendor publishes, and install it with `sudo pacman -U`.
 - **mise** rows: `mise install <tool>@<version>`, with `MISE_MINIMUM_RELEASE_AGE=0` as Omarchy's own agent wrappers run it, so a `minimum_release_age` you set does not hold a release back. No sudo, and your mise config is not touched; when a lockfile keeps the old version, Update then runs `mise up <tool>`, which rewrites the lockfile.
 - **Switch** (`w`, on a row installed under another package name, such as Codex as the AUR's `chatgpt-desktop` or ZCode as `z-code-bin`): `bin/omabump-install --switch <pkg>` installs the canonical package in place of the installed one, from Omarchy's repo or the vendor, and pacman asks before it removes the old package ([details](docs/internals.md#switch)). Update does the same when the repo's package is newer.
-- **Omabump's own row**: a git fast-forward of the plugin's clone to the release tag, after you answer y (see [Updating Omabump](#updating-omabump)).
+- **Omabump's own row**: a git fast-forward of the plugin's clone to the release tag, once its signature is verified and you answer y (see [Updating Omabump](#updating-omabump)).
 - **indicator** rows, and apps that update themselves, have no Update; the row says how the app updates.
 
 Everything but the install runs as you. sudo runs only in that visible terminal, to install the package you asked for (plus any installed companion split package declared in `apps.json`, such as `opencode` beside `opencode-desktop`), whether you update, build or roll back:
@@ -275,9 +276,9 @@ Every field, and every kind of feed, is in the [apps.json reference](docs/intern
 
 ## Updating Omabump
 
-`omarchy update` updates Omarchy and your packages, not plugins. So Omabump checks its own GitHub release too, and shows a Plugin section with an Omabump row while a newer release exists or that check failed. Its Update prints the release's commits and a diffstat, asks `Update Omabump to <version>? [y/N]`, and on `y` fast-forwards the plugin's clone to the release tag (without overwriting ignored files such as `assets/user/`), validates the plugin and asks the shell to rescan plugins. If the merge or validation fails, the clone goes back to the installed commit and the old version stays; if the post-validation plugin rescan fails, Omabump warns and `omarchy restart shell` loads the new panel code. Mute and skip work on this row too (`self:omabump`). [What it checks first, and the rollback](docs/internals.md#omabump-itself).
+`omarchy update` updates Omarchy and your packages, not plugins. So Omabump checks its own GitHub release too, and shows a Plugin section with an Omabump row while a newer release exists or that check failed. Its Update verifies that the release tag is signed by a key your installed copy lists in `keys/release-signers` (this needs `openssh`), prints the release's commits and a diffstat, asks `Update Omabump to <version>? [y/N]`, and on `y` fast-forwards the plugin's clone to the release tag (without overwriting ignored files such as `assets/user/`), validates the plugin and asks the shell to rescan plugins. If the merge or validation fails, the clone goes back to the installed commit and the old version stays; if the post-validation plugin rescan fails, Omabump warns and `omarchy restart shell` loads the new panel code. Mute and skip work on this row too (`self:omabump`). [What it checks first, and the rollback](docs/internals.md#omabump-itself).
 
-`omarchy plugin update io.github.vladkarok.omabump`, run by hand, still follows the repository's HEAD, which can be ahead of the release. A plugin directory that is a symlink or has no `.git` (a developer checkout) shows "Local checkout, update it with git" and no Update button.
+`omarchy plugin update io.github.vladkarok.omabump`, run by hand, still follows the repository's HEAD, which can be ahead of the release, and checks no signature. A plugin directory that is a symlink or has no `.git` (a developer checkout) shows "Local checkout, update it with git" and no Update button.
 
 ## Remove
 

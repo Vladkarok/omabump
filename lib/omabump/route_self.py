@@ -1,5 +1,7 @@
 """Omabump's own update: the plugin's clone fast-forwarded to the commit
-the release tag names, once you have read its log and answered y, then
+the release tag names, once the tag's SSH signature is by a key the
+installed release pins (keys/release-signers) and you have read its log
+and answered y, then
 validated as Omarchy's updater does and started once; rolled back if the
 merge, the validation or the start fails, or the run is stopped before
 they passed.
@@ -11,9 +13,11 @@ plugin's files under it.
 """
 
 import os
+import re
 import shutil
+import stat
 
-from . import procs
+from . import jsonio, procs
 from .env import PLUGIN_ID
 from .feeds import FeedError, feed_version
 from .pkgs import GIT_ENV_DROP, GIT_SAFE
@@ -24,6 +28,11 @@ SELF_REPO = "https://github.com/vladkarok/omabump"
 # The validator, Omarchy's own (standalone) or through omarchy.
 VALIDATE = ["omarchy-plugin-validate"]
 OMARCHY_VALIDATE = ["omarchy", "plugin", "validate"]
+# Who may sign a release tag, as ssh-keygen's allowed signers, in the
+# plugin's clone: the installed release's file, never the fetched one's.
+SIGNERS = "keys/release-signers"
+SSH_KEYGEN = "/usr/bin/ssh-keygen"
+_OID = re.compile(r"[0-9a-f]{40}")
 _GIT_ENV = {"GIT_NO_REPLACE_OBJECTS": "1", "GIT_ALLOW_PROTOCOL": "https", "GIT_TERMINAL_PROMPT": "0"}
 
 
@@ -50,23 +59,92 @@ def origin_ok(run):
     return url in (SELF_REPO, SELF_REPO + ".git")
 
 
+def signers_why_not(run):
+    """Why no release tag can be verified here, "" when one can: the
+    installed signers file must be a regular file, not a link, and
+    ssh-keygen there to check a signature against it."""
+    path = os.path.join(run.env.plugin_dir, SIGNERS)
+    try:
+        regular = stat.S_ISREG(os.lstat(path).st_mode)
+    except OSError as e:
+        return f"cannot verify the release: {path}: {e.strerror}"
+    if not regular:
+        return f"cannot verify the release: {path} is not a regular file"
+    if not os.access(SSH_KEYGEN, os.X_OK):
+        return f"cannot verify the release: {SSH_KEYGEN} is missing (install openssh)"
+    return ""
+
+
+def signed_commit(run, tag, oid):
+    """The commit the tag object oid names, once its signature is by a key
+    of the installed SIGNERS; None with the reason on stderr. The commit and
+    the tag's name are read from the signed object: an older release's tag
+    served under this name still verifies, but names itself."""
+    # Every setting that chooses who verifies or whom to trust is given
+    # here, over your own git config: ssh-keygen and the pinned keys alone.
+    # The other backends fail, so a key in your PGP or X.509 keyring never
+    # counts. %(type) and %(object) are the tag's own, one step down;
+    # %(*objecttype) would follow a tag of a tag to its commit.
+    r = self_git(run,
+                 "-c", "gpg.ssh.program=/usr/bin/ssh-keygen",
+                 "-c", "gpg.ssh.allowedSignersFile=keys/release-signers",
+                 "-c", "gpg.program=/bin/false",
+                 "-c", "gpg.openpgp.program=/bin/false",
+                 "-c", "gpg.x509.program=/bin/false",
+                 "-c", "gpg.minTrustLevel=fully",
+                 "verify-tag", "--format=%(tag)%00%(type)%00%(object)", oid)
+    if r.rc != 0:
+        run.io.err(f"the tag {tag} is not signed by a release key in {SIGNERS}")
+        return None
+    fields = r.out.decode("utf-8", "surrogateescape").rstrip("\r\n").split("\x00")
+    if len(fields) != 3:
+        run.io.err(f"git verify-tag gave no readable answer for the tag {tag}")
+        return None
+    signed_tag, obj_type, target = fields
+    if signed_tag != tag:
+        run.io.err(f"the tag fetched as {tag} was signed as {term_safe(signed_tag)}")
+        return None
+    if obj_type != "commit" or not _OID.fullmatch(target):
+        run.io.err(f"the tag {tag} does not name a commit")
+        return None
+    return target
+
+
+def manifest_ok(run, target, latest):
+    """The commit's own manifest.json says it is this plugin at version
+    latest."""
+    r = self_git(run, "show", f"{target}:manifest.json", quiet=True)
+    try:
+        doc = jsonio.loads(jsonio.decode(r.out)) if r.rc == 0 else None
+    except jsonio.JsonError:
+        return False
+    return isinstance(doc, dict) and doc.get("id") == PLUGIN_ID and doc.get("version") == latest
+
+
 def plan(run, latest):
     """Fetches the tag v<latest> and nothing else into FETCH_HEAD and checks
-    that the clone can fast-forward to it: no local changes, and the
-    installed commit an ancestor of the tagged one. The commit, or None
-    with the reason on stderr."""
+    that the clone may fast-forward to it: no local changes, the tag signed
+    by a key the installed release pins, its commit this plugin at that
+    version, and the installed commit an ancestor of it. The commit, or None
+    with the reason on stderr. Nothing of the release is shown or run
+    before its signature passed."""
     tag = f"v{latest}"
     if not version_ok(latest):
         run.io.err(f"'{latest}' is not a release version")
         return None
     # --untracked-files=normal whatever status.showUntrackedFiles says: the
     # rollback's git clean -fd deletes any untracked file this would not see.
+    # Clean also means the signers file is the installed commit's.
     r = self_git(run, "status", "--porcelain", "--untracked-files=normal")
     if r.rc != 0:
         run.io.err(f"git status failed in {run.env.plugin_dir}")
         return None
     if _text(r):
         run.io.err(f"the plugin clone {run.env.plugin_dir} has local changes")
+        return None
+    why = signers_why_not(run)
+    if why:
+        run.io.err(why)
         return None
     r = self_git(run, "fetch", "-q", "--no-tags", "origin", "--", f"refs/tags/{tag}")
     if r.out:
@@ -75,10 +153,18 @@ def plan(run, latest):
     if r.rc != 0:
         run.io.err(f"could not fetch the tag {tag}")
         return None
-    r = self_git(run, "rev-parse", "--verify", "-q", "FETCH_HEAD^{commit}")
-    target = _text(r)
-    if r.rc != 0:
-        run.io.err(f"the tag {tag} names no commit")
+    # Read once: from here on the tag is this object, whatever becomes of
+    # FETCH_HEAD.
+    r = self_git(run, "rev-parse", "--verify", "-q", "FETCH_HEAD")
+    oid = _text(r)
+    if r.rc != 0 or not _OID.fullmatch(oid):
+        run.io.err(f"could not read the fetched tag {tag}")
+        return None
+    target = signed_commit(run, tag, oid)
+    if target is None:
+        return None
+    if not manifest_ok(run, target, latest):
+        run.io.err(f"manifest.json in the tag {tag} ({target[:12]}) is not {PLUGIN_ID} {latest}")
         return None
     if self_git(run, "merge-base", "--is-ancestor", "HEAD", target).rc != 0:
         run.io.err(f"the tag {tag} ({target[:12]}) does not contain the installed commit, so it is not a fast-forward")
@@ -105,9 +191,8 @@ def install(run):
                       f"{PLUGIN_ID}")
     target = plan(run, latest)
     if target is None:
-        run.io.die(f"not updating to v{latest}. omarchy plugin update {PLUGIN_ID} still works; it installs the "
-                   "repository's HEAD")
-    run.io.out(f"Release v{latest} is commit {target}.", "")
+        run.io.die(f"not updating to v{latest}; nothing changed")
+    run.io.out(f"Release v{latest} is commit {target}, its tag signed by a key in {SIGNERS}.", "")
     short = self_git(run, "rev-parse", "--short", "HEAD")
     run.io.out(f"Commits after the installed {_text(short)}:")
     run.io.write_raw(term_safe_bytes(self_git(run, "--no-pager", "log", "--no-color", "--oneline",

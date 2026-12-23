@@ -22,7 +22,8 @@ Every route runs install knowledge someone else maintains:
   mise        mise install <tool>@<version>, the version mise outdated finds
               under the configured request (route_mise).
   self        Omabump itself: its clone fast-forwarded to the release tag
-              once you have read the log and answered y (route_self).
+              once its signature is verified, you have read the log and
+              answered y (route_self).
 
 An app installed as a copy that updates itself (apps.json "appImage" or
 "npmPackage") is refused: it updates itself.
@@ -49,9 +50,10 @@ repo route it reads the repo's database and stops before the download; on
 the vendor route it downloads and checks the package and stops before sudo;
 with --build it fetches, syncs and prepares the recipe (the sync tool, the
 recipe's hook and makepkg reading the PKGBUILD run) and stops before makepkg
-builds; on Omabump's own row it fetches the release tag and stops before
-asking. sudo is never called: the commands are printed instead, and where a
-run would end without installing, what it would decide.
+builds; on Omabump's own row it fetches the release tag, verifies its
+signature and stops before asking. sudo is never called: the commands are
+printed instead, and where a run would end without installing, what it would
+decide.
 
 A run is a Run: the request (Request), the app's entry and label, what is
 installed, and what the routes share: io (output.Output: what the run says

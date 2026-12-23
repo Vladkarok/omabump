@@ -33,7 +33,7 @@ jobs:
     container: archlinux:latest
     steps:
       - name: Dependencies
-        run: pacman -Syu --noconfirm --needed git jq python libarchive nodejs 7zip qt6-declarative fakeroot
+        run: pacman -Syu --noconfirm --needed git jq python libarchive nodejs 7zip qt6-declarative fakeroot openssh
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -50,8 +50,9 @@ jobs:
       - name: tests/run
         run: runuser -l tester -c 'cd omabump && tests/run' </dev/null
 
-  # A release tag must name the version manifest.json carries, have a
-  # CHANGELOG entry, and sit on a commit whose lint and tests pass.
+  # A release tag must be signed by a key in keys/release-signers, or no
+  # installed Omabump takes it, name the version manifest.json carries, have
+  # a CHANGELOG entry, and sit on a commit whose lint and tests pass.
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [lint, test]
@@ -59,6 +60,20 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The tag object itself is fetched here: checkout may leave only its
+      # commit under the tag's name. The settings are the ones
+      # lib/omabump/route_self.py verifies with.
+      - name: The tag is signed by a release key
+        run: |
+          ref=refs/tags/$GITHUB_REF_NAME
+          git fetch -q --force --no-tags --depth=1 origin "+$ref:$ref"
+          signed=$(git -c gpg.ssh.program=/usr/bin/ssh-keygen \
+            -c gpg.ssh.allowedSignersFile=keys/release-signers \
+            -c gpg.program=/bin/false -c gpg.openpgp.program=/bin/false -c gpg.x509.program=/bin/false \
+            -c gpg.minTrustLevel=fully \
+            verify-tag --format='%(tag)' "$GITHUB_REF_NAME") || { echo "$GITHUB_REF_NAME is not signed by a key in keys/release-signers"; exit 1; }
+          [[ $signed == "$GITHUB_REF_NAME" ]] || { echo "the tag was signed as $signed, not $GITHUB_REF_NAME"; exit 1; }
+          [[ $(git rev-parse "$ref^{commit}") == $(git rev-parse HEAD) ]] || { echo "$GITHUB_REF_NAME is not the commit checked out"; exit 1; }
       - name: Tag, manifest and changelog agree
         run: |
           version=${GITHUB_REF_NAME#v}

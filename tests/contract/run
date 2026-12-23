@@ -349,12 +349,30 @@ class World:
             fail_setup("the case needs git on the host (realGit or gitRepos)")
         return git
 
+    def ssh_keygen(self):
+        path = shutil.which("ssh-keygen", path=os.environ.get("PATH", "/usr/bin:/bin"))
+        if not path:
+            fail_setup("the case needs ssh-keygen on the host (openssh), to sign the plugin's release tag")
+        return path
+
+    def release_key(self):
+        """A signing key of this case's own, the only one its copy of the
+        plugin accepts a release from (keys/release-signers)."""
+        key = os.path.join(self.root, "release-key")
+        subprocess.run([self.ssh_keygen(), "-q", "-t", "ed25519", "-N", "", "-C", "contract", "-f", key], check=True,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, timeout=60)
+        with open(key + ".pub", encoding="ascii") as f:
+            self.put(os.path.join(self.plugin, "keys", "release-signers"), 'omabump-release namespaces="git" ' + f.read())
+        return key
+
     def make_git_repos(self, repos):
         """A real git repository for each entry: its files committed once,
         origin set, and with "pin": true its commit as the user's pins.json's
-        omarchyPkgs.commit."""
+        omarchyPkgs.commit. The plugin's own is a release's: its signers
+        file names a key made here, and its tags are signed with it."""
         for raw, spec in repos.items():
             path = self.expand(raw)
+            key = self.release_key() if path == self.plugin else None
             for rel, f in spec.get("files", {}).items():
                 f = {"text": f} if isinstance(f, str) else f
                 self.put(os.path.join(path, rel), self.expand(f.get("text", "")),
@@ -367,11 +385,23 @@ class World:
             def g(*args):
                 subprocess.run(git + list(args), env=env, check=True, stdin=subprocess.DEVNULL,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+            def tag(c):
+                """The commit's tag: in the plugin's clone a signed one, as
+                a release's is, unless the case says "unsigned" (an
+                annotated tag with no signature)."""
+                if key is None:
+                    g("tag", c["tag"])
+                elif c.get("unsigned"):
+                    g("tag", "-a", "-m", c["tag"], c["tag"])
+                else:
+                    g("-c", "gpg.format=ssh", "-c", "gpg.ssh.program=" + self.ssh_keygen(),
+                      "-c", "user.signingkey=" + key, "tag", "-s", "-m", c["tag"], c["tag"])
             for args in (["init", "-q"], ["remote", "add", "origin", spec["origin"]], ["add", "-A"],
                          ["commit", "-q", "-m", "fixture"]):
                 g(*args)
             if spec.get("tag"):
-                g("tag", spec["tag"])
+                tag(spec)
             # Later commits, each with its files (written, or removed when
             # null; "force": paths added even though .gitignore matches
             # them) and an optional tag; then "head" (a tag) is checked out
@@ -384,12 +414,19 @@ class World:
                         continue
                     f = {"text": f} if isinstance(f, str) else f
                     self.put(p, self.expand(f.get("text", "")), int(f["mode"], 8) if "mode" in f else None)
+                if key is not None and c.get("tag") and "manifest.json" not in c.get("files", {}):
+                    # A release's manifest.json names its version.
+                    manifest = os.path.join(path, "manifest.json")
+                    with open(manifest, encoding="utf-8") as f:
+                        doc = json.load(f)
+                    doc["version"] = c["tag"].removeprefix("v")
+                    self.put(manifest, json.dumps(doc, indent=2) + "\n")
                 g("add", "-A")
                 if c.get("force"):
                     g("add", "-f", "--", *c["force"])
                 g("commit", "-q", "-m", c.get("message", "fixture"))
                 if c.get("tag"):
-                    g("tag", c["tag"])
+                    tag(c)
             if spec.get("head"):
                 g("reset", "-q", "--hard", spec["head"])
             if spec.get("gitConfig"):

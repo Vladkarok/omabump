@@ -1,5 +1,5 @@
 {
-  "about": "--prepare on Omabump's own row: the release tag fetched and checked as a fast-forward, the log shown, stops before asking",
+  "about": "--prepare on Omabump's own row: the release tag fetched, its signature verified and checked as a fast-forward, the log shown, stops before asking",
   "run": {"cmd": "install", "args": ["--prepare", "self:omabump"]},
   "world": {
     "settings": {"showCli": false},
@@ -19,8 +19,16 @@
         {"glob": "-C $PLUGIN status --porcelain --untracked-files=normal", "stdout": ""},
         {"glob": "-C $PLUGIN fetch -q --no-tags origin -- refs/tags/v99.0.0"},
         {
-          "glob": "-C $PLUGIN rev-parse --verify -q FETCH_HEAD^{commit}",
-          "stdout": "abcdef0123456789abcdef0123456789abcdef01\n"
+          "glob": "-C $PLUGIN rev-parse --verify -q FETCH_HEAD",
+          "stdout": "fedcba9876543210fedcba9876543210fedcba98\n"
+        },
+        {
+          "glob": "-C $PLUGIN verify-tag --format=%(tag)%00%(type)%00%(object) fedcba9876543210fedcba9876543210fedcba98",
+          "stdout": "v99.0.0\u0000commit\u0000abcdef0123456789abcdef0123456789abcdef01\n"
+        },
+        {
+          "glob": "-C $PLUGIN show abcdef0123456789abcdef0123456789abcdef01:manifest.json",
+          "stdoutJson": {"id": "io.github.vladkarok.omabump", "version": "99.0.0"}
         },
         {
           "glob": "-C $PLUGIN merge-base --is-ancestor HEAD abcdef0123456789abcdef0123456789abcdef01"
@@ -38,7 +46,7 @@
   "expect": {
     "exit": 0,
     "stdout": [
-      {"contains": "Release v99.0.0 is commit abcdef0123456789abcdef0123456789abcdef01.\n"},
+      {"contains": "Release v99.0.0 is commit abcdef0123456789abcdef0123456789abcdef01, its tag signed by a key in keys/release-signers.\n"},
       {"contains": "Commits after the installed 1234567:\nabcdef0 feat: the next release\n"},
       {"contains": "Would ask: Update Omabump to 99.0.0? [y/N]\n"},
       {
@@ -50,6 +58,8 @@
         "inOrder": [
           "git * -C $PLUGIN status --porcelain --untracked-files=normal",
           "git * -C $PLUGIN fetch -q --no-tags origin -- refs/tags/v99.0.0",
+          "git * -c gpg.ssh.program=/usr/bin/ssh-keygen -c gpg.ssh.allowedSignersFile=keys/release-signers -c gpg.program=/bin/false -c gpg.openpgp.program=/bin/false -c gpg.x509.program=/bin/false -c gpg.minTrustLevel=fully verify-tag * fedcba9876543210fedcba9876543210fedcba98",
+          "git * -C $PLUGIN show abcdef0123456789abcdef0123456789abcdef01:manifest.json",
           "git * -C $PLUGIN merge-base --is-ancestor HEAD abcdef0123456789abcdef0123456789abcdef01"
         ]
       },

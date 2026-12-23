@@ -66,7 +66,7 @@
             "-C",
             "$PLUGIN",
             "-c",
-            "alias.ff-then-fail=!f() { git merge -q --ff-only v99.0.0; exit 1; }; f",
+            "alias.ff-then-fail=!f() { git merge -q --ff-only v99.0.0^0; exit 1; }; f",
             "ff-then-fail"
           ]
         }

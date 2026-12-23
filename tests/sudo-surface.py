@@ -114,7 +114,8 @@ MISE_SUBCOMMANDS = {"ls", "outdated", "latest", "current", "where", "version", "
 # (never submodule, rebase, bisect, filter-branch, difftool, or an alias).
 # config only to read.
 GIT_SUBCOMMANDS = {"add", "cat-file", "checkout", "clean", "config", "diff", "fetch", "init", "log", "ls-tree",
-                   "merge", "merge-base", "remote", "reset", "rev-parse", "show", "status"}
+                   "merge", "merge-base", "remote", "reset", "rev-parse", "show", "status",
+                   "verify-tag"}
 GIT_CONFIG_READS = {"--get", "--get-all", "--get-regexp", "-l", "--list"}
 # Options of those subcommands that run a command or a driver.
 GIT_RUNS = re.compile(r"--(upload-pack|receive-pack|exec|ext-diff|textconv|config-env)\b|--config\b|-u$|-x$")

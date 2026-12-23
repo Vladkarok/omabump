@@ -1,7 +1,7 @@
 """Omabump's own row: its version from manifest.json, its newest release
 from GitHub (feeds.Net.latest_tag through a github-release feed), and
-its Update (env.self_git_managed, route_self.plan, origin_ok and
-self_git)."""
+its Update (env.self_git_managed, route_self.plan with the release tag's
+signature, origin_ok and self_git)."""
 
 import contextlib
 import io
@@ -178,11 +178,61 @@ class GitManaged(Scratch):
         self.assertFalse(self.env(ROOT).self_git_managed(), "only when it is the copy running")
 
 
+def ssh_key(path):
+    """A new Ed25519 key at path, with no passphrase; its public half, as
+    "<type> <key>"."""
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", path], check=True,
+                   stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+    with open(path + ".pub") as f:
+        return " ".join(f.read().split()[:2])
+
+
 @unittest.skipIf(shutil.which("git") is None, "git is not installed")
 class Plan(Scratch):
-    """route_self.plan and origin_ok on a clone of a local bare repository.
-    Production git allows only https; here file:// too, nothing else
-    changes."""
+    """route_self.plan and origin_ok on a clone of a local bare repository,
+    whose release tags are signed with SSH keys made here: v0.1.0, installed,
+    pins "release" and "recovery" in keys/release-signers, and v0.2.0 is one
+    commit after it. "foreign" is a key no release pins. Production git
+    allows only https; here file:// too, nothing else changes."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        keys = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(keys.cleanup)
+        cls.keys = {k: os.path.join(keys.name, k) for k in ("release", "recovery", "foreign")}
+        cls.pub = {k: ssh_key(path) for k, path in cls.keys.items()}
+
+    def signers(self, *keys):
+        return "".join(f'omabump-{k} namespaces="git" {self.pub[k]}\n' for k in keys)
+
+    def commit(self, name, version, **files):
+        """A commit in the work tree: the file name, manifest.json at
+        version, and files (path: text)."""
+        manifest = json.dumps({"id": envmod.PLUGIN_ID, "version": version}) + "\n"
+        for path, text in {name: name + "\n", "manifest.json": manifest, **files}.items():
+            os.makedirs(os.path.dirname(os.path.join(self.work, path)), exist_ok=True)
+            write(os.path.join(self.work, path), text)
+        tgit("-C", self.work, "add", "-A")
+        tgit("-C", self.work, "commit", "-q", "-m", f"feat: {name}")
+
+    def tag(self, tag, at="HEAD", key="release"):
+        """An annotated tag, over one of that name, signed with key (None:
+        not signed)."""
+        sign = ["-c", "gpg.format=ssh", "-c", f"user.signingkey={self.keys[key]}"] if key else []
+        tgit("-C", self.work, *sign, "tag", "-f", "-s" if key else "-a", "-m", tag, tag, at)
+
+    def push(self, *refs):
+        tgit("-C", self.work, "push", "-q", "-f", "origin", *refs)
+
+    def refused(self, why, version="0.2.0"):
+        """plan refuses with why, and the clone has not moved."""
+        before = tgit("-C", self.clone, "rev-parse", "HEAD")
+        self.errs.clear()
+        self.assertIsNone(self.plan(version))
+        self.assertIn(why, self.errs[-1])
+        self.assertEqual(tgit("-C", self.clone, "rev-parse", "HEAD"), before)
+        self.assertEqual(tgit("-C", self.clone, "status", "--porcelain"), "")
 
     def setUp(self):
         super().setUp()
@@ -197,19 +247,15 @@ class Plan(Scratch):
         bare, work, self.clone = self.path("self.git"), self.path("self-work"), self.path("self-clone")
         tgit("init", "-q", "--bare", bare)
         tgit("clone", "-q", bare, work)
-        for c in ("one", "two", "three"):
-            with open(os.path.join(work, c), "w") as f:
-                f.write(c + "\n")
-            tgit("-C", work, "add", c)
-            tgit("-C", work, "commit", "-q", "-m", f"feat: {c}")
-            if c == "one":
-                tgit("-C", work, "tag", "v0.1.0")
-            elif c == "two":
-                tgit("-C", work, "tag", "-a", "-m", "0.2.0", "v0.2.0")
-        tgit("-C", work, "push", "-q", "origin", "main", "v0.1.0", "v0.2.0")
-        tgit("clone", "-q", bare, self.clone)
-        tgit("-C", self.clone, "reset", "-q", "--hard", "v0.1.0")
         self.work = work
+        self.commit("one", "0.1.0", **{"keys/release-signers": self.signers("release", "recovery")})
+        self.tag("v0.1.0")
+        self.commit("two", "0.2.0")
+        self.tag("v0.2.0")
+        self.commit("three", "0.2.0")
+        self.push("main", "v0.1.0", "v0.2.0")
+        tgit("clone", "-q", bare, self.clone)
+        tgit("-C", self.clone, "reset", "-q", "--hard", "v0.1.0^{commit}")
         self.errs = []
         self.run = types.SimpleNamespace(env=types.SimpleNamespace(plugin_dir=self.clone),
                                          io=types.SimpleNamespace(err=self.errs.append))
@@ -224,7 +270,8 @@ class Plan(Scratch):
         self.assertEqual(tgit("-C", self.clone, "log", "--format=%s", f"HEAD..{target}"), "feat: two")
         with open(os.path.join(self.clone, ".git", "FETCH_HEAD")) as f:
             self.assertEqual(len([x for x in f.read().split("\n") if x]), 1, "only the tag was fetched")
-        self.assertEqual(tgit("-C", self.clone, "rev-parse", "HEAD"), tgit("-C", self.work, "rev-parse", "v0.1.0"))
+        self.assertEqual(tgit("-C", self.clone, "rev-parse", "HEAD"),
+                         tgit("-C", self.work, "rev-parse", "v0.1.0^{commit}"))
         self.assertEqual(self.errs, [])
 
     def test_local_changes_refuse(self):
@@ -249,6 +296,135 @@ class Plan(Scratch):
         tgit("-C", self.clone, "merge", "-q", "--ff-only", "origin/main")
         self.assertIsNone(self.plan("0.2.0"))
         self.assertIn("not a fast-forward", self.errs[-1])
+
+    NOT_SIGNED = "the tag v0.2.0 is not signed by a release key in keys/release-signers"
+
+    def test_a_tag_signed_by_a_second_pinned_key(self):
+        self.tag("v0.2.0", "HEAD~1", key="recovery")
+        self.push("v0.2.0")
+        self.assertEqual(self.plan("0.2.0"), tgit("-C", self.work, "rev-parse", "HEAD~1"))
+        self.assertEqual(self.errs, [])
+
+    def test_an_annotated_tag_with_no_signature(self):
+        self.tag("v0.2.0", "HEAD~1", key=None)
+        self.push("v0.2.0")
+        self.refused(self.NOT_SIGNED)
+
+    def test_a_lightweight_tag(self):
+        tgit("-C", self.work, "tag", "-f", "v0.2.0", "HEAD~1")
+        self.push("v0.2.0")
+        self.refused(self.NOT_SIGNED)
+
+    def test_a_tag_signed_by_a_key_no_release_pins(self):
+        self.tag("v0.2.0", "HEAD~1", key="foreign")
+        self.push("v0.2.0")
+        self.refused(self.NOT_SIGNED)
+        # Nor when your own git config trusts that key.
+        mine = self.put("mine", self.signers("foreign"))
+        tgit("-C", self.clone, "config", "gpg.ssh.allowedSignersFile", mine)
+        tgit("-C", self.clone, "config", "gpg.minTrustLevel", "undefined")
+        tgit("-C", self.clone, "verify-tag", tgit("-C", self.clone, "rev-parse", "FETCH_HEAD"))
+        self.refused(self.NOT_SIGNED)
+
+    def test_a_signed_tag_changed_after_it_was_signed(self):
+        raw = tgit("-C", self.work, "cat-file", "tag", "v0.2.0") + "\n"
+        old, new = (tgit("-C", self.work, "rev-parse", c) for c in ("v0.2.0^{commit}", "HEAD"))
+        self.assertIn(old, raw)
+        forged = tgit("-C", self.work, "hash-object", "-t", "tag", "-w", self.put("forged", raw.replace(old, new)))
+        self.push(f"{forged}:refs/tags/v0.2.0")
+        self.refused(self.NOT_SIGNED)
+
+    def test_an_older_releases_tag_served_under_the_new_name(self):
+        self.push("refs/tags/v0.1.0:refs/tags/v0.2.0")
+        self.refused("the tag fetched as v0.2.0 was signed as v0.1.0")
+
+    def test_a_signed_tag_that_names_no_commit(self):
+        # A tag of a tag, and a tag of a tree, each signed by the release key.
+        for at in ("v0.1.0", "HEAD~1^{tree}"):
+            with self.subTest(at):
+                self.tag("v0.2.0", at)
+                self.push("v0.2.0")
+                self.refused("the tag v0.2.0 does not name a commit")
+
+    @unittest.skipIf(shutil.which("gpg") is None, "gpg is not installed")
+    def test_a_pgp_signature_by_a_key_your_own_keyring_trusts(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        with mock.patch.dict(os.environ, {"GNUPGHOME": home.name}):
+            self.addCleanup(subprocess.run, ["gpgconf", "--homedir", home.name, "--kill", "all"],
+                            stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+            subprocess.run(["gpg", "--batch", "--quiet", "--pinentry-mode", "loopback", "--passphrase", "",
+                            "--quick-generate-key", "t@example.com", "ed25519", "sign", "never"], check=True,
+                           stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+            tgit("-C", self.work, "-c", "gpg.format=openpgp", "tag", "-f", "-s", "-u", "t@example.com", "-m", "v0.2.0",
+                 "v0.2.0", "HEAD~1")
+            self.push("v0.2.0")
+            # git alone takes it.
+            tgit("-C", self.work, "-c", "gpg.minTrustLevel=fully", "verify-tag", "v0.2.0")
+            self.refused(self.NOT_SIGNED)
+
+    def test_a_release_that_pins_its_own_key(self):
+        self.commit("four", "0.3.0", **{"keys/release-signers": self.signers("release", "recovery", "foreign")})
+        self.tag("v0.3.0", key="foreign")
+        self.push("v0.3.0")
+        self.refused("the tag v0.3.0 is not signed by a release key in keys/release-signers", "0.3.0")
+        # Signed by a key the installed release pins, it may add one.
+        self.tag("v0.3.0")
+        self.push("v0.3.0")
+        self.assertEqual(self.plan("0.3.0"), tgit("-C", self.work, "rev-parse", "HEAD"))
+
+    def test_a_manifest_that_is_not_this_plugin_at_that_version(self):
+        for name, text in (("version", {"id": envmod.PLUGIN_ID, "version": "0.2.0"}),
+                           ("id", {"id": "io.github.evil.omabump", "version": "0.3.0"}),
+                           ("list", [envmod.PLUGIN_ID, "0.3.0"]), ("not JSON", "{")):
+            with self.subTest(name):
+                self.commit("four", "0.3.0", **{"manifest.json": text})
+                self.tag("v0.3.0")
+                self.push("v0.3.0")
+                self.refused(f"is not {envmod.PLUGIN_ID} 0.3.0", "0.3.0")
+        tgit("-C", self.work, "rm", "-q", "manifest.json")
+        tgit("-C", self.work, "commit", "-q", "-m", "no manifest")
+        self.tag("v0.3.0")
+        self.push("v0.3.0")
+        self.refused(f"is not {envmod.PLUGIN_ID} 0.3.0", "0.3.0")
+
+    def test_no_signers_file_or_a_link_in_its_place(self):
+        signers = os.path.join(self.clone, "keys", "release-signers")
+        os.unlink(signers)
+        tgit("-C", self.clone, "commit", "-q", "-a", "-m", "no signers")
+        self.refused(f"cannot verify the release: {signers}: No such file or directory")
+        os.makedirs(os.path.dirname(signers), exist_ok=True)
+        os.symlink(self.put("elsewhere", self.signers("release")), signers)
+        tgit("-C", self.clone, "add", "-A")
+        tgit("-C", self.clone, "commit", "-q", "-m", "a link")
+        self.refused(f"cannot verify the release: {signers} is not a regular file")
+
+    def test_no_ssh_keygen(self):
+        with mock.patch.object(route_self.os, "access", return_value=False) as access:
+            self.refused("cannot verify the release: /usr/bin/ssh-keygen is missing (install openssh)")
+        access.assert_called_with("/usr/bin/ssh-keygen", os.X_OK)
+
+    def test_prepare_and_update_fail_on_a_tag_with_no_signature(self):
+        self.tag("v0.2.0", "HEAD~1", key=None)
+        self.push("v0.2.0")
+
+        class Died(Exception):
+            pass
+        for prepare in (True, False):
+            with self.subTest(prepare=prepare):
+                io_ = mock.Mock(err=self.errs.append)
+                io_.die.side_effect = Died
+                run = types.SimpleNamespace(env=self.run.env, io=io_, app=None, net=None, installed="0.1.0",
+                                            prepare=prepare, now=mock.Mock())
+                with mock.patch.object(route_self, "feed_version", return_value="0.2.0"), \
+                        mock.patch.object(route_self, "origin_ok", return_value=True), \
+                        mock.patch.object(route_self, "ask") as ask, mock.patch.object(route_self, "merge") as merge, \
+                        mock.patch.object(route_self.shutil, "which", return_value="/usr/bin/true"), \
+                        quiet_stderr(), self.assertRaises(Died):
+                    route_self.install(run)
+                io_.die.assert_called_once_with("not updating to v0.2.0; nothing changed")
+                for never in (io_.prepare_stop, ask, merge):
+                    never.assert_not_called()
 
     def test_an_odd_version_never_reaches_git(self):
         with mock.patch.object(route_self, "self_git") as git:
