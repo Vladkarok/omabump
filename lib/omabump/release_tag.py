@@ -126,7 +126,8 @@ def _usable_signer(line):
         fields.append(key[4:end])
         key = key[end:]
     return (len(fields) == (2 if m.group(1) == b"ssh-ed25519" else 3) and fields[0] == m.group(1)
-            and len(fields[1]) == 32)
+            and len(fields[1]) == 32
+            and (m.group(1) == b"ssh-ed25519" or (bool(fields[2]) and b"\x00" not in fields[2])))
 
 
 def trusted_signers(repo, commit, called="commit"):
@@ -239,7 +240,7 @@ def verify(repo, ref, version, signers, scratch_dir):
     r = _ended(repo_git(repo, "rev-parse", "--verify", "-q", ref), "rev-parse", ok=(0, 1))
     oid = r.line
     if r.rc != 0:
-        raise NotVerified(f"could not read the fetched tag {tag}")
+        raise CannotCheck(f"could not read the fetched tag {tag}")
     if not OID.fullmatch(oid):
         raise CannotCheck(f"git rev-parse gave no readable answer for the tag {tag}")
     try:

@@ -512,11 +512,11 @@ def fg(argv, *, stdin=None, stdout=None, stderr=None, env=None, cwd=None, stop_o
             # too ends the run, as it did before the command started.
             _foreground = None if old_mask is not None and signal.SIGINT in signal.sigpending() else proc
             _int_pending = False
-            if old_mask is not None:
-                mask, old_mask = old_mask, None
-                signal.pthread_sigmask(signal.SIG_SETMASK, mask)
-            _foreground = proc
             try:
+                if old_mask is not None:
+                    mask, old_mask = old_mask, None
+                    signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+                _foreground = proc
                 rc = proc.wait()
             except BaseException:
                 if stop_on_signal and proc.poll() is None:

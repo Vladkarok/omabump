@@ -30,6 +30,7 @@ import dataclasses
 import os
 
 from . import pkgcache, procs, repo_fetch, rollback, staging, state
+from .installed_now import QueryError
 from .output import AlreadyInstalled, Declined, Stop
 from .tools import repo_missing, require_tools
 from .rules import switch_target_ok
@@ -265,8 +266,11 @@ def _batch_select(run, specs, batch):
     """What the repo has newer for each app and its installed companions,
     into batch; an app the repo cannot update fails alone."""
     for app, have in specs:
-        wanted, why = _select(run, app, staging.Package("", app.pkg, "", installed=have),
-                              [(w.package.file_name, name) for name, w in batch.packages.items()])
+        try:
+            wanted, why = _select(run, app, staging.Package("", app.pkg, "", installed=have),
+                                  [(w.package.file_name, name) for name, w in batch.packages.items()])
+        except QueryError as e:
+            wanted, why = [], str(e)
         if why:
             run.io.err(f"omabump: {why}; not updating {app.label}")
             batch.outcome[app.pkg] = "failed"

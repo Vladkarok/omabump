@@ -1417,6 +1417,98 @@ class BatchIsolation(Scratch):
                            sha256="a" * 64, installed="1.2-1")
         self.assertEqual(route_repo._rollback_server(w.run, [it]), "https://m2.example/x86_64")
 
+    def test_unreadable_companion_fails_only_its_app_in_batch_select(self):
+        w = World(self)
+        w.installed = {"aa": "1.0-1", "bb": "1.0-1", "desk": "1.0-1", "cli": "1.0-1"}
+        apps_ = [make_app({"pkg": n, "label": n.upper(), "source": "repo", "companions": c})
+                 for n, c in (("desk", ["cli"]), ("bb", []))]
+        w.run.repo.load.return_value = True
+        w.run.repo.lookup = lambda n: ("1.2-1", f"{n}-1.2-1-x86_64.pkg.tar.zst", "a" * 64)
+        real_pkg = w.run.now.package
+
+        def flaky(name):
+            if name == "cli":
+                raise QueryError("cannot tell whether cli is installed")
+            return real_pkg(name)
+
+        w.run.now.package = flaky
+        outcome = {}
+        with mock.patch.object(route_repo, "repo_missing", return_value=[]), \
+             mock.patch.object(repo_fetch, "fetch"), mock.patch.object(staging, "check_package"), \
+             mock.patch.object(staging, "stage_and_install") as stage:
+            done = route_repo.install_batch(w.run, [(a, "1.0-1") for a in apps_], outcome)
+        self.assertEqual(done, [("bb", "1.2-1")])
+        self.assertEqual(outcome, {"desk": "failed", "bb": "updated"})
+        self.assertEqual(stage.call_count, 1)
+
+    def test_unreadable_post_install_query_after_nonzero_pacman_declines(self):
+        w = World(self)
+        w.pacman = "no"
+        real_pkg = w.package
+        after_pacman = [False]
+        orig_install = w.pacman_install
+
+        def fake_install(staged):
+            after_pacman[0] = True
+            return orig_install(staged)
+
+        def flaky(name):
+            if after_pacman[0]:
+                raise QueryError("cannot tell whether foo is installed")
+            return real_pkg(name)
+
+        w.pacman_install = fake_install
+        w.run.now.package = flaky
+        got = []
+
+        def run_it():
+            try:
+                route_repo.install_rollback(w.run, "1.0-1", w.items)
+            except Stop as e:
+                got.append(e)
+                raise
+
+        w.go(call=run_it)
+        self.assertEqual(len(got), 1)
+        self.assertIsInstance(got[0], Declined)
+
+    def test_failed_make_run_dir_disowns_inside_sudo_block(self):
+        w = World(self)
+        seen_ours = []
+        orig_root = staging.StagedCopy.root
+
+        @contextlib.contextmanager
+        def spy_root(self_copy, who):
+            with orig_root(self_copy, who):
+                yield
+            seen_ours.append((who, self_copy.ours))
+
+        w.make_run_dir = lambda _rdir: 1
+        with mock.patch.object(staging.StagedCopy, "root", spy_root):
+            self.assertEqual(w.go(), 1)
+        self.assertEqual(seen_ours, [("sudo", False)])
+
+    def test_fg_stop_on_signal_kills_child_when_signal_arrives_during_mask_restore(self):
+        marker = self.path("child.alive")
+        script = f'sleep 0.2; echo alive >"{marker}"'
+        real_mask = signal.pthread_sigmask
+        parent = os.getpid()
+        fired = [False]
+
+        def unmask_and_signal(how, mask):
+            res = real_mask(how, mask)
+            if os.getpid() == parent and how == signal.SIG_SETMASK and not fired[0]:
+                fired[0] = True
+                raise procs.Signalled(signal.SIGTERM)
+            return res
+
+        with signals_armed(), mock.patch.object(procs.signal, "pthread_sigmask", side_effect=unmask_and_signal), \
+             self.assertRaises(procs.Signalled):
+            procs.fg(["sh", "-c", script], stop_on_signal=True)
+        import time
+        time.sleep(0.3)
+        self.assertFalse(os.path.exists(marker))
+
     def test_view_skip_version_uses_repo_when_update_and_build_both_apply(self):
         r = {
             "pkg": "opencode", "label": "OpenCode", "source": "repo", "section": "cli",

@@ -880,8 +880,8 @@ def _verdict(now, plan):
     do once every package to install is there, of a plan for the row's own
     app or of one that installs a single package. With any still to come,
     one that is there refuses instead, for it moved since the run started:
-    the rest of the plan must not be skipped for it. So does Update all's
-    plan of several apps."""
+    the rest of the plan must not be skipped for it. So do Update all's
+    plan of several apps and a Rollback of several packages."""
     for p in plan:
         why = _moved(now, p) if p.change == KEEP else None
         if why is not None:
@@ -1044,9 +1044,10 @@ def _stage_and_install(run, plan, hint):
             with copy.root("sudo"):
                 run.sudo.cached = True
                 rc = privileged.make_run_dir(rdir)
+                if rc != 0:
+                    # A directory this run did not make is not its to remove.
+                    copy.disown()
             if rc != 0:
-                # A directory this run did not make is not its to remove.
-                copy.disown()
                 run.io.declined(f"could not make the staging directory {rdir}; nothing was staged")
             # With root's part over, so that the copies are removed.
             procs.go_on()
@@ -1086,7 +1087,10 @@ def _stage_and_install(run, plan, hint):
                 nows = [(p, run.now.package(p.name) or "") for p in installs]
             except QueryError as e:
                 copy.remove()
-                run.io.die(f"{e}; pacman -U ended with {rc}, look at its output above")
+                msg = f"{e}; pacman -U ended with {rc}, look at its output above"
+                if rc != 0:
+                    run.io.declined(msg)
+                run.io.die(msg)
             copy.remove()
     missing = [(p, there) for p, there in nows if there != p.line]
     if missing:

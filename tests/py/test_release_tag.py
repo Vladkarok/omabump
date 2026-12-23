@@ -151,7 +151,10 @@ class Verify(Releases):
 
     def test_no_such_tag(self):
         os.mkdir(self.scratch)
-        self.refused("could not read the fetched tag v0.8.3")
+        with self.assertRaises(release_tag.CannotCheck) as got:
+            self.verify("0.8.3")
+        self.assertEqual(str(got.exception), "cannot verify the release: could not read the fetched tag v0.8.3")
+        self.assertEqual(os.listdir(self.scratch), [], "the signers' copy is gone")
 
     def test_the_manifest(self):
         good = {"id": envmod.PLUGIN_ID, "version": "0.8.3"}
@@ -422,6 +425,31 @@ class Chain(Releases):
         self.release("0.8.2")
         self.release("0.8.3")
         self.fails("v0.8.3", "v0.8.3 is not the commit checked out", at="v0.8.2^{commit}")
+
+    def test_a_release_on_the_way_deleted_before_resolve_ends_the_run(self):
+        self.release("0.8.2")
+        self.release("0.8.3", pins=("new",))
+        self.release("0.8.4", key="old", pins=("new",))
+        script = runpy.run_path(SCRIPT)
+        real = release_tag.repo_git
+
+        def git(repo, *args, **kw):
+            if "rev-parse" in args and args[-1] == "refs/tags/v0.8.3":
+                tgit("-C", self.work, "tag", "-d", "v0.8.3")
+            return real(repo, *args, **kw)
+        with mock.patch.object(release_tag, "repo_git", git), quiet_stderr(), contextlib.chdir(self.work), \
+                self.assertRaises(release_tag.CannotCheck):
+            script["signers_before"](self.work, "v0.8.4", self.path("scratch"))
+
+    def test_security_key_application_rejects_empty_or_nul(self):
+        import base64
+        kt = b"sk-ssh-ed25519@openssh.com"
+        def s(b):
+            return len(b).to_bytes(4) + b
+        for app, ok in ((b"ssh:", True), (b"", False), (b"ssh:\x00extra", False)):
+            blob = base64.b64encode(s(kt) + s(b"\x01" * 32) + s(app))
+            line = b'release namespaces="git" ' + kt + b" " + blob
+            self.assertEqual(release_tag._usable_signer(line), ok, app)
 
     def test_a_tag_that_is_no_release(self):
         self.release("0.8.2")
