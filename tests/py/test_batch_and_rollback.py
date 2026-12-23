@@ -14,6 +14,7 @@ from unittest import mock
 
 from omabump import (apps, env, install, local, pkgcache, privileged, procs, repo_fetch, rollback, route_repo, row,
                      settings, staging, view)
+from omabump.installed_now import QueryError
 from omabump.output import AlreadyInstalled, Declined, Stop
 from omabump.settings import Pins, Settings
 from unit_helpers import ROOT, FakeHere, Given, Scratch, make_app, signals_armed
@@ -22,6 +23,8 @@ from unit_helpers import ROOT, FakeHere, Given, Scratch, make_app, signals_armed
 # pacman does: the terminal's, sent to the run too, and one only they got.
 CAUGHT = "trap 'exit 130' INT; kill -INT $PPID; kill -INT $$; exit 0"
 CAUGHT_ALONE = "exit 130"
+# One that finishes in spite of it.
+FINISHED = "trap '' INT; kill -INT $PPID; exit 0"
 
 
 class ParsePkgFilename(unittest.TestCase):
@@ -525,6 +528,47 @@ class RollbackGuards(Scratch):
                               call=w.run.install_rollback)
                     self.assertEqual(os.listdir(w.env.staging_dir), [])
 
+    def test_companion_pacman_cannot_say_is_absent(self):
+        # Not installed as the run starts; no answer once the copy is there.
+        w = World(self, companion=True)
+        del w.installed["foo-cli"]
+        real, copied = w.package, []
+
+        def package(name):
+            if name == "foo-cli" and copied:
+                raise QueryError("cannot tell whether foo-cli is installed")
+            return real(name)
+        w.run.now.package = package
+        w.on_copy = copied.append
+        w.refused("cannot tell whether foo-cli is installed; removed ", sudo=True, call=w.run.install_rollback)
+        self.assertEqual(os.listdir(w.env.staging_dir), [])
+
+    def test_pacman_cannot_say_what_it_installed(self):
+        w = World(self)
+        real = w.package
+
+        def package(name):
+            if any(c.startswith("pacman -U") for c in w.commands):
+                raise QueryError("cannot tell whether foo is installed")
+            return real(name)
+        w.run.now.package = package
+        self.assertEqual(w.go(), 1)
+        self.assertIn("cannot tell whether foo is installed; pacman -U ended with 0", w.err[-1])
+        self.assertEqual((w.commands[-2:], os.listdir(w.env.staging_dir)), (["rm", "sudo -k"], []))
+
+    def test_a_ctrl_c_sudo_finished_in_spite_of_ends_the_run_before_the_next_step(self):
+        for step, done in (("make_run_dir", ["mkdir"]), ("copy_to_stage", ["mkdir", "copy"])):
+            with self.subTest(step):
+                shutil.rmtree(self.path("staging"), ignore_errors=True)
+                w = World(self, companion=True)
+                real = getattr(w, step)
+                setattr(w, step, lambda *a, real=real: real(*a) or procs.fg(["sh", "-c", FINISHED]))
+                with signals_armed(), self.assertRaises(procs.Signalled) as got:
+                    w.go()
+                self.assertEqual(got.exception.signum, signal.SIGINT)
+                self.assertEqual(w.commands, [*done, "rm", "sudo -k"])
+                self.assertEqual((w.err, os.listdir(w.env.staging_dir)), ([], []))
+
     def test_companion_checked_before_sudo(self):
         w = World(self, companion=True)
         w.installed["foo-cli"] = "2.1-1"
@@ -829,6 +873,30 @@ class RollbackRecord(Scratch):
         e = self.entry("1.0-1")
         route_repo._remember(w.run, [staging.Package("/c/" + e.file, "foo", e.version, "sha256", e.sha256)])
         self.assertIn("could not record foo 1.0-1", w.err[0])
+
+
+class Download(Scratch):
+    """pkgcache.download, by a curl of the test's own: $part is the file it
+    was told to write."""
+
+    def curl(self, script):
+        self.program("curl", f'while [ "$1" != -o ]; do shift; done; part=$2\n{script}\n')
+        with self.bin_path():
+            return pkgcache.download("https://example.com/p", self.path("p"))
+
+    def test_only_a_whole_download_stays(self):
+        self.assertFalse(self.curl('echo half >"$part"; exit 18'))
+        self.assertNotIn("p.part", os.listdir(self.dir))
+        self.assertTrue(self.curl('echo whole >"$part"'))
+        self.assertEqual(sorted(os.listdir(self.dir)), ["bin", "p"])
+
+    def test_a_stop_ends_curl_and_removes_what_it_wrote(self):
+        for sig in ("TERM", "HUP"):
+            with self.subTest(sig), signals_armed(), self.assertRaises(procs.Signalled):
+                self.curl(f'echo $$ >{self.path("pid")}; echo half >"$part"; kill -{sig} $PPID; exec sleep 30')
+            self.assertNotIn("p.part", os.listdir(self.dir))
+            with open(self.path("pid"), encoding="utf-8") as f, self.assertRaises(ProcessLookupError):
+                os.kill(int(f.read()), 0)
 
 
 class CleanAfterInstall(Scratch):
@@ -1170,6 +1238,24 @@ class UpdateAllResilience(Scratch):
             for sig, handler in zip(procs._SIGNALS, old):
                 signal.signal(sig, handler)
 
+    def test_a_package_pacman_cannot_say_fails_its_app_not_the_rest(self):
+        def cannot(*_):
+            raise QueryError("cannot tell")
+        _, end, outs, errs = self.go(repo=cannot)
+        self.assertEqual(end.code, 1)
+        self.assertIn("omabump: cannot tell", errs)
+        self.assertIn("Failed: AA", outs)
+        self.assertIn("Updated: ZCode 4.3.0-1, Hermes 2.0.0", outs)
+        # As the run sorts out what to update.
+        run = install.Run(env.Env(plugin_dir=ROOT), Pins())
+        run.io, table = mock.Mock(), self.TABLE[:2]
+        tally = install.Tally(table)
+        with mock.patch.object(install, "AskedNow") as asked, mock.patch.object(staging, "clear_staged_left"):
+            asked.return_value.of.side_effect = [QueryError("cannot tell"), ("zcode", "4.2.0-1")]
+            self.assertEqual(run._sort_out(table, tally), ([], [(table[1], "zcode", "4.2.0-1")]))
+        run.io.err.assert_called_once_with("omabump: cannot tell; not updating AA")
+        self.assertEqual(tally.lines()[0], "Failed: AA")
+
     def test_mise_unreadable_fails_its_rows_not_the_rest(self):
         with mock.patch.object(install.Run, "_attempt", autospec=True) as attempt:
             table = self.TABLE[2:]
@@ -1288,12 +1374,19 @@ class BatchIsolation(Scratch):
         self.assertTrue(any("Not tried: ZCode" in line for line in outs), outs)
 
     def test_a_download_ctrl_c_ended_starts_no_other(self):
+        for script in (CAUGHT_ALONE, f'while [ "$1" != -o ]; do shift; done; echo x >"$2"; {FINISHED}'):
+            with self.subTest(script=script):
+                shutil.rmtree(self.path("staging"), ignore_errors=True)
+                self.download_ctrl_c(script)
+                os.unlink(self.path("curls"))
+
+    def download_ctrl_c(self, script):
         w = World(self)
         w.installed = {"aa": "1.0-1", "bb": "1.0-1"}
         w.run.repo.load.return_value = True
         w.run.repo.lookup = lambda n: ("1.2-1", f"{n}-1.2-1-x86_64.pkg.tar.zst", "a" * 64)
         specs = [(make_app({"pkg": n, "label": n, "source": "repo"}), "1.0-1") for n in w.installed]
-        self.program("curl", f"echo curl >>{self.path('curls')}\n{CAUGHT_ALONE}\n")
+        self.program("curl", f"echo curl >>{self.path('curls')}\n{script}\n")
         with self.bin_path(), mock.patch.object(route_repo, "repo_missing", return_value=[]), \
              signals_armed(), self.assertRaises(procs.Signalled) as got:
             route_repo.install_batch(w.run, specs)

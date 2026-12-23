@@ -152,6 +152,8 @@ def _download_and_install(run, files, url, file, latest, algo, want):
     got = pkgcache.cached_or_download(run.io, url, file, algo, want)
     if got is None:
         run.io.die(f"could not download {url}")
+    # A Ctrl-C curl finished in spite of still ends the run here.
+    procs.go_on()
     if got != want:
         pkgcache.rm_f(file)
         files.done()

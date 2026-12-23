@@ -109,6 +109,7 @@ Every key is optional.
 | `qpStaged` | what `pacman -Qp` prints for a staged copy (a path under `$STAGING`), or `"fail"` |
 | `gpgKeyDisabled` | the signer's key is listed disabled (`D`), as pacman-key leaves a key it revokes; its signatures still verify good |
 | `gpgGoodOutsideStaging` | every file outside `$STAGING` verifies as signed, as a file swapped for the signed one while it was checked would; the staged copy is still checked against its signature |
+| `queryFail` | packages `pacman -Q -- <name>` fails on with a database error, not "was not found" |
 | `ownersFail` | paths `pacman -Qqo` fails on with an error, not "No package owns" |
 | `makepkgInstalls` | `{"name": "version"}`: what pacman has installed once makepkg's build is done, as when omarchy update installs it meanwhile |
 

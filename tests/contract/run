@@ -517,6 +517,8 @@ class World:
             self.wfile("pacman-keep", "")
         if "qpStaged" in w:
             self.wfile("qp-staged", w["qpStaged"] if w["qpStaged"] == "fail" else w["qpStaged"] + "\n")
+        if "queryFail" in w:
+            self.wfile("q-fail", "".join(n + "\n" for n in w["queryFail"]))
         if "ownersFail" in w:
             self.wfile("owners-fail", "".join(p + "\n" for p in self.expand(w["ownersFail"])))
         self.wfile("staging", self.staging)

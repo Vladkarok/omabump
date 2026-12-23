@@ -89,7 +89,7 @@ class Refusals(unittest.TestCase):
             raise AssertionError(f"ran {argv}")
         v = self.installed.get(argv[3])
         if v is None:
-            return procs.Result(1, b"", b"")
+            return procs.Result(1, b"", f"error: package '{argv[3]}' was not found\n".encode())
         return procs.Result(0, f"{argv[3]} {v}\n".encode(), b"")
 
     def put(self, rel, text):

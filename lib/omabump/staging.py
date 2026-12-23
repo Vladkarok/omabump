@@ -41,6 +41,7 @@ import string
 import unicodedata
 
 from . import pkgcache, privileged, procs, switch
+from .installed_now import QueryError
 from .output import AlreadyInstalled, Stop
 from .signature import package_signature
 from .text import full_version_ok, term_safe, upstream_part
@@ -850,60 +851,92 @@ def stage_and_install(run, plan, files=(), hint="", then=None):
 def guard(run, plan, after, before=None):
     """The one rule for whether the plan may go in over what pacman has now,
     asked with the files in hand before sudo and again right before pacman;
-    each package at its full version. Returns when it may. The packages to
-    keep are judged first, so that one that moved refuses even when what
-    was to be installed is there already; then the others, in the plan's
-    order. The first that may not go in ends the run: AlreadyInstalled when
-    something else put in what the run was for, else a refusal with why and
-    after (called, when it can be, once before is done). before runs before
-    either end (the staged copies removed)."""
-    alone = len(_installs(plan)) == 1
-    for p in sorted(plan, key=lambda p: p.change != KEEP):
-        done, why = _judge(run.now, p, alone)
-        if done is None and why is None:
-            continue
-        if before is not None:
-            before()
-        if done is not None:
-            raise AlreadyInstalled(done)
-        run.io.refuse(f"{why}; {after() if callable(after) else after}")
+    each package at its full version. Returns when it may. Anything else
+    ends the run: AlreadyInstalled when something else put in all the run
+    was for (_verdict), else a refusal with why and after (called, when it
+    can be, once before is done); so does a pacman that does not say what
+    is installed. before runs before either end (the staged copies
+    removed)."""
+    try:
+        done, why = _verdict(run.now, plan)
+    except QueryError as e:
+        done, why = None, str(e)
+    if done is None and why is None:
+        return
+    if before is not None:
+        before()
+    if done is not None:
+        raise AlreadyInstalled(done)
+    run.io.refuse(f"{why}; {after() if callable(after) else after}")
 
 
-def _judge(now, p, alone):
-    """(done, why) of one package of a plan: the version of it installed
-    when that leaves the run nothing to do, or why it may not go in (or was
-    not to change); both None when nothing stands against it.
+def _verdict(now, plan):
+    """(done, why) of a plan: the version installed when the run has nothing
+    left to do, or why the plan may not go in; both None when nothing stands
+    against it.
 
-    Nothing is left to do once the row's own package is at the version to
-    install, or came in newer since the run started; and, of a plan that
-    installs one package (alone), once that is at the version. In one that
-    installs several, any other that is there already refuses instead: the
-    rest of the plan must not be skipped for it."""
+    The packages to keep are judged first, so that one that moved refuses
+    even when what was to be installed is there already. Nothing is left to
+    do once every package to install is there, of a plan for the row's own
+    app or of one that installs a single package. With any still to come,
+    one that is there refuses instead, for it moved since the run started:
+    the rest of the plan must not be skipped for it. So does Update all's
+    plan of several apps."""
+    for p in plan:
+        why = _moved(now, p) if p.change == KEEP else None
+        if why is not None:
+            return None, why
+    installs = _installs(plan)
+    own = any(p.row for p in installs)
+    judged = [_judge(now, p, own) for p in installs]
+    if (own or len(installs) == 1) and all(done for done, _ in judged):
+        return next((done for p, (done, _) in zip(installs, judged) if p.row), judged[0][0]), None
+    return None, next((why for _, why in judged if why is not None), None)
+
+
+def _moved(now, p):
+    """Why a package to keep is not as it was, or None."""
+    was = p.line if p.version else None
+    there = now.package(p.name)
+    if there == was:
+        return None
+    return ("companion " if p.companion else "") + (
+        f"{was} changed to {there or 'nothing'}" if was else f"{there} was installed") + " while this run worked"
+
+
+def _judge(now, p, own):
+    """(done, why) of one package to install: the version of it installed
+    when that leaves nothing to do for it, and why it may not go in, or
+    None. pacman is asked once for each name, so that both, and the change
+    since the run started, are judged on the same answer.
+
+    Nothing is left to do once the package is at the version to install or,
+    in the plan of the row's own app (own), came in newer since the run
+    started."""
     who = "companion " if p.companion else ""
-    if p.change == KEEP:
-        was = p.line if p.version else None
-        there = now.package(p.name)
-        if there == was:
-            return None, None
-        return None, who + (f"{was} changed to {there or 'nothing'}" if was else
-                            f"{there} was installed") + " while this run worked"
     if not p.installed and not p.row:
         return None, (f"{who}{p.name} has no installed version to "
                       f"{'roll back' if p.change == DOWNGRADE else 'upgrade'} from")
+    old, new = _installed(now, p)
     was = f"{p.replaces or p.name} {p.installed}" if p.installed else None
-    there = now.package(p.replaces or p.name)
-    if there is None and p.replaces:
-        # The old name gone: what took its place, if anything.
-        there = now.package(p.name)
-    if (p.row or alone) and there and there.startswith(f"{p.name} "):
+    # The old name gone: what took its place, if anything.
+    there = old or new
+    done = None
+    if there and there.startswith(f"{p.name} "):
         have = there.split(" ", 1)[1]
         # Newer counts only when it came meanwhile: an Update pressed on
-        # something newer already is refused below.
-        if have == p.version or (p.row and there != was and not newer(p.version, have)):
-            return have, None
+        # something newer already is refused.
+        if have == p.version or (own and there != was and not newer(p.version, have)):
+            done = have
     if there != was:
-        return None, f"{who}{was or 'nothing'} changed to {there or 'nothing'} while this run worked"
-    return None, why_not(now, p)
+        return done, f"{who}{was or 'nothing'} changed to {there or 'nothing'} while this run worked"
+    return done, _why_not(p, old, new)
+
+
+def _installed(now, p):
+    """What pacman has now under the name the package is to go in over, and
+    under its own when that is another one (else None)."""
+    return now.package(p.replaces or p.name), now.package(p.name) if p.replaces else None
 
 
 def why_not(now, p):
@@ -912,10 +945,13 @@ def why_not(now, p):
     started from (Build now asks before it builds). One that replaces a
     package installed under another name reads both names: something else
     may have put the package in meanwhile."""
-    who = "companion " if p.companion else ""
-    there = now.package(p.replaces or p.name)
-    if there:
-        have = there.split(" ", 1)[1]
+    return _why_not(p, *_installed(now, p))
+
+
+def _why_not(p, old, new):
+    """why_not, of what _installed read."""
+    if old:
+        have = old.split(" ", 1)[1]
         if p.change == DOWNGRADE:
             wrong = "" if newer(have, p.version) else "not older"
         elif p.change == SWITCH:
@@ -923,11 +959,9 @@ def why_not(now, p):
         else:
             wrong = "" if newer(p.version, have) else "not newer"
         if wrong:
-            return f"{who}{p.version} is {wrong} than the installed {there}"
-    if p.replaces:
-        other = now.package(p.name)
-        if other and not newer(p.version, other.split(" ", 1)[1]):
-            return f"{p.name} is installed now, at {other.split(' ', 1)[1]}, which {p.version} is not newer than"
+            return f"{'companion ' if p.companion else ''}{p.version} is {wrong} than the installed {old}"
+    if new and not newer(p.version, new.split(" ", 1)[1]):
+        return f"{p.name} is installed now, at {new.split(' ', 1)[1]}, which {p.version} is not newer than"
     return None
 
 
@@ -998,25 +1032,30 @@ def _stage_and_install(run, plan, hint):
     with contextlib.ExitStack() as opened:
         srcs = [opened.enter_context(_opened(run, p.file)) for p in installs]
         staging_parent(run)
+        # Here, and after each sudo below: a Ctrl-C it finished in spite of
+        # ends the run before the next step.
+        procs.go_on()
         # The name is picked here, as you, so that a run stopped while
         # sudo mkdir asks for the password can record it. Root makes the
         # directory, and mkdir fails on a name that is there already.
         rdir = run_dir_name(env.staging_dir)
         staged_paths = tuple(f"{rdir}/{p.file_name}" for p in installs)
         with StagedCopy(run, staged_paths, rdir) as copy:
-            failed_copy = None
             with copy.root("sudo"):
                 run.sudo.cached = True
-                if privileged.make_run_dir(rdir) != 0:
-                    # A directory this run did not make is not its to remove.
-                    copy.disown()
-                    run.io.declined(f"could not make the staging directory {rdir}; nothing was staged")
-                for src, p, staged in zip(srcs, installs, staged_paths):
-                    if privileged.copy_to_stage(src, staged) != 0:
-                        failed_copy = (p.file, staged)
-                        break
-            if failed_copy is not None:
-                run.io.declined(f"could not copy {failed_copy[0]} to {failed_copy[1]}")
+                rc = privileged.make_run_dir(rdir)
+            if rc != 0:
+                # A directory this run did not make is not its to remove.
+                copy.disown()
+                run.io.declined(f"could not make the staging directory {rdir}; nothing was staged")
+            # With root's part over, so that the copies are removed.
+            procs.go_on()
+            for src, p, staged in zip(srcs, installs, staged_paths):
+                with copy.root("sudo"):
+                    rc = privileged.copy_to_stage(src, staged)
+                if rc != 0:
+                    run.io.declined(f"could not copy {p.file} to {staged}")
+                procs.go_on()
             for p, staged in zip(installs, staged_paths):
                 _check_copy(run, copy, staged, p)
             # A switch: the scripts pacman will run as root, read from the
@@ -1043,7 +1082,11 @@ def _stage_and_install(run, plan, hint):
             # pacman fails when you answer n, and also when a hook or
             # install script fails after the package went in: what is
             # installed now tells them apart.
-            nows = [(p, run.now.package(p.name) or "") for p in installs]
+            try:
+                nows = [(p, run.now.package(p.name) or "") for p in installs]
+            except QueryError as e:
+                copy.remove()
+                run.io.die(f"{e}; pacman -U ended with {rc}, look at its output above")
             copy.remove()
     missing = [(p, there) for p, there in nows if there != p.line]
     if missing:

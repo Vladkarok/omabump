@@ -13,11 +13,27 @@ from .rules import row_newer
 from .text import term_safe
 
 
+class QueryError(Exception):
+    """pacman did not say whether a package is installed: a database it
+    cannot read, say, for which it fails as for a package that is not
+    there. One line, terminal-safe."""
+
+
 def asked(env, name):
     """"<name> <full version>" of name as pacman has it installed, asked
-    now, by its path; None when it is not. Only the exact name counts."""
-    r = procs.run([f"{env.tool_dir}/pacman", "-Q", "--", name], capture_err=False, env=procs.tool_env())
-    return r.line if r.rc == 0 and r.line.split(" ", 1)[0] == name else None
+    now, by its path; None when pacman says that it is not (or names
+    another package that provides it: only the exact name counts).
+    QueryError when it says neither."""
+    r = procs.run([f"{env.tool_dir}/pacman", "-Q", "--", name], env=procs.tool_env())
+    if r.rc == 0:
+        got, _, version = r.line.partition(" ")
+        if got and version and len(version.split()) == 1:
+            return r.line if got == name else None
+    elif r.rc == 1 and f"error: package '{name}' was not found" in r.etext.split("\n"):
+        return None
+    said = " ".join(term_safe(r.eline or r.line).split())
+    raise QueryError(f"cannot tell whether {name} is installed: pacman -Q failed (exit {r.rc})" +
+                     (f": {said}" if said else ""))
 
 
 class AskedNow(Installed):
@@ -42,7 +58,9 @@ class InstalledNow:
         self.shown = ""
 
     def package(self, name):
-        """asked, of name; None for no name."""
+        """asked, of name; None for no name. Its QueryError ends the run
+        (install.main, or Update all's route: Run._attempt), in the guard
+        with the staged copies removed (staging.guard)."""
         return asked(self.env, name) if name else None
 
     @property

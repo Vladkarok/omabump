@@ -1,7 +1,8 @@
 #!/bin/bash
 # pacman from the case's world:
 #   -Q            world/installed ("<name> <version>" lines; -U changes it);
-#                 a bare -Q lists them all
+#                 a bare -Q lists them all; a name in world/q-fail fails
+#                 as pacman does when it cannot read its database
 #   -Qqn, -Qqm    world/native, world/foreign (names a repo has, the AUR's)
 #   -Qi           world/qi/<name>, else made up from world/installed
 #   -Qqo          world/owners ("<path>\t<package>"), else "No package owns"
@@ -37,6 +38,10 @@ field() { sed -n "s/^$1 = //p" <<<"$2"; }
 case $1 in
   -Q)
     if (( $# == 1 )); then cat -- "$W/installed" 2>/dev/null; exit 0; fi
+    if [[ -f $W/q-fail ]] && grep -qxF -- "$last" "$W/q-fail"; then
+      printf 'error: failed to initialize alpm library:\n(root: /, dbpath: /var/lib/pacman/)\ncould not open database\n' >&2
+      exit 255
+    fi
     awk -v n="$last" '$1 == n { print; found = 1; exit } END { exit !found }' "$W/installed" 2>/dev/null \
       || { echo "error: package '$last' was not found" >&2; exit 1; } ;;
   -Qqn) grep -qxF -- "$last" "$W/native" 2>/dev/null ;;

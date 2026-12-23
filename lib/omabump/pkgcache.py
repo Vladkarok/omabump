@@ -4,6 +4,7 @@ removed once installed. Those of a run that ends before it installed them
 stay for a retry, and the run says where (Leftovers).
 """
 
+import contextlib
 import errno
 import hashlib
 import os
@@ -95,22 +96,23 @@ def cached_or_download(io, url, dest, algo, want):
 def download(url, dest, max_time=1800, max_size="4G"):
     """curl into dest.part, then dest: HTTPS only, redirects included,
     bounded in time and size (a package's, unless told a signature's),
-    its progress on the terminal."""
+    its progress on the terminal. However it ends, dest.part goes, and a
+    curl still writing it when a signal ends the run is stopped first."""
     part = dest + ".part"
-    rc = procs.fg(["curl", "--no-insecure", "--proto", "=https", "--proto-redir", "=https", "--connect-timeout",
-                   "15", "--max-time", str(max_time), "--max-filesize", max_size, "-fL", "--retry", "2",
-                   "-o", part, url])
-    if rc != 0:
-        return False
     try:
+        rc = procs.fg(["curl", "--no-insecure", "--proto", "=https", "--proto-redir", "=https", "--connect-timeout",
+                       "15", "--max-time", str(max_time), "--max-filesize", max_size, "-fL", "--retry", "2",
+                       "-o", part, url], stop_on_signal=True)
+        if rc != 0:
+            return False
         os.replace(part, dest)
+        return True
     except OSError:
-        try:
-            rm_f(part)
-        except OSError:
-            pass
         return False
-    return True
+    finally:
+        # Not there once it is dest.
+        with contextlib.suppress(OSError):
+            rm_f(part)
 
 
 def package_line(env, path):

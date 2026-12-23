@@ -15,7 +15,7 @@ whole plan, up to pacman -U.
 
 import dataclasses
 
-from . import pkgcache, staging
+from . import pkgcache, procs, staging
 from .signature import package_signature
 
 REPO_DATABASE = "Omarchy's repo database"
@@ -101,10 +101,13 @@ def fetch(run, w, removed=None):
         got = pkgcache.cached_or_download(io, w.url, p.file, p.algo, p.digest)
         if got is None:
             io.die(f"could not download {w.url}")
+        # A Ctrl-C curl finished in spite of still ends the run here.
+        procs.go_on()
         # The signature comes fresh each time; a few hundred bytes.
         pkgcache.rm_f(p.sig)
         if not pkgcache.download(w.url + ".sig", p.sig, max_time=30, max_size="8M"):
             io.die(f"could not download {w.url}.sig")
+        procs.go_on()
     if _does(run, f"Would check: {p.algo}sum of {p.file} is {p.digest}"):
         if got != p.digest:
             bad(f"{p.algo} of the download is {got}, {w.lister} lists {p.digest}; removed the file, not installing")

@@ -83,7 +83,7 @@ from . import privileged, procs, rollback, route_build, route_mise, route_repo, 
 from .apps import MISE, OWN, REPO, SELF_APP, VENDOR, apps_table, route
 from .env import PLUGIN_ID, Env
 from .feeds import Net
-from .installed_now import AskedNow, InstalledNow
+from .installed_now import AskedNow, InstalledNow, QueryError
 from .mise import Mise
 from .output import AlreadyInstalled, Declined, Output, Stop, one_line
 from .pkgs import Clone
@@ -643,7 +643,12 @@ class Run:
                 self.io.err(f"omabump: {self.mise.inventory_error}; not updating {one_line(app.label)}")
                 tally.settle(app, "failed")
                 continue
-            got = asked.of(app)
+            try:
+                got = asked.of(app)
+            except QueryError as e:
+                self.io.err(f"omabump: {e}; not updating {one_line(app.label)}")
+                tally.settle(app, "failed")
+                continue
             inst_name, inst_ver = got if got is not None else ("", "")
             self._select_app(app, inst_name, inst_ver)
             if not inst_name or not inst_ver:
@@ -673,7 +678,10 @@ class Run:
         stop the run goes on up, the apps it left open failed."""
         rest = "failed"
         try:
-            step()
+            try:
+                step()
+            except QueryError as e:
+                self.io.die(str(e))
             if procs.interrupted():
                 raise Stop(130)
             procs.go_on()
@@ -807,6 +815,9 @@ def main(argv):
                 run.installed_new(version)
     except Stop as e:
         rc = e.code
+    except QueryError as e:
+        run.io.err(f"omabump: {e}")
+        rc = 1
     except procs.Signalled as e:
         # The process dies of the signal, as bash does once its EXIT trap
         # has run: the caller sees the command killed by it.

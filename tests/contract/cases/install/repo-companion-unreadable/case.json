@@ -1,0 +1,26 @@
+{
+  "about": "Update on a repo row, pacman unable to say whether its companion is installed: a failure that says so, never taken for a companion that is not there; nothing downloaded, no sudo",
+  "run": {"cmd": "install", "args": ["ct-desk"], "stdin": "y\n"},
+  "world": {
+    "settings": {"showCli": false},
+    "apps": [{"pkg": "ct-desk", "label": "CT Desk", "source": "repo", "companions": ["ct-cli"]}],
+    "installed": {"ct-desk": "1.0-1", "ct-cli": "1.0-1"},
+    "queryFail": ["ct-cli"],
+    "packages": {"ct-desk-1.2": {"pkginfo": {"pkgname": "ct-desk", "pkgver": "1.2-1"}}},
+    "repo": {
+      "server": "https://pkgs.example/stable/x86_64",
+      "packages": [{"name": "ct-desk", "version": "1.2-1", "package": "ct-desk-1.2"}]
+    }
+  },
+  "expect": {
+    "exit": 1,
+    "stderr": [
+      {"equals": "omabump: cannot tell whether ct-cli is installed: pacman -Q failed (exit 255): error: failed to initialize alpm library: (root: /, dbpath: /var/lib/pacman/) could not open database\n"}
+    ],
+    "calls": [
+      {"filter": "^sudo ", "count": 0},
+      {"hasNot": "curl * -o $CACHE/packages/*"}
+    ],
+    "files": [{"path": "$ROOT/world/installed", "lines": ["ct-desk 1.0-1", "ct-cli 1.0-1"]}]
+  }
+}

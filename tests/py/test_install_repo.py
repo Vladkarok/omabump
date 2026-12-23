@@ -15,9 +15,10 @@ import unittest
 from unittest import mock
 
 from omabump import apps, install, route_repo, staging
-from omabump.installed_now import InstalledNow
+from omabump.installed_now import InstalledNow, QueryError, asked
 from omabump.output import AlreadyInstalled, Output, Stop
 from omabump.row import Stored
+from unit_helpers import Scratch
 
 
 class FakeNow(InstalledNow):
@@ -50,6 +51,34 @@ def ends(fn, *args):
         except AlreadyInstalled as e:
             end = ("already", e.have)
     return end, out.getvalue(), err.getvalue()
+
+
+class Asked(Scratch):
+    """pacman -Q of one name: there, not there, or no answer."""
+
+    def asked(self, script):
+        self.program("pacman", script + "\n")
+        return asked(types.SimpleNamespace(tool_dir=self.path("bin")), "foo")
+
+    def test_there_or_not(self):
+        self.assertEqual(self.asked("echo foo 1:2.0-1"), "foo 1:2.0-1")
+        self.assertIsNone(self.asked("""echo "error: package 'foo' was not found" >&2; exit 1"""))
+        # A package that provides the name is not it.
+        self.assertIsNone(self.asked("echo foo-bin 2.0-1"))
+
+    def test_a_pacman_that_does_not_say_is_no_absence(self):
+        for script, why in (
+                ("echo 'error: failed to initialize alpm library:' >&2; echo 'could not open database' >&2; exit 255",
+                 "(exit 255): error: failed to initialize alpm library: could not open database"),
+                ("echo 'error: could not open file /x: Permission denied' >&2; exit 1",
+                 "(exit 1): error: could not open file /x: Permission denied"),
+                ("""echo "error: package 'bar' was not found" >&2; exit 1""",
+                 "(exit 1): error: package 'bar' was not found"),
+                ("exit 1", "(exit 1)"), ("exit 0", "(exit 0)"), ("echo foo", "(exit 0): foo"),
+                ("echo foo 1-1; echo foo 2-1", "(exit 0): foo 1-1 foo 2-1")):
+            with self.subTest(script), self.assertRaises(QueryError) as got:
+                self.asked(script)
+            self.assertEqual(str(got.exception), "cannot tell whether foo is installed: pacman -Q failed " + why)
 
 
 class Guard(unittest.TestCase):
@@ -131,7 +160,7 @@ class Guard(unittest.TestCase):
         self.refused({}, [dataclasses.replace(comp, installed="")],
                      "companion comp has no installed version to upgrade from")
 
-    def test_already_installed_of_a_plan_of_one_or_the_rows_own_only(self):
+    def test_already_installed_only_with_nothing_of_the_plan_left(self):
         comp, row = self.COMP, self.ROW
         ran = []
         self.assertEqual(self.guard(FakeNow({"comp": "2.0-1"}), [comp], lambda: ran.append(1)),
@@ -140,8 +169,11 @@ class Guard(unittest.TestCase):
         # A package to keep does not make it a plan of several.
         self.assertEqual(self.guard(FakeNow({"comp": "2.0-1", "k": "1-1"}), [comp, staging.kept("k", "1-1")])[0],
                          ("already", "2.0-1"))
-        self.assertEqual(self.guard(FakeNow({"rpapp": "2.0-1", "comp": "1.0-1"}), [row, comp])[0],
-                         ("already", "2.0-1"))
+        # The row's own and its companion: once both are there, at the target or past it.
+        for ver in ("2.0-1", "2.1-1"):
+            self.assertEqual(self.guard(FakeNow({"rpapp": ver, "comp": ver}), [comp, row])[0], ("already", ver))
+        self.refused({"rpapp": "2.0-1", "comp": "1.0-1"}, [row, comp],
+                     "rpapp 1.0-1 changed to rpapp 2.0-1 while this run worked")
         # Update all: one of several there already is no reason to skip the others.
         aa, bb = (staging.Package("f", n, "2.0-1", installed="1.0-1") for n in ("aa", "bb"))
         self.refused({"aa": "2.0-1", "bb": "1.0-1"}, [aa, bb], "aa 1.0-1 changed to aa 2.0-1 while this run worked")
@@ -157,6 +189,30 @@ class Guard(unittest.TestCase):
         for ver in ("1.0-1", ""):
             have = {"rpapp": "1.0-1", **({"comp": ver} if ver else {})}
             self.assertEqual(self.guard(FakeNow(have), [self.ROW, staging.kept("comp", ver)]), (None, "", ""))
+
+    def test_each_name_is_asked_once(self):
+        # Asked twice, one removed in between would pass the version check.
+        def names(plan, **kw):
+            now = FakeNow({"rpapp-bin": "1.0-1", "rpapp": "1.0-1", "comp": "1.0-1"}, **kw)
+            with mock.patch.object(now, "package", side_effect=now.package) as package:
+                self.assertEqual(self.guard(now, plan), (None, "", ""))
+            return [c.args[0] for c in package.call_args_list]
+        self.assertEqual(names([self.ROW, self.COMP]), ["rpapp", "comp"])
+        self.assertEqual(names([dataclasses.replace(self.ROW, replaces="rpapp-bin")]), ["rpapp-bin", "rpapp"])
+
+    def test_a_pacman_that_does_not_say_refuses(self):
+        for plan in ([self.COMP], [self.ROW, staging.kept("comp", "")]):
+            now, ran = FakeNow({"rpapp": "1.0-1"}), []
+
+            def package(name, have=now.package):
+                if name == "comp":
+                    raise QueryError("cannot tell")
+                return have(name)
+            now.package = package
+            with self.subTest(plan=plan):
+                self.assertEqual(self.guard(now, plan, lambda: ran.append("before")),
+                                 (("exit", 1), "", "omabump: cannot tell; not installing\n"))
+                self.assertEqual(ran, ["before"])
 
     def test_the_refusals_end_is_asked_once_before_has_run(self):
         now, ran = FakeNow({}), []
