@@ -21,7 +21,7 @@ Column {
     font.pixelSize: Style.font.caption
     horizontalAlignment: Text.AlignHCenter
     wrapMode: Text.WordWrap
-    maximumLineCount: 2
+    maximumLineCount: 3
     elide: Text.ElideRight
   }
 
@@ -35,7 +35,7 @@ Column {
     font.pixelSize: Style.font.caption
     horizontalAlignment: Text.AlignHCenter
     wrapMode: Text.WordWrap
-    maximumLineCount: 2
+    maximumLineCount: 3
     elide: Text.ElideRight
   }
 }

@@ -50,10 +50,10 @@ class _Row:
         # older than the row's newest, the vendor's.
         self.both = self.updatable and self.ahead and self.repo != ""
         self.offered = self._offered()
-        # Version K stores when Update installs from the repo while the
-        # vendor is ahead (matches row_quiet); "" otherwise so the panel
+        # Version K stores when Update installs from the repo (matches
+        # row_quiet and Rollback's skip_left); "" otherwise so the panel
         # falls back to latest.
-        self.skip = self.repo if self.both else ""
+        self.skip = self.repo if self.updatable and self.repo != "" else ""
         # The newest version is Omarchy's repo's: the card names the
         # repo's and the vendor's apart.
         self.repo_route = self.repo != "" or self.ahead
@@ -350,7 +350,8 @@ def row_view(row, pkgs_commit=""):
         "skippable": skip_version_ok(v.skip or v.latest),
         # Added within schema 2, after 0.8.0: offered is the version Update
         # installs (shown on the row); skip is the repo full version K
-        # stores when both apply ("" otherwise, falling back to latest).
+        # stores whenever Update installs from the repo ("" otherwise,
+        # falling back to latest).
         "offered": v.offered,
         "skip": v.skip,
     }

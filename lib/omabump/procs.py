@@ -487,7 +487,7 @@ def fg(argv, *, stdin=None, stdout=None, stderr=None, env=None, cwd=None, stop_o
     signals while it forks its command), and a sudo ended under a running
     pacman could leave a transaction half done. A sudo left asking can
     only cache a credential in your own terminal, for sudo's timeout."""
-    global spawned, _foreground, _int_pending
+    global spawned, _foreground, _int_pending, _int_survived
     flush()
     old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, _SIGNALS) if _armed else None
     if old_mask is not None and set(_SIGNALS) & signal.sigpending():
@@ -542,6 +542,9 @@ def fg(argv, *, stdin=None, stdout=None, stderr=None, env=None, cwd=None, stop_o
         # Command caught Ctrl-C and exited on its own (for example pacman
         # finishing hooks and returning 130): remember it so callers like
         # Update all stop after cleanup instead of starting another route.
+        _int_survived = True
+    elif _armed and rc in (130, -signal.SIGINT):
+        # The command says a Ctrl-C ended it, though none came here.
         _int_survived = True
     return 128 - rc if rc < 0 else rc
 
@@ -603,8 +606,8 @@ def _on_ending_signal(signum, frame):
 
 
 def interrupted():
-    """Whether a foreground command survived a Ctrl-C since the last check;
-    clears the flag."""
+    """Whether a foreground command survived a Ctrl-C, or ended with 130,
+    since the last check; clears the flag."""
     global _int_survived
     got = _int_survived
     _int_survived = False
@@ -650,14 +653,17 @@ def ending():
 
 def go_on():
     """The run goes on past an end it caught (Update all, once a route
-    failed): if a signal arrived while ending() held cleanup, raise
-    Signalled now instead of continuing; otherwise arm TERM, INT and HUP
-    again."""
-    global _held_ending
+    failed): if a signal arrived while ending() held cleanup, or a
+    foreground command survived Ctrl-C (or ended with 130), raise
+    Signalled now instead of continuing; otherwise arm TERM, INT and HUP again."""
+    global _held_ending, _int_survived
     if _armed:
         if _held_ending is not None:
             sig, _held_ending = _held_ending, None
             raise Signalled(sig)
+        if _int_survived:
+            _int_survived = False
+            raise Signalled(signal.SIGINT)
         stop_on_signals()
 
 

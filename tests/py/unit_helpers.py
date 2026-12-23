@@ -5,6 +5,7 @@ whose curl answers from a table."""
 import contextlib
 import json
 import os
+import signal
 import subprocess
 import tempfile
 import time
@@ -73,6 +74,21 @@ def quiet_stderr():
         finally:
             os.dup2(saved, 2)
             os.close(saved)
+
+
+@contextlib.contextmanager
+def signals_armed():
+    """The installer's signals armed in this process, as install.main arms
+    them, and put back as they were."""
+    old = [(s, signal.getsignal(s)) for s in procs._SIGNALS]
+    procs.stop_on_signals()
+    try:
+        yield
+    finally:
+        procs._armed = procs._in_ending = procs._int_survived = False
+        procs._held_ending = None
+        for sig, handler in old:
+            signal.signal(sig, handler)
 
 
 @contextlib.contextmanager

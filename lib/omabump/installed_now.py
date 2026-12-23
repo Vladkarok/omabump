@@ -116,19 +116,30 @@ class InstalledNow:
         status = state.status_load(self.env.status_file)
         return Stored.read(status.row(self.pkg) if status is not None else {})
 
+    def panel_newest(self, row=None):
+        """The version the panel's row (row, else read now) offers this
+        action, and where it is from ("repo", "feed"...): Omarchy's repo's
+        when Update installs from there, even with the vendor ahead, else
+        the row's latest."""
+        row = self.panel() if row is None else row
+        if self.action != "Build now" and row.installable and row.repo_version:
+            return row.repo_version, "repo"
+        return row.latest, row.version_from
+
     def panel_reached(self, have):
         """True when the version installed now has reached the one the
-        panel shows for this app (the row's latest from the last check), or
-        the panel shows none; sets shown to it. mise rows compare as
-        strings: they have reached it at the same version, at one that
-        moved since the check, or when the row offered no update."""
+        panel offers (panel_newest), or the panel shows none; sets shown to
+        it. mise rows compare as strings: they have reached it at the same
+        version, at one that moved since the check, or when the row offered
+        no update."""
         row = self.panel()
-        self.shown = term_safe(row.latest)
+        newest, frm = self.panel_newest(row)
+        self.shown = term_safe(newest)
         if not self.shown:
             return True
         if string_versions(self.source):
             return have == self.shown or have != term_safe(row.installed) or not row.update
-        return not row_newer(self.shown, have, "repo" if row.version_from == "repo" else "feed")
+        return not row_newer(self.shown, have, "repo" if frm == "repo" else "feed")
 
     def nothing_newer(self, have, what, said, hint=""):
         """The route reaches nothing newer than have, yet Update was

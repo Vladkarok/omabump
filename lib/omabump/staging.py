@@ -516,8 +516,8 @@ def foreign_owners(env, path):
     pacman installs each file with the numeric owner its package records
     and looks up no names, so every file must be root's, in root's group
     or one Arch's own packages use with a fixed ID."""
-    r = procs.run([f"{env.tool_dir}/bsdtar", "-tvf", path, "--numeric-owner"], capture_err=False,
-                  env=procs.tool_env())
+    r = procs.run([f"{env.tool_dir}/bsdtar", "-tvf", path, "--numeric-owner"], timeout=60, kill_after=5,
+                  capture_err=False, env=procs.tool_env())
     if r.rc != 0:
         return None
     bad = []
@@ -566,7 +566,9 @@ class StagedCopy:
     (the terminal is gone, and with it the password sudo kept for it), it
     is recorded for the next Update to remove instead. The removal comes
     first, then sudo -k (the credential sudo cached goes before anything
-    else runs), then the record, and the message last."""
+    else runs), then the record, and the message last. A block that ended
+    well but could not remove its copy does the same without the sudo -k,
+    and the run goes on."""
 
     def __init__(self, run, paths, rdir=None):
         self.run = run
@@ -593,11 +595,10 @@ class StagedCopy:
 
     def remove(self):
         """Removes the staged copies, then their run directory. What cannot
-        go is named, not fatal: pacman has finished either way."""
-        if privileged.unstage(self.paths, self.rdir) != 0:
-            self.run.io.err(f"omabump: could not remove the staged copy and its directory; remove them with: "
-                            f"{unstage_cmd(self.paths, self.rdir)}")
-        self.ours = False
+        go stays the run's: __exit__ tries once more, unattended, and
+        names what is left."""
+        if privileged.unstage(self.paths, self.rdir) == 0:
+            self.ours = False
 
     def __enter__(self):
         return self
@@ -605,12 +606,18 @@ class StagedCopy:
     def __exit__(self, exc_type, exc, tb):
         if exc_type is None and not self.ours:
             return
-        # The run ends here: an exception, or a copy still the run's.
         procs.ending()
         left = self._unstage() if self.ours else ()
-        self.run.sudo.forget()
+        if exc_type is not None:
+            self.run.sudo.forget()
         if left:
             self._name_left(left)
+        if exc_type is None:
+            # pacman is done and only the removal failed: the run goes on,
+            # its credential kept for what stage_and_install has left to
+            # do, unless a signal or a Ctrl-C came meanwhile. That raises
+            # here, and stage_and_install drops the credential.
+            procs.go_on()
 
     def _unstage(self):
         """The copies (or their run directory) maybe still there removed
@@ -748,11 +755,12 @@ def would_stage(run, pkg, expect="", extras=()):
                "it or not)")
 
 
-def stage_and_install(run, pkg, files=(), hint="", then=None, extras=()):
+def stage_and_install(run, pkg, files=(), hint="", then=None, extras=(), keep=()):
     """Installs the file a route verified (pkg, plus any companion packages
-    extras in the same pacman -U transaction): the checks before sudo
-    (_ready, _ready_companions), the root-owned copies, checked again, the
-    version guard once more, pacman -U and what pacman has after it; then
+    extras in the same pacman -U transaction; keep: the companions left out
+    of it, as (name, version), version "" for one not installed, which must
+    stay so): the checks before sudo (_ready, _ready_companions,
+    _guard_kept), the root-owned copies, checked again, the guards once more, pacman -U and what pacman has after it; then
     (the vendor's orphan link, with the credential still cached), sudo -k
     on every way out, and files (the packages and what came with them)
     removed once installed or installed by something else first (never
@@ -762,12 +770,13 @@ def stage_and_install(run, pkg, files=(), hint="", then=None, extras=()):
     try:
         expect = _ready(run, pkg, has_extras=bool(extras))
         extra_expects = _ready_companions(run, pkg, extras) if extras else ()
+        _guard_kept(run, keep, "not installing")
         if run.req.prepare:
             would_stage(run, pkg, expect, extras=extras)
         elif extra_expects:
-            _stage_and_install(run, pkg, expect, hint, extra_expects)
+            _stage_and_install(run, pkg, expect, hint, extra_expects, keep=keep)
         else:
-            _stage_and_install(run, pkg, expect, hint)
+            _stage_and_install(run, pkg, expect, hint, keep=keep)
         if then is not None:
             then()
         # Inside the try: a sudo -k a signal cuts short runs again below,
@@ -891,7 +900,23 @@ def _ready(run, pkg, *, has_extras=False):
     return line
 
 
-def _stage_and_install(run, pkg, expect, hint, extra_expects=()):
+def _guard_kept(run, keep, after, before=None):
+    """The guard of the companions a rollback leaves out of pacman -U (keep,
+    as stage_and_install has it), asked before sudo and again right before
+    pacman: one at the target already must still be at that version, and
+    one that was not installed must still be absent."""
+    for name, ver in keep:
+        was = f"{name} {ver}" if ver else None
+        now = run.now.package(name)
+        if now == was:
+            continue
+        if before is not None:
+            before()
+        why = f"{was} changed to {now or 'nothing'}" if was else f"{now} was installed"
+        run.io.refuse(f"companion {why} while this run worked; {after}")
+
+
+def _stage_and_install(run, pkg, expect, hint, extra_expects=(), keep=()):
     env, file = run.env, pkg.file
     full = expect.split(" ", 1)[1]
     all_pkgs = [(pkg, expect), *extra_expects]
@@ -940,6 +965,7 @@ def _stage_and_install(run, pkg, expect, hint, extra_expects=()):
                 run.now.guard(full, f"removed {removed}, not installing", copy.remove)
             for c, c_expect in extra_expects:
                 _guard_companion(run, c, c_expect.split(" ", 1)[1], f"removed {removed}, not installing", copy.remove)
+            _guard_kept(run, keep, f"removed {removed}, not installing", copy.remove)
             # pacman asks "Proceed with installation?": that prompt is where
             # you can still stop. A run that ends meanwhile leaves the copy
             # to pacman.

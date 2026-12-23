@@ -8,10 +8,12 @@ import types
 import unittest
 from unittest import mock
 
-from omabump import mise, procs, route_mise
+from omabump import install, mise, procs, route_mise
+from omabump.env import Env
 from omabump.i18n import english
 from omabump.output import Stop
-from unit_helpers import Scratch, ServedNet, make_app
+from omabump.settings import Pins
+from unit_helpers import ROOT, Scratch, ServedNet, make_app
 
 TABLE = [make_app(e) for e in [{"pkg": "mise:a", "source": "mise", "tool": ["a", "npm:a"]},
          {"pkg": "mise:b", "source": "mise", "tool": "b"},
@@ -124,6 +126,29 @@ class Load(Scratch):
         return "|".join([r["latest"], str(r["route_ok"]).lower(), str(r["mise_update"]).lower(),
                          english(r["note_parts"]),
                          r["feed_error"]])
+
+    def test_update_all_asks_afresh_for_each_tool(self):
+        # The first tool's failed mise outdated is not the second's.
+        class FirstFails(StubMise):
+            def run(self, *args, **kw):
+                self.k = {"fail_outdated": args[-1] == "a"}
+                return super().run(*args, **kw)
+        e = Env(plugin_dir=ROOT)
+        e.cache_dir, e.state_dir, e.home = self.path("cache"), self.path("state"), self.dir
+        os.makedirs(e.cache_dir, mode=0o700)
+        run = install.Run(e, Pins())
+        out, err = [], []
+        run.io.out, run.io.err = lambda *lines: out.extend(lines), err.append
+        with mock.patch.object(install, "apps_table", return_value=TABLE), mock.patch.object(run, "cache_ok"), \
+             mock.patch.object(install, "Mise", FirstFails), mock.patch.dict(os.environ), \
+             self.assertRaises(Stop) as end:
+            run.run_all(["--prepare", "--all", "mise:a", "mise:e"])
+        for fd in run.lock_fds:
+            os.close(fd)
+        self.assertEqual(end.exception.code, 1)
+        self.assertEqual(len([ln for ln in err if "mise outdated failed: boom" in ln]), 1, err)
+        self.assertIn(f"Would run: mise install -- e@5.1 (in {self.dir})", out)
+        self.assertEqual([ln for ln in out if ln.startswith("Failed")], ["Failed: mise:a"])
 
     def test_outdated_and_bump_name_only_the_selected_keys_on_safe_backends(self):
         m = self.load()

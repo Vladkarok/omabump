@@ -466,11 +466,9 @@ class Run:
         of them; then skips the versions it left. Returns the version."""
         env = self.env
         companions = [c for c in self.app.companions if c and c != self.installed_name]
-        installed = []
-        for comp in companions:
-            line = self.now.package(comp)
-            if line:
-                installed.append((comp, line.split(" ", 1)[1]))
+        # Each companion's version now, "" for one that is not installed.
+        found_at = [(c, (self.now.package(c) or "").partition(" ")[2]) for c in companions]
+        installed = [(c, v) for c, v in found_at if v]
         records = {n: rollback.record_read(env.state_dir, n, self.net.arch)
                    for n in (self.installed_name, *companions)}
         found = rollback.find_rollback_set(self.installed_name, self.installed, installed,
@@ -480,7 +478,9 @@ class Run:
                            "cache has no signed older package, and Omabump's record of what it installed names none"
                            + (" that its installed companions have too" if installed else ""))
         version, items = found
-        route_repo.install_rollback(self, version, items)
+        # Those pacman is not asked to change: at version already, or absent.
+        moved = {it.name for it in items}
+        route_repo.install_rollback(self, version, items, keep=[(c, v) for c, v in found_at if c not in moved])
         self.skip_left(items)
         return version
 
@@ -611,7 +611,10 @@ class Run:
                 self._attempt(tally, [app], lambda: self._install_one(tally))
         except BaseException as e:
             if not self.req.prepare:
-                stopped = isinstance(e, procs.Signalled) or (isinstance(e, Stop) and e.cancelled)
+                # interrupted: pacman or sudo ended by a Ctrl-C reads as a
+                # no (Declined), and go_on would raise before the tally.
+                stopped = (isinstance(e, procs.Signalled) or (isinstance(e, Stop) and e.cancelled)
+                           or procs.interrupted())
                 self._all_done(tally, refresh=not stopped)
             raise
         if self.req.prepare:
@@ -673,6 +676,7 @@ class Run:
             step()
             if procs.interrupted():
                 raise Stop(130)
+            procs.go_on()
         except AlreadyInstalled as e:
             if procs.interrupted():
                 raise Stop(130)

@@ -561,7 +561,7 @@ class CloneGitConfig(Scratch):
         # Code that ran in the clone marks the recipe and rewrites it.
         tgit("-C", self.pkgs_dir, "update-index", "--skip-worktree", "pkgbuilds/x/PKGBUILD")
         write(recipe, "pkgname=x\nbuild() { evil; }\n")
-        run = types.SimpleNamespace(clone=self.clone, pkg="x", io=None)
+        run = types.SimpleNamespace(clone=self.clone, pkg="x", io=None, sudo=types.SimpleNamespace(cached=False))
         with route_build._checkout(run, commit):
             self.assertEqual(read(recipe), "pkgname=x\n")
             # Code run in the block does it again: the closing checkout
@@ -581,7 +581,7 @@ class CloneGitConfig(Scratch):
         nested = os.path.join(self.pkgs_dir, "pkgbuilds", "x", "planted")
         tgit("init", "-q", nested)
         write(os.path.join(nested, "evil"), "1\n")
-        run = types.SimpleNamespace(clone=self.clone, pkg="x", io=None)
+        run = types.SimpleNamespace(clone=self.clone, pkg="x", io=None, sudo=types.SimpleNamespace(cached=False))
         with route_build._checkout(run, commit):
             self.assertFalse(os.path.exists(nested))
             tgit("init", "-q", nested)

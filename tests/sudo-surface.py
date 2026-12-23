@@ -54,7 +54,7 @@ import sys
 
 ROOT_WORDS = {"sudo", "sudo-rs", "sudoedit", "doas", "pkexec", "run0", "su", "systemd-run"}
 ROOT_RE = re.compile(r"(?<![\w-])(" + "|".join(sorted(ROOT_WORDS)) + r")(?![\w-])")
-MAKEPKG_PRIV = re.compile(r"^(-[A-Za-z]*[sir][A-Za-z]*|--syncdeps|--install|--rmdeps)$")
+MAKEPKG_FLAGS = {"--printsrcinfo", "--packagelist", "--nosign", "-fC"}
 PY_SPAWNERS = {"run", "start", "fg", "become"}
 # What else of procs.py another module may use: none starts a command, and
 # a new name is one more for a reviewer to vouch for here.
@@ -345,7 +345,7 @@ def rule_makepkg(m, items):
             return "makepkg with an argument this reader cannot know"
         elif word in ("--config", "-p"):
             skip = True
-        elif MAKEPKG_PRIV.match(word):
+        elif word not in MAKEPKG_FLAGS:
             return f"makepkg {word}"
     return None
 

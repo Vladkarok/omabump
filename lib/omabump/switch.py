@@ -54,7 +54,8 @@ def conflicts(run, src, srcinfo=None):
     is the new package file, or with srcinfo (makepkg --printsrcinfo of
     the recipe, None when it failed) the recipe directory."""
     if os.path.isfile(src):
-        r = procs.run([f"{run.env.tool_dir}/pacman", "-Qip", "--", src], env=procs.tool_env(), pass_err=True)
+        r = procs.run([f"{run.env.tool_dir}/pacman", "-Qip", "--", src], timeout=60, kill_after=5,
+                      env=procs.tool_env(), pass_err=True)
         if r.rc != 0:
             return 2
         new_c, new_p = qi_names("Conflicts With", r.text), qi_names("Provides", r.text)
@@ -101,12 +102,12 @@ def show(run, script, recipe_dir=None, srcinfo=None):
     # A package file (no recipe directory), whatever its name: a vendor's
     # may not end in .pkg.tar, and its bytes are never shown raw.
     if recipe_dir is None:
-        listed = procs.run([f"{run.env.tool_dir}/bsdtar", "-tf", script, ".INSTALL"], capture_err=False,
-                           env=procs.tool_env())
+        listed = procs.run([f"{run.env.tool_dir}/bsdtar", "-tf", script, ".INSTALL"], timeout=60, kill_after=5,
+                           capture_err=False, env=procs.tool_env())
         if listed.rc == 0:
             io.out(f"--- {pkg} install script (.INSTALL), run as root:")
-            body = procs.run([f"{run.env.tool_dir}/bsdtar", "-xOf", script, ".INSTALL"], pass_err=True,
-                             env=procs.tool_env())
+            body = procs.run([f"{run.env.tool_dir}/bsdtar", "-xOf", script, ".INSTALL"], timeout=60, kill_after=5,
+                             pass_err=True, env=procs.tool_env())
             io.write_raw(term_safe_bytes(body.out))
             io.out("---")
         else:

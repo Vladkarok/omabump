@@ -402,6 +402,12 @@ class Mise:
         may spend GitHub's last calls: the reserve is a check's)."""
         self.fetch_failed = {}
         self.held = {}
+        if full:
+            self.outdated = {}
+            self.bump = {}
+            self.error = ""
+            self.bump_error = ""
+            self.query = []
         if shutil.which("mise") is None:
             return
         self.backends_load()

@@ -64,12 +64,12 @@ def install(run):
             return run.installed
         # The vendor ahead of the repo, which usually catches up soon; or a
         # repo version the last check saw that the repo no longer has.
-        said, hint = "the vendor's feed shows", "It usually follows within the hour."
-        if run.now.panel().version_from == "repo":
+        if run.now.panel_newest()[1] == "repo":
             said, hint = "the repo had at the last check", ""
-        if run.app.build_allowed:
-            hint = (hint + " " if hint else "") + ("Build now (b in the panel) builds it from Omarchy's recipe "
-                                                   "meanwhile.")
+        else:
+            said, hint = "the vendor's feed shows", "It usually follows within the hour."
+            if run.app.build_allowed:
+                hint += " Build now (b in the panel) builds it from Omarchy's recipe meanwhile."
         run.now.nothing_newer(run.installed, f"Omarchy's repo has {version}", said, hint)
     companions = _companions(run, repo, file)
     return _install_file(run, version, file, sha, companions)
@@ -242,14 +242,15 @@ def _rollback_server(run, items):
     run.io.die(f"{unsure}, so the previous version could not be downloaded; nothing was rolled back")
 
 
-def install_rollback(run, version, items):
+def install_rollback(run, version, items, keep=()):
     """Goes back to version: items (rollback.Item), the row's package first
     and each companion at the same version, in one staged pacman -U.
     Those in pacman's cache are read there, and stay there; the others are
     downloaded, checked as an Update's are but for the sha256, the record's.
     Each file carries a signature pacman trusts, and the staging asks that
     each package is still at the version the run found and that version is
-    older. Returns version."""
+    older. keep: the companions left as they are (staging._guard_kept).
+    Returns version."""
     require_tools(run, repo_missing(), "Rollback")
     env, io = run.env, run.io
     io.out(f"Rolling back {run.label} from {run.installed} to {version}.")
@@ -261,12 +262,14 @@ def install_rollback(run, version, items):
         file, sig, sha = it.path, it.sig, it.sha256
         if it.path:
             io.out(f"{what}: {file} (pacman's cache)")
+            # Pacman's files: a bad one is not this run's to remove. No
+            # digest means no regular file, which gpg could wait on.
             sha = pkgcache.digest_or_empty("sha256", file)
+            if not sha:
+                io.die(f"cannot read {file}; not installing")
             v = package_signature(sig, file, env)
-            if not sha or not v.ok:
-                # Pacman's files, not this run's to remove.
-                io.die(f"the signature of {file} did not verify ({v.error}); not installing" if sha else
-                       f"cannot read {file}; not installing")
+            if not v.ok:
+                io.die(f"the signature of {file} did not verify ({v.error}); not installing")
             io.out(f"Signature: good, by {v.signer}")
         else:
             file = f"{env.cache_dir}/packages/{it.file}"
@@ -295,7 +298,7 @@ def install_rollback(run, version, items):
         for i, (url, file, sig, name, sha) in enumerate(downloads):
             _download(run, files, url, file, sig, name, sha, has_prior=i > 0, lister="Omabump's rollback record")
         staging.stage_and_install(run, pkgs[0], tuple(p for _, file, sig, _, _ in downloads for p in (file, sig)),
-                                  extras=tuple(pkgs[1:]))
+                                  extras=tuple(pkgs[1:]), keep=tuple(keep))
         files.done()
     io.prepare_stop("Prepared: stopping before sudo.")
     for p in pkgs:

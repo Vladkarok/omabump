@@ -21,7 +21,7 @@ import types
 import unittest
 from unittest import mock
 
-from omabump import procs, route_build, staging, switch
+from omabump import install, privileged, procs, route_build, staging, switch
 from omabump.install import USAGE, parse_args
 from omabump.installed_now import InstalledNow
 from omabump.output import Output, Stop
@@ -556,6 +556,39 @@ class BuildKeyring(unittest.TestCase):
             with self.assertRaises(procs.Signalled), route_build._keyring(run, "0" * 40, []):
                 self.fail("the block ran without a keyring")
             self.assertEqual(os.listdir(d), [])
+
+
+class CredentialKept(unittest.TestCase):
+    """Build now's cleanup beside a credential sudo -k did not clear: no
+    git and no gpgconf runs, and what stays is named."""
+
+    def leave(self, forget_rc):
+        """What the clone's and the keyring's blocks ran on the way out of
+        an install that left a credential, and what they said."""
+        ran, said = [], []
+        with tempfile.TemporaryDirectory() as d:
+            clone = types.SimpleNamespace(git=lambda *a: ran.append("git " + a[0]) or procs.Result(0, b"", b""))
+            run = types.SimpleNamespace(env=types.SimpleNamespace(cache_dir=d, pkgs_dir="/clone"), clone=clone, pkg="app",
+                                        io=types.SimpleNamespace(err=said.append), sudo=install.Sudo())
+            with mock.patch.object(route_build, "recipe_keyring", lambda *a: os.mkdir(a[3], 0o700)), \
+                    mock.patch.object(route_build, "_drop_index", return_value=True), \
+                    mock.patch.object(procs, "run", lambda argv, **_: ran.append(argv[0])), \
+                    mock.patch.object(privileged, "forget", return_value=forget_rc), \
+                    mock.patch.object(sys, "stderr"):
+                with route_build._checkout(run, "0" * 40), route_build._keyring(run, "0" * 40, []):
+                    ran.clear()
+                    run.sudo.cached = True
+        return ran, said
+
+    def test_nothing_runs_while_sudo_k_fails(self):
+        ran, said = self.leave(1)
+        self.assertEqual(ran, [])
+        self.assertEqual(len(said), 2, said)
+        self.assertIn("so the recipe keyring stays in ", said[0])
+        self.assertIn("so /clone/pkgbuilds/app stays as built", said[1])
+
+    def test_both_go_once_it_works(self):
+        self.assertEqual(self.leave(0), (["gpgconf", "git checkout", "git clean"], []))
 
 
 class HungUpTerminal(unittest.TestCase):

@@ -226,15 +226,27 @@ def srcinfo_downloads(srcinfo):
 
 def drop_stale_sources(run, srcinfo):
     """Before makepkg runs: what an earlier run that failed left in SRCDEST
-    under the name of a source goes, unless it has the recipe's checksum.
-    makepkg takes a file that is there for the download and never fetches
-    it again, so a stale one (a release published again, a download cut
-    short, a name without the version) would fail every retry. A source
-    without a checksum (SKIP) cannot be told from a stale one."""
+    under the name of a source (or its .part partial download) goes, unless
+    it has the recipe's checksum. makepkg takes a file that is there for the
+    download and never fetches it again, and resumes a .part file, so a stale
+    one (a release published again, a download cut short, a name without the
+    version) would fail every retry. A source without a checksum (SKIP)
+    cannot be told from a stale one."""
     srcdest = os.environ["SRCDEST"]
     for name, sums in srcinfo_downloads(srcinfo):
+        if not _SOURCE_NAME.fullmatch(name):
+            continue
+        part = f"{srcdest}/{name}.part"
+        if os.path.isfile(part) and not os.path.islink(part):
+            try:
+                os.unlink(part)
+            except OSError as e:
+                run.io.err(f"omabump: could not remove {part}, left by an earlier run: {e.strerror}")
+            else:
+                run.io.out(f"Removed partial download {name}.part, left by an earlier run: makepkg downloads it "
+                           "again.")
         path = f"{srcdest}/{name}"
-        if not _SOURCE_NAME.fullmatch(name) or not os.path.isfile(path):
+        if not os.path.isfile(path):
             continue
         if sums and all(pkgcache.digest_or_empty(algo, path) == want for algo, want in sums):
             continue
@@ -497,9 +509,15 @@ def _checkout(run, commit):
         procs.ending()
         raise
     finally:
-        _drop_index(clone)
-        if clone.git("checkout", "-q", "-f", "--detach", commit).rc == 0:
-            clone.git("clean", "-qffdx", "--", f"pkgbuilds/{run.pkg}")
+        if run.sudo.cached:
+            run.sudo.forget()
+        if run.sudo.cached:
+            run.io.err(f"omabump: sudo -k did not clear the cached credential, so {run.env.pkgs_dir}/pkgbuilds/"
+                       f"{run.pkg} stays as built")
+        else:
+            _drop_index(clone)
+            if clone.git("checkout", "-q", "-f", "--detach", commit).rc == 0:
+                clone.git("clean", "-qffdx", "--", f"pkgbuilds/{run.pkg}")
 
 
 @contextlib.contextmanager
@@ -527,7 +545,12 @@ def _keyring(run, base, fprs):
         procs.ending()
         raise
     finally:
-        keyring_drop(home)
+        if run.sudo.cached:
+            run.sudo.forget()
+        if run.sudo.cached:
+            run.io.err(f"omabump: sudo -k did not clear the cached credential, so the recipe keyring stays in {home}")
+        else:
+            keyring_drop(home)
 
 
 def build_recipe(run, repo_version):

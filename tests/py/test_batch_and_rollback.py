@@ -5,17 +5,23 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import signal
 import tarfile
 import types
 import unittest
 from unittest import mock
 
-from omabump import (apps, env, install, local, pkgcache, privileged, rollback, route_repo, row, settings, staging,
-                     view)
+from omabump import (apps, env, install, local, pkgcache, privileged, procs, rollback, route_repo, row, settings,
+                     staging, view)
 from omabump.output import AlreadyInstalled, Declined, Stop
 from omabump.settings import Pins, Settings
-from unit_helpers import ROOT, FakeHere, Given, Scratch, make_app
+from unit_helpers import ROOT, FakeHere, Given, Scratch, make_app, signals_armed
+
+# Foreground commands a Ctrl-C reached that end on their own with 130, as
+# pacman does: the terminal's, sent to the run too, and one only they got.
+CAUGHT = "trap 'exit 130' INT; kill -INT $PPID; kill -INT $$; exit 0"
+CAUGHT_ALONE = "exit 130"
 
 
 class ParsePkgFilename(unittest.TestCase):
@@ -311,8 +317,9 @@ class World:
 
     # --- the run
 
-    def go(self, items=None, version="1.0-1"):
-        """install_rollback's version, or the exit code its Stop had."""
+    def go(self, items=None, version="1.0-1", call=None):
+        """install_rollback's version (or what call, run in its place,
+        returns), or the exit code its Stop had."""
         self.real_run = staging.procs.run
         patches = [mock.patch.object(privileged, n, getattr(self, n))
                    for n in ("make_run_dir", "copy_to_stage", "pacman_install", "unstage", "forget")]
@@ -329,6 +336,8 @@ class World:
             for p in patches:
                 stack.enter_context(p)
             try:
+                if call is not None:
+                    return call()
                 return route_repo.install_rollback(self.run, version, self.items if items is None else items)
             except Stop as e:
                 return e.code
@@ -339,13 +348,13 @@ class World:
     def staged(self, path):
         return path.startswith(self.env.staging_dir + "/")
 
-    def refused(self, why, *, sudo, items=None, version="1.0-1"):
+    def refused(self, why, *, sudo, items=None, version="1.0-1", call=None):
         """The run ends with 1 saying why, foo stays, pacman never runs, and
         pacman's cached files stay; sudo: whether the run got as far as
         asking root for anything."""
         before = sorted(os.listdir(self.env.pacman_cache_dir))
         t = self.test
-        t.assertEqual(self.go(items, version), 1, self.err)
+        t.assertEqual(self.go(items, version, call), 1, self.err)
         t.assertIn(why, "\n".join(self.err))
         t.assertFalse([c for c in self.commands if c.startswith("pacman")], self.commands)
         t.assertEqual("mkdir" in self.commands, sudo, self.commands)
@@ -382,6 +391,11 @@ class RollbackGuards(Scratch):
     def test_cached_file_unreadable(self):
         w = World(self)
         w.items[0] = w.items[0]._replace(path=self.path("pacman/gone.pkg.tar.zst"))
+        w.refused("cannot read " + self.path("pacman/gone.pkg.tar.zst") + "; not installing", sudo=False)
+        # A FIFO in its place: refused before gpg would wait on it.
+        os.mkfifo(self.path("pacman/gone.pkg.tar.zst"))
+        w.err[:] = []
+        w.signed = lambda sig, path, ok: self.fail("gpg asked about a FIFO")
         w.refused("cannot read " + self.path("pacman/gone.pkg.tar.zst") + "; not installing", sudo=False)
 
     def test_file_name_root_would_not_stage(self):
@@ -486,15 +500,87 @@ class RollbackGuards(Scratch):
         w.refused("foo 2.0-1 changed to foo 2.1-1 while this run worked; removed", sudo=True)
         self.assertEqual(os.listdir(w.env.staging_dir), [])
 
-    def test_companion_changed_while_sudo_asked(self):
-        w = World(self, companion=True)
-        w.on_copy = lambda staged: w.installed.update({"foo-cli": "2.1-1"})
-        w.refused("companion foo-cli 2.0-1 changed to foo-cli 2.1-1 while this run worked; removed", sudo=True)
+    def test_companion_changed_meanwhile(self):
+        # One that goes back too, one at the target already and one not
+        # installed: the last two pacman is never asked about.
+        for had, now, why in (("2.0-1", "2.1-1", "foo-cli 2.0-1 changed to foo-cli 2.1-1"),
+                              ("1.0-1", "2.0-1", "foo-cli 1.0-1 changed to foo-cli 2.0-1"),
+                              (None, "2.0-1", "foo-cli 2.0-1 was installed")):
+            for sudo in (False, True):
+                with self.subTest(had=had, sudo=sudo):
+                    shutil.rmtree(self.path("staging"), ignore_errors=True)
+                    w = World(self, companion=True)
+                    del w.installed["foo-cli"]
+                    if had:
+                        w.installed["foo-cli"] = had
+
+                    def change():
+                        w.installed["foo-cli"] = now
+                    if sudo:
+                        w.on_copy = lambda staged: change()
+                    else:
+                        w.signed = lambda sig, path, ok: change() or ok
+                    after = "removed" if sudo else "not installing"
+                    w.refused(f"companion {why} while this run worked; {after}", sudo=sudo,
+                              call=w.run.install_rollback)
+                    self.assertEqual(os.listdir(w.env.staging_dir), [])
 
     def test_companion_checked_before_sudo(self):
         w = World(self, companion=True)
         w.installed["foo-cli"] = "2.1-1"
         w.refused("companion foo-cli 2.0-1 changed to foo-cli 2.1-1", sudo=False)
+
+    def staged_install(self, w, unstage, unattended=None):
+        """stage_and_install of w's package with a step after pacman (then,
+        as the vendor route's orphan link), each removal of the staged copy
+        as given; what w.commands has from the first removal on."""
+        it = w.items[0]
+        pkg = staging.Package(it.path, "foo", "1.0-1", installed="2.0-1", companion=True, downgrade=True)
+
+        def install_it():
+            with mock.patch.object(privileged, "unstage", unstage), \
+                 mock.patch.object(privileged, "unstage_unattended", unattended or w.unstage):
+                return staging.stage_and_install(w.run, pkg, then=lambda: w.commands.append(
+                    f"then, sudo cached: {w.run.sudo.cached}"))
+        try:
+            return w.go(call=install_it)
+        finally:
+            del w.commands[:3]  # mkdir, copy, pacman -U
+
+    def test_staged_copy_removed_on_the_second_try(self):
+        w = World(self)
+        with signals_armed():
+            self.assertEqual(self.staged_install(w, lambda *_: w.commands.append("rm fails") or 1), "1.0-1")
+        self.assertEqual(w.commands, ["rm fails", "rm", "then, sudo cached: True", "sudo -k"])
+        self.assertEqual((w.err, os.listdir(w.env.staging_dir)), ([], []))
+
+    def test_staged_copy_that_stays_is_named_once(self):
+        w = World(self)
+        with signals_armed():
+            self.assertEqual(self.staged_install(w, lambda *_: 1, lambda *_: 1), "1.0-1")
+        self.assertEqual(w.commands, ["then, sudo cached: True", "sudo -k"])
+        self.assertEqual(len(w.err), 1, w.err)
+        self.assertIn("the staged copy stays in " + w.env.staging_dir, w.err[0])
+        with open(w.run.staged_left, encoding="utf-8") as f:
+            self.assertEqual(len(f.read().splitlines()), 1)
+
+    def test_a_removal_cut_short_ends_the_run_before_the_next_step(self):
+        def term(w, *args):
+            os.kill(os.getpid(), signal.SIGTERM)
+            return w.unstage(*args)
+        for sig, unstage, unattended in (
+                (signal.SIGINT, lambda *_: procs.fg(["sh", "-c", CAUGHT]), None),
+                (signal.SIGINT, lambda *_: procs.fg(["sh", "-c", CAUGHT_ALONE]), None),
+                (signal.SIGTERM, lambda *_: 1, term)):
+            with self.subTest(sig=sig):
+                shutil.rmtree(self.path("staging"), ignore_errors=True)
+                w = World(self)
+                with signals_armed(), self.assertRaises(procs.Signalled) as got:
+                    self.staged_install(w, unstage, unattended and (lambda *a, w=w: unattended(w, *a)))
+                self.assertEqual(got.exception.signum, sig)
+                self.assertEqual(w.commands, ["rm", "sudo -k"])
+                self.assertFalse(w.run.sudo.cached)
+                self.assertEqual((w.err, os.listdir(w.env.staging_dir)), ([], []))
 
     def test_pacman_says_no(self):
         w = World(self)
@@ -791,7 +877,7 @@ class BatchRepoInstall(Scratch):
                                   "claude-code", "2.1.347-1", "sha256", "0" * 64, "", installed="2.1.346-1",
                                   companion=True)
 
-            def fake_priv_install(r, p, expect, hint, extra_expects=()):
+            def fake_priv_install(r, p, expect, hint, extra_expects=(), keep=()):
                 r.sudo.cached = True
 
             with mock.patch("omabump.staging._ready", return_value="claude-code 2.1.347-1"), \
@@ -925,6 +1011,19 @@ class UpdateAllResilience(Scratch):
                 self.assertIn("Failed: AA", outs)
                 self.assertIn("Not tried: ZCode, Hermes", outs)
 
+    def test_ctrl_c_at_a_later_prompt_still_says_what_was_updated(self):
+        fg = procs.fg  # _run_all_with puts a mock in its place
+
+        def cut_short(run):
+            self.assertEqual(fg(["sh", "-c", CAUGHT]), 130)
+            run.io.declined("pacman did not install it")
+        with signals_armed():
+            _, end, outs, _ = self.go(vendor=cut_short)
+        self.assertEqual(end.code, 1)
+        self.assertIn("Updated: AA 1.2-1", outs)
+        self.assertIn("Not tried: Hermes", outs)
+        self.assertIn("Restart AA to use the new versions.", outs)
+
     def test_signals_are_armed_again_after_each_end_it_goes_on_past(self):
         def already(run, *_):
             raise AlreadyInstalled("1.2-1")
@@ -1033,7 +1132,12 @@ class BatchIsolation(Scratch):
         self.assertEqual(sorted(os.listdir(self.path("state/rollback"))), ["bb.json", "cli.json", "desk.json"])
 
     def test_survived_ctrl_c_stops_update_all_and_skips_check_again(self):
-        from omabump import procs as _procs
+        for script in (CAUGHT, CAUGHT_ALONE):
+            with self.subTest(script=script):
+                shutil.rmtree(self.path("staging"), ignore_errors=True)
+                self.ctrl_c_in_the_batch(script)
+
+    def ctrl_c_in_the_batch(self, script):
         w = World(self)
         w.installed = {"aa": "1.0-1", "zcode": "4.2.0-1"}
         table = [make_app({"pkg": "aa", "label": "AA", "source": "repo"}),
@@ -1042,7 +1146,7 @@ class BatchIsolation(Scratch):
 
         def fake_batch(run, specs, outcome):
             outcome["aa"] = "updated"
-            _procs._int_survived = True
+            self.assertEqual(procs.fg(["sh", "-c", script]), 130)
             return [("aa", "1.2-1")]
 
         w.run.req = install.Request(pkg="aa", pkgs=["aa", "zcode"], all=True)
@@ -1059,13 +1163,29 @@ class BatchIsolation(Scratch):
              mock.patch("omabump.install.route_repo.install_batch", side_effect=fake_batch), \
              mock.patch.dict("omabump.install.INSTALLERS", {install.VENDOR: lambda r: vendor_called.append(1)}), \
              mock.patch.object(w.run, "check_again") as check_again:
-            with self.assertRaises(Stop) as cm:
+            with signals_armed(), self.assertRaises(Stop) as cm:
                 w.run.run_all(["--all", "aa", "zcode"])
+        for fd in w.run.lock_fds:
+            os.close(fd)
         self.assertEqual(cm.exception.code, 130)
         self.assertTrue(cm.exception.cancelled)
         self.assertEqual(vendor_called, [])
         check_again.assert_not_called()
         self.assertTrue(any("Not tried: ZCode" in line for line in outs), outs)
+
+    def test_a_download_ctrl_c_ended_starts_no_other(self):
+        w = World(self)
+        w.installed = {"aa": "1.0-1", "bb": "1.0-1"}
+        w.run.repo.load.return_value = True
+        w.run.repo.lookup = lambda n: ("1.2-1", f"{n}-1.2-1-x86_64.pkg.tar.zst", "a" * 64)
+        specs = [(make_app({"pkg": n, "label": n, "source": "repo"}), "1.0-1") for n in w.installed]
+        self.program("curl", f"echo curl >>{self.path('curls')}\n{CAUGHT_ALONE}\n")
+        with self.bin_path(), mock.patch.object(route_repo, "repo_missing", return_value=[]), \
+             signals_armed(), self.assertRaises(procs.Signalled) as got:
+            route_repo.install_batch(w.run, specs)
+        self.assertEqual(got.exception.signum, signal.SIGINT)
+        with open(self.path("curls"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "curl\n")
 
     def test_signature_file_rejects_symlink_and_fifo(self):
         from omabump import signature
@@ -1101,6 +1221,21 @@ class BatchIsolation(Scratch):
         self.assertEqual(v["offered"], "2.6.6")
         self.assertEqual(v["skip"], "2.6.6-1")
         self.assertEqual(v["latest"], "2.6.7")
+
+    def test_what_k_skips_stays_skipped_when_the_repo_has_an_epoch(self):
+        # The feed names the repo's release without its epoch: a skip of
+        # that would sort below the version the row's quiet is held against.
+        app = make_app({"pkg": "opencode", "label": "OpenCode", "source": "repo",
+                        "feed": {"type": "npm", "package": "opencode-ai"}})
+
+        def made(skipped):
+            return row.derive(app, ("opencode", "1:2.6.5-1"), row.Stored.read({}),
+                              Given(latest="2.6.6", repo_version="1:2.6.6-1"), Settings(skipped=skipped))
+        r = made({})
+        skip = view.row_view(r.to_json())["skip"]
+        self.assertEqual((r.latest, r.quiet, skip), ("2.6.6", False, "1:2.6.6-1"))
+        r = made({"opencode": skip})
+        self.assertEqual((r.skipped, r.quiet, r.skip_ended), (True, True, ""))
 
 
 class ShippedCatalogCursor(unittest.TestCase):

@@ -4,8 +4,10 @@ removed once installed. Those of a run that ends before it installed them
 stay for a retry, and the run says where (Leftovers).
 """
 
+import errno
 import hashlib
 import os
+import stat
 import time
 
 from . import procs
@@ -48,13 +50,22 @@ def remove_old_files(directory, days=7):
 
 
 def file_digest(algo, path):
-    h = hashlib.new(algo)
-    with open(path, "rb") as f:
-        while True:
-            chunk = f.read(1 << 20)
-            if not chunk:
-                return h.hexdigest()
-            h.update(chunk)
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY | os.O_CLOEXEC | os.O_NOFOLLOW)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "not a regular file", path)
+        os.set_blocking(fd, True)
+        h = hashlib.new(algo)
+        with os.fdopen(fd, "rb") as f:
+            fd = -1
+            while True:
+                chunk = f.read(1 << 20)
+                if not chunk:
+                    return h.hexdigest()
+                h.update(chunk)
+    finally:
+        if fd >= 0:
+            os.close(fd)
 
 
 def digest_or_empty(algo, path):
@@ -91,13 +102,21 @@ def download(url, dest, max_time=1800, max_size="4G"):
                    "-o", part, url])
     if rc != 0:
         return False
-    os.replace(part, dest)
+    try:
+        os.replace(part, dest)
+    except OSError:
+        try:
+            rm_f(part)
+        except OSError:
+            pass
+        return False
     return True
 
 
 def package_line(env, path):
     """pacman -Qp: "<name> <full version>", or None."""
-    r = procs.run([f"{env.tool_dir}/pacman", "-Qp", "--", path], pass_err=True, env=procs.tool_env())
+    r = procs.run([f"{env.tool_dir}/pacman", "-Qp", "--", path], timeout=60, kill_after=5, pass_err=True,
+                  env=procs.tool_env())
     return r.line if r.rc == 0 else None
 
 

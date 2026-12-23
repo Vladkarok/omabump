@@ -574,10 +574,10 @@ test("card: lists from status.json are QML sequences, and the card's are plain a
 
 test("card: a button's is one short line, its key first", () => {
   same([cardOf(tr, repoUpdate, "update"), cardOf(tr, sameVersion, "switch"), cardOf(tr, repoUpdate, "skip"),
-    cardOf(tr, repoUpdate, "skip", [], { "claude-desktop": "18.35363.2" }), cardOf(tr, repoUpdate, "mute"),
+    cardOf(tr, repoUpdate, "skip", [], { "claude-desktop": "18.35363.2-1" }), cardOf(tr, repoUpdate, "mute"),
     cardOf(tr, repoUpdate, "mute", ["claude-desktop"])]
     .map(cardText), [["Enter 18.35363.1-1 → 18.35363.2-1, in a terminal"], ["w Replace z-code-bin with z-code in a terminal; pacman asks first"],
-      ["K Skip 18.35363.2: quiet until a newer version"], ["K Unskip 18.35363.2"], ["m Mute: no badge, no notification"], ["m Unmute"]])
+      ["K Skip 18.35363.2-1: quiet until a newer version"], ["K Unskip 18.35363.2-1"], ["m Mute: no badge, no notification"], ["m Unmute"]])
   // No row, or a tip the checker did not write: no card.
   same([cardOf(tr, null, "update"), cardOf(tr, null, "switch"), cardOf(tr, null, "skip"), cardOf(tr, ahead, "update"),
     cardOf(tr, update, "switch")], [null, null, null, null, null])

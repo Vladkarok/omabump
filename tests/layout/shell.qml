@@ -67,10 +67,11 @@ ShellRoot {
             out.push({ name: [code, narrow ? "narrow" : "full", mirrored ? "rtl" : "ltr", "state" + i].join("-"), tr: tr, width: width,
               mirrored: mirrored, hint: "", meta: Model.heroMeta(tr, root.summary(state), false, tr.t("checked.justNow")) })
           })
+          all.forEach(function(hint, i) {
+            out.push({ name: [code, narrow ? "narrow" : "full", mirrored ? "rtl" : "ltr", "hint" + i].join("-"), tr: tr, width: width,
+              mirrored: mirrored, meta: "", hint: hint })
+          })
         })
-      })
-      all.forEach(function(hint, i) {
-        out.push({ name: code + "-hint" + i, tr: tr, width: root.widths[0], mirrored: false, meta: "", hint: hint })
       })
     })
     root.cases = out
