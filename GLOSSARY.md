@@ -43,6 +43,9 @@ What pacman, mise, Omabump's `manifest.json` or the copy's own files report, and
 The newest release known of a row's app (`latest`). On a repo row it is the vendor's while the row is ahead, else the repo's. The row shows it after `→`, except where Update installs an older one: there the view's `offered`, the repo's version, shows instead. `versionFrom` says where it came from (`feed`, `repo`, `mise`). Owner: `row.py` (`derive`), from its readings.
 _Avoid_: latest version, target
 
+**Update version**:
+The version Update itself will install (`updateVersion`) and where it comes from (`updateFrom`: `repo`, `feed`, `mise`), or empty when Update has nothing to install. On a repo row where the vendor is ahead of Omarchy's repo, `updateVersion` is the repo's full version while `latest` stays the vendor's. Skip, view, notifications and the installer read it instead of re-deriving the condition. Owner: `row.py` (`update_target`, `derive`).
+
 **Feed**:
 Where an app's newest release is read: an apt index, a GitHub release, a JSON path, a regex, the AUR RPC, a `latest.yml`, or a local command (user file only). Optional on a repo app; without one the row is never ahead. Owner: `feeds.py` (`feed_version`), `feedpath.py`.
 _Avoid_: source (that is the route's name)
