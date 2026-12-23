@@ -1,7 +1,10 @@
-"""Every pacman route's install, from the file it verified to installed
-(stage_and_install): the root-owned copy pacman -U installs, and the
+"""Every pacman route's install, from the files it verified to installed
+(stage_and_install): the root-owned copies pacman -U installs, and the
 records of copies a stopped run left (clear_staged_left). A route only
-gets the file (a download, a build) and says what it must be (Package).
+gets the files (a download, a build) and says in one plan, a flat list of
+Package, what each must be and what is to become of it. One guard judges
+the whole plan against what pacman has, before sudo and again right before
+pacman (guard).
 
 pacman -U reads the package from a copy root makes, in a directory of this
 run's own, <staging>/run.<10 random letters or digits>, which root makes
@@ -702,20 +705,25 @@ def run_dir_name(staging_dir):
     return f"{staging_dir}/run.{''.join(secrets.choice(_ALNUM) for _ in range(10))}"
 
 
+# What a plan expects of a package: pacman -U puts it in at a newer version
+# than is there, at the same or a newer one (--switch), or at an older one
+# (Rollback's alone); or it is left out of pacman -U, to stay as it is.
+UPGRADE, SWITCH, DOWNGRADE, KEEP = "upgrade", "switch", "downgrade", "keep"
+
+
 @dataclasses.dataclass(frozen=True)
 class Package:
-    """The package file a route has in hand, and what it must be: name at
-    version, the full version, or with upstream the upstream part alone (a
-    vendor's feed knows no epoch or pkgrel; the file gives them). algo and
-    digest: what the route verified it by, which the copy must have too;
-    sig, on the repo route, the detached signature the copy must carry
-    (signature.package_signature). installed: the version of name the
-    install starts from. companion: guarded by its own name and installed
-    (_guard_companion), not by the row's (InstalledNow.guard): a package
-    installed beside the row's own, and each of Update all's and
-    Rollback's, where own says it is a row's own. downgrade: Rollback's
-    alone, version is older than installed; any other install refuses
-    that."""
+    """One package of an install plan: the file a route has in hand and what
+    it must be, name at version, the full version, or with upstream the
+    upstream part alone (a vendor's feed knows no epoch or pkgrel; the file
+    gives them). algo and digest: what the route verified it by, which the
+    copy must have too; sig, on the repo route, the detached signature the
+    copy must carry (signature.package_signature). installed: the version
+    the run started from, which must still be there. change: what the plan
+    expects of it (UPGRADE...). companion: a declared companion of the app
+    being installed, which a refusal says. row and replaces are
+    row_package's to set: the package of the row the run is for, and the
+    other name its app is installed under, which goes."""
     file: str
     name: str
     version: str
@@ -724,9 +732,39 @@ class Package:
     sig: str = ""
     upstream: bool = False
     installed: str = ""
+    change: str = UPGRADE
     companion: bool = False
-    own: bool = False
-    downgrade: bool = False
+    row: bool = False
+    replaces: str = ""
+
+    @property
+    def line(self):
+        """"<name> <version>", as pacman -Q and -Qp say it."""
+        return f"{self.name} {self.version}"
+
+    @property
+    def file_name(self):
+        return self.file.rsplit("/", 1)[-1]
+
+
+def row_package(run, file, version, algo="", digest="", sig="", upstream=False):
+    """The run's own row's package, as Update, Switch and Build now install
+    it: in place of the name the app is installed under, when that is
+    another one."""
+    replaces = run.installed_name if run.now.replaces_other else ""
+    return Package(file, run.pkg, version, algo, digest, sig, upstream, installed=run.installed, row=True,
+                   replaces=replaces, change=SWITCH if replaces and run.now.switch else UPGRADE)
+
+
+def kept(name, version):
+    """A companion the plan leaves out of pacman -U: it must stay at
+    version, or with "" stay absent."""
+    return Package("", name, version, change=KEEP, companion=True)
+
+
+def _installs(plan):
+    """The packages of the plan that go to pacman -U, in its order."""
+    return [p for p in plan if p.change != KEEP]
 
 
 def _locked(env):
@@ -734,34 +772,32 @@ def _locked(env):
             "it")
 
 
-def would_stage(run, pkg, expect="", extras=()):
+def would_stage(run, plan):
     """--prepare: the commands the staging would run and the checks it
-    would make on the copies (expect: pkg's "<name> <full version>", else
-    pkg's). Calls no sudo."""
+    would make on the copies. Calls no sudo."""
     env = run.env
     env.pacman_paths()
-    all_pkgs = [(pkg, expect or f"{pkg.name} {pkg.version}")] + [(c, f"{c.name} {c.version}") for c in extras]
+    installs = _installs(plan)
     names = []
-    for p, _ in all_pkgs:
-        name = p.file.rsplit("/", 1)[-1]
-        pkg_file_ok(run, name)
-        if name in names:
-            run.io.refuse(f"duplicate staged package file name {shell_quote(name)}; nothing was staged")
-        names.append(name)
+    for p in installs:
+        pkg_file_ok(run, p.file_name)
+        if p.file_name in names:
+            run.io.refuse(f"duplicate staged package file name {shell_quote(p.file_name)}; nothing was staged")
+        names.append(p.file_name)
     rdir = f"{env.staging_dir}/run.XXXXXXXXXX"
     staged_paths = [f"{rdir}/{name}" for name in names]
     if os.path.exists(env.pacman_lock):
         run.io.out(f"Would refuse while {_locked(env)}")
     staging_parent(run)
     run.io.out(f"Would run: sudo mkdir -m 0755 -- {rdir} (this run's own directory, the X's random)")
-    for (p, p_expect), staged in zip(all_pkgs, staged_paths):
+    for p, staged in zip(installs, staged_paths):
         run.io.out(f"Would run: sudo install -o root -g root -m 0644 -- /dev/stdin {staged} <{p.file}")
         if p.algo:
             run.io.out(f"Would check: {p.algo}sum of {staged} is {p.digest}")
         if p.sig:
             run.io.out(f"Would check: gpg --verify {p.sig} {staged} (pacman's keyring) finds a good signature by a "
                        "key pacman trusts")
-        run.io.out(f"Would check: pacman -Qp {staged} is {p_expect}",
+        run.io.out(f"Would check: pacman -Qp {staged} is {p.line}",
                    f"Would check: every file in {staged} is owned by root, in group root, tty, ftp or games")
     joined = " ".join(staged_paths)
     run.io.out(f"Would run: sudo pacman -U -- {joined} (pacman asks before it installs)",
@@ -769,27 +805,23 @@ def would_stage(run, pkg, expect="", extras=()):
                "it or not)")
 
 
-def stage_and_install(run, pkg, files=(), hint="", then=None, extras=(), keep=()):
-    """Installs the file a route verified (pkg, plus any companion packages
-    extras in the same pacman -U transaction; keep: the companions left out
-    of it, as (name, version), version "" for one not installed, which must
-    stay so): the checks before sudo (_ready, _ready_companions,
-    _guard_kept), the root-owned copies, checked again, the guards once more, pacman -U and what pacman has after it; then
+def stage_and_install(run, plan, files=(), hint="", then=None):
+    """Carries out the plan, the files a route verified and the packages
+    that must stay as they are (Package), as one pacman -U: the checks
+    before sudo (_ready), the root-owned copies, checked again, the guard
+    once more, pacman -U and what pacman has after it; then
     (the vendor's orphan link, with the credential still cached), sudo -k
     on every way out, and files (the packages and what came with them)
     removed once installed or installed by something else first (never
     under --prepare, which only says so). hint: a line for when pacman
     fails. With --prepare it checks the files and says the rest. Returns
-    pkg's full version."""
+    the full version of the first package installed."""
     try:
-        expect = _ready(run, pkg, has_extras=bool(extras), keep=keep)
-        extra_expects = _ready_companions(run, pkg, extras) if extras else ()
+        plan = _ready(run, plan)
         if run.req.prepare:
-            would_stage(run, pkg, expect, extras=extras)
-        elif extra_expects:
-            _stage_and_install(run, pkg, expect, hint, extra_expects, keep=keep)
+            would_stage(run, plan)
         else:
-            _stage_and_install(run, pkg, expect, hint, keep=keep)
+            _stage_and_install(run, plan, hint)
         if then is not None and not procs.interrupted(clear=False):
             then()
         # Inside the try: a sudo -k a signal cuts short runs again below,
@@ -809,145 +841,168 @@ def stage_and_install(run, pkg, files=(), hint="", then=None, extras=(), keep=()
         raise
     if not run.req.prepare:
         pkgcache.clean_after_install(run.io, *files)
-    return expect.split(" ", 1)[1]
+    return _installs(plan)[0].version
 
 
-def _guard_companion(run, pkg, full, after, before=None, *, allow_already=False):
-    """The guard of a package with companion set, asked once before sudo
-    and again right before pacman: pkg.name must still be installed at
-    pkg.installed exactly, and full must be newer than that, or with
-    pkg.downgrade older. Refuses otherwise, the staged copies removed first
-    (before)."""
-    who = "" if pkg.own else "companion "
-    was = f"{pkg.name} {pkg.installed}"
-    why = None
-    if not pkg.installed:
-        why = f"{who}{pkg.name} has no installed version to {'roll back' if pkg.downgrade else 'upgrade'} from"
-    else:
-        now = run.now.package(pkg.name)
-        if allow_already and now == f"{pkg.name} {full}":
-            if before is not None:
-                before()
-            raise AlreadyInstalled(full)
-        if now != was:
-            why = f"{who}{was} changed to {now or 'nothing'} while this run worked"
-        elif pkg.downgrade and not newer(pkg.installed, full):
-            why = f"{who}{full} is not older than the installed {was}"
-        elif not pkg.downgrade and not newer(full, pkg.installed):
-            why = f"{who}{full} is not newer than the installed {was}"
-    if why is None:
-        return
-    if before is not None:
-        before()
-    end = after() if callable(after) else after
-    run.io.refuse(f"{why}; {end}")
+# --- the guard --------------------------------------------------------------------
 
 
-def check_package(run, pkg, *, allow_already=False):
-    """The checks before sudo of a package with companion set, on the file
-    in hand: what it is, its guard, who owns its files. Its "<name> <full
-    version>"."""
-    line = pkgcache.package_line(run.env, pkg.file)
-    if line is None:
-        run.io.die(f"cannot read {pkg.file}")
-    got, _, full = line.partition(" ")
-    if got != pkg.name or not full_version_ok(full) or full != pkg.version:
-        run.io.die(f"the package is '{line}', expected '{pkg.name} {pkg.version}'; not installing")
-    _guard_companion(run, pkg, full, "not installing", allow_already=allow_already)
-    require_root_owners(run, pkg.file, line, f"the package stays in {pkg.file}")
-    return line
-
-
-def _ready_companions(run, primary, extras):
-    """Pre-sudo checks for companion packages installed beside primary."""
-    seen_names = {primary.file.rsplit("/", 1)[-1]}
-    seen_pkgs = {primary.name}
-    out = []
-    for c in extras:
-        name = c.file.rsplit("/", 1)[-1]
-        pkg_file_ok(run, name)
-        if name in seen_names:
-            run.io.refuse(f"duplicate staged package file name {shell_quote(name)}; not installing")
-        seen_names.add(name)
-        if c.name in seen_pkgs:
-            run.io.refuse(f"duplicate package {c.name} in one install; not installing")
-        seen_pkgs.add(c.name)
-        line = check_package(run, c)
-        run.io.out(f"Package file: {c.file} ({line})")
-        out.append((c, line))
-    return tuple(out)
-
-
-def _ready(run, pkg, *, has_extras=False, keep=()):
-    """The checks before sudo, on the file in your cache; its "<name>
-    <full version>". Under --prepare a switch's scripts are shown from it;
-    a real run shows them from the staged copy."""
-    env, file = run.env, pkg.file
-    name = file.rsplit("/", 1)[-1]
-    pkg_file_ok(run, name)
-    line = pkgcache.package_line(env, file)
-    if line is None:
-        run.io.die(f"cannot read {file}")
-    got, _, full = line.partition(" ")
-    if got != pkg.name or not full_version_ok(full) or (upstream_part(full) if pkg.upstream else full) != pkg.version:
-        run.io.die(f"the package is '{line}', expected '{pkg.name} {pkg.version}'; not installing")
-    env.pacman_paths()
-    if not run.req.prepare and os.path.exists(env.pacman_lock):
-        run.io.die(f"{_locked(env)}. Not staging {name}; run {run.req.action} again once no pacman runs (if none "
-                   f"does, the lock file is stale: sudo rm {env.pacman_lock})")
-    # Guard companions left out of this transaction before permitting the
-    # primary's AlreadyInstalled shortcut, so a split-version drift refuses.
-    _guard_kept(run, keep, "not installing")
-    # What is installed may have moved since the run read it (a download
-    # or a build takes minutes). In a multi-package batch (has_extras), a
-    # single package already reaching target must refuse rather than raise
-    # AlreadyInstalled and silently skip the rest of the batch.
-    if pkg.companion:
-        _guard_companion(run, pkg, full, "not installing", allow_already=not has_extras)
-    else:
-        run.now.guard(full, "not installing")
-    require_root_owners(run, file, line, f"the package stays in {file}")
-    run.io.out(f"Package file: {file} ({line})")
-    # A switch the package's conflicts rule out stops here, before sudo.
-    if not pkg.companion:
-        if run.req.prepare:
-            switch.show(run, file)
-        elif run.now.replaces_other:
-            switch.require_conflict(run, file)
-    return line
-
-
-def _guard_kept(run, keep, after, before=None):
-    """The guard of the companions a rollback leaves out of pacman -U (keep,
-    as stage_and_install has it), asked before sudo and again right before
-    pacman: one at the target already must still be at that version, and
-    one that was not installed must still be absent."""
-    for name, ver in keep:
-        was = f"{name} {ver}" if ver else None
-        now = run.now.package(name)
-        if now == was:
+def guard(run, plan, after, before=None):
+    """The one rule for whether the plan may go in over what pacman has now,
+    asked with the files in hand before sudo and again right before pacman;
+    each package at its full version. Returns when it may. The packages to
+    keep are judged first, so that one that moved refuses even when what
+    was to be installed is there already; then the others, in the plan's
+    order. The first that may not go in ends the run: AlreadyInstalled when
+    something else put in what the run was for, else a refusal with why and
+    after (called, when it can be, once before is done). before runs before
+    either end (the staged copies removed)."""
+    alone = len(_installs(plan)) == 1
+    for p in sorted(plan, key=lambda p: p.change != KEEP):
+        done, why = _judge(run.now, p, alone)
+        if done is None and why is None:
             continue
         if before is not None:
             before()
-        why = f"{was} changed to {now or 'nothing'}" if was else f"{now} was installed"
-        end = after() if callable(after) else after
-        run.io.refuse(f"companion {why} while this run worked; {end}")
+        if done is not None:
+            raise AlreadyInstalled(done)
+        run.io.refuse(f"{why}; {after() if callable(after) else after}")
 
 
-def _stage_and_install(run, pkg, expect, hint, extra_expects=(), keep=()):
-    env, file = run.env, pkg.file
-    full = expect.split(" ", 1)[1]
-    all_pkgs = [(pkg, expect), *extra_expects]
-    names = [p.file.rsplit("/", 1)[-1] for p, _ in all_pkgs]
+def _judge(now, p, alone):
+    """(done, why) of one package of a plan: the version of it installed
+    when that leaves the run nothing to do, or why it may not go in (or was
+    not to change); both None when nothing stands against it.
+
+    Nothing is left to do once the row's own package is at the version to
+    install, or came in newer since the run started; and, of a plan that
+    installs one package (alone), once that is at the version. In one that
+    installs several, any other that is there already refuses instead: the
+    rest of the plan must not be skipped for it."""
+    who = "companion " if p.companion else ""
+    if p.change == KEEP:
+        was = p.line if p.version else None
+        there = now.package(p.name)
+        if there == was:
+            return None, None
+        return None, who + (f"{was} changed to {there or 'nothing'}" if was else
+                            f"{there} was installed") + " while this run worked"
+    if not p.installed and not p.row:
+        return None, (f"{who}{p.name} has no installed version to "
+                      f"{'roll back' if p.change == DOWNGRADE else 'upgrade'} from")
+    was = f"{p.replaces or p.name} {p.installed}" if p.installed else None
+    there = now.package(p.replaces or p.name)
+    if there is None and p.replaces:
+        # The old name gone: what took its place, if anything.
+        there = now.package(p.name)
+    if (p.row or alone) and there and there.startswith(f"{p.name} "):
+        have = there.split(" ", 1)[1]
+        # Newer counts only when it came meanwhile: an Update pressed on
+        # something newer already is refused below.
+        if have == p.version or (p.row and there != was and not newer(p.version, have)):
+            return have, None
+    if there != was:
+        return None, f"{who}{was or 'nothing'} changed to {there or 'nothing'} while this run worked"
+    return None, why_not(now, p)
+
+
+def why_not(now, p):
+    """Why the package's full version may not go in over what pacman has
+    now, by the change the plan expects of it, or None; whatever the run
+    started from (Build now asks before it builds). One that replaces a
+    package installed under another name reads both names: something else
+    may have put the package in meanwhile."""
+    who = "companion " if p.companion else ""
+    there = now.package(p.replaces or p.name)
+    if there:
+        have = there.split(" ", 1)[1]
+        if p.change == DOWNGRADE:
+            wrong = "" if newer(have, p.version) else "not older"
+        elif p.change == SWITCH:
+            wrong = "older" if newer(have, p.version) else ""
+        else:
+            wrong = "" if newer(p.version, have) else "not newer"
+        if wrong:
+            return f"{who}{p.version} is {wrong} than the installed {there}"
+    if p.replaces:
+        other = now.package(p.name)
+        if other and not newer(p.version, other.split(" ", 1)[1]):
+            return f"{p.name} is installed now, at {other.split(' ', 1)[1]}, which {p.version} is not newer than"
+    return None
+
+
+# --- the plan carried out ---------------------------------------------------------
+
+
+def _read(run, p):
+    """The package with the full version its file has, which must be the
+    one the route expects."""
+    line = pkgcache.package_line(run.env, p.file)
+    if line is None:
+        run.io.die(f"cannot read {p.file}")
+    got, _, full = line.partition(" ")
+    if got != p.name or not full_version_ok(full) or (upstream_part(full) if p.upstream else full) != p.version:
+        run.io.die(f"the package is '{line}', expected '{p.line}'; not installing")
+    return dataclasses.replace(p, version=full, upstream=False)
+
+
+def check_package(run, p):
+    """The checks before sudo of one package, as a plan of its own: what the
+    file in hand is, the guard, who owns its files."""
+    p = _read(run, p)
+    guard(run, (p,), "not installing")
+    require_root_owners(run, p.file, p.line, f"the package stays in {p.file}")
+
+
+def _ready(run, plan):
+    """The checks before sudo, on the files in your cache; the plan, each
+    package at its full version. Under --prepare a switch's scripts are
+    shown from its file; a real run shows them from the staged copy."""
+    env = run.env
+    ready, files, names = [], set(), set()
+    for p in plan:
+        if p.change == KEEP:
+            ready.append(p)
+            continue
+        pkg_file_ok(run, p.file_name)
+        if p.file_name in files:
+            run.io.refuse(f"duplicate staged package file name {shell_quote(p.file_name)}; not installing")
+        files.add(p.file_name)
+        if p.name in names:
+            run.io.refuse(f"duplicate package {p.name} in one install; not installing")
+        names.add(p.name)
+        ready.append(_read(run, p))
+    installs = _installs(ready)
+    env.pacman_paths()
+    if not run.req.prepare and os.path.exists(env.pacman_lock):
+        run.io.die(f"{_locked(env)}. Not staging {installs[0].file_name}; run {run.req.action} again once no pacman "
+                   f"runs (if none does, the lock file is stale: sudo rm {env.pacman_lock})")
+    # What is installed may have moved since the run read it (a download
+    # or a build takes minutes).
+    guard(run, ready, "not installing")
+    for p in installs:
+        require_root_owners(run, p.file, p.line, f"the package stays in {p.file}")
+        run.io.out(f"Package file: {p.file} ({p.line})")
+        # A switch the package's conflicts rule out stops here, before sudo.
+        if p.replaces:
+            if run.req.prepare:
+                switch.show(run, p.file)
+            else:
+                switch.require_conflict(run, p.file)
+    return tuple(ready)
+
+
+def _stage_and_install(run, plan, hint):
+    env, installs = run.env, _installs(plan)
     # Opened here, as you, and root only writes what it reads.
     with contextlib.ExitStack() as opened:
-        srcs = [opened.enter_context(_opened(run, p.file)) for p, _ in all_pkgs]
+        srcs = [opened.enter_context(_opened(run, p.file)) for p in installs]
         staging_parent(run)
         # The name is picked here, as you, so that a run stopped while
         # sudo mkdir asks for the password can record it. Root makes the
         # directory, and mkdir fails on a name that is there already.
         rdir = run_dir_name(env.staging_dir)
-        staged_paths = tuple(f"{rdir}/{n}" for n in names)
+        staged_paths = tuple(f"{rdir}/{p.file_name}" for p in installs)
         with StagedCopy(run, staged_paths, rdir) as copy:
             failed_copy = None
             with copy.root("sudo"):
@@ -956,36 +1011,30 @@ def _stage_and_install(run, pkg, expect, hint, extra_expects=(), keep=()):
                     # A directory this run did not make is not its to remove.
                     copy.disown()
                     run.io.declined(f"could not make the staging directory {rdir}; nothing was staged")
-                for src, (p, _), staged in zip(srcs, all_pkgs, staged_paths):
+                for src, p, staged in zip(srcs, installs, staged_paths):
                     if privileged.copy_to_stage(src, staged) != 0:
                         failed_copy = (p.file, staged)
                         break
             if failed_copy is not None:
                 run.io.declined(f"could not copy {failed_copy[0]} to {failed_copy[1]}")
-            for (p, p_expect), staged in zip(all_pkgs, staged_paths):
-                _check_copy(run, copy, staged, p.file, p_expect, p.algo, p.digest, p.sig)
+            for p, staged in zip(installs, staged_paths):
+                _check_copy(run, copy, staged, p)
             # A switch: the scripts pacman will run as root, read from the
             # copy pacman installs (root's, checked above), not from the
             # file in your cache.
-            if not pkg.companion and run.now.replaces_other:
-                try:
-                    switch.show(run, staged_paths[0])
-                except Stop:
-                    copy.remove()
-                    raise
+            for p, staged in zip(installs, staged_paths):
+                if p.replaces:
+                    try:
+                        switch.show(run, staged)
+                    except Stop:
+                        copy.remove()
+                        raise
             # Once more, with the password answered and the copies checked:
-            # pacman takes its lock next. Kept companions are guarded before
-            # the primary's AlreadyInstalled shortcut, and refusal wording
-            # claims removal only when copy.remove() actually succeeded.
+            # pacman takes its lock next. A refusal says the copies were
+            # removed only when they were.
             removed = staged_paths[0] if len(staged_paths) == 1 else rdir
-            after = lambda: "not installing" if copy.ours else f"removed {removed}, not installing"
-            _guard_kept(run, keep, after, copy.remove)
-            if pkg.companion:
-                _guard_companion(run, pkg, full, after, copy.remove, allow_already=not extra_expects)
-            else:
-                run.now.guard(full, after, copy.remove)
-            for c, c_expect in extra_expects:
-                _guard_companion(run, c, c_expect.split(" ", 1)[1], after, copy.remove)
+            guard(run, plan, lambda: "not installing" if copy.ours else f"removed {removed}, not installing",
+                  copy.remove)
             # pacman asks "Proceed with installation?": that prompt is where
             # you can still stop. A run that ends meanwhile leaves the copy
             # to pacman.
@@ -994,47 +1043,48 @@ def _stage_and_install(run, pkg, expect, hint, extra_expects=(), keep=()):
             # pacman fails when you answer n, and also when a hook or
             # install script fails after the package went in: what is
             # installed now tells them apart.
-            nows = [(p, p_expect, run.now.package(p.name) or "") for p, p_expect in all_pkgs]
+            nows = [(p, run.now.package(p.name) or "") for p in installs]
             copy.remove()
-    missing = [(p, p_expect, p_now) for p, p_expect, p_now in nows if p_now != p_expect]
+    missing = [(p, there) for p, there in nows if there != p.line]
     if missing:
-        mp, m_expect, m_now = missing[0]
+        p, there = missing[0]
         if rc == 0:
-            run.io.die(f"pacman -Q says '{m_now or 'nothing'}' after the install, expected '{m_expect}'")
+            run.io.die(f"pacman -Q says '{there or 'nothing'}' after the install, expected '{p.line}'")
         if hint:
             run.io.err(f"omabump: {hint}")
-        if len(all_pkgs) == 1:
-            run.io.declined(f"pacman did not install {expect} (you answered no, or it failed above). The verified "
-                            f"package stays in {file} for a retry")
-        where = " and ".join(dict.fromkeys(_parent(p.file) for p, _ in all_pkgs))
-        run.io.declined(f"pacman did not install {m_expect} (you answered no, or it failed above). The verified "
+        if len(installs) == 1:
+            run.io.declined(f"pacman did not install {p.line} (you answered no, or it failed above). The verified "
+                            f"package stays in {p.file} for a retry")
+        where = " and ".join(dict.fromkeys(_parent(q.file) for q in installs))
+        run.io.declined(f"pacman did not install {p.line} (you answered no, or it failed above). The verified "
                         f"packages stay in {where} for a retry")
     if rc != 0:
-        run.io.err(f"omabump: warning: pacman reported an error, but {expect} is installed; read pacman's output "
-                   "above for the hook or install script that failed")
-    if not pkg.companion:
-        switch.confirm_replaced(run, expect)
-    for _, _, p_now in nows:
-        run.io.out(f"Installed {p_now}.")
+        run.io.err(f"omabump: warning: pacman reported an error, but {installs[0].line} is installed; read pacman's "
+                   "output above for the hook or install script that failed")
+    for p in installs:
+        if p.replaces:
+            switch.confirm_replaced(run, p.line)
+    for _, there in nows:
+        run.io.out(f"Installed {there}.")
 
 
-def _check_copy(run, copy, staged, file, expect, algo, want, sig):
+def _check_copy(run, copy, staged, p):
     """The staged copy checked again before pacman: its digest, its
     signature, pacman -Qp's name and version, its owners. A copy that
     fails is kept and named, except one with a bad signature or a foreign
     owner, which goes."""
     kept = f"the copy stays in {staged}" if len(copy.paths) == 1 else f"the staged copies stay in {copy.rdir}"
     removed = staged if len(copy.paths) == 1 else copy.rdir
-    if algo:
+    if p.algo:
         try:
-            got = pkgcache.file_digest(algo, staged)
+            got = pkgcache.file_digest(p.algo, staged)
         except OSError:
             got = ""
-        if got != want:
+        if got != p.digest:
             copy.disown()
-            run.io.die(f"{algo} of the staged copy is {got}, expected {want}; not installing ({kept})")
-    if sig:
-        v = package_signature(sig, staged, run.env)
+            run.io.die(f"{p.algo} of the staged copy is {got}, expected {p.digest}; not installing ({kept})")
+    if p.sig:
+        v = package_signature(p.sig, staged, run.env)
         if not v.ok:
             copy.remove()
             end = "not installing" if copy.ours else f"removed {removed}, not installing"
@@ -1046,8 +1096,8 @@ def _check_copy(run, copy, staged, file, expect, algo, want, sig):
         there = "the copy stays there" if len(copy.paths) == 1 else f"the staged copies stay in {copy.rdir}"
         run.io.die(f"cannot read {staged}; not installing ({there})")
     line = r.line
-    if line != expect:
+    if line != p.line:
         copy.disown()
-        run.io.die(f"the staged copy is '{line}', expected '{expect}'; not installing ({kept})")
-    require_root_owners(run, staged, expect, f"the package stays in {file}", copy)
+        run.io.die(f"the staged copy is '{line}', expected '{p.line}'; not installing ({kept})")
+    require_root_owners(run, staged, p.line, f"the package stays in {p.file}", copy)
     run.io.out(f"Staged copy checked: {staged}")

@@ -1,8 +1,7 @@
 """What is installed for the app while the installer runs, asked at the
-moment, and what the panel showed for it: the one guard the staging asks
-before sudo and again before pacman (guard), and how a run ends when
-something else got there first (AlreadyInstalled) or the route is behind
-the panel (nothing_newer).
+moment, and what the panel showed for it: what the staging's guard asks
+(staging.guard), and how a run ends when the route is behind the panel
+(nothing_newer).
 """
 
 from . import procs, state
@@ -12,7 +11,6 @@ from .output import AlreadyInstalled
 from .row import Stored
 from .rules import row_newer
 from .text import term_safe
-from .vercmp import newer
 
 
 def asked(env, name):
@@ -58,58 +56,6 @@ class InstalledNow:
         the one the run started with."""
         now = self.package(self.installed_name)
         return now.split(" ", 1)[1] if now else self.installed
-
-    def why_not(self, full):
-        """Why the full version cannot be installed over what pacman has
-        now (Update needs it newer, --switch at least as new), or None. A
-        run that replaces a package installed under another name reads both
-        names: something else may have put the package in meanwhile."""
-        now = self.package(self.installed_name)
-        if now:
-            have = now.split(" ", 1)[1]
-            if self.switch and newer(have, full):
-                return f"{full} is older than the installed {now}"
-            if not self.switch and not newer(full, have):
-                return f"{full} is not newer than the installed {now}"
-        if self.replaces_other:
-            other = self.package(self.pkg)
-            if other and not newer(full, other.split(" ", 1)[1]):
-                return f"{self.pkg} is installed now, at {other.split(' ', 1)[1]}, which {full} is not newer than"
-        return None
-
-    def guard(self, full, after, before=None):
-        """The one rule for what pacman has now, asked once the package is
-        in hand and again right before pacman. Returns when full may be
-        installed. When pacman has what this install would leave (the
-        package at full, or newer since the run started; on a
-        replacement, the other name gone too), something else got there
-        first: AlreadyInstalled. When what the run
-        started with changed meanwhile to something else, or why_not
-        refuses full, the run refuses with why and after. before runs
-        before either end (the staged copy removed)."""
-        name = self.installed_name or self.pkg
-        was = f"{name} {self.installed}" if self.installed else None
-        now = self.package(name)
-        if now is None and self.replaces_other:
-            # The old name gone: what took its place, if anything.
-            now = self.package(self.pkg)
-        have = now.split(" ", 1)[1] if now and now.startswith(f"{self.pkg} ") else None
-        # Newer counts only when it came meanwhile: an Update pressed on
-        # something newer already is refused below, as before.
-        done = have is not None and (have == full or (now != was and not newer(full, have)))
-        if not done:
-            if now != was:
-                why = f"{was or 'nothing'} changed to {now or 'nothing'} while this run worked"
-            else:
-                why = self.why_not(full)
-            if why is None:
-                return
-        if before is not None:
-            before()
-        if done:
-            raise AlreadyInstalled(have)
-        end = after() if callable(after) else after
-        self.io.refuse(f"{why}; {end}")
 
     def panel(self):
         """This app's row in the last check's status.json, read now

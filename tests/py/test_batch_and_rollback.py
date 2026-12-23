@@ -535,12 +535,12 @@ class RollbackGuards(Scratch):
         as the vendor route's orphan link), each removal of the staged copy
         as given; what w.commands has from the first removal on."""
         it = w.items[0]
-        pkg = staging.Package(it.path, "foo", "1.0-1", installed="2.0-1", companion=True, downgrade=True)
+        pkg = staging.Package(it.path, "foo", "1.0-1", installed="2.0-1", change=staging.DOWNGRADE)
 
         def install_it():
             with mock.patch.object(privileged, "unstage", unstage), \
                  mock.patch.object(privileged, "unstage_unattended", unattended or w.unstage):
-                return staging.stage_and_install(w.run, pkg, then=lambda: w.commands.append(
+                return staging.stage_and_install(w.run, [pkg], then=lambda: w.commands.append(
                     f"then, sudo cached: {w.run.sudo.cached}"))
         try:
             return w.go(call=install_it)
@@ -588,7 +588,7 @@ class RollbackGuards(Scratch):
         # sudo, returns the installed version, and keeps the flag for Update all.
         w = World(self)
         it = w.items[0]
-        pkg = staging.Package(it.path, "foo", "1.0-1", installed="2.0-1", companion=True, downgrade=True)
+        pkg = staging.Package(it.path, "foo", "1.0-1", installed="2.0-1", change=staging.DOWNGRADE)
 
         def pacman_130(staged):
             w.pacman_install(staged)
@@ -597,7 +597,7 @@ class RollbackGuards(Scratch):
         def run_it():
             with mock.patch.object(privileged, "pacman_install", pacman_130):
                 return staging.stage_and_install(
-                    w.run, pkg, then=lambda: w.commands.append("then"))
+                    w.run, [pkg], then=lambda: w.commands.append("then"))
 
         with signals_armed():
             got = w.go(call=run_it)
@@ -703,14 +703,19 @@ class RollbackGuards(Scratch):
     def test_only_a_downgrade_goes_down_and_only_down(self):
         run = types.SimpleNamespace(io=mock.Mock(), now=mock.Mock(package=lambda n: "foo 2.0-1"))
         run.io.refuse.side_effect = lambda msg: self.fail(msg)
-        P = staging.Package
-        staging._guard_companion(run, P("f", "foo", "1.0-1", installed="2.0-1", downgrade=True), "1.0-1", "no")
-        staging._guard_companion(run, P("f", "foo", "3.0-1", installed="2.0-1"), "3.0-1", "no")
+        def P(version, **kw):
+            return staging.Package("f", "foo", version, installed="2.0-1", **kw)
+        down = {"change": staging.DOWNGRADE}
+        staging.guard(run, [P("1.0-1", **down)], "no")
+        staging.guard(run, [P("3.0-1")], "no")
         run.io.refuse.side_effect = Stop(1)
-        for p in (P("f", "foo", "1.0-1", installed="2.0-1"), P("f", "foo", "3.0-1", installed="2.0-1", downgrade=True),
-                  P("f", "foo", "2.0-1", installed="2.0-1", downgrade=True)):
-            with self.subTest(p=p), self.assertRaises(Stop):
-                staging._guard_companion(run, p, p.version, "no")
+        other = staging.Package("g", "bar", "1.0-1", installed="2.0-1", **down)
+        for plan in ([P("1.0-1")], [P("3.0-1", **down)], [P("2.0-1", **down), other]):
+            with self.subTest(plan=plan), self.assertRaises(Stop):
+                staging.guard(run, plan, "no")
+        # At the version to go back to, and nothing else to do.
+        with self.assertRaises(AlreadyInstalled):
+            staging.guard(run, [P("2.0-1", **down)], "no")
 
     # --- a version to download
 
@@ -906,12 +911,11 @@ class BatchRepoInstall(Scratch):
         self.assertEqual(done, [("opencode", "2.5.1-1"), ("opencode-desktop", "2.5.1-1"), ("claude-code", "2.1.346-1")])
         self.assertEqual(mock_dl.call_count, 3)
         mock_stage.assert_called_once()
-        primary = mock_stage.call_args.args[1]
-        extras = mock_stage.call_args.kwargs["extras"]
-        self.assertEqual(primary.name, "opencode")
-        self.assertEqual([x.name for x in extras], ["opencode-desktop", "claude-code"])
-        self.assertTrue(primary.companion)
-        self.assertTrue(all(x.companion for x in extras))
+        plan = mock_stage.call_args.args[1]
+        self.assertEqual([p.name for p in plan], ["opencode", "opencode-desktop", "claude-code"])
+        self.assertEqual({p.change for p in plan}, {staging.UPGRADE})
+        # Each is a row's own here, none installed as another's companion.
+        self.assertFalse(any(p.companion or p.row for p in plan))
 
     def test_ready_multi_package_batch_refuses_instead_of_already_installed(self):
         e = env.Env(plugin_dir=ROOT)
@@ -920,14 +924,20 @@ class BatchRepoInstall(Scratch):
         run = install.Run(e, Pins())
         run.req = install.Request(pkg="opencode", pkgs=["opencode", "claude-code"], all=True)
         run.now = mock.MagicMock()
-        # Primary already reached 2.5.1-1 while downloading; must refuse, not raise AlreadyInstalled
-        run.now.package.return_value = "opencode 2.5.1-1"
-        pkg = staging.Package(self.put("opencode-2.5.1-1-x86_64.pkg.tar.zst", b"x"),
-                              "opencode", "2.5.1-1", "sha256", "0" * 64, "", installed="2.5.0-1", companion=True)
-        with mock.patch("omabump.staging.pkgcache.package_line", return_value="opencode 2.5.1-1"):
+        # The first already reached 2.5.1-1 while downloading; must refuse, not raise AlreadyInstalled
+        run.now.package.side_effect = lambda n: {"opencode": "opencode 2.5.1-1", "claude-code": "claude-code 1-1"}[n]
+        run.io.err = mock.Mock()
+        plan = [staging.Package(self.put(f"{n}-{new}-x86_64.pkg.tar.zst", b"x"), n, new, "sha256", "0" * 64, "",
+                                installed=old)
+                for n, old, new in (("opencode", "2.5.0-1", "2.5.1-1"), ("claude-code", "1-1", "2-1"))]
+        lines = {p.file: p.line for p in plan}
+        with mock.patch("omabump.staging.pkgcache.package_line", lambda _env, path: lines[path]), \
+             mock.patch.object(privileged, "make_run_dir", side_effect=AssertionError("root asked")):
             with self.assertRaises(Stop) as ctx:
-                staging._ready(run, pkg, has_extras=True)
+                staging.stage_and_install(run, plan)
             self.assertEqual(ctx.exception.code, 1)
+        self.assertIn("opencode 2.5.0-1 changed to opencode 2.5.1-1 while this run worked; not installing",
+                      run.io.err.call_args.args[0])
 
     def _run_all_with(self, table, installed_map, *, mise_ls=None, forget_rc=0,
                       repo_install_fn=None, vendor_install_fn=None, mise_install_fn=None):
@@ -978,16 +988,15 @@ class BatchRepoInstall(Scratch):
 
         def real_stage_repo_batch(run, batch, outcome):
             pkg = staging.Package(self.put("claude-code-2.1.347-1-x86_64.pkg.tar.zst", b"x"),
-                                  "claude-code", "2.1.347-1", "sha256", "0" * 64, "", installed="2.1.346-1",
-                                  companion=True)
+                                  "claude-code", "2.1.347-1", "sha256", "0" * 64, "", installed="2.1.346-1")
 
-            def fake_priv_install(r, p, expect, hint, extra_expects=(), keep=()):
+            def fake_priv_install(r, plan, hint):
                 r.sudo.cached = True
 
-            with mock.patch("omabump.staging._ready", return_value="claude-code 2.1.347-1"), \
+            with mock.patch("omabump.staging._ready", return_value=[pkg]), \
                  mock.patch("omabump.staging._stage_and_install", side_effect=fake_priv_install), \
                  mock.patch("omabump.staging.pkgcache.clean_after_install"):
-                ver = staging.stage_and_install(run, pkg)
+                ver = staging.stage_and_install(run, [pkg])
             outcome["claude-code"] = "updated"
             return [("claude-code", ver)]
 
@@ -1202,7 +1211,7 @@ class BatchIsolation(Scratch):
             done = route_repo.install_batch(run, [(a, "1.0-1") for a in apps_], outcome)
         self.assertEqual(stage.call_count, 1 if done or late else 0)
         if done:
-            got = [stage.call_args.args[1], *stage.call_args.kwargs["extras"]]
+            got = stage.call_args.args[1]
             self.assertEqual([p.name for p in got], [n for n, _ in done])
         return [n for n, _ in done], outcome
 

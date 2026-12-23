@@ -287,10 +287,11 @@ class SudoForget(unittest.TestCase):
             if calls.count("sudo -k") == 1:
                 raise procs.Signalled(1)
             return 0
-        with mock.patch.object(staging, "_ready", return_value="app 1.0-1"), \
+        plan = [staging.Package("f", "app", "1.0-1")]
+        with mock.patch.object(staging, "_ready", return_value=plan), \
                 mock.patch.object(staging, "_stage_and_install"), mock.patch.object(privileged, "forget", forget), \
                 mock.patch.object(procs, "ending", lambda: calls.append("ending")):
             with self.assertRaises(procs.Signalled):
-                staging.stage_and_install(run, object(), then=lambda: calls.append("then"))
+                staging.stage_and_install(run, plan, then=lambda: calls.append("then"))
         self.assertEqual(calls, ["then", "sudo -k", "ending", "sudo -k"])
         self.assertFalse(run.sudo.cached)

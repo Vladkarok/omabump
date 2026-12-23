@@ -111,8 +111,20 @@ A user's `pins.json` with `"follow": "master"` in place of the pin, at their own
 **Switch**:
 The action (`w`, `omabump-install --switch <pkg>`) that installs the app's canonical package in place of the same app installed under another name (`chatgpt-desktop`, `z-code-bin`), at the same or a newer version. Repo and vendor rows only (`switchRoute`). Owner: `switch.py`.
 
+**Update all**:
+The panel's one run for every row Update can install and that is not quiet (`omabump-install --all <pkg>...`): the repo rows and their companions first, in one `pacman -U`, then the other rows one at a time. It never builds, and leaves Omabump's own row alone. One app that fails leaves the others going; no at pacman's prompt, or a stop, ends the run. Owner: `install.py` (`Run.run_all`, `Tally`), `route_repo.py` (`install_batch`).
+_Avoid_: batch (that is only its repo part), `omarchy update`
+
+**Rollback**:
+The action (`u`, `omabump-install --rollback <pkg>`) that puts back the newest signed version older than the installed one, from pacman's cache or by Omabump's own record of what it installed, with the app's installed companions at that same version, and then skips the version it left. Owner: `rollback.py` (`find_rollback_set`), `route_repo.py` (`install_rollback`).
+_Avoid_: downgrade (that is what the staging calls the change to one package), roll back, when you mean what Omabump's own Update does on failure
+
+**Companion**:
+A package an app's `companions` in `apps.json` names, split from the same build as the app's own (`opencode-desktop` beside `opencode`): when it is installed, it is updated and rolled back with the app, in the same `pacman -U`. Repo rows only. Owner: `apps.py` (`App.companions`), `route_repo.py`.
+_Avoid_: companion for any other package that shares a `pacman -U` (see ambiguities)
+
 **Already installed**:
-The outcome of an Update when something else installed the version the panel showed since the last check: it succeeds, says so and refreshes. Owner: `install.py` (`already_installed`), `installed_now.py`.
+The outcome of an Update when something else installed the version the panel showed since the last check: it succeeds, says so and refreshes. Owner: `install.py` (`already_installed`), `staging.py` (`guard`), `installed_now.py` (`nothing_newer`).
 
 **Prepare**:
 `omabump-install --prepare`: a run that goes as far as it can without installing, and says what a real run would refuse or say.
@@ -236,7 +248,7 @@ A weekly CI workflow that runs Omabump's code against the real mise, every feed 
 - An **App** has one **Source**, which names one **Route**; installed, it has one **Row**.
 - A **Row** has **Facts** and one **View**; the checker writes both, the panel reads only the **View** and applies **Mute**, **Skip** and **Show CLI tools** itself.
 - A repo **Row** can be **Ahead**, and then **Held** or **Buildable**; Update installs the repo's version, **Build now** the vendor's.
-- Every pacman install (**Update** on a repo or vendor row, **Build now**, **Switch**) ends in one **Staged copy** in its own **Run directory**, installed through a **Privileged call**. A mise Update and **Omabump's own Update** run no root command.
+- Every pacman install (**Update** on a repo or vendor row, **Build now**, **Switch**, **Rollback**, the repo part of **Update all**) puts one **Staged copy** of each of its packages in a **Run directory** of its own, installed together through one **Privileged call**. A mise Update and **Omabump's own Update** run no root command.
 
 ## Flagged ambiguities
 
@@ -250,6 +262,7 @@ A weekly CI workflow that runs Omabump's code against the real mise, every feed 
 - **"stale"**: a row whose version is the last known one (`stale`), and a `checking` mark in status.json older than 10 minutes, which the panel stops believing (`Scheduler.js`'s `staleMs`).
 - **"switch"**: the Switch action, and `self-switch`, the test of Omabump's own Update from the last bash release.
 - **"app"**: in Python, `App` is a table entry; in `Model.js` and the QML, `apps` holds the rows' views; in the UI, "Desktop apps" is a section that excludes CLI tools.
+- **"companion"** is a package the app's `companions` declares. The other packages of one `pacman -U` are not: Update all installs several rows' own packages together, and none is another's companion (one that a row of the run also declares is that row's own). In code, `staging.Package.companion` means the declared kind only, and a refusal says "companion" for it alone; what installs together is the plan, a list of `Package`.
 - **"vendor"**: the `vendor-pkg` source, which the docs call the vendor route, and on a repo row the vendor's version from the feed. A repo row's "vendor" never installs anything.
 - **"note" / "notes"**: `note` is a row's exceptions; the view's `notes` is the release notes link.
 - **"installable" / "updatable"**: the fact `installable` means Update can install a newer package now (`Row.installable`); in code, whether the route can install here at all is `Row.route_ok`, and it is not stored. The view code's `updatable` adds `updateAvailable` and not self-updating, and that is what the `update` action follows.

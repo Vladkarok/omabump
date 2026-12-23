@@ -1,7 +1,7 @@
 """omabump.install, switch, installed_now and route_build: what no install
 run reaches through the contract stubs. A switch's decision, from what
 pacman -Qi and -Qip print and a recipe's per-architecture fields (the
-makepkg stub prints the plain ones only); InstalledNow.why_not; the
+makepkg stub prints the plain ones only); staging.why_not; the
 owners a built package may carry; and what the makepkg.conf a Build now
 writes makes of your PACMAN_AUTH, sourced by bash as makepkg sources
 it."""
@@ -171,7 +171,8 @@ class GuardVersion(unittest.TestCase):
     def guard(self, full, switch, installed="testapp 1.0.0-1"):
         now = InstalledNow(None, Output(), "testapp", "repo", "testapp", "1.0.0-1", switch)
         now.package = lambda name: installed if name == "testapp" else None
-        return now.why_not(full)
+        change = staging.SWITCH if switch else staging.UPGRADE
+        return staging.why_not(now, staging.Package("", "testapp", full, change=change))
 
     def test_update_needs_a_newer_full_version(self):
         self.assertIsNone(self.guard("2.0.0-1", False))

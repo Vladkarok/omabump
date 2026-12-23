@@ -304,13 +304,14 @@ class AuditBackendFixes(unittest.TestCase):
             got = route_repo.install(run)
         self.assertEqual(got, "2.0-1")
 
-    def test_guard_companion_raises_already_installed_when_allowed(self):
+    def test_guard_raises_already_installed_for_a_companion_alone(self):
         run = mock.Mock()
         run.now.package.return_value = "comp 2.0-1"
-        pkg = staging.Package(file="/tmp/comp.pkg.tar.zst", name="comp", version="2.0-1", installed="1.0-1")
+        pkg = staging.Package(file="/tmp/comp.pkg.tar.zst", name="comp", version="2.0-1", installed="1.0-1",
+                              companion=True)
         cleaned = []
         with self.assertRaises(staging.AlreadyInstalled) as cm:
-            staging._guard_companion(run, pkg, "2.0-1", "after", before=lambda: cleaned.append(True), allow_already=True)
+            staging.guard(run, [pkg], "after", before=lambda: cleaned.append(True))
         self.assertEqual(cm.exception.have, "2.0-1")
         self.assertEqual(cleaned, [True])
 

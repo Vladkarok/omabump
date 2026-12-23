@@ -1,10 +1,11 @@
 """The repo route's part a run cannot reach on its own: the version guard
-the staging asks before sudo and again before pacman (omabump.installed_now's
-InstalledNow.guard and why_not, with what pacman has installed faked).
+the staging asks before sudo and again before pacman (omabump.staging's
+guard, on the plans the routes make, with what pacman has installed faked).
 gpg's status lines are read through package_signature, in
 test_install_helpers.PackageSignature."""
 
 import contextlib
+import dataclasses
 import fcntl
 import io
 import os
@@ -52,54 +53,116 @@ def ends(fn, *args):
 
 
 class Guard(unittest.TestCase):
-    """The branches of InstalledNow.guard no contract case reaches: the
-    target installed meanwhile short of the panel's version, a replacement
-    something else completed, and the canonical package older than the
-    target beside the one replaced."""
+    """staging.guard on whole plans: the row's own package (what no contract
+    case reaches: the target installed meanwhile short of the panel's
+    version, a replacement something else completed, the canonical package
+    beside the one replaced), companions, Update all's and those kept."""
+
+    def guard(self, now, plan, before=None):
+        """How the staging's guard ends for the plan over what now has."""
+        return ends(staging.guard, types.SimpleNamespace(now=now, io=now.io), plan, "not installing", before)
+
+    def row_guard(self, now, full):
+        """The same for the row's own package, as its route puts it in a plan."""
+        run = types.SimpleNamespace(now=now, io=now.io, pkg=now.pkg, installed_name=now.installed_name,
+                                    installed=now.installed)
+        return self.guard(now, [staging.row_package(run, "f", full)])
+
+    def refused(self, have, plan, why):
+        """The plan refused with why, whole, once before has run."""
+        ran = []
+        end = self.guard(FakeNow(have), plan, lambda: ran.append("before"))
+        self.assertEqual(end, (("exit", 1), "", f"omabump: {why}; not installing\n"))
+        self.assertEqual(ran, ["before"])
 
     def test_target_installed_meanwhile_whatever_the_panel_shows(self):
         now = FakeNow({"rpapp": "2.0.0-1"}, {"latest": "2.1.0", "installed": "1.0.0-1", "updateAvailable": True})
-        self.assertEqual(ends(now.guard, "2.0.0-1", "not installing"), (("already", "2.0.0-1"), "", ""))
+        self.assertEqual(self.row_guard(now, "2.0.0-1"), (("already", "2.0.0-1"), "", ""))
 
     def test_replacement_done_meanwhile(self):
         now = FakeNow({"rpapp": "2.0.0-1"}, installed_name="rpapp-bin", switch=True)
-        self.assertEqual(ends(now.guard, "2.0.0-1", "not installing"), (("already", "2.0.0-1"), "", ""))
+        self.assertEqual(self.row_guard(now, "2.0.0-1"), (("already", "2.0.0-1"), "", ""))
 
     def test_canonical_older_than_the_target_says_nothing_against_it(self):
         now = FakeNow({"rpapp-bin": "1.0.0-1", "rpapp": "1.5.0-1"}, installed_name="rpapp-bin")
-        self.assertEqual(ends(now.guard, "2.0.0-1", "not installing"), (None, "", ""))
+        self.assertEqual(self.row_guard(now, "2.0.0-1"), (None, "", ""))
+
+    def test_canonical_at_the_target_beside_the_one_replaced(self):
+        now = FakeNow({"rpapp-bin": "1.0.0-1", "rpapp": "2.0.0-1"}, installed_name="rpapp-bin")
+        self.assertEqual(self.row_guard(now, "2.0.0-1"), (("exit", 1), "", (
+            "omabump: rpapp is installed now, at 2.0.0-1, which 2.0.0-1 is not newer than; not installing\n")))
 
     def test_switch_never_older(self):
         now = FakeNow({"rpapp-bin": "2.0.0-2"}, installed_name="rpapp-bin", installed="2.0.0-2", switch=True)
-        self.assertEqual(now.why_not("2.0.0-1"), "2.0.0-1 is older than the installed rpapp-bin 2.0.0-2")
-        self.assertIsNone(now.why_not("2.0.0-2"))
+        self.assertEqual(self.row_guard(now, "2.0.0-1"), (("exit", 1), "", (
+            "omabump: 2.0.0-1 is older than the installed rpapp-bin 2.0.0-2; not installing\n")))
+        self.assertEqual(self.row_guard(now, "2.0.0-2"), (None, "", ""))
+
+    def test_an_update_offered_as_a_replacement_needs_a_newer_one(self):
+        now = FakeNow({"rpapp-bin": "2.0.0-2"}, installed_name="rpapp-bin", installed="2.0.0-2")
+        self.assertEqual(self.row_guard(now, "2.0.0-2")[2], (
+            "omabump: 2.0.0-2 is not newer than the installed rpapp-bin 2.0.0-2; not installing\n"))
+
+    def test_the_rows_own_package_moved_meanwhile(self):
+        # Past the target: already installed. Short of it, or gone: refused.
+        self.assertEqual(self.row_guard(FakeNow({"rpapp": "2.1.0-1"}), "2.0.0-1"), (("already", "2.1.0-1"), "", ""))
+        for have, now in (({"rpapp": "1.5.0-1"}, "rpapp 1.5.0-1"), ({}, "nothing")):
+            self.assertEqual(self.row_guard(FakeNow(have), "2.0.0-1"), (("exit", 1), "", (
+                f"omabump: rpapp 1.0.0-1 changed to {now} while this run worked; not installing\n")))
+        # Newer from the start is no such thing.
+        now = FakeNow({"rpapp": "2.1.0-1"}, installed="2.1.0-1")
+        self.assertEqual(self.row_guard(now, "2.0.0-1")[0], ("exit", 1))
+
+    COMP = staging.Package("/tmp/comp.pkg.tar.zst", "comp", "2.0-1", installed="1.0-1", companion=True)
+    ROW = staging.Package("/tmp/rpapp.pkg.tar.zst", "rpapp", "2.0-1", installed="1.0-1", row=True)
 
     def test_companion_guard_refuses_when_removed_changed_or_not_newer(self):
-        class Run:
-            def __init__(self, have):
-                self.now = FakeNow(have)
-                self.io = self.now.io
+        comp, row = self.COMP, self.ROW
+        self.assertEqual(self.guard(FakeNow({"comp": "1.0-1"}), [comp]), (None, "", ""))
+        self.assertEqual(self.guard(FakeNow({"rpapp": "1.0-1", "comp": "1.0-1"}), [row, comp]), (None, "", ""))
+        self.refused({}, [comp], "companion comp 1.0-1 changed to nothing while this run worked")
+        # At the target already, beside the row's own package.
+        self.refused({"rpapp": "1.0-1", "comp": "2.0-1"}, [row, comp],
+                     "companion comp 1.0-1 changed to comp 2.0-1 while this run worked")
+        # Past the target, even alone: only the row's own package may be.
+        self.refused({"comp": "2.1-1"}, [comp], "companion comp 1.0-1 changed to comp 2.1-1 while this run worked")
+        same = dataclasses.replace(comp, version="0.9-1")
+        self.refused({"comp": "1.0-1"}, [same], "companion 0.9-1 is not newer than the installed comp 1.0-1")
+        self.refused({}, [dataclasses.replace(comp, installed="")],
+                     "companion comp has no installed version to upgrade from")
 
-        pkg = staging.Package("/tmp/comp.pkg.tar.zst", "comp", "2.0-1", installed="1.0-1")
-        cleaned = []
-        self.assertEqual(ends(staging._guard_companion, Run({"comp": "1.0-1"}), pkg, "2.0-1", "not installing"),
-                         (None, "", ""))
-        end, _, err = ends(staging._guard_companion, Run({}), pkg, "2.0-1", "not installing",
-                           lambda: cleaned.append("removed"))
-        self.assertEqual(end, ("exit", 1))
-        self.assertEqual(cleaned, ["removed"])
-        self.assertIn("companion comp 1.0-1 changed to nothing", err)
-        end, _, err = ends(staging._guard_companion, Run({"comp": "2.0-1"}), pkg, "2.0-1", "not installing")
-        self.assertEqual(end, ("exit", 1))
-        self.assertIn("companion comp 1.0-1 changed to comp 2.0-1", err)
-        same = staging.Package("/tmp/comp.pkg.tar.zst", "comp", "1.0-1", installed="1.0-1")
-        end, _, err = ends(staging._guard_companion, Run({"comp": "1.0-1"}), same, "1.0-1", "not installing")
-        self.assertEqual(end, ("exit", 1))
-        self.assertIn("is not newer than the installed comp 1.0-1", err)
-        uninstalled = staging.Package("/tmp/comp.pkg.tar.zst", "comp", "2.0-1", installed="")
-        end, _, err = ends(staging._guard_companion, Run({}), uninstalled, "2.0-1", "not installing")
-        self.assertEqual(end, ("exit", 1))
-        self.assertIn("has no installed version to upgrade from", err)
+    def test_already_installed_of_a_plan_of_one_or_the_rows_own_only(self):
+        comp, row = self.COMP, self.ROW
+        ran = []
+        self.assertEqual(self.guard(FakeNow({"comp": "2.0-1"}), [comp], lambda: ran.append(1)),
+                         (("already", "2.0-1"), "", ""))
+        self.assertEqual(ran, [1])
+        # A package to keep does not make it a plan of several.
+        self.assertEqual(self.guard(FakeNow({"comp": "2.0-1", "k": "1-1"}), [comp, staging.kept("k", "1-1")])[0],
+                         ("already", "2.0-1"))
+        self.assertEqual(self.guard(FakeNow({"rpapp": "2.0-1", "comp": "1.0-1"}), [row, comp])[0],
+                         ("already", "2.0-1"))
+        # Update all: one of several there already is no reason to skip the others.
+        aa, bb = (staging.Package("f", n, "2.0-1", installed="1.0-1") for n in ("aa", "bb"))
+        self.refused({"aa": "2.0-1", "bb": "1.0-1"}, [aa, bb], "aa 1.0-1 changed to aa 2.0-1 while this run worked")
+
+    def test_kept_packages_are_judged_first(self):
+        # Last in the plan, and the row's own there already: still a refusal.
+        for ver, have, why in (("1.0-1", "2.0-1", "comp 1.0-1 changed to comp 2.0-1"),
+                               ("1.0-1", None, "comp 1.0-1 changed to nothing"),
+                               ("", "2.0-1", "comp 2.0-1 was installed")):
+            with self.subTest(ver=ver, have=have):
+                self.refused({"rpapp": "2.0-1", **({"comp": have} if have else {})},
+                             [self.ROW, staging.kept("comp", ver)], f"companion {why} while this run worked")
+        for ver in ("1.0-1", ""):
+            have = {"rpapp": "1.0-1", **({"comp": ver} if ver else {})}
+            self.assertEqual(self.guard(FakeNow(have), [self.ROW, staging.kept("comp", ver)]), (None, "", ""))
+
+    def test_the_refusals_end_is_asked_once_before_has_run(self):
+        now, ran = FakeNow({}), []
+        end = ends(staging.guard, types.SimpleNamespace(now=now, io=now.io), [self.COMP],
+                   lambda: f"removed {ran}, not installing", lambda: ran.append("copy"))
+        self.assertIn("; removed ['copy'], not installing", end[2])
 
     def update(self, repo_has, panel):
         """How Update of rpapp, installed at what the repo has, ends."""

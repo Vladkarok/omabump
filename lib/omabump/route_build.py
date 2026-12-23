@@ -744,7 +744,7 @@ def check_target(run, recipe_dir, want):
     if name != want:
         run.io.die(f"recipe builds '{name}', expected '{want}'")
     run.io.out(f"Recipe builds {name} {target}")
-    msg = run.now.why_not(target)
+    msg = staging.why_not(run.now, staging.row_package(run, "", target))
     if msg is None:
         return target
     # Build now never runs with --switch.
@@ -806,8 +806,8 @@ def build_and_install(run, recipe_dir, want, target, keyring):
         if missing:
             install_deps(run, missing)
         run.io.out("After the build:")
-        staging.would_stage(run, staging.Package(match, want, target, "sha256",
-                                                 f"the one taken of {match} right after the build"))
+        staging.would_stage(run, [staging.row_package(run, match, target, "sha256",
+                                                      f"the one taken of {match} right after the build")])
         # build_recipe puts the clone back; the run ends.
         run.io.out("Prepared: stopping before makepkg builds.")
         return
@@ -834,7 +834,7 @@ def build_and_install(run, recipe_dir, want, target, keyring):
         except OSError:
             run.io.die(f"cannot read {match}")
         try:
-            staging.stage_and_install(run, staging.Package(match, want, target, "sha256", sha), files)
+            staging.stage_and_install(run, [staging.row_package(run, match, target, "sha256", sha)], files)
         except AlreadyInstalled:
             # Something else installed it while makepkg built (omarchy
             # update, from the repo): the build goes with its files.

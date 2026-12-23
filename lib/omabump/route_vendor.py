@@ -159,7 +159,7 @@ def _download_and_install(run, files, url, file, latest, algo, want):
     run.io.out(f"{algo} matches.")
     # The feed knows no epoch or pkgrel; the file does. The credential
     # staging cached is needed once more, for the orphan link.
-    return staging.stage_and_install(run, staging.Package(file, run.pkg, latest, algo, want, upstream=True), (file,),
+    return staging.stage_and_install(run, [staging.row_package(run, file, latest, algo, want, upstream=True)], (file,),
                                      then=lambda: drop_orphan_link(run))
 
 

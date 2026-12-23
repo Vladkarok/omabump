@@ -126,7 +126,8 @@ def _companions(run, repo, primary_file):
 def _install_file(run, version, name, sha, companions=(), *, primary_override=None):
     """Downloads and checks the repo's package file name (and any
     companions), which staging.stage_and_install installs together. With
-    --prepare it says each step and stops before the download."""
+    primary_override, one of _companions, companions alone are installed.
+    With --prepare it says each step and stops before the download."""
     primary = primary_override if primary_override is not None else (run.pkg, run.installed, version, name, sha)
     companion_only = primary_override is not None
     env = run.env
@@ -135,18 +136,17 @@ def _install_file(run, version, name, sha, companions=(), *, primary_override=No
     for i, (name_pkg, have, ver, fname, fsha) in enumerate((primary, *companions)):
         file, sig = f"{pkgdest}/{fname}", f"{pkgdest}/{fname}.sig"
         url = _url(run.repo.server, fname)
-        pkg = staging.Package(file, name_pkg, ver, "sha256", fsha, sig, installed=have,
-                              companion=(i > 0 or companion_only))
-        items.append((pkg, url, file, sig, fname, fsha, have))
-    main_pkg = items[0][0]
-    extra_pkgs = tuple(it[0] for it in items[1:])
-    for i, (pkg, url, file, sig, fname, fsha, have) in enumerate(items):
         if i == 0 and not companion_only:
-            run.io.out(f"Package: {url}", f"sha256 in the repo's database: {fsha}")
+            pkg = staging.row_package(run, file, ver, "sha256", fsha, sig)
         else:
-            run.io.out(f"Companion package ({pkg.name}): {url}", f"sha256 in the repo's database: {fsha}")
+            pkg = staging.Package(file, name_pkg, ver, "sha256", fsha, sig, installed=have, companion=True)
+        items.append((pkg, url, file, sig, fname, fsha, have))
+    plan = [it[0] for it in items]
+    for pkg, url, _, _, _, fsha, _ in items:
+        what = f"Companion package ({pkg.name})" if pkg.companion else "Package"
+        run.io.out(f"{what}: {url}", f"sha256 in the repo's database: {fsha}")
     if run.req.prepare:
-        for i, (pkg, url, file, sig, fname, fsha, have) in enumerate(items):
+        for pkg, url, file, sig, _, fsha, have in items:
             run.io.out(f"Would download: {url} to {file}, and its signature {url}.sig to {sig}",
                        f"Would check: sha256sum of {file} is {fsha}",
                        f"Would check: gpg --verify {sig} {file} (pacman's keyring) finds a good signature by a key "
@@ -154,19 +154,18 @@ def _install_file(run, version, name, sha, companions=(), *, primary_override=No
                        f"Would check: pacman -Qp {file} is {pkg.name} {pkg.version}, newer than the installed "
                        f"{have or 'nothing'}",
                        f"Would check: every file in {file} is owned by root, in group root, tty, ftp or games")
-            if i == 0 and not companion_only and run.now.replaces_other:
-                run.io.out(f"Would check: {pkg.name} or {run.installed_name} declares a conflict with the other, and "
+            if pkg.replaces:
+                run.io.out(f"Would check: {pkg.name} or {pkg.replaces} declares a conflict with the other, and "
                            "show their install scripts")
-        staging.would_stage(run, main_pkg, extras=extra_pkgs)
+        staging.would_stage(run, plan)
         run.io.prepare_stop("Prepared: stopping before the download.")
     all_files = tuple(p for _, _, file, sig, _, _, _ in items for p in (file, sig))
     with pkgcache.Leftovers(run.io, env.cache_dir) as files:
         for i, (_, url, file, sig, fname, fsha, _) in enumerate(items):
             _download(run, files, url, file, sig, fname, fsha, has_prior=i > 0)
-        staging.stage_and_install(run, main_pkg, all_files,
+        staging.stage_and_install(run, plan, all_files,
                                   hint="if pacman stopped on a dependency, run omarchy update: it updates the rest of "
-                                       "the system with Omarchy's repo",
-                                  extras=extra_pkgs)
+                                       "the system with Omarchy's repo")
         files.done()
     _remember(run, [(pkg.name, pkg.version, fname, fsha) for pkg, _, _, _, fname, fsha, _ in items])
     return version
@@ -249,7 +248,8 @@ def install_rollback(run, version, items, keep=()):
     downloaded, checked as an Update's are but for the sha256, the record's.
     Each file carries a signature pacman trusts, and the staging asks that
     each package is still at the version the run found and that version is
-    older. keep: the companions left as they are (staging._guard_kept).
+    older. keep: the companions left as they are, as (name, version), ""
+    for one not installed (staging.kept).
     Returns version."""
     require_tools(run, repo_missing(), "Rollback")
     env, io = run.env, run.io
@@ -278,7 +278,7 @@ def install_rollback(run, version, items, keep=()):
             io.out(f"{what}: {url}", f"sha256 in Omabump's rollback record: {sha}")
             downloads.append((url, file, sig, it.file, sha))
         pkgs.append(staging.Package(file, it.name, version, "sha256", sha, sig, installed=it.installed,
-                                    companion=True, own=it is items[0], downgrade=True))
+                                    change=staging.DOWNGRADE, companion=it is not items[0]))
     if run.req.prepare and downloads:
         for (url, file, sig, _, sha) in downloads:
             io.out(f"Would download: {url} to {file}, and its signature {url}.sig to {sig}",
@@ -289,7 +289,7 @@ def install_rollback(run, version, items, keep=()):
             io.out(f"Would check: pacman -Qp {p.file} is {p.name} {p.version}, older than the installed "
                    f"{p.installed}",
                    f"Would check: every file in {p.file} is owned by root, in group root, tty, ftp or games")
-        staging.would_stage(run, pkgs[0], extras=tuple(pkgs[1:]))
+        staging.would_stage(run, pkgs)
         io.prepare_stop("Prepared: stopping before the download.")
     with pkgcache.Leftovers(io, env.cache_dir) as files:
         if not downloads:
@@ -297,8 +297,8 @@ def install_rollback(run, version, items, keep=()):
             files.done()
         for i, (url, file, sig, name, sha) in enumerate(downloads):
             _download(run, files, url, file, sig, name, sha, has_prior=i > 0, lister="Omabump's rollback record")
-        staging.stage_and_install(run, pkgs[0], tuple(p for _, file, sig, _, _ in downloads for p in (file, sig)),
-                                  extras=tuple(pkgs[1:]), keep=tuple(keep))
+        staging.stage_and_install(run, [*pkgs, *(staging.kept(name, ver) for name, ver in keep)],
+                                  tuple(p for _, file, sig, _, _ in downloads for p in (file, sig)))
         files.done()
     io.prepare_stop("Prepared: stopping before sudo.")
     for p in pkgs:
@@ -413,8 +413,8 @@ def install_batch(run, specs, outcome=None):
     for name, (have, ver, fname, fsha) in batch.packages.items():
         file = f"{pkgdest}/{fname}"
         url = _url(repo.server, fname)
-        items[name] = (staging.Package(file, name, ver, "sha256", fsha, file + ".sig", installed=have, companion=True,
-                                       own=name in batch.needs), url, fname)
+        items[name] = (staging.Package(file, name, ver, "sha256", fsha, file + ".sig", installed=have,
+                                       companion=name not in batch.needs), url, fname)
         run.io.out(f"Package ({name}): {url}", f"sha256 in the repo's database: {fsha}")
 
     if run.req.prepare:
@@ -427,7 +427,7 @@ def install_batch(run, specs, outcome=None):
                        f"{pkg.installed or 'nothing'}",
                        f"Would check: every file in {pkg.file} is owned by root, in group root, tty, ftp or games")
         pkgs = [it[0] for it in items.values()]
-        staging.would_stage(run, pkgs[0], extras=tuple(pkgs[1:]))
+        staging.would_stage(run, pkgs)
         for n in batch.needs:
             outcome.setdefault(n, "current")
         return [(p.name, p.version) for p in pkgs]
@@ -450,7 +450,7 @@ def install_batch(run, specs, outcome=None):
             # out its own package alone; stage_and_install asks them again.
             try:
                 _download(run, files, url, pkg.file, pkg.sig, fname, pkg.digest, has_prior=True)
-                staging.check_package(run, pkg, allow_already=True)
+                staging.check_package(run, pkg)
             except AlreadyInstalled as e:
                 pkgcache.rm_f(pkg.file, pkg.sig)
                 already(name, e.have)
@@ -465,10 +465,9 @@ def install_batch(run, specs, outcome=None):
         left = [p.file for p, _, _ in items.values() if p not in pkgs and os.path.isfile(p.file)]
         if pkgs:
             try:
-                staging.stage_and_install(run, pkgs[0], tuple(f for p in pkgs for f in (p.file, p.sig)),
+                staging.stage_and_install(run, pkgs, tuple(f for p in pkgs for f in (p.file, p.sig)),
                                           hint="if pacman stopped on a dependency, run omarchy update: it updates the "
-                                               "rest of the system with Omarchy's repo",
-                                          extras=tuple(pkgs[1:]))
+                                               "rest of the system with Omarchy's repo")
             except AlreadyInstalled as e:
                 # Only for a single package: installed while sudo asked.
                 already(pkgs[0].name, e.have)
