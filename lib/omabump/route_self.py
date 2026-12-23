@@ -356,10 +356,12 @@ def merge(run, before, target, standalone):
                 # clone meanwhile, so stop without resetting or cleaning it.
                 procs.ignore_signals()
                 run.io.die(f"{moved} meanwhile, so it was not rolled back; see git -C {run.env.plugin_dir} status")
+        landed = False
         try:
             rc = _held_git(run, "merge", "-q", "--ff-only", "--no-squash", "--no-overwrite-ignore", target)
             undo_if(rc != 0 and f"git merge --ff-only {target} failed")
             undo_if(not_landed(run, target))
+            landed = True
             rc = procs.fg([*VALIDATE, run.env.plugin_dir] if standalone else [*OMARCHY_VALIDATE, run.env.plugin_dir],
                           stdin=procs.DEVNULL)
             stop_if_moved()
@@ -368,6 +370,8 @@ def merge(run, before, target, standalone):
             stop_if_moved()
             undo_if(why and f"the new version does not start ({why})")
         except Exception:
+            if landed:
+                stop_if_moved()
             self_undo(run, before, target, "the update stopped part way")
 
 

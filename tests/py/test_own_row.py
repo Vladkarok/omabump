@@ -728,6 +728,40 @@ class NewReleaseStarts(Scratch):
         with open(os.path.join(self.clone, "draft.txt"), encoding="utf-8") as f:
             self.assertEqual(f.read(), "keep\n")
 
+    def test_an_exception_during_startup_beside_local_edits_is_not_rolled_back(self):
+        # A concurrent edit during start_error causing an exception (e.g.
+        # ETXTBSY) must not reset or clean tracked or untracked local edits.
+        write(os.path.join(self.clone, "new.txt"), "new\n")
+        target = self.commit("the new release")
+        tgit("-C", self.clone, "reset", "-q", "--hard", self.before)
+
+        def edit_and_fail(_run, _check=None):
+            self.put("clone/new.txt", "edited\n")
+            self.put("clone/draft.txt", "keep\n")
+            raise OSError(errno.ETXTBSY, "Text file busy")
+
+        class Died(BaseException):
+            pass
+        run = types.SimpleNamespace(env=types.SimpleNamespace(plugin_dir=self.clone),
+                                    io=types.SimpleNamespace(die=lambda m: (_ for _ in ()).throw(Died(m))))
+        saved = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+        try:
+            with mock.patch.object(procs, "fg", return_value=0), \
+                    mock.patch.object(route_self, "start_error", side_effect=edit_and_fail), \
+                    mock.patch.dict(os.environ, {"HOME": self.dir}):
+                with self.assertRaises(Died) as got:
+                    route_self.merge(run, self.before, target, True)
+        finally:
+            for s, h in saved.items():
+                signal.signal(s, h)
+            procs._armed = False
+        self.assertIn("so it was not rolled back", str(got.exception))
+        self.assertEqual(self.head(), target)
+        with open(os.path.join(self.clone, "new.txt"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "edited\n")
+        with open(os.path.join(self.clone, "draft.txt"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "keep\n")
+
     def test_a_module_that_does_not_import_rolls_back(self):
         for name, files, why in (
                 ("missing", {"lib/omabump/mise.py": None}, "omabump-check --help exited 1: ModuleNotFoundError: "),
