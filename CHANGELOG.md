@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.2 (2026-12-23)
+
+Changed
+
+- Omabump's own Update now requires an SSH-signed annotated release tag verified against the public keys pinned in the installed release's `keys/release-signers` (read directly from the installed commit's git object, never from the fetched release or a modified working tree). OpenPGP and X.509 backends are explicitly disabled during verification, the signed tag must name the requested version and point directly to a commit, and that commit's `manifest.json` must match Omabump's plugin ID and version. Verification runs before showing commits, prompting, merging, validating or running any fetched launcher, including under `--prepare`.
+- Failures during Omabump's own Update (including an unexpected `origin` or `url.*.insteadOf` rewrite) no longer suggest falling back to `omarchy plugin update`, which installs unverified repository HEAD.
+- GitHub Actions' `release` job now verifies every `v*` tag against the trusted release signers chain from the previous verified release (bootstrapping from `v0.8.2`) and validates `manifest.json` with strict UTF-8 and JSON parsing.
+
+Fixed
+
+- Omabump's own Update now passes `--no-squash` to `git merge --ff-only`, checks that `HEAD` landed cleanly on the verified commit before running `omarchy-plugin-validate` and each launcher, and stops without resetting or cleaning the clone if a concurrent checkout, orphan branch or local edit appears while updating.
+
 ## 0.8.1 (2026-12-23)
 
 Changed
