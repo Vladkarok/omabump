@@ -4,6 +4,7 @@ its Update (env.self_git_managed, route_self.plan with the release tag's
 signature, origin_ok and self_git)."""
 
 import contextlib
+import errno
 import io
 import json
 import os
