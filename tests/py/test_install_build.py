@@ -351,8 +351,8 @@ class MakepkgBuild(unittest.TestCase):
         self.assertEqual(fg.call_args.args[0], ["makepkg", "--config", f"{d}/makepkg.conf", "--nosign", "-fC"])
         self.assertEqual(fg.call_args.kwargs["env"]["GNUPGHOME"], "/k")
 
-    @unittest.skipUnless(os.path.isfile("/usr/bin/makepkg") and os.path.isfile("/etc/makepkg.conf"),
-                         "makepkg is not installed")
+    @unittest.skipUnless(os.path.isfile("/usr/bin/makepkg") and os.path.isfile("/etc/makepkg.conf")
+                         and shutil.which("fakeroot") is not None, "makepkg or fakeroot is not installed")
     @unittest.skipIf(os.geteuid() == 0, "makepkg refuses to run as root")
     def test_the_systems_makepkg_builds_with_sign_in_buildenv(self):
         with tempfile.TemporaryDirectory() as d:
