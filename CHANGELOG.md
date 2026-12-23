@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.8.1 (2026-12-23)
+
+Changed
+
+- Rollback now installs through the same root-owned staging flow as Update, and records the last three versions Update installed per package in Omabump's state directory. When pacman's cache no longer holds the previous archive, Rollback downloads it from the mirror in your `pacman.conf`, checks its sha256 and GPG signature against pacman's keyring, and refuses if the server returns 404. After a rollback succeeds, Omabump automatically skips the version you left so the row stays quiet until a newer release arrives.
+- Update all now continues across independent routes after ordinary per-app failures (downloads, checksums, repo or vendor feed errors) and prints a per-app summary of what updated, stayed current, failed, was skipped, or was not tried. Declining at pacman's prompt, a signal, Ctrl-C, or a failed `sudo -k` still stops the run before any next route.
+- When a row offers both Update and Build now, the row now shows the repo version that Update installs in the urgent colour and puts the ahead vendor version on the second line. Pressing `K` skips the repo version Update installs rather than the ahead vendor version, matching the checker and post-rollback auto-skip.
+- The panel now separates "Not checked yet" and "Could not check what is installed" from "No agent desktop apps or CLIs installed", wraps long localized status headers instead of clipping them, shows `a` and `u` in the footer hints when those actions apply, and allows a third footer line on narrow screens so hints never truncate.
+- Build now passes `--nosign` to `makepkg` and removes leftover `.part` downloads and stale cached source files before building.
+- Omabump's own Update now verifies that the new release starts (`omabump-install --help`) before accepting the merge, rolling back if a broken Python import would leave the installer unusable.
+- Removed the broken Hermes upstream feed from `apps.json` (Hermes stays on the signed `[omarchy]` repo route) and added renamed npm package names for Pi, OpenCode and Amp.
+
+Fixed
+
+- `mise outdated` now counts failed version lookups as errors instead of reporting tools as current, including scoped npm names like `npm:@google/gemini-cli@0.20.0`, overrides `MISE_QUIET` so warnings remain visible, and resets per-tool state between sequential `Update all` runs so one failure does not poison later tools.
+- Pressing Ctrl-C during `Update all` (including when `pacman` catches SIGINT and exits 130 after hooks, or during recorded staged-copy cleanup) now stops before any later route or post-install callback runs, forgets the cached sudo credential, and still prints the per-app summary.
+- Rollback now snapshots every declared split-package companion (including ones already at the target version and ones not currently installed) and refuses before `pacman -U` if any companion changes while `sudo` waits for a password.
+- If `sudo -k` fails after a `Build now` install, Omabump retries it and skips `gpgconf` and `git` cleanup rather than running external commands while a cached credential may remain active, naming the leftover keyring and clone paths.
+- Pressing `K` on a repo update with an epoch or pkgrel now stores the full repo version the checker compares against instead of losing the skip on the next check. Pressing Update on a dual-action row after another updater already installed the repo version now exits cleanly as already installed instead of blaming the ahead vendor feed.
+- A failed repo fetch no longer hides a known vendor update, and a failed vendor feed now appears in the row's note instead of vanishing silently.
+- Pre-staging archive checks (`file_digest`, `pacman -Qp`, and `bsdtar` install-script inspection on `--switch`) now reject non-regular files and symlinks without blocking and enforce 60-second timeouts, failing closed on timeouts or read errors. Download rename failures now fail only that package instead of aborting unrelated routes in `Update all`.
+- If removing a staged copy fails after `pacman` finishes, Omabump now retries unattended, records leftovers once without misleading or duplicate warnings, and skips post-install privileged callbacks if the run was interrupted.
+
 ## 0.8.0 (2026-12-15)
 
 Added
