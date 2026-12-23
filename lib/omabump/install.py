@@ -720,15 +720,17 @@ class Run:
         everything is as it was (skipped when interrupted by a signal or
         cancel so nothing runs beside a live sudo or pacman), then what
         became of each app."""
-        if refresh and (tally.updated or not tally.open_or_failed()):
-            self.sudo.forget()
-            if not tally.updated:
-                self.io.out("Everything is already up to date; nothing to do.")
-            procs.go_on()
-            self.check_again()
-        self.io.out(*tally.lines())
-        if tally.restart:
-            self.io.out(f"Restart {', '.join(tally.restart)} to use the new versions.")
+        try:
+            if refresh and (tally.updated or not tally.open_or_failed()):
+                self.sudo.forget()
+                if not tally.updated:
+                    self.io.out("Everything is already up to date; nothing to do.")
+                procs.go_on()
+                self.check_again()
+        finally:
+            self.io.out(*tally.lines())
+            if tally.restart:
+                self.io.out(f"Restart {', '.join(tally.restart)} to use the new versions.")
 
     def check_again(self):
         """A full check, so the panel's row shows what is installed now.

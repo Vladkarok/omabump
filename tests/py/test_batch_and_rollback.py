@@ -582,6 +582,110 @@ class RollbackGuards(Scratch):
                 self.assertFalse(w.run.sudo.cached)
                 self.assertEqual((w.err, os.listdir(w.env.staging_dir)), ([], []))
 
+    def test_interrupted_install_skips_then_and_keeps_confirmed_version(self):
+        # R2-F2: pacman installs and exits 130, or rm survives SIGINT and
+        # exits 0: stage_and_install skips then() (no extra sudo), forgets
+        # sudo, returns the installed version, and keeps the flag for Update all.
+        w = World(self)
+        it = w.items[0]
+        pkg = staging.Package(it.path, "foo", "1.0-1", installed="2.0-1", companion=True, downgrade=True)
+
+        def pacman_130(staged):
+            w.pacman_install(staged)
+            return procs.fg(["sh", "-c", CAUGHT_ALONE])
+
+        def run_it():
+            with mock.patch.object(privileged, "pacman_install", pacman_130):
+                return staging.stage_and_install(
+                    w.run, pkg, then=lambda: w.commands.append("then"))
+
+        with signals_armed():
+            got = w.go(call=run_it)
+            self.assertEqual(got, "1.0-1")
+            self.assertNotIn("then", w.commands)
+            self.assertEqual(w.commands[-2:], ["rm", "sudo -k"])
+            self.assertTrue(procs.interrupted())
+
+    def test_kept_companion_drift_beats_primary_already_installed_and_unremoved_wording(self):
+        # R2-F6 & R2-F7: primary reaches target while omitted companion
+        # drifted; refusal beats AlreadyInstalled and does not lie "removed"
+        # when both removals fail.
+        w = World(self, companion=True)
+        w.installed["foo-cli"] = "1.0-1"
+
+        def drift(_staged):
+            w.installed["foo"] = "1.0-1"
+            w.installed["foo-cli"] = "2.0-1"
+
+        def run_it():
+            with mock.patch.object(privileged, "unstage", lambda *_: 1), \
+                 mock.patch.object(privileged, "unstage_unattended", lambda *_: 1):
+                return w.run.install_rollback()
+
+        w.on_copy = drift
+        w.refused("companion foo-cli 1.0-1 changed to foo-cli 2.0-1 while this run worked; not installing",
+                  sudo=True, call=run_it)
+        self.assertFalse(any("removed " in line for line in w.err), w.err)
+        self.assertTrue(any("the staged copy stays in " in line for line in w.err), w.err)
+
+    def test_recorded_cleanup_ctrl_c_stops_before_install(self):
+        # R2-F1: Ctrl-C during clear_staged_left preserves remaining entries
+        # and raises Signalled instead of proceeding to install.
+        w = World(self)
+        r1 = os.path.join(w.env.staging_dir, "run.AAAAAAAAAA")
+        r2 = os.path.join(w.env.staging_dir, "run.BBBBBBBBBB")
+        os.makedirs(r1)
+        os.makedirs(r2)
+        p1, p2 = f"{r1}/foo-1.0-1.pkg.tar.zst", f"{r2}/foo-2.0-1.pkg.tar.zst"
+        os.makedirs(os.path.dirname(w.run.staged_left), exist_ok=True)
+        with open(w.run.staged_left, "w", encoding="utf-8") as f:
+            f.write(f"{p1}\n{p2}\n")
+        with signals_armed(), \
+             mock.patch.object(staging, "staged_copy_unsafe", return_value=None), \
+             mock.patch.object(privileged, "unstage_recorded", lambda *_: procs.fg(["sh", "-c", CAUGHT_ALONE])), \
+             self.assertRaises(procs.Signalled) as got:
+            staging.clear_staged_left(w.run)
+        self.assertEqual(got.exception.signum, signal.SIGINT)
+        with open(w.run.staged_left, encoding="utf-8") as f:
+            self.assertEqual(f.read().splitlines(), [p1, p2])
+
+    def test_switch_show_refuses_when_bsdtar_times_out_or_fails(self):
+        # R2-F3: bsdtar listing timeout or extraction error must refuse, not
+        # claim there is no install script or continue with partial output.
+        from omabump import switch
+        w = World(self)
+        w.run.now.replaces_other = True
+        with mock.patch.object(switch, "require_conflict"), \
+             mock.patch.object(switch.procs, "run", return_value=procs.Result(124, b"", b"")):
+            with self.assertRaises(Stop) as got:
+                switch.show(w.run, w.items[0].path)
+            self.assertEqual(got.exception.code, 1)
+            self.assertIn("cannot read", w.err[-1])
+        with mock.patch.object(switch, "require_conflict"), \
+             mock.patch.object(switch.procs, "run", side_effect=[
+                 procs.Result(0, b".PKGINFO\n.INSTALL\n", b""),
+                 procs.Result(124, b"partial", b""),
+             ]):
+            with self.assertRaises(Stop) as got:
+                switch.show(w.run, w.items[0].path)
+            self.assertEqual(got.exception.code, 1)
+            self.assertIn("install script", w.err[-1])
+
+    def test_all_done_still_prints_tally_when_go_on_raises(self):
+        # R2-F5: a signal held during ending() raises from go_on() inside
+        # _all_done, but the tally and restart reminder still print.
+        w = World(self)
+        app = make_app({"pkg": "aa", "label": "AA", "source": "repo"})
+        tally = install.Tally([app])
+        tally.settle(app, "updated", "1.2-1", restart=True)
+        with signals_armed():
+            procs.ending()
+            os.kill(os.getpid(), signal.SIGINT)
+            with self.assertRaises(procs.Signalled):
+                w.run._all_done(tally, refresh=True)
+        self.assertTrue(any("Updated: AA 1.2-1" in line for line in w.out), w.out)
+        self.assertTrue(any("Restart AA" in line for line in w.out), w.out)
+
     def test_pacman_says_no(self):
         w = World(self)
         w.pacman = "no"

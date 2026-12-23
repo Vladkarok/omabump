@@ -23,8 +23,9 @@ class FakeNow(InstalledNow):
     """What is installed, answered from a dict, and the panel's row given
     (a status.json row, read as the installer reads it)."""
 
-    def __init__(self, have, panel=None, pkg="rpapp", installed_name="rpapp", installed="1.0.0-1", switch=False):
-        super().__init__(None, Output(), pkg, "repo", installed_name, installed, switch)
+    def __init__(self, have, panel=None, pkg="rpapp", installed_name="rpapp", installed="1.0.0-1", switch=False,
+                 action="Update"):
+        super().__init__(None, Output(), pkg, "repo", installed_name, installed, switch, action)
         self.have = have
         self.row = Stored.read(panel or {})
 
@@ -124,6 +125,9 @@ class Guard(unittest.TestCase):
         self.assertEqual(end, ("exit", 1))
         self.assertIn("not the 1.3 the vendor's feed shows; Update cannot install it yet. It usually follows within the "
                       "hour. Build now", err)
+        # Build now on the same dual row still targets the vendor's version.
+        build_now = FakeNow({"rpapp": "1.2-1"}, both, installed="1.2-1", action="Build now")
+        self.assertEqual(build_now.panel_newest(), ("1.3", "feed"))
 
     def test_take_lock_blocks_when_a_companion_update_holds_its_lock(self):
         with tempfile.TemporaryDirectory() as tmp:

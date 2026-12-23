@@ -102,12 +102,16 @@ def show(run, script, recipe_dir=None, srcinfo=None):
     # A package file (no recipe directory), whatever its name: a vendor's
     # may not end in .pkg.tar, and its bytes are never shown raw.
     if recipe_dir is None:
-        listed = procs.run([f"{run.env.tool_dir}/bsdtar", "-tf", script, ".INSTALL"], timeout=60, kill_after=5,
-                           capture_err=False, env=procs.tool_env())
-        if listed.rc == 0:
+        listed = procs.run([f"{run.env.tool_dir}/bsdtar", "-tf", script], timeout=60, kill_after=5,
+                           pass_err=True, env=procs.tool_env())
+        if listed.rc != 0:
+            run.io.die(f"cannot read {script} to inspect its install script; not switching")
+        if ".INSTALL" in listed.text.split("\n"):
             io.out(f"--- {pkg} install script (.INSTALL), run as root:")
             body = procs.run([f"{run.env.tool_dir}/bsdtar", "-xOf", script, ".INSTALL"], timeout=60, kill_after=5,
                              pass_err=True, env=procs.tool_env())
+            if body.rc != 0:
+                run.io.die(f"cannot read {pkg}'s install script from {script}; not switching")
             io.write_raw(term_safe_bytes(body.out))
             io.out("---")
         else:

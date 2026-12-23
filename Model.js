@@ -239,12 +239,13 @@ function skippedVersion(skipped, app) {
 // whether the skip it read applies (row_skipped in lib/omabump/rules.py,
 // by vercmp or by string) and writes the answer as the row's skipped; the
 // panel compares no versions. Until a check has read a new skip, the
-// row's newest version being the skipped one stands in for that answer:
-// K stores exactly that (of a version a skip may hold: skippable), so a
-// skip shows at once. A newer release comes with skipped false and another
-// newest version, and an install of the skipped one with no newer version,
-// so either ends the skip. There is a skip only while the settings as they
-// are now hold one, so an unskip shows at once too.
+// row's skip target (app.skip, else app.latest) being the skipped one
+// stands in for that answer: K stores exactly that (of a version a skip
+// may hold: skippable), so a skip shows at once. A newer release comes
+// with skipped false and another target version, and an install of the
+// skipped one with no newer version, so either ends the skip. There is a
+// skip only while the settings as they are now hold one, so an unskip
+// shows at once too.
 function skipTarget(app) { return app ? String(app.skip || app.latest || "") : "" }
 
 function isSkipped(skipped, app) {

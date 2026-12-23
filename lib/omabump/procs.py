@@ -605,12 +605,13 @@ def _on_ending_signal(signum, frame):
         _held_ending = signum
 
 
-def interrupted():
+def interrupted(*, clear=True):
     """Whether a foreground command survived a Ctrl-C, or ended with 130,
-    since the last check; clears the flag."""
+    since the last check; clears the flag unless clear=False."""
     global _int_survived
     got = _int_survived
-    _int_survived = False
+    if clear:
+        _int_survived = False
     return got
 
 

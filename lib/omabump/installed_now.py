@@ -108,7 +108,8 @@ class InstalledNow:
             before()
         if done:
             raise AlreadyInstalled(have)
-        self.io.refuse(f"{why}; {after}")
+        end = after() if callable(after) else after
+        self.io.refuse(f"{why}; {end}")
 
     def panel(self):
         """This app's row in the last check's status.json, read now

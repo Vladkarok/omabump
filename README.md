@@ -122,7 +122,7 @@ After a rollback Omabump [skips](#skip-a-version) the version you left, so the r
 - `Enter`: Update; it never builds
 - `a`: [Update all](#update-all) (when two or more non-quiet updates are ready)
 - `b`: Build now; `w`: switch the package; `u`: [roll back](#rollback) to the previous version
-- `m`: mute or unmute the row; `K` (Shift+k): skip or unskip its newest version
+- `m`: mute or unmute the row; `K` (Shift+k): skip or unskip the offered version (the repo's when Update installs it, else the newest)
 - `n`: the release notes of its newer version
 - `r`: check now; `s`: settings; `Esc`: close
 

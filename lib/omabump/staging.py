@@ -410,7 +410,9 @@ def clear_staged_left(run):
             run.io.err(f"omabump: a stopped run recorded a staged copy whose name this Omabump does not remove: "
                        f"{shell_quote(p)}; remove it with: {unstage_cmd(p)}")
     keep = []
-    for rdir, copies in staged_left_groups(run):
+    groups = list(staged_left_groups(run))
+    interrupted = False
+    for idx, (rdir, copies) in enumerate(groups):
         label = copies[0] if len(copies) == 1 else ", ".join(copies)
         cmd = unstage_cmd(copies, rdir)
         bad = staged_copy_unsafe(run, copies[0])
@@ -434,10 +436,20 @@ def clear_staged_left(run):
         # with a command leaves it) until forget, or sudo's own timeout.
         elif privileged.unstage_recorded(copies, rdir) == 0:
             run.io.out(f"Removed the staged copy a stopped run left: {label}")
+            if procs.interrupted(clear=False):
+                for _, rest_copies in groups[idx + 1:]:
+                    keep.extend(rest_copies)
+                interrupted = True
+                break
         else:
             run.io.err(f"omabump: could not remove the staged copy a stopped run left; remove it with: "
                        f"{cmd}")
             keep.extend(copies)
+            if procs.interrupted(clear=False):
+                for _, rest_copies in groups[idx + 1:]:
+                    keep.extend(rest_copies)
+                interrupted = True
+                break
     if run.req.prepare:
         return
     if keep:
@@ -448,6 +460,8 @@ def clear_staged_left(run):
             os.unlink(run.staged_left)
         except FileNotFoundError:
             pass
+    if interrupted:
+        procs.go_on()
 
 
 def record_left(run, p):
@@ -768,16 +782,15 @@ def stage_and_install(run, pkg, files=(), hint="", then=None, extras=(), keep=()
     fails. With --prepare it checks the files and says the rest. Returns
     pkg's full version."""
     try:
-        expect = _ready(run, pkg, has_extras=bool(extras))
+        expect = _ready(run, pkg, has_extras=bool(extras), keep=keep)
         extra_expects = _ready_companions(run, pkg, extras) if extras else ()
-        _guard_kept(run, keep, "not installing")
         if run.req.prepare:
             would_stage(run, pkg, expect, extras=extras)
         elif extra_expects:
             _stage_and_install(run, pkg, expect, hint, extra_expects, keep=keep)
         else:
             _stage_and_install(run, pkg, expect, hint, keep=keep)
-        if then is not None:
+        if then is not None and not procs.interrupted(clear=False):
             then()
         # Inside the try: a sudo -k a signal cuts short runs again below,
         # with the signals ignored, before any block around this one.
@@ -826,7 +839,8 @@ def _guard_companion(run, pkg, full, after, before=None, *, allow_already=False)
         return
     if before is not None:
         before()
-    run.io.refuse(f"{why}; {after}")
+    end = after() if callable(after) else after
+    run.io.refuse(f"{why}; {end}")
 
 
 def check_package(run, pkg, *, allow_already=False):
@@ -864,7 +878,7 @@ def _ready_companions(run, primary, extras):
     return tuple(out)
 
 
-def _ready(run, pkg, *, has_extras=False):
+def _ready(run, pkg, *, has_extras=False, keep=()):
     """The checks before sudo, on the file in your cache; its "<name>
     <full version>". Under --prepare a switch's scripts are shown from it;
     a real run shows them from the staged copy."""
@@ -881,6 +895,9 @@ def _ready(run, pkg, *, has_extras=False):
     if not run.req.prepare and os.path.exists(env.pacman_lock):
         run.io.die(f"{_locked(env)}. Not staging {name}; run {run.req.action} again once no pacman runs (if none "
                    f"does, the lock file is stale: sudo rm {env.pacman_lock})")
+    # Guard companions left out of this transaction before permitting the
+    # primary's AlreadyInstalled shortcut, so a split-version drift refuses.
+    _guard_kept(run, keep, "not installing")
     # What is installed may have moved since the run read it (a download
     # or a build takes minutes). In a multi-package batch (has_extras), a
     # single package already reaching target must refuse rather than raise
@@ -913,7 +930,8 @@ def _guard_kept(run, keep, after, before=None):
         if before is not None:
             before()
         why = f"{was} changed to {now or 'nothing'}" if was else f"{now} was installed"
-        run.io.refuse(f"companion {why} while this run worked; {after}")
+        end = after() if callable(after) else after
+        run.io.refuse(f"companion {why} while this run worked; {end}")
 
 
 def _stage_and_install(run, pkg, expect, hint, extra_expects=(), keep=()):
@@ -956,16 +974,18 @@ def _stage_and_install(run, pkg, expect, hint, extra_expects=(), keep=()):
                     copy.remove()
                     raise
             # Once more, with the password answered and the copies checked:
-            # pacman takes its lock next.
+            # pacman takes its lock next. Kept companions are guarded before
+            # the primary's AlreadyInstalled shortcut, and refusal wording
+            # claims removal only when copy.remove() actually succeeded.
             removed = staged_paths[0] if len(staged_paths) == 1 else rdir
+            after = lambda: "not installing" if copy.ours else f"removed {removed}, not installing"
+            _guard_kept(run, keep, after, copy.remove)
             if pkg.companion:
-                _guard_companion(run, pkg, full, f"removed {removed}, not installing", copy.remove,
-                                 allow_already=not extra_expects)
+                _guard_companion(run, pkg, full, after, copy.remove, allow_already=not extra_expects)
             else:
-                run.now.guard(full, f"removed {removed}, not installing", copy.remove)
+                run.now.guard(full, after, copy.remove)
             for c, c_expect in extra_expects:
-                _guard_companion(run, c, c_expect.split(" ", 1)[1], f"removed {removed}, not installing", copy.remove)
-            _guard_kept(run, keep, f"removed {removed}, not installing", copy.remove)
+                _guard_companion(run, c, c_expect.split(" ", 1)[1], after, copy.remove)
             # pacman asks "Proceed with installation?": that prompt is where
             # you can still stop. A run that ends meanwhile leaves the copy
             # to pacman.
@@ -1017,8 +1037,10 @@ def _check_copy(run, copy, staged, file, expect, algo, want, sig):
         v = package_signature(sig, staged, run.env)
         if not v.ok:
             copy.remove()
-            run.io.die(f"the staged copy's signature did not verify ({v.error}); removed {removed}, not installing")
-    r = procs.run([f"{run.env.tool_dir}/pacman", "-Qp", "--", staged], pass_err=True, env=procs.tool_env())
+            end = "not installing" if copy.ours else f"removed {removed}, not installing"
+            run.io.die(f"the staged copy's signature did not verify ({v.error}); {end}")
+    r = procs.run([f"{run.env.tool_dir}/pacman", "-Qp", "--", staged], timeout=60, kill_after=5, pass_err=True,
+                  env=procs.tool_env())
     if r.rc != 0:
         copy.disown()
         there = "the copy stays there" if len(copy.paths) == 1 else f"the staged copies stay in {copy.rdir}"
