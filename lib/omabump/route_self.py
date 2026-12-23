@@ -17,7 +17,7 @@ import shutil
 
 from . import procs, release_tag
 from .feeds import FeedError, feed_version
-from .release_tag import OID, SIGNERS, NotVerified
+from .release_tag import OID, SIGNERS, CannotCheck, NotVerified
 from .text import term_safe, term_safe_bytes, version_ok
 from .vercmp import newer
 
@@ -75,6 +75,9 @@ def plan(run, latest, before):
         return None
     try:
         signers = release_tag.trusted_signers(run.env.plugin_dir, before, "the installed commit")
+    except CannotCheck as e:
+        run.io.err(str(e))
+        return None
     except NotVerified as e:
         run.io.err(f"cannot verify the release: {e}")
         return None

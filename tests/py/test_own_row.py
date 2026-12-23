@@ -287,6 +287,16 @@ class Plan(Scratch):
         self.put("cache", "a file")
         self.refused("cannot verify the release: ")
 
+    def test_a_git_that_does_not_end_is_said_once(self):
+        # Before the fetch (the signers) and after it (the tag).
+        real = release_tag.repo_git
+        for sub in ("ls-tree", "verify-tag"):
+            def git(repo, *args, sub=sub, **kw):
+                return procs.Result(124, b"", b"", timed_out=True) if sub in args else real(repo, *args, **kw)
+            with self.subTest(sub), mock.patch.object(release_tag, "repo_git", git):
+                self.refused("cannot verify the release: git took too long")
+                self.assertEqual(self.errs[-1], "cannot verify the release: git took too long")
+
     def test_local_changes_refuse(self):
         with open(os.path.join(self.clone, "one"), "w") as f:
             f.write("dirty\n")

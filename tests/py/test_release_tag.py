@@ -121,6 +121,25 @@ class Verify(Releases):
             tgit("-C", self.work, "tag", "-f", "v0.8.3", "HEAD")
             self.refused(why)
 
+    def test_a_signature_that_is_not_one_for_git(self):
+        why = f"the tag v0.8.3 is not signed by a release key in {SIGNERS}"
+        self.release("0.8.3")
+        good = tgit("-C", self.work, "cat-file", "tag", "v0.8.3") + "\n"
+        text = good[:good.index("-----BEGIN SSH")]
+        message = self.put("message", text)
+        subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-n", "file", "-f", self.keys["old"], message], check=True,
+                       stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+        armor = good[len(text):].split("\n")
+        for name, body in (("changed since", good.replace("tag v0.8.3\n", "tag v0.8.4\n", 1)),
+                           ("another namespace", text + read(message + ".sig")),
+                           ("cut short", text + "\n".join(armor[:2]) + "\n"),
+                           ("another's armor", text + "\n".join([armor[0], "A" * 70, *armor[2:]])),
+                           ("PGP", text + "-----BEGIN PGP SIGNATURE-----\n\nabcd\n-----END PGP SIGNATURE-----\n")):
+            with self.subTest(name):
+                oid = tgit("-C", self.work, "hash-object", "-w", "-t", "tag", self.put("object", body))
+                tgit("-C", self.work, "update-ref", "refs/tags/v0.8.3", oid)
+                self.refused(why)
+
     def test_what_the_tag_names(self):
         for at in ("v0.8.2", "HEAD^{tree}"):
             with self.subTest(at):
@@ -168,8 +187,73 @@ class Verify(Releases):
             def git(repo, *args, sub=sub, **kw):
                 return procs.Result(124, b"", b"", timed_out=True) if sub in args else real(repo, *args, **kw)
             with self.subTest(sub), mock.patch.object(release_tag, "repo_git", git), \
-                    self.assertRaises(release_tag.CannotCheck):
+                    self.assertRaises(release_tag.CannotCheck) as got:
                 self.verify()
+            self.assertEqual(str(got.exception), "cannot verify the release: git took too long")
+
+    def cannot(self, why, git=release_tag.repo_git):
+        with mock.patch.object(release_tag, "repo_git", git), self.assertRaises(release_tag.CannotCheck) as got:
+            self.verify()
+        self.assertRegex(str(got.exception), f"^cannot verify the release: {why}")
+
+    def test_an_ssh_keygen_that_gives_no_verdict_is_no_answer(self):
+        # git exits 1 for each, as for a tag no release key signed.
+        self.release("0.8.3", key="new")
+        real, why = release_tag.repo_git, "git verify-tag failed on the tag v0.8.3 without saying"
+        for name, script in (("silent", "exit 1"), ("killed", "kill -KILL $$"), ("not there", None),
+                             ("no signers read", """echo 'Unable to open allowed keys file "x": Input/output error'
+                                                    echo 'No principal matched.'; exit 255""")):
+            program = self.path("none") if script is None else self.program("keygen", script + "\n")
+
+            def git(repo, *args, program=program, **kw):
+                return real(repo, *(a.replace("/usr/bin/ssh-keygen", program) for a in args), **kw)
+            with self.subTest(name):
+                self.cannot(why, git)
+
+    def test_a_git_that_fails_is_no_answer(self):
+        self.release("0.8.3")
+        real = release_tag.repo_git
+        for sub in ("ls-tree", "cat-file", "rev-parse", "verify-tag"):
+            for rc in (128, 137):
+                def git(repo, *args, sub=sub, rc=rc, **kw):
+                    return procs.Result(rc, b"", b"") if sub in args else real(repo, *args, **kw)
+                with self.subTest(sub, rc=rc):
+                    self.cannot(rf"git {sub} failed \(exit {rc}\)", git)
+        with self.subTest("a short read"):
+            def short(repo, *args, **kw):
+                r = real(repo, *args, **kw)
+                return procs.Result(0, r.out[:-1], b"") if "blob" in args else r
+            self.cannot(f"git cannot read {SIGNERS} in ", short)
+        with self.subTest("the object is gone"):
+            oid = tgit("-C", self.work, "rev-parse", "v0.8.3:manifest.json")
+            os.unlink(os.path.join(self.work, ".git", "objects", oid[:2], oid[2:]))
+            self.cannot("git cannot read manifest.json in ")
+
+    def test_trusted_signers_needs_a_key_that_can_sign_a_release(self):
+        kind, key = self.pub["old"].split()
+        line = f'k namespaces="git" {kind} {key}\n'
+        for name, text, ok in (
+                ("the shipped file", read(os.path.join(ROOT, SIGNERS)), True),
+                ("a comment after the key", f"# who\n\n{line.rstrip()} someone\n", True),
+                ("beside one that is none", f"k {kind}\n{line}", True),
+                ("comments and blank lines", f"# {line}\n\n", False),
+                ("another namespace", line.replace('"git"', '"file"'), False),
+                ("no namespace", f"k {kind} {key}\n", False),
+                ("no principal", line[2:], False),
+                ("a certificate authority", line.replace('"git"', '"git",cert-authority'), False),
+                ("a key cut short", f'k namespaces="git" {kind} {key[:-8]}\n', False),
+                ("no base64", f'k namespaces="git" {kind} AAA\n', False),
+                ("a key of another type", line.replace("ssh-ed25519 ", "sk-ssh-ed25519@openssh.com "), False)):
+            with self.subTest(name):
+                commit = self.release("0.8.3", **{SIGNERS: text})
+                if ok:
+                    self.assertEqual(release_tag.trusted_signers(self.work, commit), text.encode())
+                    continue
+                with self.assertRaises(release_tag.NotVerified) as got:
+                    release_tag.trusted_signers(self.work, commit)
+                self.assertNotIsInstance(got.exception, release_tag.CannotCheck)
+                self.assertEqual(str(got.exception), f"commit {commit[:12]} names no key that can sign a release in "
+                                                     f'{SIGNERS} (<name> namespaces="git" ssh-ed25519 <key>)')
 
     def test_trusted_signers(self):
         self.assertEqual(release_tag.trusted_signers(self.work, self.first), self.pins("old").encode())
@@ -288,6 +372,21 @@ class Chain(Releases):
                 self.assertRaises(release_tag.CannotCheck):
             script["signers_before"](self.work, "v0.8.4", self.path("scratch"))
 
+    def test_a_release_on_the_way_git_cannot_read_ends_the_run(self):
+        self.release("0.8.2")
+        self.release("0.8.3", pins=("new",))
+        oid = tgit("-C", self.work, "rev-parse", f"v0.8.3:{SIGNERS}")
+        self.release("0.8.4", key="old", pins=("new",), other="x")
+        os.unlink(os.path.join(self.work, ".git", "objects", oid[:2], oid[2:]))
+        with quiet_stderr(), contextlib.chdir(self.work), self.assertRaises(release_tag.CannotCheck):
+            runpy.run_path(SCRIPT)["signers_before"](self.work, "v0.8.4", self.path("scratch"))
+
+    def test_a_tag_on_the_way_that_is_no_release_authorizes_no_key(self):
+        self.release("0.8.2")
+        self.release("0.8.3-beta", pins=("new",))
+        self.release("0.8.4", key="new", pins=("new",))
+        self.not_signed("v0.8.4", by="v0.8.2")
+
     def test_a_tag_that_is_gone_from_the_origin(self):
         self.release("0.8.2")
         clone = self.path("clone")
@@ -304,6 +403,9 @@ class Chain(Releases):
             with self.subTest(name):
                 commit = self.release("0.8.3", **{SIGNERS: text})
                 self.fails("v0.8.3", f"commit {commit[:12]} has no regular file {SIGNERS} of at most 64 KiB")
+        commit = self.release("0.8.3", **{SIGNERS: "# none yet\n"})
+        self.fails("v0.8.3", f"commit {commit[:12]} names no key that can sign a release in {SIGNERS} "
+                             '(<name> namespaces="git" ssh-ed25519 <key>)')
         self.release("0.8.4", key="new")
         self.not_signed("v0.8.4", by="v0.8.2")
 

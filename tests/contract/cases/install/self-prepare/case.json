@@ -19,11 +19,11 @@
         {"glob": "-C $PLUGIN status --porcelain --untracked-files=normal", "stdout": ""},
         {
           "glob": "-C $PLUGIN ls-tree -l 1234567890123456789012345678901234567890 -- keys/release-signers",
-          "stdout": "100644 blob 5555555555555555555555555555555555555555      50\tkeys/release-signers\n"
+          "stdout": "100644 blob 5555555555555555555555555555555555555555     114\tkeys/release-signers\n"
         },
         {
           "glob": "-C $PLUGIN cat-file blob 5555555555555555555555555555555555555555",
-          "stdout": "omabump-release namespaces=\"git\" ssh-ed25519 AAAA\n"
+          "stdout": "omabump-release namespaces=\"git\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEWlL7eqwFYRjNSV88QHzo/VQfw4cv7/4zjBmmddsdP\n"
         },
         {"glob": "-C $PLUGIN fetch -q --no-tags origin -- refs/tags/v99.0.0"},
         {

@@ -11,7 +11,8 @@ the one Update runs, lib/omabump/release_tag.py. What is CI's own is whose
 keys count: those of the last release before the tag that passed it too,
 found by walking the releases forward from v0.8.2, the first with a
 signers file, which is checked against its own. A tag that fails on the
-way is passed over, so the keys it brings are never trusted."""
+way is passed over, so the keys it brings are never trusted, and so is
+one no release is named as. One that could not be checked ends the run."""
 
 import os
 import subprocess
@@ -34,6 +35,11 @@ def git(*args):
                           errors="surrogateescape", check=True, timeout=120).stdout.strip()
 
 
+def release_name(tag):
+    """Whether tag is named as a release's."""
+    return tag.startswith("v") and version_ok(tag[1:])
+
+
 def release(repo, tag, signers, scratch):
     """The commit of the release tag, checked against signers."""
     return verify(repo, f"refs/tags/{tag}", tag.removeprefix("v"), signers, scratch)
@@ -46,7 +52,7 @@ def signers_before(repo, tag, scratch):
     for t in git("tag", "--list", "v*", "--sort=version:refname").split("\n"):
         if t == tag:
             break
-        if last is None and t != FIRST_SIGNED:
+        if not release_name(t) or (last is None and t != FIRST_SIGNED):
             continue
         try:
             by = trusted_signers(repo, git("rev-parse", f"refs/tags/{t}^{{}}")) if last is None else signers
@@ -61,14 +67,14 @@ def signers_before(repo, tag, scratch):
 
 
 def check(repo, tag, scratch):
-    if not tag.startswith("v") or not version_ok(tag[1:]):
+    if not release_name(tag):
         raise NotVerified(f"{tag!r} is not a release tag")
     # The tag object itself: checkout may leave only its commit under the
     # tag's name.
     git("fetch", "-q", "--force", "--no-tags", "origin", f"+refs/tags/{tag}:refs/tags/{tag}")
     head = git("rev-parse", "--verify", "HEAD")
     # The next release is checked against these, so they must be readable
-    # now, whoever signed this one.
+    # now, with a key that can sign it, whoever signed this one.
     own = trusted_signers(repo, head)
     last, signers = signers_before(repo, tag, scratch)
     if last is None:
