@@ -280,6 +280,69 @@ Every field, and every kind of feed, is in the [apps.json reference](docs/intern
 
 `omarchy plugin update io.github.vladkarok.omabump`, run by hand, still follows the repository's HEAD, which can be ahead of the release, and checks no signature. A plugin directory that is a symlink or has no `.git` (a developer checkout) shows "Local checkout, update it with git" and no Update button.
 
+### Upgrading from 0.8.1 or earlier
+
+Releases before 0.8.2 do not verify tag signatures before running the fetched release's launchers. To upgrade an install of 0.8.1 or earlier to a signed release without running any fetched code first, fetch the tag and verify its signature against the pinned release keys before merging (requires `openssh` and `python3`).
+
+Published release signing keys (`keys/release-signers`):
+
+- Primary: `SHA256:BhyAI9ZwQ5XIpABuizTxHYsIoxtsOqw0BOWP2hgl84g` (`omabump-release-primary`)
+- Recovery: `SHA256:RifkrqWBFMd63ikOgBAdunZ3zMSBg2+yWuPiAA6TOy4` (`omabump-release-recovery`)
+
+Set `tag` to the signed release you want (for example `v0.8.3`, or `v0.8.2` which is commit `87a9c79fbce04083edce75d5bf561d4d25bccd17`) and run:
+
+```sh
+(
+  set -euo pipefail
+  dir="$HOME/.config/omarchy/plugins/io.github.vladkarok.omabump"
+  tag=v0.8.3
+  version=${tag#v}
+
+  test -z "$(git -C "$dir" status --porcelain --untracked-files=normal)"
+
+  signers=$(mktemp)
+  trap 'rm -f "$signers"' EXIT
+  chmod 0600 "$signers"
+  cat >"$signers" <<'EOF'
+omabump-release namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEWlL7eqwFYRjNSV88QHzo/VQfw4cv7/4zjBmmddsdP omabump-release-primary
+omabump-release namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIDUdfngVgEvsHCQ7xBslZDwjsCOtu+ASgxfp3qXYCGi omabump-release-recovery
+EOF
+
+  GIT_NO_REPLACE_OBJECTS=1 git -C "$dir" fetch --no-tags https://github.com/Vladkarok/omabump "refs/tags/$tag"
+  oid=$(GIT_NO_REPLACE_OBJECTS=1 git -C "$dir" rev-parse --verify -q FETCH_HEAD)
+  verified=$(
+    GIT_NO_REPLACE_OBJECTS=1 git -C "$dir" \
+      -c gpg.ssh.program=/usr/bin/ssh-keygen \
+      -c "gpg.ssh.allowedSignersFile=$signers" \
+      -c gpg.program=/bin/false \
+      -c gpg.openpgp.program=/bin/false \
+      -c gpg.x509.program=/bin/false \
+      -c gpg.minTrustLevel=fully \
+      verify-tag --format='%(tag)%09%(type)%09%(object)' "$oid"
+  )
+  IFS=$'\t' read -r signed_tag obj_type commit <<<"$verified"
+  test "$signed_tag" = "$tag"
+  test "$obj_type" = commit
+  [[ $commit =~ ^[0-9a-f]{40}$ ]]
+
+  GIT_NO_REPLACE_OBJECTS=1 git -C "$dir" cat-file blob "$commit:manifest.json" | python3 -I -c '
+import json, sys
+doc = json.loads(sys.stdin.read(), parse_constant=lambda c: (_ for _ in ()).throw(ValueError(c)))
+assert isinstance(doc, dict) and doc.get("id") == "io.github.vladkarok.omabump" and doc.get("version") == sys.argv[1]
+' "$version"
+
+  GIT_NO_REPLACE_OBJECTS=1 git -C "$dir" merge-base --is-ancestor HEAD "$commit"
+  test -z "$(git -C "$dir" status --porcelain --untracked-files=normal)"
+  git -C "$dir" -c core.hooksPath=/dev/null merge --ff-only --no-squash --no-overwrite-ignore "$commit"
+  test "$(git -C "$dir" rev-parse HEAD)" = "$commit"
+
+  omarchy-plugin-validate "$dir"
+  omarchy-shell shell rescanPlugins
+)
+```
+
+Then run `omarchy restart shell` to load the new panel code. No file or launcher from the fetched release executes until `git verify-tag`, the tag name, commit target, and `manifest.json` checks all pass. Every later release can be installed from Omabump's own Update button, which runs the same check automatically.
+
 ## Remove
 
 ```sh
