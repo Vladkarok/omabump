@@ -89,6 +89,12 @@ jobs:
           file=$(mktemp)
           trap 'rm -f "$file"' EXIT
 
+          manifest_ok() {
+            local commit=$1 ver=$2 m
+            m=$(blob "$commit" manifest.json) || return 1
+            git cat-file blob "$m" | python3 -I -c 'import json, sys; doc = json.loads(sys.stdin.buffer.read().decode("utf-8"), parse_constant=lambda x: (_ for _ in ()).throw(ValueError(x))); assert isinstance(doc, dict) and doc.get("id") == "io.github.vladkarok.omabump" and doc.get("version") == sys.argv[1]' "$ver" 2>/dev/null
+          }
+
           verify_one() {
             local check_tag=$1 check_signers=$2
             git cat-file blob "$check_signers" >"$file"
@@ -102,6 +108,7 @@ jobs:
             mapfile -t f <<<"$out"
             (( ${#f[@]} == 3 )) || return 1
             [[ ${f[0]} == "$check_tag" && ${f[1]} == commit ]] || return 1
+            manifest_ok "${f[2]}" "${check_tag#v}" || return 1
             echo "${f[2]}"
           }
 
@@ -139,8 +146,8 @@ jobs:
           [[ ${field[1]} == commit ]] || die "$tag names a ${field[1]}, not a commit"
           [[ ${field[2]} == "$head" ]] || die "$tag is not the commit checked out"
 
-          manifest=$(blob "$head" manifest.json) || die "manifest.json is not a regular file of 1 byte to 64 KiB"
-          git cat-file blob "$manifest" | python3 -I -c 'import json, sys; doc = json.loads(sys.stdin.buffer.read().decode("utf-8"), parse_constant=lambda x: (_ for _ in ()).throw(ValueError(x))); assert isinstance(doc, dict) and doc.get("id") == "io.github.vladkarok.omabump" and doc.get("version") == sys.argv[1]' "$version" 2>/dev/null || die "manifest.json is not io.github.vladkarok.omabump $version"
+          blob "$head" manifest.json >/dev/null || die "manifest.json is not a regular file of 1 byte to 64 KiB"
+          manifest_ok "$head" "$version" || die "manifest.json is not io.github.vladkarok.omabump $version"
       - name: The changelog has the release
         run: |
           version=${GITHUB_REF_NAME#v}

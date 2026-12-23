@@ -123,6 +123,16 @@ class ReleaseTag(Scratch):
         self.release("0.8.4", key="new", pins=("new",))
         self.fails("v0.8.4", "v0.8.4 is not signed by a key in v0.8.2's keys/release-signers")
 
+    def test_an_intermediate_tag_with_a_bad_manifest_cannot_authorize_a_new_key(self):
+        # Signed by the trusted old key, introduces new key, but fails its own
+        # manifest check: must not advance trust for v0.8.4.
+        self.release("0.8.2")
+        self.release("0.8.3", key="old", pins=("old", "new"),
+                     **{"manifest.json": {"id": "io.github.evil.omabump", "version": "0.8.3"}})
+        self.fails("v0.8.3", f"manifest.json is not {envmod.PLUGIN_ID} 0.8.3")
+        self.release("0.8.4", key="new", pins=("new",))
+        self.fails("v0.8.4", "v0.8.4 is not signed by a key in v0.8.2's keys/release-signers")
+
     def test_a_release_before_it_whose_signers_file_is_a_link_is_passed_over(self):
         self.release("0.8.2")
         self.release("0.8.3", **{SIGNERS: ("../elsewhere",)})

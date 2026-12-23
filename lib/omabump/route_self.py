@@ -299,22 +299,20 @@ def _held_git(run, *args):
                      env=procs.base_env(_GIT_ENV, drop=GIT_ENV_DROP), inherit=True).rc
 
 
-def start_error(run, target=""):
+def start_error(run, check=None):
     """Why the checker or the installer now in the clone does not start,
     "" when both do. Each runs with --help through its own launcher, in a
     Python of its own, which imports every module it has before it prints
     its usage (the installer's as a usage error, exit 2): the validator
     does not run these. Only --help, which a later release answers too.
-    With target, not_landed is checked before each launcher so a checkout
-    meanwhile cannot run an unverified one."""
+    With check, it runs before each launcher so a concurrent checkout or
+    edit stops before an unverified launcher runs."""
     d = run.env.plugin_dir
     for name, call in (
             ("omabump-check", lambda: procs.run([f"{d}/bin/omabump-check", "--help"], timeout=60)),
             ("omabump-install", lambda: procs.run([f"{d}/bin/omabump-install", "--help"], timeout=60))):
-        if target:
-            moved = not_landed(run, target)
-            if moved:
-                return moved
+        if check is not None:
+            check()
         r = call()
         if r.rc == 0 or r.rc == 2 and "usage: " in r.text + r.etext:
             continue
@@ -350,17 +348,25 @@ def merge(run, before, target, standalone):
                 why = "the update stopped part way"
             if why:
                 self_undo(run, before, target, why)
+        def stop_if_moved():
+            moved = not_landed(run, target)
+            if moved:
+                # The merge already landed cleanly at target; any later
+                # checkout or local edit belongs to whoever touched the
+                # clone meanwhile, so stop without resetting or cleaning it.
+                procs.ignore_signals()
+                run.io.die(f"{moved} meanwhile, so it was not rolled back; see git -C {run.env.plugin_dir} status")
         try:
             rc = _held_git(run, "merge", "-q", "--ff-only", "--no-squash", "--no-overwrite-ignore", target)
             undo_if(rc != 0 and f"git merge --ff-only {target} failed")
             undo_if(not_landed(run, target))
             rc = procs.fg([*VALIDATE, run.env.plugin_dir] if standalone else [*OMARCHY_VALIDATE, run.env.plugin_dir],
                           stdin=procs.DEVNULL)
+            stop_if_moved()
             undo_if(rc != 0 and "the new version failed validation")
-            undo_if(not_landed(run, target))
-            why = start_error(run, target)
+            why = start_error(run, stop_if_moved)
+            stop_if_moved()
             undo_if(why and f"the new version does not start ({why})")
-            undo_if(not_landed(run, target))
         except Exception:
             self_undo(run, before, target, "the update stopped part way")
 
