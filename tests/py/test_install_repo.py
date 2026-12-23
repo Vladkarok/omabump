@@ -128,6 +128,12 @@ class Guard(unittest.TestCase):
         # Build now on the same dual row still targets the vendor's version.
         build_now = FakeNow({"rpapp": "1.2-1"}, both, installed="1.2-1", action="Build now")
         self.assertEqual(build_now.panel_newest(), ("1.3", "feed"))
+        # As a check since 0.8.2 writes the row, its Update's version named.
+        named = {**both, "updateVersion": "1.2-1", "updateFrom": "repo"}
+        for panel in (both, named):
+            for action, want in (("Update", ("1.2-1", "repo")), ("Build now", ("1.3", "feed"))):
+                now = FakeNow({"rpapp": "1.1-1"}, panel, installed="1.1-1", action=action)
+                self.assertEqual(now.panel_newest(), want)
 
     def test_take_lock_blocks_when_a_companion_update_holds_its_lock(self):
         with tempfile.TemporaryDirectory() as tmp:

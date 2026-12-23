@@ -14,7 +14,7 @@ import re
 import typing
 import unittest
 
-from omabump import apps, check, local, mise, pkgs, row, rules
+from omabump import apps, check, local, mise, pkgs, row, rules, view
 from omabump.i18n import english, part
 from omabump.settings import Settings
 from unit_helpers import ROOT, FakeHere, Given, make_app, tz
@@ -228,7 +228,8 @@ class UpdateBlocked(unittest.TestCase):
 
 class Row(unittest.TestCase):
     WHOLE = ('{"pkg":"r-app","label":"R ‹App›","source":"vendor-pkg","section":"desktop","installedName":"r-app",'
-             '"installed":"1.0-1","latest":"1.2","versionFrom":"feed","repoVersion":"","vendorVersion":"",'
+             '"installed":"1.0-1","latest":"1.2","versionFrom":"feed","updateVersion":"1.2","updateFrom":"feed",'
+             '"repoVersion":"","vendorVersion":"",'
              '"buildNote":"","buildNoteFrom":"","holdClause":"","note":"","error":"","skipEnded":"",'
              '"icon":"assets/r.svg","iconLight":"","releaseNotes":"","releaseNotesVersion":"","rollbackVersion":"",'
              '"noteParts":[],"buildNoteParts":[],"switchRoute":true,"repoFailed":false,"updateAvailable":true,"installable":true,'
@@ -532,10 +533,96 @@ class RepoRow(unittest.TestCase):
         self.assertEqual(skipped("2.6.7", "2.6.5-1"), (True, ""))
         self.assertEqual(skipped("2.6.6-1", "2.6.6-1", updateBlocked="off"), (False, "2.6.6-1"))
 
+    def test_a_skip_is_held_against_the_newest_where_update_installs_nothing(self):
+        app = make_app({"pkg": "r-app", "label": "R", "source": "repo", "feed": {"type": "github", "repo": "a/b"}})
+        got = row.derive(app, ("r-app", "1.0-1"), NO_STORED, Given(latest="3.0", repo_version="2.0-1"),
+                         Settings(skipped={"r-app": "2.0-1"}))
+        self.assertEqual((got.skipped, got.skip_ended), (True, ""))
+        # No check has read it yet: no Update, so no version of one.
+        row.not_checked(got, Settings(skipped={"r-app": "2.0-1"}))
+        self.assertEqual((got.update_version, got.update_from, got.skipped, got.skip_ended), ("", "", False, "2.0-1"))
+
     def test_repo_failed_only_for_a_repo_that_could_not_be_read(self):
         self.assertTrue(repo_derived("1.0-1", "1.2", "", "failed", "")["repoFailed"])
         for state, version in (("ready", ""), ("none", ""), ("ready", "1.0-1")):
             self.assertFalse(repo_derived("1.0-1", "1.2", "", state, version)["repoFailed"], state)
+
+
+class UpdateVersion(unittest.TestCase):
+    """updateVersion and updateFrom: the version Update installs and where
+    it is from, both empty while it installs none."""
+    NO_TOOLS = part("note.missing", "bsdtar")
+
+    # (what, installed, vendor, Given and make_app's extras, updateVersion, updateFrom, latest)
+    REPO = [
+        ("the repo has the vendor's newest, by its full version", "1.0-1", "1.2", {"repo_version": "1.2-1"},
+         "1.2-1", "repo", "1.2"),
+        ("the vendor ahead of a repo with a newer one", "1.0-1", "1.3", {"repo_version": "1.2-1"},
+         "1.2-1", "repo", "1.3"),
+        ("a pkgrel alone", "1.2-1", "1.2", {"repo_version": "1.2-2"}, "1.2-2", "repo", "1.2-2"),
+        ("the repo's epoch, which the feed does not name", "1:1.0-1", "1.2", {"repo_version": "1:1.2-1"},
+         "1:1.2-1", "repo", "1.2"),
+        ("no feed", "1.0-1", "", {"repo_version": "1.2-1"}, "1.2-1", "repo", "1.2-1"),
+        ("the vendor ahead, the repo at the installed one", "1.0-1", "1.2", {"repo_version": "1.0-1"}, "", "", "1.2"),
+        ("a repo without the package", "1.0-1", "1.2", {}, "", "", "1.2"),
+        ("a repo that could not be read", "1.0-1", "1.2", {"repo_state": "failed"}, "", "", "1.2"),
+        ("current", "1.2-1", "1.2", {"repo_version": "1.2-1"}, "", "", "1.2"),
+        ("Update off", "1.0-1", "1.3", {"repo_version": "1.2-1", "app": {"updateBlocked": "x"}}, "", "", "1.3"),
+        ("a tool missing", "1.0-1", "1.3", {"repo_version": "1.2-1", "here": FakeHere(repo_tools=NO_TOOLS)},
+         "", "", "1.3"),
+        ("a feed that failed, the repo answering for it", "1.0-1", "1.1",
+         {"repo_version": "1.2-1", "feed_error": "down"}, "1.2-1", "repo", "1.2-1"),
+        ("a copy that updates itself", "1.0", "1.2", {"repo_version": "1.2-1", "name": "~/.r/app"}, "", "", "1.2"),
+        ("under another name, behind", "1.0-1", "1.3", {"repo_version": "1.2-1", "name": "r-app-bin"},
+         "1.2-1", "repo", "1.3"),
+        ("under another name, at the repo's: Switch's, not Update's", "1.2-1", "1.2",
+         {"repo_version": "1.2-1", "name": "r-app-bin"}, "", "", "1.2"),
+    ]
+
+    def test_a_repo_row(self):
+        for what, installed, vendor, extra, version, frm, latest in self.REPO:
+            extra = dict(extra)
+            name = extra.pop("name", "r-app")
+            app = {"feed": None if not vendor else R_ENTRY["feed"], **extra.pop("app", {})}
+            with self.subTest(what):
+                got = derived("repo", name, installed, vendor, app, **extra)
+                self.assertEqual((got["updateVersion"], got["updateFrom"], got["latest"]), (version, frm, latest))
+
+    def test_the_other_routes_install_the_newest_version(self):
+        def of(*args, **kw):
+            got = derived(*args, **kw)
+            return got["updateVersion"], got["updateFrom"]
+        self.assertEqual(of("vendor-pkg", "r-app", "1.0-1", "1.2"), ("1.2", "feed"))
+        self.assertEqual(of("vendor-pkg", "r-app", "1.2-1", "1.2"), ("", ""))
+        self.assertEqual(of("vendor-pkg", "r-app", "1.0-1", "1.2", {"checksum": None}), ("", ""))
+        self.assertEqual(of("indicator", "r-app", "1.0-1", "1.2"), ("", ""))
+        own = row.derive(apps.SELF_APP, ("omabump", "0.5.1"), NO_STORED, Given(latest="0.5.2"), Settings())
+        self.assertEqual((own.update_version, own.update_from), ("0.5.2", "feed"))
+        for offered, want in ((True, ("1.1", "mise")), (False, ("", ""))):
+            answer = {"latest": "1.1", "from": "mise", "note_parts": [], "route_ok": True, "mise_update": offered,
+                      "feed_error": "", "unchecked": False}
+            got = row.derive(make_app({"pkg": "mise:t", "source": "mise", "tool": "t"}), ("t", "1.0"), NO_STORED,
+                             Given(mise=answer), Settings())
+            self.assertEqual((got.update_version, got.update_from), want)
+
+    def test_a_row_from_before_the_field_reads_as_the_check_would_write_it(self):
+        # 0.8.2 wrote schema 2 without the two: every reader gets them.
+        def without(r):
+            return {k: v for k, v in r.items() if k not in ("updateVersion", "updateFrom")}
+        rows = [derived("vendor-pkg", "r-app", "1.0-1", "1.2"), derived("indicator", "r-app", "1.0-1", "1.2")]
+        for _, installed, vendor, extra, *_ in self.REPO:
+            extra = dict(extra)
+            rows.append(derived("repo", extra.pop("name", "r-app"), installed, vendor, extra.pop("app", {}), **extra))
+        for r in rows:
+            with self.subTest(r["installed"] + " " + r["latest"] + " " + r["note"]):
+                self.assertEqual(row.Stored.read(without(r)), row.Stored.read(r))
+                self.assertEqual(view.row_view(without(r)), view.row_view(r))
+        # A field that is there is the checker's answer, empty too.
+        self.assertEqual(row.Stored.read({**rows[0], "updateVersion": ""}).update_version, "")
+
+    def test_a_row_kept_stale_has_none(self):
+        kept = row.Stored.read(row.kept_stale(derived("vendor-pkg", "r-app", "1.0-1", "1.2"), "busy"))
+        self.assertEqual((kept.latest, kept.update_version, kept.update_from), ("1.2", "", ""))
 
 
 if __name__ == "__main__":

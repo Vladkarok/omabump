@@ -33,6 +33,8 @@
           "installed": "1.0-1",
           "latest": "2.0",
           "versionFrom": "feed",
+          "updateVersion": "",
+          "updateFrom": "",
           "repoVersion": "1.0-1",
           "vendorVersion": "2.0",
           "updateAvailable": true,

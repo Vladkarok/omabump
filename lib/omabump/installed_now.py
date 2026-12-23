@@ -119,12 +119,12 @@ class InstalledNow:
 
     def panel_newest(self, row=None):
         """The version the panel's row (row, else read now) offers this
-        action, and where it is from ("repo", "feed"...): Omarchy's repo's
-        when Update installs from there, even with the vendor ahead, else
-        the row's latest."""
+        action, and where it is from ("repo", "feed"...): the one Update
+        installs, even with the vendor ahead, else the row's latest, which
+        is Build now's too."""
         row = self.panel() if row is None else row
-        if self.action != "Build now" and row.installable and row.repo_version:
-            return row.repo_version, "repo"
+        if self.action != "Build now" and row.update_version:
+            return row.update_version, row.update_from
         return row.latest, row.version_from
 
     def panel_reached(self, have):

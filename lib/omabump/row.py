@@ -38,7 +38,9 @@ class Row:
     a note's clauses (i18n.part), [] for none, the one form a note takes
     until Row.to_json words it in English. route_ok is whether the
     route can install here at all; installable whether Update can install
-    a newer version now (on a repo row, the repo's), as status.json says."""
+    a newer version now (on a repo row, the repo's), as status.json says;
+    update_version the version Update installs, from update_from, both ""
+    while it installs none (update_target)."""
     pkg: str
     source: str
     app: App
@@ -47,6 +49,8 @@ class Row:
     installed: str = ""
     latest: str = ""
     from_: str = ""
+    update_version: str = ""
+    update_from: str = ""
     update: bool = False
     installable: bool = False
     stale: bool = False
@@ -124,6 +128,18 @@ class Row:
         return out
 
 
+def update_target(update, installable, repo_version, latest, frm):
+    """(the version Update installs, where it is from): the repo's on a row
+    Omarchy's repo has a version of, whatever newer one the vendor has,
+    else the row's newest (latest, from frm). ("", "") while Update
+    installs nothing: no newer version, or no way to install it here. The
+    one home of this rule: derive writes its answer on the row, and
+    Stored.read asks it for a row from before those fields."""
+    if not (update and installable):
+        return "", ""
+    return (repo_version, "repo") if repo_version else (latest, frm)
+
+
 # --- a stored row ----------------------------------------------------------------------
 
 
@@ -149,8 +165,10 @@ class Stored:
     Each is read once: a text as its first line ("" when it is no text), a
     flag True only when it is true, a list of parts without what is no
     part. vendor_given, no field of the file, is whether the row has a
-    vendorVersion at all (rows from before 0.2.0 do not). checking marks a
-    row a running check carried over from the last one (state.write_check)."""
+    vendorVersion at all (rows from before 0.2.0 do not). A row with no
+    updateVersion (0.8.2's and before) gets the one its other facts give
+    (update_target). checking marks a row a running check carried over from
+    the last one (state.write_check)."""
     pkg: str = ""
     label: str = ""
     source: str = ""
@@ -159,6 +177,8 @@ class Stored:
     installed: str = ""
     latest: str = ""
     version_from: str = ""
+    update_version: str = ""
+    update_from: str = ""
     repo_version: str = ""
     vendor_version: str = ""
     vendor_given: bool = dataclasses.field(default=False, metadata={"json": None})
@@ -197,8 +217,13 @@ class Stored:
     def read(cls, r):
         """The Stored of a status.json row (a dict; {} for no row)."""
         v = r.get("vendorVersion")
-        return cls(**{name: _READ_AS[kind](r.get(key)) for name, (key, kind) in ROW_FIELDS.items()},
-                   vendor_given=v is not None and v is not False)
+        s = cls(**{name: _READ_AS[kind](r.get(key)) for name, (key, kind) in ROW_FIELDS.items()},
+                vendor_given=v is not None and v is not False)
+        if "updateVersion" in r:
+            return s
+        version, frm = update_target(s.update, s.installable and not s.self_updating, s.repo_version, s.latest,
+                                     s.version_from)
+        return dataclasses.replace(s, update_version=version, update_from=frm)
 
     @property
     def vendor(self):
@@ -231,7 +256,8 @@ def kept_stale(r, error):
     check that could not read it again: stale, with no Update, Build now or
     Switch, and why."""
     r = {k: v for k, v in r.items() if k != "checking"}
-    r.update(stale=True, installable=False, buildable=False, switchable=False, error=error)
+    r.update(stale=True, installable=False, updateVersion="", updateFrom="", buildable=False, switchable=False,
+             error=error)
     return r
 
 
@@ -494,12 +520,15 @@ def derive(app, got, stored: Stored, readings: Readings, settings):
                 row.buildable = True
     elif row.latest and r.newest != "mise":
         row.update = row_newer(row.latest, row.installed, row.from_)
+    row.update_version, row.update_from = update_target(row.update, row.installable, row.repo_version, row.latest,
+                                                        row.from_)
 
     # Switch installs the version the route offers under the app's own name
-    # over a package of another name, where Update does not.
+    # over a package of another name, where Update does not: the route's
+    # version, newer than the installed one or not, so never Update's.
     target = row.repo_version if r.newest == "repo" else row.latest
     row.switchable = (r.switch and not row.self_updating and row.installed_name != row.pkg and row.route_ok
-                      and not (row.update and row.installable) and switch_target_ok(row.installed, target))
+                      and not row.update_version and switch_target_ok(row.installed, target))
     if r.packaged and not row.self_updating and not row.blocked and row.installed_name and row.installed:
         row.rollback_version = here.rollback_version(row.installed_name, row.installed, app.companions)
     _quiet(row, settings)
@@ -509,11 +538,9 @@ def derive(app, got, stored: Stored, readings: Readings, settings):
 
 
 def _quiet(row, settings):
-    """The row's mute and skip. A skip is held against what Update would
-    install: the repo's version wherever Update can install that, whatever
-    newer one the vendor has, else the newest."""
-    newest = row.repo_version if row.repo_route and row.installable else row.latest
-    row_quiet(row, settings, row.update, newest, row.installed)
+    """The row's mute and skip. A skip is held against the version Update
+    installs, whatever newer one the vendor has, else the newest."""
+    row_quiet(row, settings, row.update, row.update_version or row.latest, row.installed)
 
 
 def feed_failed_note(error):
@@ -576,6 +603,7 @@ def not_checked(row, settings):
     Switch or Build now, nothing held and no note but that."""
     row.update = row.installable = row.switchable = row.held = row.omarchy_update = False
     row.ahead = row.buildable = False
+    row.update_version = row.update_from = ""
     row.unchecked = row.unread = True
     row.note_parts = NOT_CHECKED
     row.build_note_from = ""

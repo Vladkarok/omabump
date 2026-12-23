@@ -46,14 +46,14 @@ class _Row:
         self.buildable = self.ahead and s.buildable
         self.switchable = s.switchable and not self.itself and not self.updatable
         self.rollback = s.rollback_version if (not self.itself and s.rollback_version) else ""
-        # Update and Build now both: Update installs the repo's version,
-        # older than the row's newest, the vendor's.
-        self.both = self.updatable and self.ahead and self.repo != ""
-        self.offered = self._offered()
-        # Version K stores when Update installs from the repo (matches
+        # The version K stores when Update installs from the repo (matches
         # row_quiet and Rollback's skip_left); "" otherwise so the panel
         # falls back to latest.
-        self.skip = self.repo if self.updatable and self.repo != "" else ""
+        self.skip = s.update_version if self.updatable and s.update_from == "repo" else ""
+        # Update and Build now both: Update installs the repo's version,
+        # older than the row's newest, the vendor's.
+        self.both = self.ahead and self.skip != ""
+        self.offered = self._offered()
         # The newest version is Omarchy's repo's: the card names the
         # repo's and the vendor's apart.
         self.repo_route = self.repo != "" or self.ahead
@@ -68,7 +68,8 @@ class _Row:
         difference from the installed one."""
         if not self.both:
             return self.latest
-        return self.repo if _short_version(self.repo) == _short_version(self.installed) else _short_version(self.repo)
+        short = _short_version(self.skip)
+        return self.skip if short == _short_version(self.installed) else short
 
     def _switch_clause(self):
         """Installed under another package name that the route installs by
@@ -197,12 +198,12 @@ class _Row:
         return out
 
     def update_sentence(self):
-        """What Update does on the row, by its route: of the version it
-        names, the row's newest or the repo's."""
+        """What Update does on the row, by its route, naming the version
+        it installs where the route's sentence has one."""
         key, version = self.route.update_tip
-        if version == "repo" and not self.repo:
-            key, version = "tip.update", "latest"
-        return part(key, *({"latest": [self.latest], "repo": [self.repo]}.get(version, [])))
+        if version == "repo" and not self.skip:
+            key = "tip.update"
+        return part(key, *([self.s.update_version] if version else []))
 
     def card_lines(self, pkgs_commit, notes_tip):
         """The card's sentences: why the check failed, the row's note once,
@@ -304,8 +305,8 @@ def row_view(row, pkgs_commit=""):
     if v.updatable:
         # On a repo row Update installs the repo's version, which a vendor
         # ahead of the repo makes other than the row's newest.
-        if v.repo_route and v.repo:
-            tips["update"] = part("row.updateTip", v.installed, v.repo)[0]
+        if v.skip:
+            tips["update"] = part("row.updateTip", v.installed, v.skip)[0]
         else:
             tips["update"] = part("row.updateTip", v.installed_text(), v.latest)[0]
     if v.switchable:

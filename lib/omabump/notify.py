@@ -8,7 +8,6 @@ is recorded without a notification."""
 import sys
 
 from . import jsonio, procs, state
-from .apps import route
 from .i18n import Catalog
 from .rules import announce_action, self_update_parts
 from .text import clean_text, upper_first
@@ -26,14 +25,14 @@ class Notifications:
         """Announces what is new on a derived row (row.Row). False when
         notified.json could not be written."""
         ok = True
-        if not row.held:
-            shown, version, announces = row.latest, row.latest, True
-            if route(row.source).newest == "repo" and not row.self_updating:
-                announces, version = row.repo_new, row.repo_version
-                if row.ahead:
-                    shown = row.repo_version
-            if announces:
-                ok = self._announce(row, row.pkg, version, "update", shown, row.update)
+        # The version Update installs. One it cannot install here (Update
+        # off, a tool missing, no install path) is announced too, its body
+        # saying why: on a repo row the repo's, never the vendor's alone
+        # (ahead:<pkg> is that one's).
+        version = row.update_version or (row.repo_version if row.repo_route else row.latest)
+        if not row.held and (row.repo_new or not row.repo_route):
+            shown = version if row.repo_route and row.ahead else row.latest
+            ok = self._announce(row, row.pkg, version, "update", shown, row.update)
         if ok and self.build_ahead and row.buildable and not row.repo_new:
             ok = self._announce(row, f"ahead:{row.pkg}", row.vendor_version, "ahead", row.vendor_version, True,
                                 "-u", "low")

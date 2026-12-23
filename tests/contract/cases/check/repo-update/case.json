@@ -45,6 +45,8 @@
           "installed": "1.0-1",
           "latest": "1.2",
           "versionFrom": "feed",
+          "updateVersion": "1.2-1",
+          "updateFrom": "repo",
           "updateAvailable": true,
           "installable": true,
           "repoVersion": "1.2-1",

@@ -60,6 +60,31 @@ class Notifications(Scratch):
         self.assertTrue(self.sent()[0].startswith("-a Omabump -u low -- "))
         self.assertEqual(self.notified(), {"ahead:ct": "1.2"})
 
+    def test_beside_a_vendor_ahead_the_version_update_installs(self):
+        both = repo_row(vendor="1.2")
+        self.assertEqual((both.latest, both.update_version, both.ahead), ("1.2", "1.1-1", True))
+        self.run_rows(both, build_ahead=True)
+        self.assertEqual((len(self.sent()), self.notified()), (1, {"ct": "1.1-1"}))
+        self.assertIn("CT 1.1-1 available", self.sent()[0])
+
+    def test_the_repos_version_though_update_cannot_install_it(self):
+        # Update off: nothing for Update to install, the news all the same,
+        # with why; never the vendor's version under the row's own key.
+        off = make_app({"pkg": "ct", "label": "CT", "source": "repo", "updateBlocked": "broken",
+                        "feed": {"type": "github-release", "repo": "ex/ct"}})
+        r = row.derive(off, ("ct", "1.0-1"), row.Stored.read({}), Given(latest="1.2", repo_version="1.1-1"), Settings())
+        self.assertEqual((r.update_version, r.installable, r.repo_new), ("", False, True))
+        self.run_rows(r)
+        self.assertEqual((len(self.sent()), self.notified()), (1, {"ct": "1.1-1"}))
+        self.assertIn("CT 1.1-1 available", self.sent()[0])
+        self.assertIn("Update off: broken", self.sent()[0])
+
+    def test_a_vendor_ahead_of_a_repo_without_the_package_is_no_update(self):
+        r = repo_row(repo="", vendor="1.2")
+        self.assertEqual((r.update, r.held, r.ahead), (True, False, True))
+        self.run_rows(r)
+        self.assertEqual(self.sent(), [])
+
     def test_a_failed_notify_send_records_nothing(self):
         self.program("notify-send", "exit 1\n")
         self.run_rows(repo_row())
