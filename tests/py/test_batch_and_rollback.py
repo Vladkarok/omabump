@@ -12,8 +12,8 @@ import types
 import unittest
 from unittest import mock
 
-from omabump import (apps, env, install, local, pkgcache, privileged, procs, rollback, route_repo, row, settings,
-                     staging, view)
+from omabump import (apps, env, install, local, pkgcache, privileged, procs, repo_fetch, rollback, route_repo, row,
+                     settings, staging, view)
 from omabump.output import AlreadyInstalled, Declined, Stop
 from omabump.settings import Pins, Settings
 from unit_helpers import ROOT, FakeHere, Given, Scratch, make_app, signals_armed
@@ -327,7 +327,7 @@ class World:
                     mock.patch.object(pkgcache, "package_line", self.package_line),
                     mock.patch.object(pkgcache, "download", self.curl),
                     mock.patch.object(staging, "package_signature", self.signature),
-                    mock.patch.object(route_repo, "package_signature", self.signature),
+                    mock.patch.object(repo_fetch, "package_signature", self.signature),
                     mock.patch.object(route_repo, "repo_missing", return_value=[]),
                     mock.patch.object(staging, "foreign_owners", self.foreign_owners(staging.foreign_owners)),
                     mock.patch.object(staging.procs, "run", self.procs_run),
@@ -826,7 +826,8 @@ class RollbackRecord(Scratch):
     def test_a_record_that_cannot_be_written_only_warns(self):
         w = World(self)
         self.put("state/rollback", b"a file where the directory goes")
-        route_repo._remember(w.run, [("foo", *self.entry("1.0-1"))])
+        e = self.entry("1.0-1")
+        route_repo._remember(w.run, [staging.Package("/c/" + e.file, "foo", e.version, "sha256", e.sha256)])
         self.assertIn("could not record foo 1.0-1", w.err[0])
 
 
@@ -902,7 +903,7 @@ class BatchRepoInstall(Scratch):
         a3 = make_app({"pkg": "claude-code", "label": "Claude Code", "source": "repo"})
 
         with mock.patch("omabump.route_repo.repo_missing", return_value=[]), \
-             mock.patch("omabump.route_repo._download") as mock_dl, \
+             mock.patch("omabump.repo_fetch.fetch") as mock_dl, \
              mock.patch("omabump.route_repo.staging.check_package"), \
              mock.patch("omabump.route_repo._remember"), \
              mock.patch("omabump.route_repo.staging.stage_and_install") as mock_stage:
@@ -1196,8 +1197,8 @@ class BatchIsolation(Scratch):
         run.repo.load.return_value = True
         run.repo.lookup = lambda n: ("1.2-1", f"{n}-1.2-1-x86_64.pkg.tar.zst", "a" * 64)
 
-        def download(_run, _files, _url, _file, _sig, name, *_a, **_kw):
-            n = name.split("-", 1)[0]
+        def fetch(_run, w):
+            n = w.package.name
             if n in bad:
                 raise bad[n]
 
@@ -1206,7 +1207,7 @@ class BatchIsolation(Scratch):
                 raise AlreadyInstalled(pkg.version)
         outcome = {}
         with mock.patch.object(route_repo, "repo_missing", return_value=[]), \
-             mock.patch.object(route_repo, "_download", download), mock.patch.object(staging, "check_package", check), \
+             mock.patch.object(repo_fetch, "fetch", fetch), mock.patch.object(staging, "check_package", check), \
              mock.patch.object(staging, "stage_and_install", side_effect=late) as stage:
             done = route_repo.install_batch(run, [(a, "1.0-1") for a in apps_], outcome)
         self.assertEqual(stage.call_count, 1 if done or late else 0)

@@ -1,7 +1,7 @@
 """omabump.repo: Omarchy's repo [omarchy], its Server from pacman-conf and
 its database (repo_server_find, repo_entry_ok, repo_db_entries, repo_load,
 repo_lookup), and the URL of a package file in it (repo_file_url, in
-route_repo). Its signature checks are tests/py/test_install_helpers.py's
+repo_fetch). Its signature checks are tests/py/test_install_helpers.py's
 PackageSignature, its repo rows tests/py/test_rows.py's RepoRow."""
 
 import hashlib
@@ -13,8 +13,7 @@ import types
 import unittest
 from unittest import mock
 
-from omabump import install, procs, repo, route_repo
-from omabump.output import Stop
+from omabump import procs, repo, repo_fetch
 from unit_helpers import Scratch, ServedNet
 
 ARCH = "x86_64"
@@ -190,23 +189,9 @@ class Load(PacmanConf):
 
 
 class FileUrl(unittest.TestCase):
-    """repo_file_url: the package file's URL on the repo's server."""
+    """repo_fetch.file_url: the package file's URL on the repo's server."""
 
-    def url(self, server, name):
-        run = install.Run(types.SimpleNamespace(plugin_dir="/nonexistent", cache_dir="/nonexistent/cache"),
-                          types.SimpleNamespace(base=""))
-        run.pkg, run.req.prepare, run.repo.server = "cursor-cli", True, server
-        run.now = types.SimpleNamespace(replaces_other=False)
-        out = []
-        run.io.out = lambda *lines: out.extend(lines)
-
-        def stop(*lines):
-            raise Stop(0)
-        run.io.prepare_stop = stop
-        with mock.patch.object(route_repo.staging, "would_stage"):
-            with self.assertRaises(Stop):
-                route_repo._install_file(run, "1:2.0-1", name, SUM64)
-        return next(x for x in out if x.startswith("Package: "))[len("Package: "):]
+    url = staticmethod(repo_fetch.file_url)
 
     def test_an_epochs_colon_is_percent_encoded(self):
         self.assertEqual(self.url("https://pkgs.example/x", "cursor-cli-1:2.0-1-any.pkg.tar.zst"),

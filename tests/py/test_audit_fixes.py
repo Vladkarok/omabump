@@ -105,16 +105,18 @@ class AuditBackendFixes(unittest.TestCase):
             "opencode": ("1.2.0-1", "opencode-1.2.0-1-x86_64.pkg.tar.zst", "a" * 64),
             "opencode-desktop": ("1.2.0-1", "opencode-desktop-1.2.0-1-x86_64.pkg.tar.zst", "b" * 64),
         }.get(name)
-        run.now = mock.Mock()
+        run.now = mock.Mock(replaces_other=False)
         run.now.package.side_effect = lambda name: "opencode-desktop 1.1.0-1" if name == "opencode-desktop" else None
 
         with mock.patch.object(route_repo, "require_tools"), \
-                mock.patch.object(route_repo, "_install_file", return_value="1.2.0-1") as inst:
+                mock.patch.object(route_repo, "_install", return_value=[]) as inst:
             got = route_repo.install(run)
         self.assertEqual(got, "1.2.0-1")
         run.now.nothing_newer.assert_not_called()
         inst.assert_called_once()
-        self.assertEqual(inst.call_args.kwargs["primary_override"][0], "opencode-desktop")
+        # As the companion it is, never as the row's own.
+        self.assertEqual([(w.package.name, w.package.companion, w.package.row) for w in inst.call_args.args[1]],
+                         [("opencode-desktop", True, False)])
 
     def test_route_mise_does_not_run_mise_up_when_ls_fails(self):
         run = mock.Mock()
@@ -297,10 +299,10 @@ class AuditBackendFixes(unittest.TestCase):
             "opencode": ("2.0-1", "opencode-2.0-1-x86_64.pkg.tar.zst", "a" * 64),
             "opencode-desktop": ("7.0-1", "opencode-desktop-7.0-1-x86_64.pkg.tar.zst", "b" * 64),
         }.get(name)
-        run.now = mock.Mock()
+        run.now = mock.Mock(replaces_other=False)
         run.now.package.side_effect = lambda name: "opencode-desktop 6.0-1" if name == "opencode-desktop" else None
         with mock.patch.object(route_repo, "require_tools"), \
-                mock.patch.object(route_repo, "_install_file", return_value="7.0-1"):
+                mock.patch.object(route_repo, "_install", return_value=[]):
             got = route_repo.install(run)
         self.assertEqual(got, "2.0-1")
 

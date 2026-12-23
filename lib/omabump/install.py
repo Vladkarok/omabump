@@ -467,12 +467,10 @@ class Run:
         pacman's cache or the record of what Omabump installed has for all
         of them; then skips the versions it left. Returns the version."""
         env = self.env
-        companions = [c for c in self.app.companions if c and c != self.installed_name]
-        # Each companion's version now, "" for one that is not installed.
-        found_at = [(c, (self.now.package(c) or "").partition(" ")[2]) for c in companions]
+        found_at = route_repo.companions(self, self.app, self.installed_name)
         installed = [(c, v) for c, v in found_at if v]
         records = {n: rollback.record_read(env.state_dir, n, self.net.arch)
-                   for n in (self.installed_name, *companions)}
+                   for n in (self.installed_name, *(c for c, _ in found_at))}
         found = rollback.find_rollback_set(self.installed_name, self.installed, installed,
                                            rollback.scan_cache_dirs(env.pacman_cache_dirs(), self.net.arch), records)
         if found is None:

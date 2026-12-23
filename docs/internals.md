@@ -288,6 +288,8 @@ Omarchy builds its packages, the coding agents among them, in its own pacman rep
 
 Omabump reads gpg's status lines itself rather than run `pacman-key --verify`, which in pacman 7.1.0 tests the trust in a `PIPESTATUS` an earlier test has already reset and so passes an untrusted key's good signature. The sha256 comes from the unsigned database, so the signature is what ties the root-owned copy to Omarchy's key. `pacman -U` on a local file would not check it (`LocalFileSigLevel = Optional`), which is why Omabump does, before sudo (a bad file never asks for a password) and on the staged copy.
 
+Update, Update all and Rollback get their packages through one module, `lib/omabump/repo_fetch.py`, which either downloads and checks a package or, with `--prepare`, says those steps from the same lines of code. Update selects what Update all does for one app (`route_repo._select`): the app's package and its installed companions, those the repo has newer. They differ in what a failure ends: Update and Rollback install all of their packages or none, Update all leaves out the apps that need the one that failed. Rollback takes a package from pacman's `CacheDir` when it is there; that one is verified in place and never removed.
+
 No code from omarchy-pkgs runs and its clone is not touched. What is trusted is the keys in pacman's keyring: a package Omarchy's key, or another key pacman trusts, signed is installed, whatever the database says. Update never builds.
 
 What the check records for such a row:
