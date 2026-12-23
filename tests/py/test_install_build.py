@@ -359,16 +359,20 @@ class MakepkgBuild(unittest.TestCase):
             for name in ("recipe", "home/.config/pacman", "gnupg", "out"):
                 os.makedirs(os.path.join(d, name), mode=0o700)
             with open(os.path.join(d, "recipe", "PKGBUILD"), "w") as f:
-                f.write("pkgname=app\npkgver=1.0\npkgrel=1\narch=(any)\npackage() { :; }\n")
+                f.write("pkgname=app\npkgver=1.0\npkgrel=1\narch=(any)\noptions=(!strip !debug !zipman)\npackage() { :; }\n")
             with open(os.path.join(d, "home", ".config", "pacman", "makepkg.conf"), "w") as f:
                 f.write("BUILDENV=(!distcc !color !ccache !check sign)\n")
             env = {"HOME": f"{d}/home", "XDG_CONFIG_HOME": f"{d}/home/.config", "PKGEXT": ".pkg.tar",
                    **{k: f"{d}/out" for k in ("PKGDEST", "SRCDEST", "BUILDDIR", "LOGDEST")}}
             run = types.SimpleNamespace(env=types.SimpleNamespace(cache_dir=d))
             real = procs.fg
-            with mock.patch.dict(os.environ, env), open(os.devnull, "w") as null, \
-                    mock.patch.object(procs, "fg", lambda argv, **kw: real(argv, stdout=null, stderr=null, **kw)):
-                self.assertEqual(route_build.makepkg_build(run, f"{d}/recipe", f"{d}/gnupg"), 0)
+            log = os.path.join(d, "makepkg.log")
+            with mock.patch.dict(os.environ, env), open(log, "w+b") as out, \
+                    mock.patch.object(procs, "fg", lambda argv, **kw: real(argv, stdout=out, stderr=out, **kw)):
+                rc = route_build.makepkg_build(run, f"{d}/recipe", f"{d}/gnupg")
+                out.seek(0)
+                said = out.read().decode("utf-8", "replace")
+            self.assertEqual(rc, 0, said)
             self.assertEqual(sorted(n for n in os.listdir(f"{d}/out") if n.startswith("app-")), ["app-1.0-1-any.pkg.tar"])
 
 
