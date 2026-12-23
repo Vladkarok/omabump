@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.8.3 (2026-12-23)
+
+Changed
+
+- Documented a manual verified first-upgrade procedure in `README.md` (referenced from ADR 0002) for installs of 0.8.1 or earlier, verifying the signed release tag, commit and `manifest.json` against the pinned release keys before merging or running any fetched launcher.
+- Recorded the version Update installs (`updateVersion` and `updateFrom`) once in `row.derive`, so skip rules, view fields, notifications and `InstalledNow.panel_newest` read one fact instead of separate conditions, while keeping backward compatibility with older schema-2 `status.json` files.
+- Unified every staged install (Update, Switch, Build now, Update all and Rollback) behind one flat `staging.Package` plan (`UPGRADE`, `SWITCH`, `DOWNGRADE`, `KEEP`) and one `staging.guard`, and unified repo package fetching, verification and `--prepare` narration in `lib/omabump/repo_fetch.py`.
+- Shared one release-tag verifier (`lib/omabump/release_tag.py`) between Omabump's own Update and CI (`tests/release-tag.py`), removing the duplicate bash verification script from `.github/workflows/ci.yml`.
+
+Fixed
+
+- `pacman -Q` failures that do not report a missing package (such as an unreadable database) now raise `QueryError` instead of being treated as confirmed package absence. The staging guard removes staged copies and refuses, single runs exit with an error, `Update all` fails only the affected app (including unreadable companions) and continues across independent apps, and a post-install `QueryError` after a non-zero `pacman -U` stops `Update all` as declined.
+- The staging guard now reads `pacman -Q` once per package name for both identity and version checks, only treats a multi-package plan as already installed once every package in the plan has reached its target (so a concurrent primary update no longer skips a pending companion), and disowns a failed staging run directory before leaving the sudo scope.
+- Pressing Ctrl-C during a foreground download or staging step (including when the child survives SIGINT and exits 0) now stops before the next download, copy or `pacman -U`. `curl` downloads stop on signals (including signals delivered while restoring the signal mask) and always remove leftover `.part` files.
+- Release-tag verification now separates unreadable git objects, missing enumerated tags and verifier failures (`CannotCheck`) from rejected signatures (`NotVerified`), skips non-release tag names during CI's intermediate key walk, validates that `keys/release-signers` contains at least one usable `namespaces="git"` Ed25519 key (rejecting empty or NUL-containing security-key application fields), and removes the doubled error prefix on git timeouts.
+
 ## 0.8.2 (2026-12-23)
 
 Changed
