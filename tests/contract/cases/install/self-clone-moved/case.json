@@ -61,11 +61,20 @@
           ]
         },
         {
-          "args": "-C $PLUGIN rev-parse HEAD",
-          "appends": {
-            "$ROOT/head": "1234567890123456789012345678901234567890\n"
-          },
-          "stdoutFrom": "$ROOT/head"
+          "glob": "-C $PLUGIN --no-pager diff --no-color --stat *",
+          "realArgs": [
+            "-C",
+            "$PLUGIN",
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "moved"
+          ]
         }
       ]
     }
@@ -79,7 +88,7 @@
     ],
     "calls": [
       {
-        "filter": "^git .* rev-parse HEAD$",
+        "filter": "^git .* rev-parse --verify -q HEAD$",
         "count": 2
       },
       {

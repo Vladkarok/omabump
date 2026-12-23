@@ -17,6 +17,14 @@
           "stdout": "https://github.com/vladkarok/omabump.git\n"
         },
         {"glob": "-C $PLUGIN status --porcelain --untracked-files=normal", "stdout": ""},
+        {
+          "glob": "-C $PLUGIN ls-tree -l 1234567890123456789012345678901234567890 -- keys/release-signers",
+          "stdout": "100644 blob 5555555555555555555555555555555555555555      50\tkeys/release-signers\n"
+        },
+        {
+          "glob": "-C $PLUGIN cat-file blob 5555555555555555555555555555555555555555",
+          "stdout": "omabump-release namespaces=\"git\" ssh-ed25519 AAAA\n"
+        },
         {"glob": "-C $PLUGIN fetch -q --no-tags origin -- refs/tags/v99.0.0"},
         {
           "glob": "-C $PLUGIN rev-parse --verify -q FETCH_HEAD",
@@ -27,19 +35,23 @@
           "stdout": "v99.0.0\u0000commit\u0000abcdef0123456789abcdef0123456789abcdef01\n"
         },
         {
-          "glob": "-C $PLUGIN show abcdef0123456789abcdef0123456789abcdef01:manifest.json",
-          "stdoutJson": {"id": "io.github.vladkarok.omabump", "version": "99.0.0"}
+          "glob": "-C $PLUGIN ls-tree -l abcdef0123456789abcdef0123456789abcdef01 -- manifest.json",
+          "stdout": "100644 blob 6666666666666666666666666666666666666666      59\tmanifest.json\n"
         },
         {
-          "glob": "-C $PLUGIN merge-base --is-ancestor HEAD abcdef0123456789abcdef0123456789abcdef01"
+          "glob": "-C $PLUGIN cat-file blob 6666666666666666666666666666666666666666",
+          "stdout": "{\"id\": \"io.github.vladkarok.omabump\", \"version\": \"99.0.0\"}\n"
         },
-        {"glob": "-C $PLUGIN rev-parse --short HEAD", "stdout": "1234567\n"},
         {
-          "glob": "-C $PLUGIN rev-parse HEAD",
+          "glob": "-C $PLUGIN merge-base --is-ancestor 1234567890123456789012345678901234567890 abcdef0123456789abcdef0123456789abcdef01"
+        },
+        {"glob": "-C $PLUGIN rev-parse --short 1234567890123456789012345678901234567890", "stdout": "1234567\n"},
+        {
+          "glob": "-C $PLUGIN rev-parse --verify -q HEAD",
           "stdout": "1234567890123456789012345678901234567890\n"
         },
-        {"glob": "-C $PLUGIN --no-pager log *", "stdout": "abcdef0 feat: the next release\n"},
-        {"glob": "-C $PLUGIN --no-pager diff *", "stdout": " Main.qml | 2 +-\n"}
+        {"glob": "-C $PLUGIN --no-pager log --no-color --oneline 1234567890123456789012345678901234567890..abcdef0123456789abcdef0123456789abcdef01", "stdout": "abcdef0 feat: the next release\n"},
+        {"glob": "-C $PLUGIN --no-pager diff --no-color --stat 1234567890123456789012345678901234567890 abcdef0123456789abcdef0123456789abcdef01", "stdout": " Main.qml | 2 +-\n"}
       ]
     }
   },
@@ -50,20 +62,24 @@
       {"contains": "Commits after the installed 1234567:\nabcdef0 feat: the next release\n"},
       {"contains": "Would ask: Update Omabump to 99.0.0? [y/N]\n"},
       {
-        "regex": "^Would run: git merge --ff-only --no-overwrite-ignore abcdef0123456789abcdef0123456789abcdef01 in \\$PLUGIN, "
+        "regex": "^Would run: git merge --ff-only --no-squash --no-overwrite-ignore abcdef0123456789abcdef0123456789abcdef01 in \\$PLUGIN, "
       }
     ],
     "calls": [
       {
         "inOrder": [
+          "git * -C $PLUGIN rev-parse --verify -q HEAD",
           "git * -C $PLUGIN status --porcelain --untracked-files=normal",
+          "git * -C $PLUGIN ls-tree -l 1234567890123456789012345678901234567890 -- keys/release-signers",
+          "git * -C $PLUGIN cat-file blob 5555555555555555555555555555555555555555",
           "git * -C $PLUGIN fetch -q --no-tags origin -- refs/tags/v99.0.0",
-          "git * -c gpg.ssh.program=/usr/bin/ssh-keygen -c gpg.ssh.allowedSignersFile=keys/release-signers -c gpg.program=/bin/false -c gpg.openpgp.program=/bin/false -c gpg.x509.program=/bin/false -c gpg.minTrustLevel=fully verify-tag * fedcba9876543210fedcba9876543210fedcba98",
-          "git * -C $PLUGIN show abcdef0123456789abcdef0123456789abcdef01:manifest.json",
-          "git * -C $PLUGIN merge-base --is-ancestor HEAD abcdef0123456789abcdef0123456789abcdef01"
+          "git * -c gpg.ssh.program=/usr/bin/ssh-keygen -c gpg.ssh.allowedSignersFile=$CACHE/release-signers.* -c gpg.program=/bin/false -c gpg.openpgp.program=/bin/false -c gpg.x509.program=/bin/false -c gpg.minTrustLevel=fully verify-tag * fedcba9876543210fedcba9876543210fedcba98",
+          "git * -C $PLUGIN ls-tree -l abcdef0123456789abcdef0123456789abcdef01 -- manifest.json",
+          "git * -C $PLUGIN cat-file blob 6666666666666666666666666666666666666666",
+          "git * -C $PLUGIN merge-base --is-ancestor 1234567890123456789012345678901234567890 abcdef0123456789abcdef0123456789abcdef01"
         ]
       },
-      {"filter": "^git (?!config )", "hasNot": "* merge --ff-only *"},
+      {"filter": "^git (?!config )", "hasNot": "* merge *"},
       {"filter": "^(omarchy-plugin-validate|omarchy-shell) ", "count": 0}
     ],
     "status": null

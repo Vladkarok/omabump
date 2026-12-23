@@ -61,7 +61,7 @@
           ]
         },
         {
-          "glob": "-C $PLUGIN --no-pager diff --no-color --stat HEAD *",
+          "glob": "-C $PLUGIN --no-pager diff --no-color --stat *",
           "writes": {
             "$PLUGIN/.git/index": "not an index\n"
           },

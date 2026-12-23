@@ -84,6 +84,7 @@ class AuditBackendFixes(unittest.TestCase):
                 self.assertNotIn("GIT_WORK_TREE", env_passed)
             with mock.patch.object(procs, "signals_held", return_value=mock.MagicMock(__enter__=lambda s: [], __exit__=lambda *a: False)), \
                     mock.patch.object(procs, "run", return_value=Result(0, b"", b"")) as prun, \
+                    mock.patch.object(route_self, "not_landed", return_value=""), \
                     mock.patch.object(procs, "fg", return_value=0):
                 route_self.merge(run, "abc123", "def456", standalone=True)
                 argv = prun.call_args_list[0].args[0]

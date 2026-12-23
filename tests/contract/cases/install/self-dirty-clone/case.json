@@ -20,6 +20,14 @@
           "glob": "-C $PLUGIN status --porcelain --untracked-files=normal",
           "stdout": " M Main.qml\n"
         },
+        {
+          "glob": "-C $PLUGIN ls-tree -l 1234567890123456789012345678901234567890 -- keys/release-signers",
+          "stdout": "100644 blob 5555555555555555555555555555555555555555      50\tkeys/release-signers\n"
+        },
+        {
+          "glob": "-C $PLUGIN cat-file blob 5555555555555555555555555555555555555555",
+          "stdout": "omabump-release namespaces=\"git\" ssh-ed25519 AAAA\n"
+        },
         {"glob": "-C $PLUGIN fetch -q --no-tags origin -- refs/tags/v99.0.0"},
         {
           "glob": "-C $PLUGIN rev-parse --verify -q FETCH_HEAD",
@@ -30,15 +38,19 @@
           "stdout": "v99.0.0\u0000commit\u0000abcdef0123456789abcdef0123456789abcdef01\n"
         },
         {
-          "glob": "-C $PLUGIN show abcdef0123456789abcdef0123456789abcdef01:manifest.json",
-          "stdoutJson": {"id": "io.github.vladkarok.omabump", "version": "99.0.0"}
+          "glob": "-C $PLUGIN ls-tree -l abcdef0123456789abcdef0123456789abcdef01 -- manifest.json",
+          "stdout": "100644 blob 6666666666666666666666666666666666666666      59\tmanifest.json\n"
         },
         {
-          "glob": "-C $PLUGIN merge-base --is-ancestor HEAD abcdef0123456789abcdef0123456789abcdef01"
+          "glob": "-C $PLUGIN cat-file blob 6666666666666666666666666666666666666666",
+          "stdout": "{\"id\": \"io.github.vladkarok.omabump\", \"version\": \"99.0.0\"}\n"
         },
-        {"glob": "-C $PLUGIN rev-parse --short HEAD", "stdout": "1234567\n"},
         {
-          "glob": "-C $PLUGIN rev-parse HEAD",
+          "glob": "-C $PLUGIN merge-base --is-ancestor 1234567890123456789012345678901234567890 abcdef0123456789abcdef0123456789abcdef01"
+        },
+        {"glob": "-C $PLUGIN rev-parse --short 1234567890123456789012345678901234567890", "stdout": "1234567\n"},
+        {
+          "glob": "-C $PLUGIN rev-parse --verify -q HEAD",
           "stdout": "1234567890123456789012345678901234567890\n"
         },
         {"glob": "-C $PLUGIN --no-pager log *", "stdout": "abcdef0 feat: the next release\n"},

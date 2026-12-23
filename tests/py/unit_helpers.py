@@ -119,6 +119,15 @@ def tgit(*args, cwd=None):
     return r.stdout.strip()
 
 
+def ssh_key(path):
+    """A new Ed25519 key at path, with no passphrase; its public half, as
+    "<type> <key>"."""
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", path], check=True,
+                   stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+    with open(path + ".pub") as f:
+        return " ".join(f.read().split()[:2])
+
+
 class ServedNet(feeds.Net):
     """A Net whose curl answers from served, by the last argument (the
     URL): a str or bytes body (exit 0), or an int (curl's exit, no body).

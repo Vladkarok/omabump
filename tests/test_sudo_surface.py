@@ -88,6 +88,17 @@ def a(x):
     procs.run(["omarchy", "pkg", "install", x])
     procs.run(["git", "-c", "alias.x=!sudo id", "x"])
     procs.run(["git", "-c", x, "status"])
+    procs.run(["git", "-c", "gpg.ssh.program=/usr/bin/true", "verify-tag", x])
+    procs.run(["git", "-c", "gpg.program=/usr/bin/true", "verify-tag", x])
+    procs.run(["git", "-c", "GPG.SSH.Program=/usr/bin/true", "verify-tag", x])
+    procs.run(["git", "-c", f"gpg.ssh.program={x}", "verify-tag", x])
+    procs.run(["git", "-c", f"{x}gpg.ssh.allowedSignersFile={x}", "verify-tag", x])
+    procs.run(["git", "-c", "core.sshCommand=/usr/bin/true", "fetch"])
+    procs.run(["git", "-c", "credential.helper=/usr/bin/true", "fetch"])
+    procs.run(["git", "-c", "core.fsmonitor=/usr/bin/true", "status"])
+    procs.run(["git", "-c", "gpg.ssh.program=/usr/bin/ssh-keygen", "-c", f"gpg.ssh.allowedSignersFile={x}",
+               "-c", "gpg.program=/bin/false", "-c", "gpg.openpgp.program=/bin/false",
+               "-c", "gpg.x509.program=/bin/false", "-c", "gpg.minTrustLevel=fully", "verify-tag", x])
     procs.run(["git", "submodule", "update"])
     procs.run(["git", "fetch", "--upload-pack", x, "origin"])
     procs.run(["git", "config", "--global", "x", x])
@@ -125,6 +136,7 @@ def via(clone, *args):
 def calls(clone, x):
     clone.git("status")
     clone.git("-c", "alias.x=!sudo id", "x")
+    clone.git("-c", "gpg.program=/usr/bin/true", "verify-tag", x)
     clone.git("submodule", "foreach", x)
     clone.git(*x)
     x.retry(clone.git, "submodule", "foreach", x)
@@ -310,7 +322,15 @@ a	OUTSIDE: mise with a subcommand other than those it runs (MISE_SUBCOMMANDS): m
 a	OUTSIDE: mise settings other than ls: mise settings set {x}
 a	OUTSIDE: omarchy other than plugin validate: omarchy pkg install {x}
 a	OUTSIDE: git with an argument that names root: git -c alias.x=!sudo id x
-a	OUTSIDE: git with an option before its subcommand this reader does not allow: git -c {x} status
+a	OUTSIDE: git -c with a setting other than those it is given (GIT_SETTINGS): git -c {x} status
+a	OUTSIDE: git -c with a setting other than those it is given (GIT_SETTINGS): git -c gpg.ssh.program=/usr/bin/true verify-tag {x}
+a	OUTSIDE: git -c with a setting other than those it is given (GIT_SETTINGS): git -c gpg.program=/usr/bin/true verify-tag {x}
+a	OUTSIDE: git -c with a setting other than those it is given (GIT_SETTINGS): git -c GPG.SSH.Program=/usr/bin/true verify-tag {x}
+a	OUTSIDE: git -c with a setting other than those it is given (GIT_SETTINGS): git -c {f'gpg.ssh.program={x}'} verify-tag {x}
+a	OUTSIDE: git -c with a setting other than those it is given (GIT_SETTINGS): git -c {f'{x}gpg.ssh.allowedSignersFile={x}'} verify-tag {x}
+a	OUTSIDE: git -c with a setting other than those it is given (GIT_SETTINGS): git -c core.sshCommand=/usr/bin/true fetch
+a	OUTSIDE: git -c with a setting other than those it is given (GIT_SETTINGS): git -c credential.helper=/usr/bin/true fetch
+a	OUTSIDE: git -c with a setting other than those it is given (GIT_SETTINGS): git -c core.fsmonitor=/usr/bin/true status
 a	OUTSIDE: git with a subcommand other than those it runs (GIT_SUBCOMMANDS): git submodule update
 a	OUTSIDE: git with an option that runs a command: git fetch --upload-pack {x} origin
 a	OUTSIDE: git config other than a read: git config --global x {x}
@@ -332,6 +352,7 @@ spawns	OUTSIDE: only procs.py starts processes; this uses eval: eval
 gitw	OUTSIDE: a function that hands its *args to git, not in WRAPPERS with it: git {*args}
 via	OUTSIDE: a function that hands its *args to git, not in WRAPPERS with it: clone.git(*args)
 calls	OUTSIDE: git with an argument that names root: clone.git('-c', 'alias.x=!sudo id', 'x')
+calls	OUTSIDE: git -c with a setting other than those it is given (GIT_SETTINGS): clone.git('-c', 'gpg.program=/usr/bin/true', 'verify-tag', x)
 calls	OUTSIDE: git with a subcommand other than those it runs (GIT_SUBCOMMANDS): clone.git('submodule', 'foreach', x)
 calls	OUTSIDE: git with an option before its subcommand this reader does not allow: clone.git(*x)
 calls	OUTSIDE: a wrapper used other than by calling it: x.retry(clone.git, 'submodule', 'foreach', x)

@@ -116,6 +116,18 @@ MISE_SUBCOMMANDS = {"ls", "outdated", "latest", "current", "where", "version", "
 GIT_SUBCOMMANDS = {"add", "cat-file", "checkout", "clean", "config", "diff", "fetch", "init", "log", "ls-tree",
                    "merge", "merge-base", "remote", "reset", "rev-parse", "show", "status",
                    "verify-tag"}
+# The only settings git is given with -c, whole and exactly: a setting can
+# name a program (gpg.program, core.sshCommand, credential.helper, an
+# alias), and one that chooses who verifies a signature can pass any.
+GIT_SETTINGS = {
+    "core.hooksPath=/dev/null", "core.fsmonitor=false", "protocol.allow=never", "protocol.https.allow=always",
+    "gc.auto=0", "maintenance.auto=false",
+    "gpg.program=/bin/false", "gpg.openpgp.program=/bin/false", "gpg.x509.program=/bin/false",
+    "gpg.ssh.program=/usr/bin/ssh-keygen", "gpg.minTrustLevel=fully",
+}
+# The one whose value may be unknown here: a file of keys, which git hands
+# to gpg.ssh.program and never runs.
+GIT_DATA_SETTING = "gpg.ssh.allowedSignersFile="
 GIT_CONFIG_READS = {"--get", "--get-all", "--get-regexp", "-l", "--list"}
 # Options of those subcommands that run a command or a driver.
 GIT_RUNS = re.compile(r"--(upload-pack|receive-pack|exec|ext-diff|textconv|config-env)\b|--config\b|-u$|-x$")
@@ -388,6 +400,15 @@ def _git_runs(m, e):
     return any(h is not None and GIT_RUNS.match(h) for h in heads)
 
 
+def _git_setting_ok(m, e):
+    """Whether the word after git's -c is one of GIT_SETTINGS, or
+    GIT_DATA_SETTING with a value (an f-string's constant start)."""
+    word = m.word(e)
+    if word is None and isinstance(e, ast.JoinedStr) and isinstance(e.values[0], ast.Constant):
+        return e.values[0].value.startswith(GIT_DATA_SETTING)
+    return word is not None and (word in GIT_SETTINGS or word.startswith(GIT_DATA_SETTING))
+
+
 def rule_git(m, items):
     caller = CALLER in items
     if caller:
@@ -400,14 +421,15 @@ def rule_git(m, items):
             return "git with an option that runs a command"
         items = items[:items.index(CALLER)]
     # Before the subcommand only -C (any directory), --no-pager and -c with
-    # a value known at the call: -c sets any configuration, an alias, a
-    # hook or an ssh command among them.
+    # a setting of GIT_SETTINGS.
     i = 1
     while i < len(items):
         word = _w(m, items, i)
         if word == "-C" and i + 1 < len(items) and items[i + 1] != REST:
             i += 2
-        elif word == "-c" and _w(m, items, i + 1) is not None:
+        elif word == "-c" and i + 1 < len(items) and items[i + 1] not in (CALLER, REST):
+            if not _git_setting_ok(m, items[i + 1]):
+                return "git -c with a setting other than those it is given (GIT_SETTINGS)"
             i += 2
         elif word == "--no-pager":
             i += 1

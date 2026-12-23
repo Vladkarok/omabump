@@ -17,7 +17,7 @@ import unittest
 from unittest import mock
 
 from omabump import apps, env as envmod, feeds, installed, output, pkgs, procs, route_self
-from unit_helpers import ROOT, Scratch, ServedNet, git_env, quiet_stderr, tgit, write
+from unit_helpers import ROOT, Scratch, ServedNet, git_env, quiet_stderr, ssh_key, tgit, write
 
 REPO = "vladkarok/omabump"
 WEB = f"https://github.com/{REPO}/releases/latest"
@@ -178,15 +178,6 @@ class GitManaged(Scratch):
         self.assertFalse(self.env(ROOT).self_git_managed(), "only when it is the copy running")
 
 
-def ssh_key(path):
-    """A new Ed25519 key at path, with no passphrase; its public half, as
-    "<type> <key>"."""
-    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", path], check=True,
-                   stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
-    with open(path + ".pub") as f:
-        return " ".join(f.read().split()[:2])
-
-
 @unittest.skipIf(shutil.which("git") is None, "git is not installed")
 class Plan(Scratch):
     """route_self.plan and origin_ok on a clone of a local bare repository,
@@ -257,12 +248,13 @@ class Plan(Scratch):
         tgit("clone", "-q", bare, self.clone)
         tgit("-C", self.clone, "reset", "-q", "--hard", "v0.1.0^{commit}")
         self.errs = []
-        self.run = types.SimpleNamespace(env=types.SimpleNamespace(plugin_dir=self.clone),
+        self.cache = self.path("cache", "omabump")
+        self.run = types.SimpleNamespace(env=types.SimpleNamespace(plugin_dir=self.clone, cache_dir=self.cache),
                                          io=types.SimpleNamespace(err=self.errs.append))
 
     def plan(self, version):
         with quiet_stderr():
-            return route_self.plan(self.run, version)
+            return route_self.plan(self.run, version, route_self.head_commit(self.run))
 
     def test_the_target_is_the_tagged_commit_and_nothing_moved(self):
         target = self.plan("0.2.0")
@@ -273,6 +265,25 @@ class Plan(Scratch):
         self.assertEqual(tgit("-C", self.clone, "rev-parse", "HEAD"),
                          tgit("-C", self.work, "rev-parse", "v0.1.0^{commit}"))
         self.assertEqual(self.errs, [])
+        self.assertEqual(os.listdir(self.cache), [], "the signers' copy is gone")
+
+    def test_the_signers_reach_ssh_keygen_in_a_private_file(self):
+        seen, real = [], route_self.self_git
+
+        def git(run, *args, **kw):
+            if "verify-tag" in args:
+                path = next(a for a in args if a.startswith("gpg.ssh.allowedSignersFile=")).split("=", 1)[1]
+                with open(path) as f:
+                    seen.append((os.path.dirname(path), os.stat(path).st_mode & 0o777, f.read()))
+            return real(run, *args, **kw)
+        with mock.patch.object(route_self, "self_git", git):
+            self.assertIsNotNone(self.plan("0.2.0"))
+        self.assertEqual(seen, [(self.cache, 0o600, self.signers("release", "recovery"))])
+        self.assertEqual(os.stat(self.cache).st_mode & 0o777, 0o700)
+
+    def test_a_cache_directory_that_takes_no_file(self):
+        self.put("cache", "a file")
+        self.refused("cannot verify the release: ")
 
     def test_local_changes_refuse(self):
         with open(os.path.join(self.clone, "one"), "w") as f:
@@ -388,16 +399,72 @@ class Plan(Scratch):
         self.push("v0.3.0")
         self.refused(f"is not {envmod.PLUGIN_ID} 0.3.0", "0.3.0")
 
-    def test_no_signers_file_or_a_link_in_its_place(self):
+    def test_a_manifest_that_is_no_regular_utf8_json_file(self):
+        good = json.dumps({"id": envmod.PLUGIN_ID, "version": "0.3.0"})
+        doc = f'{{"id": "{envmod.PLUGIN_ID}", "version": "0.3.0", "x": %s}}'
+        for name, data in (("over 64 KiB", doc % ('"' + "x" * 65536 + '"')), ("NaN", doc % "NaN"),
+                           ("-Infinity", doc % "-Infinity"), ("not UTF-8", (doc % '"?"').encode().replace(b"?", b"\xff")),
+                           ("empty", "")):
+            with self.subTest(name):
+                self.commit("four", "0.3.0", **{"manifest.json": data})
+                self.tag("v0.3.0")
+                self.push("v0.3.0")
+                self.refused(f"is not {envmod.PLUGIN_ID} 0.3.0", "0.3.0")
+        # What the link names is a good manifest, and so is the link's own
+        # target string: neither is read.
+        for name, to in (("link", "real.json"), ("link that reads as one", good)):
+            with self.subTest(name):
+                self.commit("four", "0.3.0", **{"real.json": good})
+                os.unlink(os.path.join(self.work, "manifest.json"))
+                os.symlink(to, os.path.join(self.work, "manifest.json"))
+                tgit("-C", self.work, "add", "-A")
+                tgit("-C", self.work, "commit", "-q", "-m", "a link")
+                self.tag("v0.3.0")
+                self.push("v0.3.0")
+                self.refused(f"is not {envmod.PLUGIN_ID} 0.3.0", "0.3.0")
+                os.unlink(os.path.join(self.work, "manifest.json"))
+
+    def test_a_signers_file_changed_where_git_status_does_not_look(self):
         signers = os.path.join(self.clone, "keys", "release-signers")
+        for flag in ("assume-unchanged", "skip-worktree"):
+            with self.subTest(flag):
+                tgit("-C", self.clone, "update-index", f"--{flag}", "keys/release-signers")
+                write(signers, self.signers("foreign"))
+                self.assertEqual(tgit("-C", self.clone, "status", "--porcelain"), "")
+                self.tag("v0.2.0", "HEAD~1", key="foreign")
+                self.push("v0.2.0")
+                self.refused(self.NOT_SIGNED)
+                # The installed commit's own keys still count.
+                self.tag("v0.2.0", "HEAD~1")
+                self.push("v0.2.0")
+                self.assertIsNotNone(self.plan("0.2.0"))
+                tgit("-C", self.clone, "update-index", f"--no-{flag}", "keys/release-signers")
+                tgit("-C", self.clone, "checkout", "-q", "--", "keys/release-signers")
+
+    def test_no_signers_file_a_link_in_its_place_or_above_it(self):
+        why = "has no regular file keys/release-signers of at most 64 KiB"
+        keys = os.path.join(self.clone, "keys")
+        signers = os.path.join(keys, "release-signers")
+
+        def commit(message):
+            tgit("-C", self.clone, "add", "-A")
+            tgit("-C", self.clone, "commit", "-q", "-m", message)
+        self.put("elsewhere/release-signers", self.signers("release"))
+        write(signers, self.signers("release") + "#" * 65536)
+        commit("over 64 KiB")
+        self.refused(why)
         os.unlink(signers)
-        tgit("-C", self.clone, "commit", "-q", "-a", "-m", "no signers")
-        self.refused(f"cannot verify the release: {signers}: No such file or directory")
-        os.makedirs(os.path.dirname(signers), exist_ok=True)
-        os.symlink(self.put("elsewhere", self.signers("release")), signers)
-        tgit("-C", self.clone, "add", "-A")
-        tgit("-C", self.clone, "commit", "-q", "-m", "a link")
-        self.refused(f"cannot verify the release: {signers} is not a regular file")
+        commit("no signers")
+        self.refused(why)
+        os.makedirs(keys, exist_ok=True)
+        os.symlink(self.path("elsewhere", "release-signers"), signers)
+        commit("a link")
+        self.refused(why)
+        shutil.rmtree(keys)
+        os.symlink(self.path("elsewhere"), keys)
+        commit("a link above it")
+        self.assertTrue(os.path.isfile(signers))
+        self.refused(why)
 
     def test_no_ssh_keygen(self):
         with mock.patch.object(route_self.os, "access", return_value=False) as access:
@@ -412,10 +479,10 @@ class Plan(Scratch):
             pass
         for prepare in (True, False):
             with self.subTest(prepare=prepare):
-                io_ = mock.Mock(err=self.errs.append)
+                io_ = mock.Mock(err=self.errs.append, prepare=prepare)
                 io_.die.side_effect = Died
                 run = types.SimpleNamespace(env=self.run.env, io=io_, app=None, net=None, installed="0.1.0",
-                                            prepare=prepare, now=mock.Mock())
+                                            now=mock.Mock())
                 with mock.patch.object(route_self, "feed_version", return_value="0.2.0"), \
                         mock.patch.object(route_self, "origin_ok", return_value=True), \
                         mock.patch.object(route_self, "ask") as ask, mock.patch.object(route_self, "merge") as merge, \
@@ -426,9 +493,24 @@ class Plan(Scratch):
                 for never in (io_.prepare_stop, ask, merge):
                     never.assert_not_called()
 
+    def test_another_origin_is_refused_with_what_to_check(self):
+        class Refused(Exception):
+            pass
+        io_ = mock.Mock()
+        io_.refuse.side_effect = Refused
+        run = types.SimpleNamespace(env=self.run.env, io=io_, app=None, net=None, installed="0.1.0", now=mock.Mock())
+        with mock.patch.object(route_self, "feed_version", return_value="0.2.0"), \
+                mock.patch.object(route_self.shutil, "which", return_value="/usr/bin/true"), \
+                mock.patch.object(route_self, "plan") as plan, self.assertRaises(Refused):
+            route_self.install(run)
+        io_.refuse.assert_called_once_with(
+            "the plugin clone's origin is not https://github.com/vladkarok/omabump; check the clone's remote and git "
+            "url.insteadOf settings, then run Update again")
+        plan.assert_not_called()
+
     def test_an_odd_version_never_reaches_git(self):
         with mock.patch.object(route_self, "self_git") as git:
-            self.assertIsNone(self.plan("0.2.0:refs/heads/x"))
+            self.assertIsNone(route_self.plan(self.run, "0.2.0:refs/heads/x", "a" * 40))
         git.assert_not_called()
         self.assertEqual(self.errs[-1], "'0.2.0:refs/heads/x' is not a release version")
 
@@ -474,9 +556,10 @@ class NewReleaseStarts(Scratch):
     def head(self):
         return tgit("-C", self.clone, "rev-parse", "HEAD").strip()
 
-    def merge(self, **files):
-        """merge() of a release that changes files (None: removed): the
-        error it died with, or None, and where the clone ends."""
+    def merge(self, held=None, **files):
+        """merge() of a release that changes files (None: removed), its git
+        calls through held when given: the error it died with, or None, and
+        where the clone ends."""
         for name, text in files.items():
             path = os.path.join(self.clone, name)
             if text is None:
@@ -495,7 +578,9 @@ class NewReleaseStarts(Scratch):
         run = types.SimpleNamespace(env=types.SimpleNamespace(plugin_dir=self.clone), io=types.SimpleNamespace(die=die))
         saved = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
         try:
-            with mock.patch.object(procs, "fg", return_value=0), \
+            with mock.patch.object(procs, "fg", return_value=0) as self.validated, \
+                    mock.patch.object(route_self, "start_error", wraps=route_self.start_error) as self.started, \
+                    mock.patch.object(route_self, "_held_git", held or route_self._held_git), \
                     mock.patch.dict(os.environ, {"HOME": self.dir}):
                 route_self.merge(run, self.before, target, True)
             said = None
@@ -509,6 +594,58 @@ class NewReleaseStarts(Scratch):
 
     def test_a_release_that_starts_stays(self):
         self.assertEqual(self.merge(**{"new.txt": "new\n"}), (None, "new"))
+
+    def nothing_ran(self):
+        self.validated.assert_not_called()
+        self.started.assert_not_called()
+
+    def test_a_branch_whose_merge_options_squash(self):
+        tgit("-C", self.clone, "config", "branch.main.mergeOptions", "--squash")
+        self.assertEqual(self.merge(**{"new.txt": "new\n"}), (None, "new"))
+        self.assertEqual(tgit("-C", self.clone, "status", "--porcelain"), "")
+
+    def test_a_merge_that_left_the_release_staged_only_rolls_back(self):
+        # The same options, were --no-squash not given: git merge exits 0,
+        # HEAD stays and the index and the work tree are the release's.
+        tgit("-C", self.clone, "config", "branch.main.mergeOptions", "--squash")
+        real = route_self._held_git
+        said, at = self.merge(lambda run, *args: real(run, *(a for a in args if a != "--no-squash")),
+                              **{"new.txt": "new\n"})
+        self.assertRegex(said, r"^git merge --ff-only [0-9a-f]{40} did not leave the clone at that commit; rolled back to "
+                         + self.before[:12])
+        self.assertEqual((at, tgit("-C", self.clone, "status", "--porcelain")), ("old", ""))
+        self.nothing_ran()
+
+    def test_a_change_beside_the_merged_release_rolls_back(self):
+        real = route_self._held_git
+
+        def held(run, *args):
+            rc = real(run, *args)
+            if args[0] == "merge":
+                self.put("clone/new.txt", "changed\n")
+            return rc
+        said, at = self.merge(held, **{"new.txt": "new\n"})
+        self.assertEqual((said, at), ("the merge left local changes in the clone; rolled back to "
+                                      f"{self.before[:12]}, the old version is still installed", "old"))
+        self.nothing_ran()
+
+    def test_a_clone_moved_to_a_later_commit_before_the_merge_is_left_there(self):
+        # A checkout between the last look at the clone and git merge, which
+        # then has nothing to do and exits 0: that commit is no release, so
+        # nothing of it runs, and a reset would discard someone's checkout.
+        real, later, calls = route_self._held_git, [], []
+
+        def held(run, *args):
+            calls.append(args[0])
+            if args[0] == "merge":
+                tgit("-C", self.clone, "reset", "-q", "--hard", args[-1])
+                self.put("clone/bin/omabump-check", "#!/bin/bash\ntouch ran\n")
+                later.append(self.commit("not a release"))
+            return real(run, *args)
+        said, at = self.merge(held, **{"new.txt": "new\n"})
+        self.assertEqual((calls, at, self.head()), (["merge"], "?", later[0]))
+        self.assertIn(f"; the plugin clone moved to {later[0][:12]} meanwhile, so it was not rolled back; see git -C ", said)
+        self.nothing_ran()
 
     def test_a_module_that_does_not_import_rolls_back(self):
         for name, files, why in (
@@ -571,8 +708,9 @@ class Rollback(SavedSignals):
             raise Died
         run = types.SimpleNamespace(env=types.SimpleNamespace(plugin_dir="/p"), io=types.SimpleNamespace(die=die))
         procs.stop_on_signals()
-        with mock.patch.object(route_self, "_held_git", held), self.assertRaises(Died):
-            route_self.self_undo(run, "a" * 40, "the new version failed validation")
+        with mock.patch.object(route_self, "_held_git", held), \
+                mock.patch.object(route_self, "head_commit", return_value="b" * 40), self.assertRaises(Died):
+            route_self.self_undo(run, "a" * 40, "b" * 40, "the new version failed validation")
         return calls, said
 
     def test_a_signal_between_the_reset_and_git_clean_waits_for_both(self):

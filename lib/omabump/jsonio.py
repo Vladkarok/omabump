@@ -21,6 +21,19 @@ def loads(text):
         raise JsonError(str(e)) from None
 
 
+def _no_constant(name):
+    raise ValueError(f"{name} is not JSON")
+
+
+def loads_strict(data):
+    """The one JSON document of the bytes, which must be UTF-8 and hold no
+    NaN or Infinity (Python reads both), or JsonError."""
+    try:
+        return json.loads(data.decode("utf-8"), parse_constant=_no_constant)
+    except (ValueError, RecursionError) as e:
+        raise JsonError(str(e)) from None
+
+
 def decode(data):
     """Bytes as text: UTF-8, an invalid sequence as U+FFFD."""
     return data.decode("utf-8", "replace")

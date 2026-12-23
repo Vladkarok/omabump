@@ -50,32 +50,76 @@ jobs:
       - name: tests/run
         run: runuser -l tester -c 'cd omabump && tests/run' </dev/null
 
-  # A release tag must be signed by a key in keys/release-signers, or no
-  # installed Omabump takes it, name the version manifest.json carries, have
-  # a CHANGELOG entry, and sit on a commit whose lint and tests pass.
+  # A release tag must be signed by a key the release before it lists in
+  # keys/release-signers, or no Omabump from 0.8.2 on takes it, name the
+  # version manifest.json carries, have a CHANGELOG entry, and sit on a
+  # commit whose lint and tests pass.
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [lint, test]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # The whole history, for the tags of the releases before this one.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       # The tag object itself is fetched here: checkout may leave only its
       # commit under the tag's name. The settings are the ones
-      # lib/omabump/route_self.py verifies with.
+      # lib/omabump/route_self.py verifies with, and the files are read from
+      # git's objects as it reads them. tests/py/test_release_tag.py runs
+      # this script.
       - name: The tag is signed by a release key
         run: |
-          ref=refs/tags/$GITHUB_REF_NAME
-          git fetch -q --force --no-tags --depth=1 origin "+$ref:$ref"
+          set -euo pipefail
+          tag=$GITHUB_REF_NAME ref=refs/tags/$GITHUB_REF_NAME version=${GITHUB_REF_NAME#v}
+          die() { echo "$1"; exit 1; }
+          # blob <commit> <path>: the id of that file, a regular one of at
+          # most 64 KiB and not empty; fails on anything else.
+          blob() {
+            local mode type oid size path
+            read -r mode type oid size path < <(git ls-tree -l "$1" -- "$2") || return 1
+            [[ $mode == 100644 || $mode == 100755 ]] || return 1
+            [[ $type == blob && $path == "$2" ]] || return 1
+            (( size > 0 && size <= 65536 )) || return 1
+            echo "$oid"
+          }
+          git fetch -q --force --no-tags origin "+$ref:$ref"
+          head=$(git rev-parse --verify HEAD)
+
+          # Who may sign: the newest release before this one that has a
+          # signers file, which is what an installed Omabump checks against.
+          signers='' from='' past=''
+          while IFS= read -r t; do
+            if [[ $t == "$tag" ]]; then past=1; continue; fi
+            [[ $past ]] || continue
+            if signers=$(blob "refs/tags/$t" keys/release-signers); then from=$t; break; fi
+          done < <(git tag --list 'v*' --sort=-version:refname)
+          own=$(blob "$head" keys/release-signers) || die "keys/release-signers is not a regular file of 1 byte to 64 KiB"
+          if [[ ! $from ]]; then
+            # v0.8.2 is the first release with a signers file.
+            [[ $tag == v0.8.2 ]] || die "no release before $tag has keys/release-signers"
+            from=$tag signers=$own
+          fi
+          file=$(mktemp)
+          git cat-file blob "$signers" >"$file"
+
           signed=$(git -c gpg.ssh.program=/usr/bin/ssh-keygen \
-            -c gpg.ssh.allowedSignersFile=keys/release-signers \
+            -c gpg.ssh.allowedSignersFile="$file" \
             -c gpg.program=/bin/false -c gpg.openpgp.program=/bin/false -c gpg.x509.program=/bin/false \
             -c gpg.minTrustLevel=fully \
-            verify-tag --format='%(tag)' "$GITHUB_REF_NAME") || { echo "$GITHUB_REF_NAME is not signed by a key in keys/release-signers"; exit 1; }
-          [[ $signed == "$GITHUB_REF_NAME" ]] || { echo "the tag was signed as $signed, not $GITHUB_REF_NAME"; exit 1; }
-          [[ $(git rev-parse "$ref^{commit}") == $(git rev-parse HEAD) ]] || { echo "$GITHUB_REF_NAME is not the commit checked out"; exit 1; }
-      - name: Tag, manifest and changelog agree
+            verify-tag --format='%(tag)%0a%(type)%0a%(object)' "$ref") || die "$tag is not signed by a key in $from's keys/release-signers"
+          mapfile -t field <<<"$signed"
+          (( ${#field[@]} == 3 )) || die "git verify-tag gave no readable answer for $tag"
+          [[ ${field[0]} == "$tag" ]] || die "the tag was signed as ${field[0]}, not $tag"
+          [[ ${field[1]} == commit ]] || die "$tag names a ${field[1]}, not a commit"
+          [[ ${field[2]} == "$head" ]] || die "$tag is not the commit checked out"
+
+          manifest=$(blob "$head" manifest.json) || die "manifest.json is not a regular file of 1 byte to 64 KiB"
+          git cat-file blob "$manifest" | jq -es --arg version "$version" 'length == 1 and (.[0] |
+            .id == "io.github.vladkarok.omabump" and (.version | type) == "string" and .version == $version)' >/dev/null ||
+            die "manifest.json is not io.github.vladkarok.omabump $version"
+      - name: The changelog has the release
         run: |
           version=${GITHUB_REF_NAME#v}
-          [[ $(jq -r .version manifest.json) == "$version" ]] || { echo "manifest.json is not $version"; exit 1; }
           awk -v v="$version" '$1 == "##" && $2 == v { found = 1 } END { exit !found }' CHANGELOG.md || { echo "CHANGELOG.md has no '## $version' entry"; exit 1; }
